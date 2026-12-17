@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.sync.IpcServer
+import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.clearAllPinned
 import java.nio.file.Files
@@ -31,6 +32,29 @@ internal fun mountPin(
         }
         is MountHydration.Answer.Refused -> patternRefusal("pin", pattern, r) ?: mount.refusal(r, pattern)
         is MountHydration.Answer.Stop -> r.exit
+    }
+}
+
+/**
+ * #1548: `pin` without a pattern lists the stored rules of a mount profile, a negated rule as `!<pattern>`, in stored
+ * order — the text form of the daemon's start log ([MountPins]). With or without a daemon, read-only beside it: the
+ * same read-only open [pinningRule] does for `free`'s refusal, so no profile lock is taken and no daemon is started.
+ * A profile of the other mode is refused by the mode gate.
+ */
+internal fun Main.mountPinListing(): Int {
+    requireProfileMode(resolveCurrentProfile(), ProfileMode.MOUNT, "pin")
+    val file = providerConfigDir().resolve("state.db")
+    val db = if (Files.exists(file)) runCatching { StateDatabase(file, readOnly = true).also { it.initialize() } }.getOrNull() else null
+    try {
+        val rules = db?.getPinRules().orEmpty()
+        if (rules.isEmpty()) {
+            println("No pin rules stored for this profile.")
+            return 0
+        }
+        for ((pattern, pinned) in rules) println(if (pinned) pattern else "!$pattern")
+        return 0
+    } finally {
+        db?.close()
     }
 }
 
