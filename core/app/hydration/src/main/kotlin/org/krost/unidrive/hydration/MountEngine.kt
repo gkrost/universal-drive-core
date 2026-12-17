@@ -935,7 +935,7 @@ class MountEngine private constructor(
                     remoteSize = downloadedSize,
                     localMtime = Files.getLastModifiedTime(cachePath).toMillis(),
                     localSize = Files.size(cachePath),
-                    lastSynced = Instant.now(),
+                    lastSynced = landingWatermark(Instant.now(), Files.getLastModifiedTime(cachePath).toMillis()),
                     cacheBacked = true,
                     // The cache copy is the cloud's now: a mark left by an edit whose copy is gone (see servesFromLocalCopy) ends.
                     editBase = null,
