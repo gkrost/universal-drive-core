@@ -2688,7 +2688,7 @@ class HydrationImpl(
             }
         val entry = stateDb.getEntry(real) ?: return LastSyncedResult.Unknown("unknown_path")
         val mtime = entry.localMtime ?: return LastSyncedResult.Unknown("no_mtime")
-        return LastSyncedResult.Ok(if (entry.isHydrated) maxOf(mtime, entry.lastSynced.toEpochMilli()) else mtime)
+        return LastSyncedResult.Ok(if (entry.isHydrated) watermarkPastTheCopy(mtime, entry.lastSynced) else mtime)
     }
 
     // archive#1219: a path in a view is read as the real row it refers to, like every read verb.

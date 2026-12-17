@@ -13,11 +13,12 @@ import kotlin.test.assertTrue
 /**
  * gkrost/universal-drive-core#1549, the engine side: a copy the engine itself writes into a mount profile's cache
  * (`get`, a cold `open_read`, a `pin` download — all one hydration landing, `MountEngine.ensureHydratedLocked`) must
- * answer `hydration.last_synced` with a watermark PAST that copy's mtime. The co-daemon's cache_scanner
- * (`mount/src/cache_scanner.rs` `scan_and_replay`) replays every cache copy whose mtime is >= the answered watermark
- * (`>=` on purpose: a created-then-crashed file must replay on a tie), so a tie or a later copy is replayed at every
- * mount start — the #1549 cost. An edit of the copy made after the hydration carries a later mtime and must stay
- * above the watermark, and a row without a cache copy answers as before.
+ * be SKIPPED by the co-daemon's cache_scanner (`mount/src/cache_scanner.rs` `scan_and_replay`), which replays every
+ * cache copy whose mtime is >= the watermark `hydration.last_synced` answers (`>=` on purpose: a created-then-crashed
+ * file must replay on a tie). The verb answers one millisecond past the copy's mtime once the row is settled with a
+ * later stamp, so the copy as written is skipped and every other cache mtime replays — a later edit, and one that
+ * only carries a newer mtime than the copy's (`cp -p`, `rsync -t`, `touch -r`), even one older than the settle stamp.
+ * A row without a cache copy answers as before; a created row still answers the tie `create` wrote.
  */
 class HydrationLastSyncedWatermarkTest {
 
@@ -92,6 +93,65 @@ class HydrationLastSyncedWatermarkTest {
             replayed(copyMtimeMs(env, "/pin.txt"), env.hydration.lastSynced("/pin.txt")),
             "the copy a pin download wrote must sit below the answered watermark",
         )
+    }
+
+    @Test
+    fun `a rewrite whose mtime sits between the copy and the settle stamp replays`() = runTest {
+        val env = HydrationTestEnv()
+        // The mtime-preserving rewrite (cp -p, rsync -t, touch -r, an archive extraction) of a copy whose cloud
+        // time is years older: the row was settled 5 s after it took the copy's mtime, and the rewrite carries an
+        // mtime one millisecond past the copy's, far below the settle stamp. The scanner comparison must replay it.
+        val baseline = Instant.parse("2026-03-28T12:00:00Z").toEpochMilli()
+        env.stateDb.upsert(
+            SyncEntry(
+                path = "/cp.txt",
+                remoteId = "id-/cp.txt",
+                remoteHash = "hash-/cp.txt",
+                remoteSize = 5L,
+                remoteModified = Instant.parse("2026-03-28T12:00:00Z"),
+                localMtime = baseline,
+                localSize = 5L,
+                isFolder = false,
+                isPinned = false,
+                isHydrated = true,
+                lastSynced = Instant.ofEpochMilli(baseline + 5_000),
+            ),
+        )
+        val copy = env.syncEngine.resolveCachePath("/cp.txt")
+        Files.createDirectories(copy.parent)
+        Files.writeString(copy, "hello")
+        Files.setLastModifiedTime(copy, java.nio.file.attribute.FileTime.fromMillis(baseline + 1))
+
+        assertTrue(
+            replayed(baseline + 1, env.hydration.lastSynced("/cp.txt")),
+            "a rewrite newer than the copy's mtime replays even though the settle stamp is later still",
+        )
+    }
+
+    @Test
+    fun `a settled row answers one millisecond past the copy not the settle stamp`() = runTest {
+        val env = HydrationTestEnv()
+        val baseline = Instant.parse("2026-03-28T12:00:00Z").toEpochMilli()
+        env.stateDb.upsert(
+            SyncEntry(
+                path = "/settled.txt",
+                remoteId = "id-/settled.txt",
+                remoteHash = "hash-/settled.txt",
+                remoteSize = 5L,
+                remoteModified = Instant.parse("2026-03-28T12:00:00Z"),
+                localMtime = baseline,
+                localSize = 5L,
+                isFolder = false,
+                isPinned = false,
+                isHydrated = true,
+                lastSynced = Instant.ofEpochMilli(baseline + 5_000),
+            ),
+        )
+
+        val r = env.hydration.lastSynced("/settled.txt")
+
+        assertTrue(r is LastSyncedResult.Ok)
+        assertEquals(baseline + 1, r.mtimeEpochMillis)
     }
 
     @Test
