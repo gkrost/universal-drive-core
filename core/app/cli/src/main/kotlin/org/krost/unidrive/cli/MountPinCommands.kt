@@ -36,13 +36,15 @@ internal fun mountPin(
 }
 
 /**
- * #1548: `pin` without a pattern lists the stored rules of a mount profile, a negated rule as `!<pattern>`, in stored
- * order — the text form of the daemon's start log ([MountPins]). With or without a daemon, read-only beside it: the
- * same read-only open [pinningRule] does for `free`'s refusal, so no profile lock is taken and no daemon is started.
- * A profile of the other mode is refused by the mode gate.
+ * #1548: `pin` without a pattern lists the stored rules, a negated rule as `!<pattern>`, in stored order — the text
+ * form of the daemon's start log ([MountPins]). It serves every profile `pin <pattern>` serves: a mount profile's
+ * rules and a mirror profile's, which the rule form stores in the same state.db. With or without a daemon, read-only
+ * beside it: the same read-only open [pinningRule] does for `free`'s refusal, so no profile lock is taken and no
+ * daemon is started. A profile without a mode is refused as the verb with a pattern refuses it ([mountRouteOrMirror]).
  */
 internal fun Main.mountPinListing(): Int {
-    requireProfileMode(resolveCurrentProfile(), ProfileMode.MOUNT, "pin")
+    val profile = resolveCurrentProfile()
+    if (profile.mode != ProfileMode.MOUNT) requireProfileMode(profile, ProfileMode.MIRROR, "pin")
     val file = providerConfigDir().resolve("state.db")
     val db = if (Files.exists(file)) runCatching { StateDatabase(file, readOnly = true).also { it.initialize() } }.getOrNull() else null
     try {

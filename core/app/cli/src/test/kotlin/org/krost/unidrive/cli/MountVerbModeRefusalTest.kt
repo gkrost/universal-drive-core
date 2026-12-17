@@ -143,14 +143,16 @@ class MountVerbModeRefusalTest {
         }
 
     @Test
-    fun `pin without a pattern is refused on a mirror profile with the mode gate`() =
+    fun `pin without a pattern lists a mirror profile's stored rules, the negated one as !pattern, with no daemon`() =
         withProfile(mode = "mirror") { p ->
-            p.withDb { it.addPinRule(RULE, pinned = true) }
+            p.withDb {
+                it.addPinRule(RULE, pinned = true)
+                it.addPinRule("y/*", pinned = false)
+            }
             val run = p.run("pin")
-            assertEquals(MODE_REFUSAL_EXIT, run.exit, run.output)
-            assertTrue("Error: profile '$NAME' is a mirror profile; 'pin' needs a mount profile." in run.output, run.output)
-            assertTrue("Nothing was touched." in run.output, run.output)
-            assertEquals(listOf(RULE to true), p.withDb { it.getPinRules() }, run.output)
+            assertEquals(0, run.exit, run.output)
+            assertEquals(listOf(RULE, "!y/*"), run.output.lines().filter { it == RULE || it == "!y/*" }, run.output)
+            assertTrue("Error:" !in run.output, run.output)
         }
 
     private companion object {
