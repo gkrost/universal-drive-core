@@ -82,8 +82,9 @@ class RemoteEnumeration(
          * - an upload of the path is queued or in flight ([uploadInFlight]);
          * - the row never reached the cloud (`SyncEntry.isPendingUpload`);
          * - the hydration cache holds a copy of an edit the mount noted as not seen by the cloud
-         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced watermark (an edit whose
-         *   upload crashed or failed; the co-daemon's recovery scanner replays exactly this watermark).
+         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced stamp (an edit whose
+         *   upload crashed or failed). That stamp is not the watermark the co-daemon's recovery scanner replays
+         *   (`hydration.last_synced`: the mtime baseline, plus one millisecond once the row was settled later).
          * A cache path that cannot be resolved or read counts as no copy. The enumeration's reap and
          * `refresh.run`'s reset and a recursive `hydration.rmdir` (archive#1035) ask the same question here.
          */
@@ -474,11 +475,11 @@ class RemoteEnumeration(
                 // archive#301: refuse to reap a path whose hydration cache may hold the
                 // only copy of user bytes. A queued or in-flight upload means an
                 // edit written through the mount has not landed yet; a cache file
-                // newer than the row's last-synced watermark means the same for an
-                // edit whose upload crashed or failed (the co-daemon's recovery
-                // scanner replays exactly this watermark). Deleting the cache in
-                // that window destroyed the bytes everywhere — the upload then hit
-                // a missing cache path, and the remote copy (if any) was stale.
+                // newer than the row's last-synced stamp means the same for an
+                // edit whose upload crashed or failed. That stamp is not the watermark
+                // of the co-daemon's recovery scanner (see holdsUnsyncedEdit). Deleting
+                // the cache in that window destroyed the bytes everywhere — the upload
+                // then hit a missing cache path, and the remote copy (if any) was stale.
                 // Defer the whole reap: the row stays alive and the next complete
                 // enumeration re-evaluates once the upload has landed (or failed).
                 // A row whose path does not resolve inside the cache has no cache copy to
