@@ -4,40 +4,30 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.CloudItem
 
 /**
- * The provider's memory of algorithm-mismatch refusals, one instance per provider stack — one daemon run, the
- * scope the issue names: the profile's `xtra_algorithm` is read only at start, so a switch always crosses a
- * restart, and a fresh instance starts empty. The first refusal of a stored object has to download it (the
- * provider SPI has no partial read, the header decides), but a later download of the same object version fails
- * fast with the same [XtraAlgorithmMismatchException] and transfers nothing: while the mismatch lasts, each sync
- * pass and each mount read would otherwise pull the whole ciphertext again only to refuse it.
+ * The provider's memory of algorithm-mismatch refusals, one instance per provider stack (one daemon run: `xtra_algorithm`
+ * is read only at start, so a switch crosses a restart and a fresh instance starts empty). The first refusal of an
+ * object downloads it (no partial read in the provider SPI); a later download of the same version fails fast with the
+ * same [XtraAlgorithmMismatchException] and transfers nothing, instead of pulling the whole ciphertext each pass.
  *
- * The key is the object the download call addresses — its remote id, or its path for a path-addressed call. The
- * version is not taken from the call: the mount read names none, and a listing's mtime can be the uploading
- * client's (OneDrive's `fileSystemInfo`), unchanged by a replacement that keeps the file's time. Instead each
- * refusal records a version token from one metadata read ([versionToken]: the provider's hash, else id, size and
- * modified time), and a remembered refusal is replayed only while a fresh metadata read answers the same token. A
- * replacement under the same id — another device re-saving the file under the profile's algorithm — answers a new
- * token and is downloaded again in the same run; a metadata read that fails replays nothing. A repeat costs one
- * metadata read instead of the transfer.
- *
- * Bounded: at most [capacity] objects, the least recently asked one forgotten first (an evicted refusal costs one
- * more download, nothing else). An upload through this provider clears what it replaces.
+ * The key is the remote id, or the path. The version is not taken from the call (a mount read names none, and a
+ * listing's mtime can be the uploading client's, unchanged by a replacement): each refusal records a [versionToken] from
+ * one metadata read and is replayed only while a fresh read answers the same token. A replacement answers a new token
+ * and downloads again; a failing metadata read replays nothing. Bounded to [capacity] objects, least recently asked
+ * forgotten first; an upload through this provider clears what it replaces.
  */
 internal class XtraAlgorithmMismatchMemory(
     private val configuredAlgorithmId: Byte,
     private val capacity: Int = DEFAULT_CAPACITY,
 ) {
-    // Access-ordered, so the eldest entry is the least recently asked object; guarded by its own monitor.
     private val refused =
         object : LinkedHashMap<String, Refusal>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Refusal>?) = size > capacity
         }
 
     /**
-     * Runs [download] unless this very object version was already refused in this run. A remembered refusal whose
-     * object [metadata] still answers the recorded version token fails fast — the same exception, before any download
-     * and any key demand; any other answer forgets it and downloads. A refusal [download] raises is remembered with
-     * the token [metadata] answers then (none when that read fails: nothing to replay against).
+     * Runs [download] unless this object version was already refused in this run: a remembered refusal whose [metadata]
+     * still answers the recorded token fails fast, before any download or key demand; any other answer forgets it. A
+     * refusal [download] raises is remembered with the token [metadata] answers then (none if that read fails).
      */
     suspend fun <R> rememberingRefusal(
         remoteId: String?,
@@ -62,7 +52,6 @@ internal class XtraAlgorithmMismatchMemory(
         }
     }
 
-    /** Clears what an upload through this provider can replace: the path's record and the existing remote id's. */
     fun forget(
         remoteId: String?,
         remotePath: String,
@@ -73,11 +62,9 @@ internal class XtraAlgorithmMismatchMemory(
         }
     }
 
-    /** How many objects the memory holds now (tests pin the bound). */
     internal fun size(): Int = synchronized(refused) { refused.size }
 
-    // Any failed read — not found, an outage — is no proof the object is unchanged: it answers no token, so
-    // nothing is replayed against it.
+    // A failed read (not found, an outage) is no proof the object is unchanged: no token, nothing replayed.
     private suspend fun tokenOrNull(metadata: suspend () -> CloudItem): String? =
         runCatching { versionToken(metadata()) }
             .onFailure { if (it is CancellationException) throw it }

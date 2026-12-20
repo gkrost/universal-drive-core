@@ -7,12 +7,10 @@ import org.krost.unidrive.FrozenNames
 
 /**
  * The self-describing header every X-tra-encrypted file starts with:
- * `XTRA(4) ‖ version(1) ‖ algorithmId(1) ‖ wrappedKeyLen(2) ‖ wrappedKey(N) ‖ ivLen(2) ‖ iv(N) ‖ ciphertext`.
- * Lengths are uint16 big-endian, so a later strategy with other key or IV sizes needs no format change.
- *
- * The header's own bytes ([serialize], [ReadResult.Valid.bytes]) are what a strategy binds as associated data of its
- * seal where its format can carry it (see [XtraEncryptionStrategy.encrypt]): the format is deterministic, so the bytes
- * a reader rebuilds from the fields it parsed are the bytes the writer wrote.
+ * `XTRA(4) ‖ version(1) ‖ algorithmId(1) ‖ wrappedKeyLen(2) ‖ wrappedKey(N) ‖ ivLen(2) ‖ iv(N) ‖ ciphertext`, lengths
+ * uint16 big-endian. The header's own bytes ([serialize], [ReadResult.Valid.bytes]) are what a strategy binds as
+ * associated data where its format can carry it; the format is deterministic, so the bytes a reader rebuilds from the
+ * parsed fields are the bytes the writer wrote.
  */
 object XtraHeader {
     private val MAGIC = FrozenNames.XTRA_HEADER_MAGIC.toByteArray()
@@ -43,7 +41,6 @@ object XtraHeader {
         output.write(serialize(algorithmId, wrappedKey, iv))
     }
 
-    /** The header's bytes as [write] stores them: magic, version, algorithm id, both length-prefixed fields. */
     fun serialize(
         algorithmId: Byte,
         wrappedKey: ByteArray,

@@ -12,25 +12,22 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * The Tink keyset of the tink-aes-gcm content strategy, one per installation, beside the other X-tra key
- * stores. Same versioned [VaultEnvelope] as every X-tra key file, under its own magic (`UD-XTTNK`): AES-256-GCM(keyset),
- * PBKDF2-HMAC-SHA256 with 600,000 iterations → 256-bit key (a legacy salt ‖ iv ‖ ciphertext file is still read), atomic owner-only write with verify-before-replace. The
- * stored bytes are Tink's serialized keyset (raw protobuf, ~131 bytes for the strategy's parameters) — Tink code
- * is required to read them, which is the strategy's documented tradeoff: no external recovery tool, unlike the
- * age-v1 identity that the standard `age` tool opens.
+ * The Tink keyset of the tink-aes-gcm strategy, one per installation. Same versioned [VaultEnvelope] as every X-tra key
+ * file, under its own magic (`UD-XTTNK`): AES-256-GCM(keyset), PBKDF2-HMAC-SHA256 with 600,000 iterations (a legacy
+ * salt ‖ iv ‖ ciphertext file is still read), atomic owner-only write with verify-before-replace. The stored bytes are
+ * Tink's serialized keyset (raw protobuf, ~131 bytes for the strategy's parameters), readable only with Tink code:
+ * the strategy's documented tradeoff against the age-v1 identity that the standard `age` tool opens.
  */
 class XtraTinkKeyStore(
     private val keyPath: Path,
 ) {
-    /** The key file's path, for messages that name it. */
     val path: Path
         get() = keyPath
 
     fun exists(): Boolean = Files.exists(keyPath)
 
-    // Never over an existing keyset: it is the only key material of every file it sealed, and a replacement
-    // would turn each of them into a file sealed by another keyset. The install is a create-new
-    // (createKeyFileExclusively): of two generates racing for one path exactly one lands.
+    // Never over an existing keyset: a replacement would turn every file it sealed into one sealed by another keyset.
+    // A create-new, so of two racing generates one lands.
     fun generate(passphrase: CharArray) {
         require(passphrase.size >= XtraKeyManager.MIN_PASSPHRASE_LENGTH) {
             "Passphrase must be at least ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} characters"
@@ -45,7 +42,6 @@ class XtraTinkKeyStore(
         }
     }
 
-    /** Whether [passphrase] opens the key file (the unwrap succeeds). */
     fun opens(passphrase: CharArray): Boolean = runCatching { load(passphrase) }.isSuccess
 
     fun load(passphrase: CharArray): KeysetHandle {
@@ -59,9 +55,8 @@ class XtraTinkKeyStore(
     }
 
     /**
-     * Re-wraps the same keyset under [newPassphrase]; the keyset itself (what decrypts the content) is unchanged. All
-     * X-tra key files share one passphrase, so a rotation re-wraps each of them — this is the Tink file's share. The load
-     * and the write are one step under the imports' lock (#1065), so a keyset installed in between is not overwritten.
+     * Re-wraps the same keyset under [newPassphrase] (all X-tra key files share one passphrase, so this is the Tink
+     * file's share of a rotation). Load and write are one step under the imports' lock.
      */
     fun changePassphrase(
         currentPassphrase: CharArray,
@@ -88,8 +83,8 @@ class XtraTinkKeyStore(
         val sealed = VaultEnvelope.XTRA_TINK.seal(passphrase, serializedKeyset)
         val blob = sealed.blob
         Files.createDirectories(keyPath.parent)
-        // archive#1053, the vault's rule: the key file is the only copy of what decrypts the account's content,
-        // so the new bytes replace the old only once they decrypt back to what was written.
+        // The key file is the only copy of what decrypts the content: the new bytes replace the old only once
+        // they decrypt back.
         val verify = { tmp: Path ->
             val onDisk = Files.readAllBytes(tmp)
             check(onDisk.contentEquals(blob)) { "The new key file is truncated; the old one was kept." }
@@ -106,8 +101,8 @@ class XtraTinkKeyStore(
     }
 
     companion object {
-        // Tink resolves keyset parameters and primitives through its registry. Registering when the class loads
-        // (not in generate) is what lets a later process — the daemon after setup — load, list and decrypt.
+        // Registering when the class loads (not in generate) lets a later process, the daemon after setup, load, list
+        // and decrypt: Tink resolves keyset parameters and primitives through its registry.
         init {
             StreamingAeadConfig.register()
         }
