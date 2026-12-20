@@ -82,7 +82,7 @@ class LocalWatcher(
                                 try {
                                     registerRecursive(child, ws)
                                 } catch (e: Exception) {
-                                    LogPath.warn(log, "Failed to register new directory {}: {}", LogPath.hashed(child), LogPath.atDebug(e.message))
+                                    LogPath.warn(log, "Failed to register new directory {}: {}", LogPath.hashed(logKey(child)), LogPath.atDebug(e.message))
                                 }
                             }
                         }
@@ -229,6 +229,8 @@ class LocalWatcher(
         }
     }
 
+    private fun logKey(path: Path): String = PathNormalizer.nfc(engineKey(syncRoot.relativize(path)))
+
     private fun registerRecursive(
         root: Path,
         ws: WatchService,
@@ -257,7 +259,7 @@ class LocalWatcher(
                             if (dir == syncRoot) {
                                 throw IOException("Failed to register watch on sync root $dir: ${e.message}", e)
                             }
-                            LogPath.warn(log, "Cannot watch subdirectory {}: {}", LogPath.hashed(dir), LogPath.atDebug(e.message))
+                            LogPath.warn(log, "Cannot watch subdirectory {}: {}", LogPath.hashed(logKey(dir)), LogPath.atDebug(e.message))
                         }
                         return FileVisitResult.CONTINUE
                     }
@@ -272,7 +274,7 @@ class LocalWatcher(
                         // must not kill the whole watch: the scanner tolerates the same entry. Log and go on;
                         // what sits under it stays unwatched until a create in a watched parent registers it.
                         if (file == syncRoot) throw exc
-                        LogPath.warn(log, "Cannot watch {}: {} ({})", LogPath.hashed(file), exc.javaClass.simpleName, LogPath.atDebug(exc.message))
+                        LogPath.warn(log, "Cannot watch {}: {} ({})", LogPath.hashed(logKey(file)), exc.javaClass.simpleName, LogPath.atDebug(exc.message))
                         return FileVisitResult.CONTINUE
                     }
                 },
@@ -283,7 +285,7 @@ class LocalWatcher(
             if (isRoot) {
                 throw IOException("Failed to register watches under sync root $root: ${e.message}", e)
             } else {
-                LogPath.warn(log, "Failed to register watches under {}: {}", LogPath.hashed(root), LogPath.atDebug(e.message))
+                LogPath.warn(log, "Failed to register watches under {}: {}", LogPath.hashed(logKey(root)), LogPath.atDebug(e.message))
             }
         }
     }
