@@ -32,6 +32,7 @@ internal object IpcReadBudget {
 
     /** `trash.list` listings one window may spend (this slice's conservative default, not the owner's decision). */
     const val TRASH_LIST_PER_MINUTE = 30
+    const val VERSIONS_LIST_PER_MINUTE = 30
 
     /** The spend window; a counter older than this restarts empty. */
     const val WINDOW_MS = 60_000L
@@ -40,6 +41,7 @@ internal object IpcReadBudget {
     private const val LOCATE = "hydration.locate"
     private const val OPEN_READ = "hydration.open_read"
     private const val TRASH_LIST = "trash.list"
+    private const val VERSIONS_LIST = "versions.list"
 
     // The wire member of a locate's ids: HydrationIpcHandler.locateReply reads request.strings("remote_ids") and the
     // corpus fixture hydration.locate.ndjson spells it (ipc-write-protocol.md: members besides remote_ids are
@@ -94,11 +96,12 @@ internal object IpcReadBudget {
         private var locate: Window? = null
         private var openRead: Window? = null
         private var trashList: Window? = null
+        private var versionsList: Window? = null
 
         /**
          * Null while [verb] fits this holder's windows — nothing is spent yet; otherwise the milliseconds until it
-         * fits again (`retry_after_ms`). Only the three provider-bound read verbs count: [LOCATE] with the remote ids
-         * the [line] names, [OPEN_READ] and [TRASH_LIST] one per request. Every other verb is answered exactly as
+         * fits again (`retry_after_ms`). Only the provider-bound read verbs count: [LOCATE] with the remote ids
+         * the [line] names, [OPEN_READ], [TRASH_LIST] and [VERSIONS_LIST] one per request. Every other verb is answered exactly as
          * before the budget.
          */
         fun check(
@@ -113,6 +116,7 @@ internal object IpcReadBudget {
                 }
                 OPEN_READ -> over(openRead, OPEN_READ_PER_MINUTE, 1, now)
                 TRASH_LIST -> over(trashList, TRASH_LIST_PER_MINUTE, 1, now)
+                VERSIONS_LIST -> over(versionsList, VERSIONS_LIST_PER_MINUTE, 1, now)
                 else -> null
             }
         }
@@ -130,6 +134,7 @@ internal object IpcReadBudget {
                 }
                 OPEN_READ -> openRead = spent(openRead, 1, now)
                 TRASH_LIST -> trashList = spent(trashList, 1, now)
+                VERSIONS_LIST -> versionsList = spent(versionsList, 1, now)
                 else -> {}
             }
         }

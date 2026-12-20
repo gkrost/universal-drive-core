@@ -599,6 +599,9 @@ class DaemonRuntimeTest {
                     """{"verb":"trash.empty","expected_count":0}""",
                     // The stub provider has no trash of its own, so trash.purge answers unsupported.
                     """{"verb":"trash.purge","ids":["startup-trash-id"]}""",
+                    // #850: the stub provider keeps no versions, so both answer unsupported (policy off: no proof asked).
+                    """{"verb":"versions.list","path":"/startup/v.txt"}""",
+                    """{"verb":"versions.restore","path":"/startup/v.txt","version_id":"v1"}""",
                     // #1319: answered from the stub's quota (or its cache), never unknown_verb.
                     """{"verb":"quota.refresh"}""",
                     // gkrost/unidrive-cli#1104: answered (not_parent_gone: no row is refused here), never unknown_verb.

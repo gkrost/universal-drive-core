@@ -48,6 +48,7 @@ sides show an HMAC over nonces from both sides instead.
   | `hydration.locate` | one provider call per remote id (`remote_ids`) | 600 ids a window |
   | `hydration.open_read` | a download into the cache | 30 a window |
   | `trash.list` | the provider's whole trash, listed and folder-resolved per request (`limit` bounds only the reply page) | 30 a window |
+  | `versions.list` | one listing of the file's versions (Internxt: of its folder) per request | 30 a window (#850; the same conservative choice as `trash.list`) |
   | `scope.get {list_excluded:true}` | one listing of the cloud root | the handler's 10 s cache, unchanged and never counted |
   | `hydration.list` of a view's folder, `view.page` | a view's listing | the view's cache: one request in flight per view, no new one within its TTL (section 4) |
   | `daemon.status` | a quota fetch when its monitor is cold | the monitor is single-flight and TTL-bound |
@@ -134,9 +135,9 @@ Classified by the exact wire string; a verb that is not listed is `admin` (defau
 
 | Class | Verbs |
 |---|---|
-| read | `hydration.close_read`, `daemon.status`, `hydration.list`, `hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `hydration.subscribe`, `sync.subscribe`, `hydration.open_read`, `history.list`, `history.subscribe`, `metrics.query`, `ignore.explain`, `view.page`, `scope.get`, `trash.list`, `quota.refresh` |
+| read | `hydration.close_read`, `daemon.status`, `hydration.list`, `hydration.stat`, `hydration.locate`, `hydration.handle_status`, `hydration.last_synced`, `hydration.subscribe`, `sync.subscribe`, `hydration.open_read`, `history.list`, `history.subscribe`, `metrics.query`, `ignore.explain`, `view.page`, `scope.get`, `trash.list`, `quota.refresh`, `versions.list` |
 | write | `hydration.hydrate`, `hydration.dehydrate`, `hydration.create`, `hydration.open_write`, `hydration.open_write_begin`, `hydration.close_handle`, `hydration.mkdir`, `hydration.unlink`, `hydration.rmdir`, `hydration.rename`, `hydration.cancel`, `sync.enumerate`, `hydration.matches_local`, `hydration.refuse_name`, `share.create`, `history.retry`, `history.report`, `trash.restore`, `uploads.parent_gone.resolve`, `hydration.pin`, `hydration.unpin`, `hydration.set_times` |
-| admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge`, `deletes.sweep_begin`, `deletes.sweep_add`, `deletes.sweep_cancel`, `trash.empty`, `trash.purge` |
+| admin | `daemon.shutdown`, `daemon.pause`, `daemon.resume`, `refresh.run`, `auth.logout`, `auth.begin`, `auth.complete`, `auth.login`, `auth.check`, `vault.unlock`, `vault.lock`, `vault.internxt_password.set`, `vault.internxt_password.clear`, `scope.set`, `presence.enroll`, `presence.challenge`, `deletes.sweep_begin`, `deletes.sweep_add`, `deletes.sweep_cancel`, `trash.empty`, `trash.purge`, `versions.restore` |
 
 Scope `full` may call every verb; scope `read` only the read class. A refused request gets
 `{"ok":false,"error":"forbidden","scope":"read"}` and the connection stays open. For a `read`
@@ -178,7 +179,7 @@ daemon only verifies; it never prompts and never talks to a platform API.
 | Value | Guarded verbs |
 |---|---|
 | `off` (default, also when unset) | none: the daemon behaves as before |
-| `destructive` | `auth.logout`, `deletes.sweep_begin`, `trash.empty`, `trash.purge` |
+| `destructive` | `auth.logout`, `deletes.sweep_begin`, `trash.empty`, `trash.purge`, `versions.restore` |
 | `admin` | every admin-class verb of section 4 except `presence.enroll` and `presence.challenge` |
 
 Any other value is a configuration error: `daemon run` exits 78 and names the value (a typo is never read as `off`).
@@ -191,7 +192,8 @@ The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`: `auth.logout`, th
 `deletes.sweep_begin` (gkrost/unidrive-cli#798), whose proof binds the count and the hash of the approved item list
 (design 4a of presence-destructive-verbs-design.md; the sweep's pages and its cancel are not guarded — the begin carried
 the proof, and the cancel can only reduce deleting), `trash.empty` (design 3.2), whose proof binds `expected_count`
-when the request sends one, and `trash.purge` (design 3.2), whose proof binds its `ids` array. The rest of the design's
+when the request sends one, `trash.purge` (design 3.2), whose proof binds its `ids` array, and `versions.restore` (#850),
+which makes old bytes current and whose proof binds its `path`, `version_id` and `id`. The rest of the design's
 destructive list — `profile remove`, `trash purge --remote` (the CLI's `--all` signs the same `trash.empty` target and its
 `--id` the same `trash.purge` target over the same `ids`), `relocate --delete-source`, `xtra export-key`, `vault
 change-passphrase` — runs without the daemon and is guarded CLI-side (gkrost/unidrive-cli#1013). Under `destructive` a delete marked `sweep_total` without a
