@@ -70,8 +70,6 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
 ) {
     private val log = LoggerFactory.getLogger(HttpRetryBudget::class.java)
 
-    // A budget of fewer than four permits could never reach four throttles in a window it can still use, so the
-    // threshold never exceeds the bound: a 2-permit budget opens its circuit after two throttles, not four.
     private val stormThreshold: Int = minOf(stormThreshold, maxConcurrency).coerceAtLeast(1)
 
     private val recentThrottles = ConcurrentLinkedDeque<Long>()
