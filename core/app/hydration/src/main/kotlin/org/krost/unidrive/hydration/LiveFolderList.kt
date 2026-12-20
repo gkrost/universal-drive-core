@@ -204,17 +204,18 @@ internal class LiveFolderList(
         listedAt[path] = atMs
     }
 
-    // The items of the listing the scan would admit, keyed by their remote path, and whether some were withheld for the scan.
+    // The items of the listing the scan would admit, keyed by their NFC remote path, and whether some were withheld for the scan.
     private fun admitted(
         listed: List<CloudItem>,
         remoteFolder: String,
     ): Pair<Map<String, CloudItem>, Boolean> {
+        val folder = PathNormalizer.nfc(remoteFolder)
         val seen =
             listed
                 .asSequence()
                 .filter { !it.deleted && !it.trashed && !it.accessRevoked }
                 .mapNotNull(gather::resolveItemPath)
-                .filter { it.path.substringBeforeLast('/', "") == remoteFolder && gather.isTracked(it.path) }
+                .filter { it.path.substringBeforeLast('/', "") == folder && gather.isTracked(it.path) }
                 .toList()
         // Two items of one name: the scan places both under their decorated names, so neither is written here.
         val twinned = seen.groupingBy { it.path }.eachCount().filterValues { it > 1 }.keys
