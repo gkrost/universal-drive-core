@@ -196,11 +196,11 @@ class LocalFsProvider(
      * symlink-safe filter for enumeration (listChildren / delta), mirroring [toLocal]'s
      * guard for direct operations. False if the path can't be resolved.
      */
-    // A test seam: told of every real-path resolution this provider makes (gkrost/unidrive-cli#877 item 7).
+    // Test seams: told of every real-path resolution (gkrost/unidrive-cli#877 item 7), of each listed child before its
+    // attributes are read (it can vanish under a live sync), and of each walked folder before it reads its own afresh.
     internal var realPathObserver: ((Path) -> Unit)? = null
-
-    // A test seam: told of each listed child just before its attributes are read (where a child can vanish under a live sync).
     internal var beforeChildAttributes: ((Path) -> Unit)? = null
+    internal var beforeFolderAttributes: ((Path) -> Unit)? = null
 
     private fun realPathOf(path: Path): Path {
         realPathObserver?.invoke(path)
@@ -221,8 +221,8 @@ class LocalFsProvider(
      * lies in a directory already proved to be within the root, so it is within the root too: no real-path check. A
      * plain file is built from the walk's [attrs] alone. A directory reads its attributes afresh: on Windows the walk
      * takes them from the parent's listing, where NTFS updates a directory's modification time late. That is one read
-     * (gkrost/universal-drive-core#1172): the walk already knows it is a directory, so no second call asks again. Only a
-     * link or a reparse point (a Windows junction reads as "other") pays the real-path check, as before.
+     * (gkrost/universal-drive-core#1172), and that read, not the walk, says folder or file. Only a link or a reparse
+     * point (a Windows junction reads as "other") pays the real-path check, as before.
      */
     private fun walkedItem(
         path: Path,
@@ -235,7 +235,10 @@ class LocalFsProvider(
         if (isUploadStagingName(norm.fileName.toString()) && plain && attrs.isRegularFile) return null
         return when {
             plain && attrs.isRegularFile -> toItem(norm, false, attrs)
-            plain -> toItem(norm, true, Files.readAttributes(norm, BasicFileAttributes::class.java))
+            plain -> {
+                beforeFolderAttributes?.invoke(norm)
+                Files.readAttributes(norm, BasicFileAttributes::class.java).let { toItem(norm, it.isDirectory, it) }
+            }
             !withinRoot(norm, realRoot) -> null
             else -> toItem(norm)
         }

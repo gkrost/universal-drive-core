@@ -78,4 +78,24 @@ class LocalFsListChildrenRealPathTest {
             p.beforeChildAttributes = { if (it.fileName.toString() == "gone.txt") Files.delete(it) }
             assertEquals(listOf("stays.txt"), p.listChildren("/").map { it.name })
         }
+
+    @Test
+    fun `a folder replaced by a file before its own attributes are read is listed as that file`() =
+        runTest {
+            val root = TestScratch.directory("localfs-swap")
+            Files.createDirectory(root.resolve("d"))
+            val p = LocalFsProvider(root)
+            p.beforeFolderAttributes = { replaceByFile(it, "abc") }
+            val item = p.listChildren("/").single()
+            assertFalse(item.isFolder, "the fresh read says file")
+            assertEquals(3L, item.size)
+        }
+}
+
+internal fun replaceByFile(
+    dir: Path,
+    content: String,
+) {
+    Files.delete(dir)
+    Files.writeString(dir, content)
 }
