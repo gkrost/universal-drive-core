@@ -452,7 +452,7 @@ class LocalScanner(
                     unreadable.add(relativePath.removeSuffix("/"))
                     LogPath.warn(
                         log, "Skipping unreadable file {} ({}: {})",
-                        LogPath.hashed(file),
+                        LogPath.hashed(relativePath),
                         exc.javaClass.simpleName,
                         LogPath.atDebug(exc.message),
                     )
