@@ -11,7 +11,7 @@ app/ipc-model 292
 app/sync 5751
 app/sync-tracking 793
 app/xtra 724
-providers/dropbox 318
+providers/dropbox 170
 providers/internxt 4010
 providers/localfs 221
 providers/onedrive 1409

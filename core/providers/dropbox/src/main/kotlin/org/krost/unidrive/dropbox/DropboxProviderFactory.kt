@@ -13,12 +13,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * [credentialProtector] keeps token.json (and the pending sign-in) protected at rest, as OneDriveProviderFactory does
- * for OneDrive: the host's native store where every host has one (Windows DPAPI, the macOS Keychain); on Linux it is
- * none, the owner-only file (see [org.krost.unidrive.auth.CredentialProtectors.atRestDefaultOrNull]). A token file
- * written before is read as it is and rewritten protected the first time it is loaded. Over either sits the vault-key seal
- * (gkrost/unidrive-cli#797, [org.krost.unidrive.auth.CredentialProtectors.sealableAtRestDefault]), which changes nothing
- * until `vault seal-credentials on`.
+ * [credentialProtector] keeps token.json (and the pending sign-in) protected at rest: the host's native store where
+ * every host has one (Windows DPAPI, the macOS Keychain), on Linux none, the owner-only file (see
+ * [org.krost.unidrive.auth.CredentialProtectors.atRestDefaultOrNull]). Over either sits the vault-key seal
+ * ([org.krost.unidrive.auth.CredentialProtectors.sealableAtRestDefault]), which changes nothing until
+ * `vault seal-credentials on`.
  */
 @Suppress("TooManyFunctions") // the interface's bare + properties overload pairs and its credential hooks; none of them hides another
 open class DropboxProviderFactory(
@@ -69,20 +68,15 @@ open class DropboxProviderFactory(
         profileDir: Path,
     ): Boolean = Files.exists(profileDir.resolve(DropboxAuth.TOKEN_FILE))
 
-    // gkrost/unidrive-cli#797: a token.json sealed under the vault key keeps the profile locked until vault.unlock.
+    // A token.json sealed under the vault key keeps the profile locked until vault.unlock.
     override fun needsCredentialSeal(profileDir: Path): Boolean =
         org.krost.unidrive.auth.KeyedCredentialProtector.isSealed(profileDir.resolve(DropboxAuth.TOKEN_FILE))
 
     override fun migrateCredentialFiles(profileDir: Path) =
         org.krost.unidrive.auth.CredentialFileMigration.migrate(profileDir, listOf(DropboxAuth.TOKEN_FILE, PENDING_FLOW_FILE), credentialProtector)
 
-    // archive#866: the no-redirect code flow. `auth begin` hands out the authorize url and keeps the PKCE
-    // verifier as a pending flow in the profile folder; `auth complete --code-stdin` exchanges the
-    // code the user pasted. Dropbox has no device-code flow, so there is nothing to poll: one call.
-
-    // The app key comes from the profile's client_id first, then the environment: the lookup `create` uses. The
-    // sign-in client carries the API client's timeouts, and the caller runs it in a `use` block: one client per
-    // sign-in process, closed when it is done.
+    // No-redirect code flow: `auth begin` keeps the PKCE verifier as a pending flow in the profile folder and
+    // `auth complete --code-stdin` exchanges the pasted code. The caller closes the client in a `use` block.
     internal open fun newHttpClientForBegin(): io.ktor.client.HttpClient =
         dropboxHttpClient(org.krost.unidrive.http.RequestMetricsTap(), DropboxConfig.DEFAULT_USER_AGENT)
 
@@ -100,9 +94,8 @@ open class DropboxProviderFactory(
         val handle = "dropbox-" + java.util.UUID.randomUUID()
         val expiresAt = java.time.Instant.now().plus(java.time.Duration.ofMinutes(10))
         val flow = PendingDropboxFlow(handle, verifier, expiresAt.toString())
-        // The save must succeed: no pending flow means no later process can complete the sign-in,
-        // so an IOException here stops the handle from being handed out (it propagates).
-        // A new flow replaces a pending one, even one sealed under a key this process lacks (#797).
+        // The save must succeed: without a pending flow no later process can complete the sign-in, so an IOException
+        // here stops the handle from being handed out. A new flow replaces a pending one, even one sealed under a lacking key.
         pendingFlowStore(profileDir).saveReplacingSealed(flow)
         val authorizeUrl =
             newHttpClientForBegin().use { client ->
@@ -171,21 +164,19 @@ open class DropboxProviderFactory(
                 org.krost.unidrive.AccountName.write(profileDir, null)
                 CompleteAuthResult.Success()
             } catch (e: org.krost.unidrive.AccountChangedException) {
-                // Another account than the profile's: nothing was stored, and the spent code cannot be tried again.
+                // Nothing was stored, and the spent code cannot be tried again.
                 store.delete()
                 CompleteAuthResult.Failure(e.message.orEmpty(), CompleteAuthResult.Reason.ACCOUNT_CHANGED)
             } catch (e: org.krost.unidrive.AccountUnverifiedException) {
                 store.delete()
                 CompleteAuthResult.Failure(e.message.orEmpty(), CompleteAuthResult.Reason.ACCOUNT_UNVERIFIED)
             } catch (e: org.krost.unidrive.AuthenticationException) {
-                // A wrong or spent code stores nothing; the pending flow stays until it expires so the
-                // same handle can try again with a freshly shown code.
+                // The pending flow stays until it expires so the same handle can retry with a fresh code.
                 CompleteAuthResult.Failure("Dropbox refused the code: ${e.message}")
             }
         }
     }
 
-    /** The pending no-redirect flow: the PKCE verifier and the expiry, kept for the completing process. */
     @kotlinx.serialization.Serializable
     data class PendingDropboxFlow(
         val handle: String,
@@ -221,7 +212,6 @@ open class DropboxProviderFactory(
                     protector = credentialProtector,
                 ).load() ?: return CredentialHealth.Warning("token.json exists but could not be parsed")
             when {
-                // A refresh token renews the short-lived access token on its own.
                 token.refreshToken != null -> CredentialHealth.Ok
                 token.isExpired -> CredentialHealth.ExpiresIn(0, "Access token expired, no refresh token — sign in again", remainingMs = 0)
                 else -> {
@@ -230,10 +220,10 @@ open class DropboxProviderFactory(
                 }
             }
         } catch (e: org.krost.unidrive.auth.CredentialLockedException) {
-            // Locked (#797): neither signed out nor unparseable; the message names the file and vault.unlock.
+            // Locked: neither signed out nor unparseable; the message names the file and vault.unlock.
             CredentialHealth.Warning(e.message ?: "token.json is sealed; unlock the vault")
         } catch (e: org.krost.unidrive.auth.CredentialBackendUnavailableException) {
-            // #1174: kept in the Secret Service, which cannot be asked now (a locked keyring): waited for, as Internxt's.
+            // The token is kept in the Secret Service, which cannot be asked now (a locked keyring): wait for it.
             CredentialHealth.Missing(e.message ?: "the Secret Service is unavailable", retryable = true)
         } catch (_: Exception) {
             CredentialHealth.Warning("token.json exists but could not be parsed")
@@ -245,7 +235,7 @@ open class DropboxProviderFactory(
         profileDir: Path,
     ): String {
         if (!isAuthenticated(properties, profileDir)) return "dropbox (no token)"
-        // #964: a sealed token.json read in a process without the key is locked, not signed in (as OneDrive says it).
+        // A sealed token.json read in a process without the key is locked, not signed in.
         return try {
             org.krost.unidrive.auth.CredentialStore(
                 profileDir,
