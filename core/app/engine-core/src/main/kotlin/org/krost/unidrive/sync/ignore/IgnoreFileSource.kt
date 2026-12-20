@@ -108,8 +108,8 @@ class FileSystemIgnoreSource(
      * folder (about 1 ms on NTFS, about 100 ms over SMB), paid by every cached folder at each scan of the status poll.
      * And it asks the wrong question there: Windows hides a name by denying its attributes (and the folder's listing),
      * not by denying traverse, so a rule file the user may not read passed it as absent. Windows' own error code tells
-     * the cases apart, so it is asked first: "not found" is absent, any other error goes to the attribute read (an
-     * access denied is unreadable), and only a name that is there (a dangling link) or a failed call asks as before.
+     * the cases apart, so it is asked first: "not found" or an unspellable name is absent, any other error goes to the
+     * attribute read (access denied is unreadable); only a name that is there or a failed call asks as before.
      */
     private fun absentWithoutThrowing(file: Path): Boolean {
         when (presence?.invoke(file)) {

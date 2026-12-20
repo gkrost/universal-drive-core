@@ -24,7 +24,7 @@ object WindowsPathPresence {
         /** The name is there (a file, a folder, a link of either kind). */
         PRESENT,
 
-        /** Neither the name nor, possibly, a folder on its way is there. */
+        /** Neither the name nor, possibly, a folder on its way is there, or Windows cannot spell it (it cannot be there). */
         ABSENT,
 
         /** Windows answered another error: the name may be there but not to be read (access denied), or a share did not answer. */
@@ -37,6 +37,9 @@ object WindowsPathPresence {
     private const val INVALID_FILE_ATTRIBUTES = -1
     private const val ERROR_FILE_NOT_FOUND = 2
     private const val ERROR_PATH_NOT_FOUND = 3
+    private const val ERROR_INVALID_NAME = 123
+    private const val ERROR_BAD_PATHNAME = 161
+    private const val ERROR_DIRECTORY = 267
 
     private val linker by lazy { Linker.nativeLinker() }
     private val callState by lazy { Linker.Option.captureStateLayout() }
@@ -57,11 +60,13 @@ object WindowsPathPresence {
                 val state = arena.allocate(callState)
                 val name = arena.allocateFrom(WindowsSecurity.win32Path(path), StandardCharsets.UTF_16LE)
                 val attributes = getFileAttributes.invoke(state, name) as Int
-                if (attributes != INVALID_FILE_ATTRIBUTES) return@use Answer.PRESENT
-                when (state.get(ValueLayout.JAVA_INT, lastErrorOffset)) {
-                    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND -> Answer.ABSENT
-                    else -> Answer.OTHER
-                }
+                if (attributes != INVALID_FILE_ATTRIBUTES) Answer.PRESENT else answerFor(state.get(ValueLayout.JAVA_INT, lastErrorOffset))
             }
         }.getOrDefault(Answer.UNASKED)
+
+    internal fun answerFor(lastError: Int): Answer =
+        when (lastError) {
+            ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_NAME, ERROR_BAD_PATHNAME, ERROR_DIRECTORY -> Answer.ABSENT
+            else -> Answer.OTHER
+        }
 }
