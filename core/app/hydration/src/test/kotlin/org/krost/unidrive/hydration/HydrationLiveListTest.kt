@@ -280,6 +280,54 @@ class HydrationLiveListTest {
         scan.cancel()
     }
 
+    // A folder row the provider spells decomposed: its listing names the children by that spelling, the scan keys them in NFC.
+    private fun decomposedFolder() {
+        provider.seedFolder("/$DECOMPOSED")
+        db.insertFolder(path = "/$COMPOSED", remoteId = "id-/$DECOMPOSED", mtime = Instant.EPOCH, remotePath = "/$DECOMPOSED", changedBy = "remote")
+    }
+
+    @Test
+    fun `a folder the provider spells decomposed lists its children live under the NFC path`() = runBlocking {
+        decomposedFolder()
+        provider.seed("/$DECOMPOSED/a.txt", "aaa".toByteArray())
+        val scan = heldScan()
+
+        val listed = assertIs<ListResult.Ok>(hydration.list("/$COMPOSED"))
+
+        assertEquals(listOf("/$DECOMPOSED"), provider.listCalls.toList(), "the folder is listed by the provider's spelling")
+        assertEquals(listOf("/$COMPOSED/a.txt"), listed.entries.map { it.path })
+        assertEquals("id-/$DECOMPOSED/a.txt", db.getEntry("/$COMPOSED/a.txt")?.remoteId)
+        assertEquals(true, listed.complete)
+        scan.cancel()
+    }
+
+    @Test
+    fun `NFC twins below a folder the provider spells decomposed are left to the scan`() = runBlocking {
+        decomposedFolder()
+        provider.seed("/$DECOMPOSED/$COMPOSED.txt", "1".toByteArray())
+        provider.seed("/$DECOMPOSED/$DECOMPOSED.txt", "2".toByteArray())
+        val scan = heldScan()
+
+        val listed = assertIs<ListResult.Ok>(hydration.list("/$COMPOSED"))
+
+        assertEquals(emptyList(), listed.entries.map { it.path })
+        assertEquals(false, listed.complete, "withheld twins leave the listing not complete")
+        scan.cancel()
+    }
+
+    @Test
+    fun `an item the listing of a decomposed folder names below another folder is not written`() = runBlocking {
+        decomposedFolder()
+        provider.seed("/$DECOMPOSED/sub/deep.txt", "1".toByteArray())
+        provider.seed("/$DECOMPOSED/a.txt", "2".toByteArray())
+        provider.listOverride = listOf(provider.items.getValue("/$DECOMPOSED/sub/deep.txt"), provider.items.getValue("/$DECOMPOSED/a.txt"))
+        val scan = heldScan()
+
+        assertEquals(listOf("/$COMPOSED/a.txt"), names("/$COMPOSED"))
+        assertEquals(null, db.getEntry("/$COMPOSED/sub/deep.txt"))
+        scan.cancel()
+    }
+
     @Test
     fun `an item deleted or in the provider trash is not listed`() = runBlocking {
         provider.seed("/live.txt", "1".toByteArray())
@@ -403,5 +451,7 @@ class HydrationLiveListTest {
 
     private companion object {
         const val TIMEOUT_MS = 30_000L
+        const val COMPOSED = "caf\u00e9"
+        const val DECOMPOSED = "cafe\u0301"
     }
 }

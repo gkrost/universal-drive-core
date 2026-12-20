@@ -243,18 +243,20 @@ internal class MemProvider : CloudProvider {
     // When set, move throws it.
     @Volatile var moveFailure: Exception? = null
 
+    // When set, the moved item as the drive then lists it, and as the move answers it (S3: a copy gets its own ETag; the HEAD
+    // after it can name an MD5 that a listing does not).
+    @Volatile var moveLanded: ((CloudItem) -> Pair<CloudItem, CloudItem>)? = null
+
     override suspend fun move(fromPath: String, toPath: String): CloudItem {
         moveFailure?.let { throw it }
         val bytes = remote.remove(fromPath) ?: error("not found: $fromPath")
         val item = items.remove(fromPath) ?: error("not found: $fromPath")
         remote[toPath] = bytes
         version++
-        return item
-            .copy(
-                id = "id-$toPath",
-                name = toPath.substringAfterLast("/"),
-                path = toPath,
-            ).also { items[toPath] = it }
+        val moved = item.copy(id = "id-$toPath", name = toPath.substringAfterLast("/"), path = toPath)
+        val (listed, answered) = moveLanded?.invoke(moved) ?: (moved to moved)
+        items[toPath] = listed
+        return answered
     }
 
     override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: org.krost.unidrive.ScanContext?): DeltaPage {
