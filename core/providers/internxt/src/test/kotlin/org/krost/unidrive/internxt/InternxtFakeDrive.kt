@@ -11,6 +11,7 @@ import io.ktor.http.headersOf
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.CloudItem
@@ -506,6 +507,9 @@ internal class FakeMoveDrive(
     val failNext = ConcurrentHashMap<String, Int>()
     private val clock = AtomicInteger()
 
+    // The uuids `POST /storage/trash/add` moved out of the drive, in order.
+    val trashed = CopyOnWriteArrayList<String>()
+
     private fun fullName(item: FakeMoveItem) = if (item.type.isNullOrEmpty()) item.name else "${item.name}.${item.type}"
 
     fun pathOf(uuid: String): String {
@@ -590,6 +594,12 @@ internal class FakeMoveDrive(
                     renamePlains += plain
                     val renamed = item.copy(name = plain, type = if (item.isFolder) null else field("type")?.ifEmpty { null })
                     answer(write("rename ${item.uuid} -> ${fullName(renamed)}", item, renamed))
+                }
+                request.method == HttpMethod.Post && path.removePrefix("/drive/") == "storage/trash/add" -> {
+                    val uuids = Json.parseToJsonElement(body!!).jsonObject["items"]!!.jsonArray.map { it.jsonObject["uuid"]!!.jsonPrimitive.content }
+                    uuids.forEach { items.remove(it) }
+                    trashed += uuids
+                    respond("{}", HttpStatusCode.OK, fakeJsonHeaders)
                 }
                 else -> error("unexpected request: ${request.method.value} ${request.url}")
             }

@@ -1,0 +1,4 @@
+{"verb":"versions.list"}
+{"ok":false,"error":"unsupported"}
+{"verb":"versions.list","path":"/a.txt"}
+{"ok":false,"error":"unsupported"}

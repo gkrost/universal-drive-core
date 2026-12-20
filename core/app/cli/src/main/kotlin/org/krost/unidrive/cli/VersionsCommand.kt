@@ -12,7 +12,7 @@ import java.util.concurrent.Callable
     name = "versions",
     description = ["Manage file version snapshots"],
     mixinStandardHelpOptions = true,
-    subcommands = [VersionsListCommand::class, VersionsRestoreCommand::class, VersionsPurgeCommand::class],
+    subcommands = [VersionsListCommand::class, VersionsRestoreCommand::class, VersionsPurgeCommand::class, VersionsPruneCommand::class],
 )
 class VersionsCommand : Runnable {
     @ParentCommand
@@ -34,7 +34,14 @@ class VersionsListCommand : Runnable {
     @Parameters(index = "0", description = ["File path to list versions for"], arity = "0..1")
     var path: String? = null
 
+    @Option(names = ["--remote"], description = ["The versions the provider keeps of the file (needs the path), not local snapshots"])
+    var remote: Boolean = false
+
+    @Spec
+    lateinit var spec: CommandSpec
+
     override fun run() {
+        if (remote) return printRemoteVersions(parent.parent, path ?: throw ParameterException(spec.commandLine(), "--remote needs the file's path"))
         val config = parent.parent.loadSyncConfig()
         val manager = VersionManager(config.syncRoot)
         val items = if (path != null) manager.listVersions(path!!) else manager.listAll()
@@ -49,10 +56,6 @@ class VersionsListCommand : Runnable {
         }
         println("\n${items.size} version(s), ${formatSize(items.sumOf { it.sizeBytes })} total")
     }
-
-    // UD-006: formatSize lifted to org.krost.unidrive.io.ByteFormatter.kt.
-    // Previous body used "${bytes}KiB" (no space); migrated to canonical
-    // "${bytes} KiB" (space-separated) to match the rest of the project.
 }
 
 @Command(name = "restore", description = ["Restore a specific file version"], mixinStandardHelpOptions = true)
@@ -63,10 +66,22 @@ class VersionsRestoreCommand : Callable<Int> {
     @Parameters(index = "0", description = ["Original file path"])
     lateinit var path: String
 
-    @Parameters(index = "1", description = ["Timestamp of version to restore (ISO format, e.g. 2026-04-13T18:43:12Z)"])
+    @Parameters(index = "1", description = ["Timestamp of version to restore (ISO format, e.g. 2026-04-13T18:43:12Z); with --remote, the version id"])
     lateinit var timestamp: String
 
+    @Option(names = ["--remote"], description = ["Restore a version the provider keeps (an id from `versions list --remote`)"])
+    var remote: Boolean = false
+
+    @Option(names = ["--yes", "-y"], description = ["With --remote: skip the confirmation"])
+    var yes: Boolean = false
+
+    internal var console: () -> ((String) -> Boolean)? = { systemConsoleConfirm() }
+
     override fun call(): Int {
+        if (remote) {
+            println(restoreRemoteVersion(parent.parent, path, timestamp) { question -> requireConsent(question) })
+            return 0
+        }
         val config = parent.parent.loadSyncConfig()
         val manager = VersionManager(config.syncRoot)
         val instant = Instant.parse(timestamp)
@@ -76,6 +91,12 @@ class VersionsRestoreCommand : Callable<Int> {
         }
         System.err.println("Version not found: $path @ $timestamp")
         return 1
+    }
+
+    private fun requireConsent(question: String) {
+        if (yes) return
+        val confirm = console() ?: throw LifecycleError("confirmation_required", "restoring a version needs a confirmation: run this on a console, or pass --yes")
+        if (!confirm(question)) throw LifecycleError("cancelled", "nothing was restored")
     }
 }
 

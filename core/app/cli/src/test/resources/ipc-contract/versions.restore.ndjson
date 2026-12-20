@@ -1,0 +1,4 @@
+{"verb":"versions.restore"}
+{"ok":false,"error":"unsupported"}
+{"verb":"versions.restore","path":"/a.txt","version_id":"v1"}
+{"ok":false,"error":"unsupported"}

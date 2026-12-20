@@ -127,6 +127,8 @@ class IpcContractCorpusTest {
             "hydration.set_times",
             "metrics.query", "sync.subscribe", "refresh.run", "sync.enumerate",
             "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list", "trash.empty", "trash.purge",
+            // #850: the corpus provider keeps no versions, so both answer unsupported. sessions/versions.ndjson has the rest.
+            "versions.list", "versions.restore",
             // #1319: the corpus daemon reports no account quota, so quota.refresh answers what daemon.status gives it: no `quota`.
             "quota.refresh",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
@@ -245,7 +247,7 @@ class IpcContractCorpusTest {
                 if (verb == "daemon.status") replies += "${file.fileName}:${i + 2}" to lines[i + 1]
             }
         }
-        assertEquals(36, replies.size, "every daemon.status request in the corpus pins its reply")
+        assertEquals(37, replies.size, "every daemon.status request in the corpus pins its reply")
         val preAuth = replies.filter { "contract_level" !in it.second }
         assertEquals(2, preAuth.size, "the IpcAuth pre-auth minimal replies, a hand-built shape of their own: ${preAuth.map { it.first }}")
         // gkrost/unidrive-cli#1329: the locked start's shape (lockedDaemonStatusJson, no provider members) is hand-built too,
@@ -953,6 +955,17 @@ class IpcContractCorpusTest {
                 TrashItem("t4", false, "broken", originalParentId = "old", originalParentLive = true),
             )
         replayOneConnectionSession("trash-restore", "ipc-contract-trash-restore") { StubProvider(trashItems = trash) }
+    }
+
+    /**
+     * `sessions/versions.ndjson` (#850): `versions.list` and `versions.restore` on a live mount daemon whose provider keeps
+     * versions: `daemon.status` lists both capabilities, a list answers the versions with null for what the provider does not
+     * report, a restore answers restored with the path, and the refusals name why nothing changed. A provider without versions
+     * is `versions.list.ndjson` and `versions.restore.ndjson`.
+     */
+    @Test
+    fun versions_session_matches_corpus_over_live_socket() = runBlocking {
+        replayOneConnectionSession("versions", "ipc-contract-versions") { StubProvider().also { it.versioned = true } }
     }
 
     /**
@@ -2804,6 +2817,32 @@ class IpcContractCorpusTest {
         // #1319: what `quota()` answers or throws; with it the stub has a credential check, as the quota fetch asks one.
         private val quotaAnswer: (suspend () -> QuotaInfo)? = null,
     ) : CloudProvider {
+        // #850: the stub keeps versions (Capability.RemoteVersions): `cur` is the current one, `old` restores, `gone` fails.
+        var versioned: Boolean = false
+
+        override suspend fun listVersions(remotePath: String, remoteId: String?): CapabilityResult<List<org.krost.unidrive.RemoteVersion>> {
+            if (!versioned) return super.listVersions(remotePath, remoteId)
+            if (remotePath == "/missing.txt") throw org.krost.unidrive.RemoteItemNotFoundException("no such file")
+            return CapabilityResult.Success(
+                listOf(
+                    org.krost.unidrive.RemoteVersion("cur", Instant.ofEpochMilli(1_700_000_200_000L), 12, author = "Ada", current = true),
+                    org.krost.unidrive.RemoteVersion("old", Instant.ofEpochMilli(1_700_000_100_000L), 10, archived = Instant.ofEpochMilli(1_700_000_150_000L)),
+                ),
+            )
+        }
+
+        override suspend fun restoreVersion(remotePath: String, versionId: String, remoteId: String?): CapabilityResult<org.krost.unidrive.VersionRestoreOutcome> {
+            if (!versioned) return super.restoreVersion(remotePath, versionId, remoteId)
+            return CapabilityResult.Success(
+                when (versionId) {
+                    "cur" -> org.krost.unidrive.VersionRestoreOutcome.AlreadyCurrent
+                    "old" -> org.krost.unidrive.VersionRestoreOutcome.Restored(remotePath)
+                    "gone" -> throw org.krost.unidrive.ProviderException("the stub's restore failed")
+                    else -> org.krost.unidrive.VersionRestoreOutcome.NotAVersion
+                },
+            )
+        }
+
         // #968: the stub changes a time in place (Capability.SetModifiedTime): `/big.bin` answers unsupported, `/moved.txt` a
         // conflict, every other file a new write token.
         var setsTimes: Boolean = false
@@ -2824,7 +2863,8 @@ class IpcContractCorpusTest {
                 (if (backups) setOf(Capability.Backups) else emptySet()) +
                 (if (shareLink != null) setOf(Capability.Share) else emptySet()) +
                 (if (trashItems != null) setOf(Capability.RemoteTrash, Capability.RemoteTrashRestore) else emptySet()) +
-                (if (setsTimes) setOf(Capability.SetModifiedTime) else emptySet())
+                (if (setsTimes) setOf(Capability.SetModifiedTime) else emptySet()) +
+                (if (versioned) setOf(Capability.RemoteVersions) else emptySet())
 
         override suspend fun setModifiedTime(remoteId: String, remotePath: String, modified: Instant, ifMatch: String?): CapabilityResult<CloudItem> =
             when {

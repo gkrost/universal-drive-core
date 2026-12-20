@@ -1,0 +1,44 @@
+package org.krost.unidrive
+
+import java.time.Duration
+import java.time.Instant
+
+data class RemoteVersion(
+    val id: String,
+    val modified: Instant?,
+    val size: Long?,
+    val author: String? = null,
+    val current: Boolean = false,
+    val archived: Instant? = null,
+)
+
+sealed class VersionRestoreOutcome {
+    data class Restored(
+        val path: String?,
+    ) : VersionRestoreOutcome()
+
+    data object NotAVersion : VersionRestoreOutcome()
+
+    data object AlreadyCurrent : VersionRestoreOutcome()
+}
+
+data class VersionPruneOutcome(
+    val trashed: List<RemoteVersion>,
+    val skipped: List<RemoteVersion>,
+)
+
+/** What a prune takes: never the current version; past the newest [keep], and older than [olderThan]; both must hold. */
+fun versionsToPrune(
+    versions: List<RemoteVersion>,
+    keep: Int?,
+    olderThan: Duration?,
+    now: Instant,
+): List<RemoteVersion> {
+    if (keep == null && olderThan == null) return emptyList()
+    require(keep == null || keep >= 0) { "keep must be >= 0" }
+    val older = versions.filter { !it.current }.sortedByDescending { it.archived ?: it.modified ?: Instant.MIN }
+    val pastKeep = if (keep == null) older else older.drop(keep)
+    if (olderThan == null) return pastKeep
+    val cutoff = now.minus(olderThan)
+    return pastKeep.filter { v -> (v.archived ?: v.modified)?.isBefore(cutoff) == true }
+}

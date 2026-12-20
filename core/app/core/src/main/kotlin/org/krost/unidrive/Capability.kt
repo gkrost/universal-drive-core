@@ -65,6 +65,11 @@ sealed class Capability {
      */
     object SetModifiedTime : Capability()
 
+    /** The provider's own versions of a file, not the mirror's local snapshots. */
+    object RemoteVersions : Capability()
+
+    object RemoteVersionsPrune : Capability()
+
     /** The provider can list the view [kind] ([CloudProvider.listView]); one entry per kind it has. */
     data class View(
         val kind: ViewKind,

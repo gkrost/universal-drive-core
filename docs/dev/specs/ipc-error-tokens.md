@@ -139,6 +139,8 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `invalid_expected_count` | bare |
 | `missing_ids` | bare |
 | `invalid_ids` | bare |
+| `not_a_version` | bare |
+| `already_current` | bare |
 | `invalid_request` | bare |
 | `invalid_action` | bare |
 | `invalid_auto` | bare |

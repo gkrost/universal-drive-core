@@ -265,6 +265,7 @@ class IpcAuth(
                 listOf(
                     "daemon.status", "hydration.list", "hydration.stat", "hydration.locate", "hydration.handle_status", "hydration.last_synced", "hydration.subscribe",
                     "sync.subscribe", "hydration.close_read", "hydration.open_read", "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page", "trash.list",
+                    "versions.list",
                 ).forEach { put(it, VerbClass.READ) }
                 // gkrost/unidrive-cli#860: scope.get answers from memory (and, asked, one bounded listing of the cloud root).
                 put("scope.get", VerbClass.READ)
@@ -320,6 +321,7 @@ class IpcAuth(
                 // trash.purge: deletes the named items of the provider's trash for good; owner-only and guarded like trash.empty
                 // (owner decision 2026-12-07), its proof bound to the ids as the CLI's `trash purge --remote --id` signs them.
                 put("trash.purge", VerbClass.ADMIN)
+                put("versions.restore", VerbClass.ADMIN)
             }
 
         /**
@@ -334,7 +336,7 @@ class IpcAuth(
          * and its cancel are not guarded — the begin carried the proof and the cancel can only reduce deleting. An
          * ordinary (unmarked) delete stays unguarded: the design's recorded limit.
          */
-        val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout", "deletes.sweep_begin", "trash.empty", "trash.purge")
+        val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout", "deletes.sweep_begin", "trash.empty", "trash.purge", "versions.restore")
 
         fun classOf(verb: String): VerbClass = VERB_CLASSES[verb] ?: VerbClass.ADMIN
 

@@ -7,6 +7,22 @@ not listed here; that is the contract level in [`docs/dev/specs/unidrive-daemon-
 
 ## Unreleased
 
+### The provider's own versions of a file (#850)
+
+Additive: nothing to migrate. A provider that keeps versions overrides the new verbs and declares the capabilities.
+
+| Member | What it is |
+|---|---|
+| `Capability.RemoteVersions` | the provider lists and restores versions of a file |
+| `Capability.RemoteVersionsPrune` | the provider moves versions of a file to its trash |
+| `listVersions(remotePath, remoteId?)` | `CapabilityResult<List<RemoteVersion>>`, newest first, the current content first; a missing file throws `RemoteItemNotFoundException` |
+| `restoreVersion(remotePath, versionId, remoteId?)` | `CapabilityResult<VersionRestoreOutcome>`: `Restored(path)`, `NotAVersion`, `AlreadyCurrent` |
+| `pruneVersions(remotePath, versions, remoteId?)` | `CapabilityResult<VersionPruneOutcome>`: to the provider's trash, never for good; what is no longer a version is skipped |
+| `RemoteVersion`, `VersionRestoreOutcome`, `VersionPruneOutcome`, `versionsToPrune(...)` | new types, and the selection of `versions prune --keep / --older-than` |
+
+OneDrive declares `RemoteVersions`. Internxt declares both: its `keep_overwritten` archives are the versions. A decorator that
+guards writes (`ReadOnlyTrashProvider`) overrides `restoreVersion` and `pruneVersions`.
+
 ### The destructive verbs answer `CapabilityResult` (#1519)
 
 The capability ADR's last open part ([`docs/adr/capability-contract.md`](../../../docs/adr/capability-contract.md),

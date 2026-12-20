@@ -274,7 +274,10 @@ class IpcContractLevelTest {
                 // own entries here): `hydration.set_times {path, mtime_ms}` (write class) sets a file's modification time in the
                 // cloud without an upload and records it, so the next hydration.list lists it; the capability is listed where the
                 // provider changes a time in place (OneDrive, S3), and elsewhere the verb answers `unsupported`.
-                setOf("verb:hydration.set_times", "capability:hydration.set_times"),
+                setOf("verb:hydration.set_times", "capability:hydration.set_times") +
+                    // #850 at level 39 too (owner decision 2026-12-20): `versions.list {path, id}` (read class) and `versions.restore
+                    // {path, version_id, id}` (admin, presence-destructive), listed where the provider keeps versions of its own.
+                    setOf("verb:versions.list", "capability:versions.list", "verb:versions.restore", "capability:versions.restore"),
             )
     }
 }

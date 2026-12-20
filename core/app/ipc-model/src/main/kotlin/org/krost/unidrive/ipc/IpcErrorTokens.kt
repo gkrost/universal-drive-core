@@ -203,6 +203,9 @@ enum class IpcErrorTokens(
     MissingIds("missing_ids", false),
     InvalidIds("invalid_ids", false),
 
+    NotAVersion("not_a_version", false),
+    AlreadyCurrent("already_current", false),
+
     // The remaining request-validation refusals the corpus pins.
     InvalidRequest("invalid_request", false),
     InvalidAction("invalid_action", false),
