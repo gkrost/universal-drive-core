@@ -82,9 +82,8 @@ class RemoteEnumeration(
          * - an upload of the path is queued or in flight ([uploadInFlight]);
          * - the row never reached the cloud (`SyncEntry.isPendingUpload`);
          * - the hydration cache holds a copy of an edit the mount noted as not seen by the cloud
-         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced stamp (an edit whose
-         *   upload crashed or failed). That stamp is not the watermark the co-daemon's recovery scanner replays
-         *   (`hydration.last_synced`: the mtime baseline, plus one millisecond once the row was settled later).
+         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced stamp (a failed upload).
+         *   That is not the watermark the co-daemon's recovery scanner replays (`hydration.last_synced`, #1624).
          * A cache path that cannot be resolved or read counts as no copy. The enumeration's reap and
          * `refresh.run`'s reset and a recursive `hydration.rmdir` (archive#1035) ask the same question here.
          */
