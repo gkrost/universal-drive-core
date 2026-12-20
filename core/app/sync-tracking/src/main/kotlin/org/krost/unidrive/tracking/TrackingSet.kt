@@ -9,25 +9,10 @@ import java.sql.Connection
 import java.time.Instant
 
 /**
- * Persistent store of the tracking set. Co-exists with the existing
- * engine's `state.db`; this is a separate file (`tracking.db`) so the
- * two engines can run on the same profile and the user can always fall
- * back to the original engine.
- *
- * Three operations dominate the interface:
- * - `lookup(path)`: per-path read during reconcile.
- * - `adopt(path, …)`: when both sides match at first-scan time
- *   (spec Amendment 2's adopt-on-exact-content-match).
- * - `upsert(record)`: every other state transition (Pending* during
- *   apply, TrackedSynced after success, TrackedLocal/RemoteGone after
- *   observing absence on a tracked path).
- *
- * `paths()` is used by the engine to drive per-path reconciliation over
- * every tracked entry — the tracking-set engine's loop iterates the
- * UNION of local observations + remote observations + tracking-set
- * entries, so the "remote vanished and local already deleted" case is
- * still observable even when the remote enumeration and local walk
- * both omit the path.
+ * Persistent store of the tracking set, in `tracking.db`: a separate file from the original engine's `state.db`,
+ * so both engines can run on one profile and the user can fall back. The engine's loop iterates the union of
+ * local observations, remote observations and [paths], so "remote vanished and local already deleted" stays
+ * observable even when the enumeration and the local walk both omit the path.
  */
 interface TrackingSet {
     fun initialize()
@@ -38,10 +23,9 @@ interface TrackingSet {
 
     fun upsert(record: TrackingRecord)
 
-    /** Remove a path from the set. Used by `TrackedBothGone` cleanup and `unclaim`. */
     fun remove(path: String)
 
-    /** Adopt at first-scan time: both sides match, no transfer needed. */
+    /** First-scan adoption: both sides match, no transfer needed. */
     fun adopt(
         path: String,
         providerId: String,
@@ -50,7 +34,7 @@ interface TrackingSet {
         at: Instant = Instant.now(),
     )
 
-    /** All currently-tracked paths (any state, including Pending*). Used to drive reconcile + ts status. */
+    /** All tracked paths, any state including Pending*. */
     fun paths(): Set<String>
 
     /** The tracked paths of [providerId] whose row names [remoteFileId], by the remote-id index (no scan of the set). */
@@ -59,52 +43,28 @@ interface TrackingSet {
         remoteFileId: String,
     ): List<String>
 
-    /** Count by state — used by `ts status`. */
     fun countsByState(): Map<TrackState, Int>
 
-    /**
-     * The persisted delta cursor for this profile, or null if none stored.
-     * The cursor is opaque — the provider interprets it (OneDrive's
-     * `@odata.deltaLink`, Internxt's offset/updatedAt marker). One value
-     * per db, because `tracking.db` is per-profile.
-     */
+    /** The opaque delta cursor the provider interprets (one per db: `tracking.db` is per-profile), or null. */
     fun loadDeltaCursor(): String?
 
-    /**
-     * Persist the delta cursor for this profile. Only called after a pass
-     * that enumerated the full inventory (`complete == true`); an
-     * incomplete pass must leave the prior cursor untouched.
-     */
+    /** Only called after a pass that enumerated the full inventory; an incomplete pass leaves the prior cursor untouched. */
     fun saveDeltaCursor(cursor: String?)
 
     /**
-     * Remote directory paths whose reap was deferred (skipped because the
-     * remote listing still showed content, or the delete failed) and should be
-     * retried on a later pass. Directory rows are NOT in the tracking set, and
-     * the file whose deletion emptied a directory is removed from the set the
-     * moment its delete succeeds — so without this persisted set, a directory
-     * skipped once (e.g. on an eventually-consistent provider's listing lag)
-     * would never be revisited. Empty when nothing is pending.
+     * Remote directory paths whose reap was deferred (listing still showed content, or the delete failed).
+     * Directories are not tracked and the file that emptied one leaves the set on delete, so without this
+     * persisted set a directory skipped once (e.g. on an eventually-consistent listing) would never be revisited.
      */
     fun pendingReaps(): Set<String>
 
-    /** Mark a remote directory path for a reap retry on a later pass. Idempotent. */
+    // addPendingReap and removePendingReap are idempotent.
     fun addPendingReap(path: String)
 
-    /** Clear a remote directory path once it is reaped or proven legitimately populated. Idempotent. */
     fun removePendingReap(path: String)
 }
 
-/**
- * SQLite-backed [TrackingSet]. New table layout — NOT shared with
- * `state.db`'s `sync_entries`. Co-existence is intentional: the user can
- * run both engines on the same profile (different DB files) and fall
- * back without data loss.
- *
- * Schema is intentionally minimal. Future fields (move-detection
- * bookkeeping, conflict-resolution policy per path) should add columns
- * rather than overload existing ones.
- */
+/** SQLite-backed [TrackingSet]; its tables are not shared with `state.db`'s `sync_entries`. New fields should add columns. */
 class SqliteTrackingSet(
     private val dbPath: Path,
     private val inMemory: Boolean = false,
@@ -115,10 +75,8 @@ class SqliteTrackingSet(
     companion object {
         private const val DELTA_CURSOR_KEY = "delta_cursor"
 
-        // archive#323 (tracking.db half): the format is frozen as of this stamp. A db written
-        // by a NEWER build refuses to open — an older jar must never stamp the version
-        // downward, or the next upgrade would believe nothing changed and skip
-        // migrations. Mirrors the state.db guard in StateDatabase.
+        // A db written by a NEWER build refuses to open: an older jar must never stamp the version downward, or
+        // the next upgrade would skip migrations. Mirrors the state.db guard in StateDatabase.
         internal const val SCHEMA_VERSION: Int = 1
         internal const val SCHEMA_VERSION_KEY: String = "schema_version"
 
@@ -134,14 +92,13 @@ class SqliteTrackingSet(
     @Synchronized
     override fun initialize() {
         if (!inMemory) Files.createDirectories(dbPath.parent)
-        // The shared open (busy timeout, WAL, owner-only sidecars): a CLI command reading tracking.db no longer fails the
-        // daemon's write as SQLITE_BUSY.
+        // The shared open (busy timeout, WAL, owner-only sidecars) keeps a CLI read from failing the daemon's write as SQLITE_BUSY.
         conn = SqliteConnections.open(connector, if (inMemory) null else dbPath, SETTINGS, log)
         try {
             bootstrapSchema()
             if (!inMemory) SqliteConnections.restrictSidecars(connector, dbPath, includeMainFile = false, log = log)
         } catch (e: Throwable) {
-            // A refused open (archive#323) must not leak the connection it opened.
+            // A refused open must not leak its connection.
             runCatching { conn?.takeIf { !it.isClosed }?.close() }
             conn = null
             throw e
@@ -215,15 +172,14 @@ class SqliteTrackingSet(
                 )
                 """,
             )
-            // #745 finding 9: an additive, nullable column (an older build ignores it), added to a db that predates it. A daemon and
-            // a CLI command may open a db that predates it at once: the one whose ALTER loses finds the column there and goes on.
+            // Additive nullable columns (an older build ignores them). A daemon and a CLI command may open a
+            // pre-column db at once: the one whose ALTER loses finds the column there and goes on.
             if (!hasColumn(c, "tracking_entries", "local_mtime")) addColumn(c, stmt, "local_mtime")
-            // gkrost/unidrive-cli#507: the scan-time write token, additive and nullable like local_mtime. A row from before it reads
-            // null: its replace is sent as before (unguarded on OneDrive), never with a token it does not have.
+            // remote_version: a row from before it reads null, so its replace goes out unguarded rather than with a token it lacks.
             if (!hasColumn(c, "tracking_entries", "remote_version")) addColumn(c, stmt, "remote_version")
-            // An older build rewrites local_hash/local_size and leaves local_mtime alone, which would pair a new hash with an old
-            // mtime and let the hash be reused for content it was not computed from. The trigger lives in the db, so it runs
-            // under the older build too: a hash or size changed without its mtime forgets the mtime (the next scan hashes).
+            // An older build rewrites local_hash/local_size and leaves local_mtime, which would let a hash be reused for
+            // content it was not computed from. The trigger runs under the older build too: a changed hash or size
+            // without its mtime forgets the mtime (the next scan hashes).
             stmt.executeUpdate(
                 """
                 CREATE TRIGGER IF NOT EXISTS tracking_local_mtime_follows_hash
@@ -235,10 +191,9 @@ class SqliteTrackingSet(
                 END
                 """,
             )
-            // The same for an older build that records another remote version (a new etag) and leaves remote_version alone: a
-            // replace guarded by the stale token would be refused although nothing changed, so the token is forgotten instead.
-            // It assumes this build never writes a new etag with an unchanged version: true for OneDrive, whose eTag moves with
-            // the content. If it ever did, the token would be dropped and that one replace would go out unguarded.
+            // Same for remote_version: a replace guarded by a stale token would be refused although nothing changed.
+            // Assumes this build never writes a new etag with an unchanged version (true for OneDrive, whose eTag moves
+            // with the content); otherwise that one replace goes out unguarded.
             stmt.executeUpdate(
                 """
                 CREATE TRIGGER IF NOT EXISTS tracking_remote_version_follows_etag
@@ -269,8 +224,6 @@ class SqliteTrackingSet(
                 )
                 """,
             )
-            // Deferred empty-directory reaps to retry on a later pass. Added via
-            // CREATE TABLE IF NOT EXISTS so existing databases gain it transparently.
             stmt.executeUpdate(
                 """
                 CREATE TABLE IF NOT EXISTS pending_reap (

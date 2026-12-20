@@ -12,7 +12,6 @@ file:app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteGather.kt 2
 file:app/engine-core/src/main/kotlin/org/krost/unidrive/sync/StateDatabase.kt 4079
 file:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/HydrationImpl.kt 4311
 file:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/MountEngine.kt 2425
-file:app/sync-tracking/src/main/kotlin/org/krost/unidrive/tracking/TrackingEngine.kt 1094
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt 1095
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/Reconciler.kt 2215
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt 990
@@ -42,7 +41,6 @@ fun:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/HydrationImpl.kt:
 fun:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/HydrationIpcHandler.kt::dispatch#1 247
 fun:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/MountEngine.kt::ensureHydratedLocked#1 178
 fun:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/MountEngine.kt::uploadFromCacheMeasured#1 159
-fun:app/sync-tracking/src/main/kotlin/org/krost/unidrive/tracking/TrackingReconciler.kt::reconcile#1 144
 fun:app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt::start#1 135
 fun:app/sync/src/main/kotlin/org/krost/unidrive/sync/LocalScanner.kt::scan#1 298
 fun:app/sync/src/main/kotlin/org/krost/unidrive/sync/LocalScanner.kt::visitFile#1 161
