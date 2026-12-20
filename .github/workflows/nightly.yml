@@ -79,7 +79,10 @@ jobs:
   # with no notification, defeating the 24 h goal; a red nightly run is what notifies. Keep the steps in step with build.yml's check-windows.
   check-windows:
     runs-on: windows-2025
-    timeout-minutes: 45
+    # The full suite needs more than 45 minutes on this runner: the four nightly runs of 2026-12-17 to 2026-12-20 were all
+    # cancelled by the job limit ("exceeded the maximum execution time of 45m0s") while the Gradle step was still running,
+    # and the test tasks alone had taken 40 minutes of it. The earlier runs ended at 33 and 39 minutes. 90 leaves room for the growth.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
