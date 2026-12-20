@@ -1,5 +1,6 @@
 package org.krost.unidrive.engine
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
@@ -29,10 +30,11 @@ class LocalMoves(
         val above = foldersAbove(row.path)
         val changed = (listOf(row) + db.getEntriesByPaths(above).values).firstOrNull { changedLocallySince(it, since) } ?: return false
         if (keptBack.add(deliveredAt) && changed === row) {
-            log.info(
+            LogPath.info(
+                log,
                 "a listing older than the engine's own change of {} is not applied to it: it still shows {}; the next listing decides",
-                CachePaths.forLog(row.path),
-                CachePaths.forLog(deliveredAt),
+                LogPath.hashed(row.path),
+                LogPath.hashed(deliveredAt),
             )
         }
         return true
