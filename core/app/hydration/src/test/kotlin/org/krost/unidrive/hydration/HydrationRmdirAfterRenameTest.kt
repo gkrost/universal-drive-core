@@ -158,6 +158,49 @@ class HydrationRmdirAfterRenameTest {
         assertEquals(2, env.db.getEntryCount())
     }
 
+    // gkrost/universal-drive-core#1590 follow-up: S3 lists an object with no content hash and its ETag as the version; a copy to the
+    // new key can get an ETag of its own (a multipart source copied as one part) and a new time, and the HEAD after it can name an
+    // MD5. The rekeyed row keeps its recorded hash; the next poll must still find the hydrated copy current, with no download.
+    @Test
+    fun `a hydrated multipart file renamed on an S3-like drive whose copy answers another ETag is unchanged at the next poll`() = runTest {
+        assertUnchangedAfterS3LikeRename(recordedHash = null, sourceETag = "etag-mp-2")
+    }
+
+    @Test
+    fun `a hydrated file with a recorded MD5 renamed on an S3-like drive whose copy answers another ETag is unchanged at the next poll`() =
+        runTest {
+            assertUnchangedAfterS3LikeRename(recordedHash = "etag-sp", sourceETag = "etag-sp")
+        }
+
+    private suspend fun kotlinx.coroutines.test.TestScope.assertUnchangedAfterS3LikeRename(
+        recordedHash: String?,
+        sourceETag: String,
+    ) {
+        val env = Env()
+        env.provider.seedFolder("/R")
+        env.provider.seed("/R/x.bin", "x bytes".toByteArray())
+        env.provider.items["/R/x.bin"] = env.provider.items.getValue("/R/x.bin").copy(hash = recordedHash, version = sourceETag)
+        env.mount.enumerateRemoteIntoState(reset = false)
+        val hydration = HydrationImpl(env.engine, env.db, recoveryUploadScope = this)
+        assertEquals(HydrateResult.Ok, hydration.hydrate("/R/x.bin"))
+        assertEquals(recordedHash, assertNotNull(env.db.getEntry("/R/x.bin")).remoteHash, "precondition: the recorded hash")
+        val downloads = env.provider.downloads.size
+        env.provider.moveLanded = { moved ->
+            val listed = moved.copy(hash = null, version = "etag-copy", modified = Instant.parse("2026-12-20T10:00:00Z"))
+            listed to listed.copy(hash = "etag-copy")
+        }
+
+        assertEquals(RenameResult.Ok, hydration.rename("/R/x.bin", "/R/x.bin.renamed"))
+        env.mount.enumerateRemoteIntoState(reset = false)
+
+        val row = assertNotNull(env.db.getEntry("/R/x.bin.renamed"))
+        assertEquals("id-/R/x.bin.renamed", row.remoteId)
+        assertTrue(row.isHydrated, "the poll kept the hydrated copy: $row")
+        assertEquals("etag-copy", row.remoteVersion)
+        assertEquals(HydrateResult.Ok, hydration.hydrate("/R/x.bin.renamed"))
+        assertEquals(downloads, env.provider.downloads.size, "the cache copy is current: nothing was downloaded again")
+    }
+
     private fun fileRow(
         path: String,
         id: String,
