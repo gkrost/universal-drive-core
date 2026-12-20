@@ -503,10 +503,11 @@ internal class MinimalFakeProvider(
     var supportsPermanent = false
     val permanentlyDeleted = mutableListOf<String>()
 
-    override suspend fun deletePermanently(remotePath: String) {
-        if (!supportsPermanent) throw org.krost.unidrive.UnsupportedCapabilityException(Capability.PermanentDelete, "no")
+    override suspend fun deletePermanently(remotePath: String): org.krost.unidrive.CapabilityResult<Unit> {
+        if (!supportsPermanent) return super.deletePermanently(remotePath)
         permanentlyDeleted.add(remotePath)
         remoteFiles.remove(remotePath)
+        return org.krost.unidrive.CapabilityResult.Success(Unit)
     }
 
     // gkrost/unidrive-cli#1330: delete fails with this (null: it deletes).

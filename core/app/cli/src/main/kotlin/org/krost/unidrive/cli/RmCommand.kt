@@ -449,17 +449,12 @@ private suspend fun deleteWithProvider(
     request: RmRequest,
 ): Boolean {
     provider.authenticateOrSignIn()
-    if (request.permanent && provider.capabilities().none { it is org.krost.unidrive.Capability.PermanentDelete }) {
-        throw LifecycleError(
-            "permanent_delete_unsupported",
-            "the provider of this profile cannot delete for good (no permanent-delete capability); leave --permanent off",
-        )
-    }
+    if (request.permanent && provider.capabilities().none { it is org.krost.unidrive.Capability.PermanentDelete }) throw permanentDeleteUnsupported()
     val item = metadataOrNull(provider, path) ?: throw LifecycleError("not_found", "no such remote path: $path")
     if (item.isFolder) requireFolderConsent(path, request)
     requirePermanentConsent(path, request, item.isFolder)
     if (request.permanent) {
-        provider.deletePermanently(path)
+        provider.deletePermanently(path).orPermanentRefusal()
     } else {
         provider.delete(path)
     }

@@ -2836,26 +2836,27 @@ class IpcContractCorpusTest {
 
         private val restoredTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-        override suspend fun listTrash(): List<TrashItem> = trashItems?.filter { it.id !in restoredTrash && it.id !in purgedTrash && !trashEmptied } ?: super.listTrash()
+        override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> =
+            trashItems?.let { items -> org.krost.unidrive.CapabilityResult.Success(items.filter { it.id !in restoredTrash && it.id !in purgedTrash && !trashEmptied }) } ?: super.listTrash()
 
         // trash.purge: the selected items leave the stub's listing.
         private val purgedTrash = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
         // An item named `restored` is no longer in the trash when the stub looks again before the delete: skipped, not purged.
-        override suspend fun purgeTrash(items: List<TrashItem>): org.krost.unidrive.TrashPurgeOutcome {
+        override suspend fun purgeTrash(items: List<TrashItem>): org.krost.unidrive.CapabilityResult<org.krost.unidrive.TrashPurgeOutcome> {
             if (trashItems == null) return super.purgeTrash(items)
             val (skipped, purged) = items.partition { it.name == "restored" }
             purgedTrash += purged.map { it.id }
-            return org.krost.unidrive.TrashPurgeOutcome(purged, skipped)
+            return org.krost.unidrive.CapabilityResult.Success(org.krost.unidrive.TrashPurgeOutcome(purged, skipped))
         }
 
         // trash.empty: everything still in the trash goes; the stub's listing is empty afterwards.
         @Volatile private var trashEmptied = false
 
-        override suspend fun emptyTrash(): org.krost.unidrive.TrashEmptyOutcome {
+        override suspend fun emptyTrash(): org.krost.unidrive.CapabilityResult<org.krost.unidrive.TrashEmptyOutcome> {
             if (trashItems == null) return super.emptyTrash()
             trashEmptied = true
-            return org.krost.unidrive.TrashEmptyOutcome.Completed
+            return org.krost.unidrive.CapabilityResult.Success(org.krost.unidrive.TrashEmptyOutcome.Completed)
         }
 
         // An item named `broken` fails in the provider's own code (provider_error).

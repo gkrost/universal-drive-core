@@ -60,18 +60,20 @@ class FakeCloudProvider : CloudProvider {
     var implicitFolders = false
     val implicitFolderCalls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
 
-    override fun implicitFolder(path: String): CloudItem {
+    override fun implicitFolder(path: String): org.krost.unidrive.CapabilityResult<CloudItem> {
         implicitFolderCalls.add(path)
-        return CloudItem(
-            id = "id-$path",
-            name = path.substringAfterLast("/"),
-            path = path,
-            size = 0,
-            isFolder = true,
-            modified = null,
-            created = null,
-            hash = null,
-            mimeType = null,
+        return org.krost.unidrive.CapabilityResult.Success(
+            CloudItem(
+                id = "id-$path",
+                name = path.substringAfterLast("/"),
+                path = path,
+                size = 0,
+                isFolder = true,
+                modified = null,
+                created = null,
+                hash = null,
+                mimeType = null,
+            ),
         )
     }
 

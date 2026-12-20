@@ -556,9 +556,7 @@ class LocalFsProvider(
     }
 
     // archive#1178: localfs has no trash; delete already deletes for good.
-    override suspend fun deletePermanently(remotePath: String) {
-        delete(remotePath, null)
-    }
+    override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> = CapabilityResult.Success(delete(remotePath, null))
 
     /**
      * Recursive delete that never follows symlinks: a symlinked entry is removed as the link

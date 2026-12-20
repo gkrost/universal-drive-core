@@ -86,7 +86,7 @@ class TrashRestoreRemoteCliTest {
 
         override suspend fun authenticate() {}
 
-        override suspend fun listTrash(): List<TrashItem> = items.also { listed++ }
+        override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> = org.krost.unidrive.CapabilityResult.Success(items.also { listed++ })
 
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome {
             restored += item.id

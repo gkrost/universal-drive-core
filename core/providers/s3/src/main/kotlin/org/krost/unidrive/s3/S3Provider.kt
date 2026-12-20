@@ -692,9 +692,7 @@ class S3Provider(
     }
 
     // archive#1178: S3 has no trash; delete already deletes the object (or the tree below a folder key) for good.
-    override suspend fun deletePermanently(remotePath: String) {
-        delete(remotePath, null)
-    }
+    override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> = CapabilityResult.Success(delete(remotePath, null))
 
     // #972: the file keys of the batch go up to 1,000 per DeleteObjects call ([deleteFileKeys]); a folder id still deletes its tree.
     override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> =
@@ -704,7 +702,7 @@ class S3Provider(
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ) = deleteById(remoteId, remotePath)
+    ): CapabilityResult<Unit> = CapabilityResult.Success(deleteById(remoteId, remotePath))
 
     private suspend fun deleteTree(prefix: String) = deleteKeys(allKeys(prefix), prefix)
 
@@ -766,7 +764,7 @@ class S3Provider(
 
     // #575: a folder that holds an object needs no marker; the engine asks for this one, and for createFolder only when the
     // folder is empty at the end of the pass or the user made it.
-    override fun implicitFolder(path: String): CloudItem = folderItem(path)
+    override fun implicitFolder(path: String): CapabilityResult<CloudItem> = CapabilityResult.Success(folderItem(path))
 
     override suspend fun createFolder(path: String): CloudItem {
         val key = keyOf(path)

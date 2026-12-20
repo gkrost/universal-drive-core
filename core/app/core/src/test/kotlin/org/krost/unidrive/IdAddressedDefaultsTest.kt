@@ -64,8 +64,9 @@ class IdAddressedDefaultsTest {
             if (remotePath in failing) throw ProviderException("refused $remotePath")
         }
 
-        override suspend fun deletePermanently(remotePath: String) {
+        override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> {
             calls += "deletePermanently $remotePath"
+            return CapabilityResult.Success(Unit)
         }
 
         override suspend fun createFolder(path: String): CloudItem = getMetadata(path)

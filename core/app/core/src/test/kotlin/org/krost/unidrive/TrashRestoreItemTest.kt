@@ -23,7 +23,7 @@ class TrashRestoreItemTest {
 
         override fun capabilities(): Set<Capability> = if (restorable) setOf(Capability.RemoteTrash, Capability.RemoteTrashRestore) else setOf(Capability.RemoteTrash)
 
-        override suspend fun listTrash(): List<TrashItem> = items
+        override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = CapabilityResult.Success(items)
 
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome {
             asked += item.id
@@ -112,7 +112,7 @@ class TrashRestoreItemTest {
 
         override fun capabilities(): Set<Capability> = setOf(Capability.RemoteTrashRestore)
 
-        override suspend fun listTrash(): List<TrashItem> = error("a provider without the listing is never listed")
+        override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = error("a provider without the listing is never listed")
 
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = answer.also { asked += item }
     }

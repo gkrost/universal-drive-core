@@ -118,8 +118,8 @@ internal class MountDelete(
             if (entryBefore?.isFolder == true) checkFolderDeleteSnapshot(entryBefore)
             try {
                 when {
-                    permanent && remoteId != null -> provider.deletePermanentlyById(remoteId, remotePath)
-                    permanent -> provider.deletePermanently(remotePath)
+                    permanent && remoteId != null -> provider.deletePermanentlyById(remoteId, remotePath).orPermanentRefusal()
+                    permanent -> provider.deletePermanently(remotePath).orPermanentRefusal()
                     remoteId != null && provider is TypedDeleteProvider -> provider.deleteById(remoteId, remotePath, entryBefore.isFolder)
                     remoteId != null -> provider.deleteById(remoteId, remotePath)
                     else -> provider.delete(remotePath)

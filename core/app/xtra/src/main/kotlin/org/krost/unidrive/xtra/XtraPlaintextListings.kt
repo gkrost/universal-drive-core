@@ -6,6 +6,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TrashItem
+import org.krost.unidrive.map
 
 /**
  * The listing half of the X-tra layer (client-side encryption of a profile's file content, config key
@@ -66,7 +67,7 @@ class XtraPlaintextListings(
         toPath: String,
     ): CloudItem = inner.moveById(remoteId, fromPath, toPath).plaintextSized(strategy)
 
-    override suspend fun listTrash(): List<TrashItem> = inner.listTrash().map { it.plaintextSizedTrash(strategy) }
+    override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = inner.listTrash().map { items -> items.map { it.plaintextSizedTrash(strategy) } }
 }
 
 // What a listing may say about a file's size: the plaintext (see the class KDoc). A folder's size and one that
