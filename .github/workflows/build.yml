@@ -119,11 +119,13 @@ jobs:
       - name: Product-name ratchet
         env:
           EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
         run: |
           scripts/check-product-name.sh
           if [ "$EVENT" = pull_request ]; then
-            git fetch --no-tags --depth=1 origin "$BASE_REF"
+            # The merge commit's first parent, not the base branch's tip: main can move during the run (#1595).
+            base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+            [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
+            git fetch --no-tags --depth=1 origin "$base"
             base_script=$(mktemp)
             if git show FETCH_HEAD:scripts/check-product-name.sh > "$base_script"; then
               echo "Running the base branch's check-product-name.sh against the base branch's baseline"
@@ -293,25 +295,27 @@ jobs:
       - name: Size ratchet against the base branch
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
         working-directory: core
-        env:
-          BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
-          ./gradlew sizeRatchet -PsizeRatchetBase=FETCH_HEAD --no-daemon
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
+          git fetch --no-tags --depth=1 origin "$base"
+          ./gradlew sizeRatchet "-PsizeRatchetBase=$base" --no-daemon
 
       # gkrost/unidrive-cli#997: the task reads config/size-ratchet/baseline.txt from the working tree, so the run above
       # still sizes the pull request's sources against the branch's OWN baseline: a branch that carries an older, higher
       # entry passes its check, and main turns red after the merge. This run repeats the ratchet against the base
       # branch's baseline.txt, so a file over the base's cap fails here. A push to main or a manual run skips both steps:
-      # the merge result is what `check` sizes, as before.
+      # the merge result is what `check` sizes, as before. Both steps take the merge commit's first parent as the base, not
+      # the base branch's tip: main can move during the run, and its newer sizes or baseline would be held against a tree
+      # that does not contain them (#1595, as the comment ratchet below).
       - name: Size ratchet against the base branch's baseline
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
         working-directory: core
-        env:
-          BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --no-tags --depth=1 origin "$BASE_REF"
-          if ! git show "FETCH_HEAD:core/config/size-ratchet/baseline.txt" > "$RUNNER_TEMP/baseline-base.txt"; then
+          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
+          [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
+          git fetch --no-tags --depth=1 origin "$base"
+          if ! git show "$base:core/config/size-ratchet/baseline.txt" > "$RUNNER_TEMP/baseline-base.txt"; then
             echo "::warning title=No baseline at the base branch::The base branch carries no core/config/size-ratchet/baseline.txt; sized against the branch's own baseline."
             exit 0
           fi
