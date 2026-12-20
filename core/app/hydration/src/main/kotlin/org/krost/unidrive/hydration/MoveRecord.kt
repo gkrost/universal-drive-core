@@ -35,8 +35,7 @@ internal object MoveRecord {
         // The destination row is read and written in one transaction: no other writer replaces it in between.
         db.batch {
             val row = db.getEntry(newPath) ?: return@batch
-            // #849: every move followed here is the engine's own. gkrost/unidrive-cli#1597: a folder's too, and a file's that takes
-            // nothing from the answer: a listing that began before this stamp does not move the row back (LocalMoves).
+            // #849: every move followed here is the engine's own; its stamp holds back an older listing (#1597, LocalMoves).
             val taken = if (moved.isFolder) null else recorded(before, row, moved, heldBefore)
             val rekeyed = !moved.isFolder && rekeys(before, row, moved) && db.rekeyAlive(row.path, row.remoteId.orEmpty(), moved.id)
             val written = (taken ?: row).let { if (rekeyed) it.copy(remoteId = moved.id) else it }

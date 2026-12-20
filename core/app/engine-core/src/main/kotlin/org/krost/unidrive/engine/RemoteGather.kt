@@ -1695,7 +1695,6 @@ class RemoteGather(
         }
     }
 
-    // The mount's merge leaves the row as it is: a pending upload's ([keepsPendingUpload]), or one this listing held back (#1597, [LocalMoves]).
     private fun leavesRow(path: String, enabled: Boolean, existing: SyncEntry?, renamedFrom: String?): Boolean = keepsPendingUpload(enabled, existing, renamedFrom) || localMoves.keptBack(path)
 
     // archive#1040 S2 (the owner's decision of 2026-10-20), the mount: another device created an item at the path of a file whose
