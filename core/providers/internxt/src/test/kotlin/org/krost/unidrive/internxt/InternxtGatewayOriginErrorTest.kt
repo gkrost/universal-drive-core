@@ -51,7 +51,7 @@ class InternxtGatewayOriginErrorTest {
             credentialsProvider = { _, _ ->
                 InternxtCredentials(jwt = "test-jwt", mnemonic = "test-mnemonic", rootFolderId = "test-root", email = "test@example.invalid")
             },
-            driveBudget = HttpRetryBudget(maxConcurrency = 2, minSpacingMs = 0, stormSpacingMs = 0),
+            driveBudget = HttpRetryBudget(maxConcurrency = 4, minSpacingMs = 0, stormSpacingMs = 0),
             httpClient = HttpClient(engine),
         )
 
