@@ -70,7 +70,7 @@ internal class JvmDaemonDiagnostics(
         PRIVATE_EVENTS.forEach { settings["$it#enabled"] = "false" }
         val started =
             jdk.jfr.Recording(settings).apply {
-                name = "unidrive-daemon-diag"
+                name = "daemon-diag"
                 setToDisk(true)
                 setDestination(path)
                 duration = java.time.Duration.ofMillis(durationMs)
