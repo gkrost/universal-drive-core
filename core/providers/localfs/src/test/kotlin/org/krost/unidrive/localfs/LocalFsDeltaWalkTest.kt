@@ -62,4 +62,20 @@ class LocalFsDeltaWalkTest {
         process.inputStream.readAllBytes()
         return process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0 && Files.exists(link)
     }
+
+    @Test
+    fun a_folder_replaced_by_a_file_during_the_walk_is_reported_as_that_file() =
+        runTest {
+            val root = TestScratch.directory("localfs-walk-swap")
+            Files.createDirectory(root.resolve("d"))
+            val p = LocalFsProvider(root)
+            p.authenticate()
+            p.beforeFolderAttributes = { replaceByFile(it, "abcd") }
+
+            val item = p.delta(null).items.single()
+
+            assertEquals("/d", item.path)
+            assertFalse(item.isFolder, "the fresh read says file")
+            assertEquals(4L, item.size)
+        }
 }

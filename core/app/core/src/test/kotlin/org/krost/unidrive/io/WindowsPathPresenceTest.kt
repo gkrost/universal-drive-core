@@ -73,4 +73,16 @@ class WindowsPathPresenceTest {
                 }
         return { restores.asReversed().forEach { it() } } // the folder first: the file's own restore reads its attributes
     }
+
+    // A name Windows cannot spell, or a path through a file, cannot be there: absent, as before the one-call probe.
+    @Test
+    fun `an invalid name, an invalid path and a file in the way are absent`() {
+        for (error in listOf(2, 3, 123, 161, 267)) assertEquals(WindowsPathPresence.Answer.ABSENT, WindowsPathPresence.answerFor(error), "error $error")
+    }
+
+    // Access denied, a share that does not answer (bad net path, bad net name) or a busy file: the name may be there.
+    @Test
+    fun `access denied and a share that does not answer are neither present nor absent`() {
+        for (error in listOf(5, 32, 53, 67)) assertEquals(WindowsPathPresence.Answer.OTHER, WindowsPathPresence.answerFor(error), "error $error")
+    }
 }
