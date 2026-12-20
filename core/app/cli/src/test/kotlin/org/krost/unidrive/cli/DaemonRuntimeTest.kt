@@ -608,6 +608,9 @@ class DaemonRuntimeTest {
                     """{"verb":"hydration.unpin","pattern":"startup/*"}""",
                     // #968: answered (unknown_path: the empty state has no row), never unknown_verb.
                     """{"verb":"hydration.set_times","path":"/startup/a.txt","mtime_ms":0}""",
+                    // #1324: registered on every daemon; a read of the levels, and a diagnostic this test JVM refuses (no NMT).
+                    """{"verb":"daemon.log_level"}""",
+                    """{"verb":"daemon.diag","action":"nmt"}""",
                     // issue#796: the vault verbs are registered on every daemon; this runtime has no
                     // vault.enc, so both answer vault_absent (still a reply).
                     """{"verb":"vault.unlock","passphrase":"x"}""",
