@@ -27,7 +27,6 @@ data class VersionPruneOutcome(
     val skipped: List<RemoteVersion>,
 )
 
-/** What a prune takes: never the current version; past the newest [keep], and older than [olderThan]; both must hold. */
 fun versionsToPrune(
     versions: List<RemoteVersion>,
     keep: Int?,

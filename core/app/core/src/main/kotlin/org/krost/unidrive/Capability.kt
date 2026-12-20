@@ -65,7 +65,6 @@ sealed class Capability {
      */
     object SetModifiedTime : Capability()
 
-    /** The provider's own versions of a file, not the mirror's local snapshots. */
     object RemoteVersions : Capability()
 
     object RemoteVersionsPrune : Capability()
