@@ -74,7 +74,7 @@ pseudo-random bytes, never code.
 | directory | extensions |
 |---|---|
 | `web-and-data` | `.html .htm .xhtml .mht .mhtml .svg .xml .json .css .js .md .csv .tsv` |
-| `shell` | `.lnk .url .library-ms .search-ms .searchConnector-ms .theme .ini`, and a `desktop.ini` (the verifiers ignore a `desktop.ini` the manifest does not list) |
+| `shell` | `.lnk .url .library-ms .search-ms .searchConnector-ms .theme .ini`, and a `desktop.ini` (the verifiers ignore a `desktop.ini` the manifest does not list; the engine's default excludes skip it, so a sync run does not carry it) |
 | `executables-and-scripts` | `.exe .dll .com .scr .cpl .msi .msix .appx .bat .cmd .ps1 .psm1 .vbs .wsf .reg .jar` |
 | `documents` | `.txt .rtf .pdf .doc .docx .xls .xlsx .ppt .pptx .odt .ods .one` |
 | `archives-and-disk-images` | `.zip .7z .rar .cab .tar .gz .iso .vhd .vhdx` |
