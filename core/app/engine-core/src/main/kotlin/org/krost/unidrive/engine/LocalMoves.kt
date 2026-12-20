@@ -17,9 +17,46 @@ class LocalMoves(
 
     private val keptBack: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+    private val retired = ConcurrentHashMap<String, Pair<String, Long>>()
+
     fun listingBegan(at: Instant) {
+        val oldest = minOf(listedSince?.toEpochMilli() ?: Long.MIN_VALUE, at.toEpochMilli())
+        retired.values.removeIf { it.second < oldest }
         listedSince = at
         keptBack.clear()
+    }
+
+    /** #1599: a path-keyed move of the engine's gave the item of [fromId] the key [toId]; an older listing still names [fromId]. */
+    fun rekeyed(
+        fromId: String,
+        toId: String,
+    ) {
+        retired[fromId] = toId to System.currentTimeMillis()
+    }
+
+    /** [seen] with the key that now holds each item of it whose key a move retired since the listing began. */
+    fun withRekeyed(seen: MutableSet<String>): MutableSet<String> {
+        if (retired.isEmpty()) return seen
+        for (from in retired.keys) if (from in seen) successor(from)?.let { seen += it }
+        return seen
+    }
+
+    /** Whether a delivery of [id], a key a move retired since the listing began, at [deliveredAt] is held back as [keepsBack] holds. */
+    fun keepsBackRetired(
+        id: String,
+        deliveredAt: String,
+    ): Boolean {
+        val row = successor(id)?.let(db::getEntryByRemoteId) ?: return false
+        return keepsBack(row, deliveredAt)
+    }
+
+    private fun successor(id: String): String? {
+        val since = listedSince?.toEpochMilli() ?: return null
+        var key = id
+        repeat(retired.size) {
+            key = retired[key]?.takeIf { it.second >= since }?.first ?: return key.takeIf { it != id }
+        }
+        return key.takeIf { it != id }
     }
 
     fun keepsBack(

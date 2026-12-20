@@ -2079,7 +2079,7 @@ class MountEngine private constructor(
         db.renamePrefix(oldPath, newPath)
         db.rebaseRemotePaths(oldRemote, newRemote)
         if (newRemote != newPath) db.assignRemotePaths(newPath, newRemote)
-        MoveRecord.follow(db, oldEntry, newPath, moved, heldBefore)
+        MoveRecord.follow(db, oldEntry, newPath, moved, heldBefore, gather.localMoves)
     }
 
     /**
@@ -2163,7 +2163,7 @@ class MountEngine private constructor(
         val moved = provider.moveById(id, oldRemote, newRemote)
         recordProviderContact()
         markRecentlyUploaded(newRemote)
-        MoveRecord.follow(db, row, newPath, moved, heldBefore = null)
+        MoveRecord.follow(db, row, newPath, moved, heldBefore = null, moves = gather.localMoves)
         log.info("rename of {} to {} met the upload that landed it; moved the item to {} by its id", oldPath, newPath, newRemote)
         return true
     }

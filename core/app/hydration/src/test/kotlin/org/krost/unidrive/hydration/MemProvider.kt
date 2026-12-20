@@ -247,16 +247,37 @@ internal class MemProvider : CloudProvider {
     // after it can name an MD5 that a listing does not).
     @Volatile var moveLanded: ((CloudItem) -> Pair<CloudItem, CloudItem>)? = null
 
+    // When set, a move keeps every id (OneDrive, Internxt); unset, an item takes its new path's id, as S3 keys it.
+    @Volatile var keepIdsOnMove = false
+
+    // When set, the daemon stops right after the cloud moved the item: the call never returns.
+    @Volatile var stopAfterMove = false
+
     override suspend fun move(fromPath: String, toPath: String): CloudItem {
         moveFailure?.let { throw it }
+        if (items[fromPath]?.isFolder == true) return moveFolder(fromPath, toPath)
         val bytes = remote.remove(fromPath) ?: error("not found: $fromPath")
         val item = items.remove(fromPath) ?: error("not found: $fromPath")
         remote[toPath] = bytes
         version++
-        val moved = item.copy(id = "id-$toPath", name = toPath.substringAfterLast("/"), path = toPath)
+        val moved = item.copy(id = if (keepIdsOnMove) item.id else "id-$toPath", name = toPath.substringAfterLast("/"), path = toPath)
         val (listed, answered) = moveLanded?.invoke(moved) ?: (moved to moved)
         items[toPath] = listed
+        if (stopAfterMove) throw kotlinx.coroutines.CancellationException("the daemon stopped after the cloud moved $fromPath")
         return answered
+    }
+
+    // A folder moves with every item below it, as S3 moves a prefix key by key.
+    private fun moveFolder(fromPath: String, toPath: String): CloudItem {
+        for (path in items.keys.filter { it == fromPath || it.startsWith("$fromPath/") }) {
+            val dest = toPath + path.removePrefix(fromPath)
+            val item = items.remove(path)!!
+            items[dest] = item.copy(id = if (keepIdsOnMove) item.id else "id-$dest", name = dest.substringAfterLast('/'), path = dest)
+            remote.remove(path)?.let { remote[dest] = it }
+        }
+        version++
+        if (stopAfterMove) throw kotlinx.coroutines.CancellationException("the daemon stopped after the cloud moved $fromPath")
+        return items.getValue(toPath)
     }
 
     override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: org.krost.unidrive.ScanContext?): DeltaPage {

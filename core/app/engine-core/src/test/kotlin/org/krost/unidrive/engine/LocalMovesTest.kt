@@ -125,6 +125,31 @@ class LocalMovesTest {
         assertFalse(moves.keptBack("/old"))
     }
 
+    // gkrost/universal-drive-core#1599: a path-keyed move gives the row a new key; a listing older than the move still names the old.
+    @Test
+    fun `a key a move retired since the listing began names the row that holds its successor, through a second move`() {
+        moves.listingBegan(began)
+        row("/c", "/c", folder = true, by = "local", at = Instant.now())
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/b", "/c")
+
+        assertEquals(setOf("/a", "/c"), moves.withRekeyed(mutableSetOf("/a")))
+        assertTrue(moves.keepsBackRetired("/a", "/a"))
+    }
+
+    @Test
+    fun `a key retired before the listing began names nothing, and the next listing forgets it`() {
+        moves.rekeyed("/a", "/b")
+        row("/b", "/b", folder = true, by = "local", at = Instant.now())
+        moves.listingBegan(Instant.now().plusSeconds(60))
+
+        assertEquals(setOf("/a"), moves.withRekeyed(mutableSetOf("/a")))
+        assertFalse(moves.keepsBackRetired("/a", "/a"))
+        moves.listingBegan(Instant.now().plusSeconds(120))
+        moves.listingBegan(Instant.now().minusSeconds(3600))
+        assertFalse(moves.keepsBackRetired("/a", "/a"), "pruned once a second listing began after the move")
+    }
+
     // The mirror's merge (no keepPendingUploads) plans its own moves from the listing: the rule is the mount's only.
     @Test
     fun `the mirror's merge still moves a row the engine changed after the listing began`() {
