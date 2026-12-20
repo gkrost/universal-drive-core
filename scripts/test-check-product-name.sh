@@ -28,6 +28,8 @@ val a = listOf(".unidrive-trash", ".unidrive.ignore", "unidrive:trash", "unidriv
 val b = "run `unidrive vault init`, or 'unidrive -p work auth'"
 val c = "~/.config/unidrive/config.toml, unidrive-0.0.6.jar, unidrive@.service, unidrive-vault-pass"
 val d = UnidriveJson
+// the command's name as a process name: the start log line, the dump header, the deploy output, thread names
+val e = listOf(log.info("unidrive {} starting (built {})", v, t), "unidrive coroutine dump: 3", "Deployed unidrive 1.0", Thread(r, "unidrive-http"))
 EOF
 # History and tests are not counted.
 echo "UniDrive in a dated plan" > docs/dev/plan-2026-12-01.md
