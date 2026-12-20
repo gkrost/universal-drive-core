@@ -28,7 +28,7 @@ internal class MergeDisplacement(
     private val moved: MutableList<RemoteGather.RemoteMerge.Move>,
     private val changed: MutableSet<String>,
     // The mount's merge (RemoteGather.updateRemoteEntries' keepPendingUploads): see [movePendingUploadAside].
-    private val keepPendingUploads: Boolean = false,
+    val keepPendingUploads: Boolean = false,
     private val now: () -> Instant = Instant::now,
 ) {
     // The path every live item of the delivery is delivered at, by remote id. Built when the first conflict needs it.

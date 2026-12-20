@@ -57,6 +57,7 @@ class RemoteGather(
 ) {
     /** Public so the mount's enumeration can read this gather's cursor. */
     val cursorState = CursorState(db)
+    val localMoves = LocalMoves(db, log) // gkrost/unidrive-cli#1597: what the mount's merge does not move back
 
     /** What the gather is asked to do, fixed per engine. */
     data class Options(
@@ -652,10 +653,8 @@ class RemoteGather(
         if (retryIncompleteEnumeration && cursorState.lastGatherFull.strict == false) {
             db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_ID)?.let(db::completeScan)
         }
-        // archive#321: when the remote walk began. The absence sweep defers the deletion verdict
-        // for any row written after this instant — the listing pages that follow cannot
-        // have seen such a write.
-        val gatherStartedAt = Instant.now()
+        // archive#321: when the remote walk began. The absence sweep defers the deletion verdict for any row written after this instant — the listing pages that follow cannot have seen such a write.
+        val gatherStartedAt = Instant.now().also(localMoves::listingBegan)
         val storedCursor = if (retryIncompleteEnumeration) null else cursorState.deltaCursor
         val cursor = storedCursor?.ifEmpty { null }
         var isFullSync = cursor == null || provider.deltaIsFullListing
@@ -800,7 +799,7 @@ class RemoteGather(
         // hooks into provider.delta(); on a successful return the staging
         // slice is cleared. A throw mid-scan leaves both the slice and the
         // checkpoint intact so the next launch can pick up from there.
-        val activeScan = db.getActiveScan(staleThreshold = java.time.Duration.ofHours(SCAN_CHECKPOINT_STALE_HOURS))
+        val activeScan = db.getActiveScan(staleThreshold = java.time.Duration.ofHours(SCAN_CHECKPOINT_STALE_HOURS)).also { localMoves.listingBegan(listingStartedAt(gatherStartedAt, it)) }
         val scanId =
             activeScan?.scanId
                 ?: db.beginScan(initialMarker = null)
@@ -1455,7 +1454,7 @@ class RemoteGather(
             val remoteOf = ownSpelling ?: if (twinKey) item.path else path
             val isAliased = realLocalPath != remoteOf
             val (existing, renamedFrom) = rowToMerge(path, item, realLocalPath, twinKey, displacement, replaced, changed)
-            if (keepsPendingUpload(keepPendingUploads, existing, renamedFrom)) continue
+            if (leavesRow(path, keepPendingUploads, existing, renamedFrom)) continue
             val merged =
                 if (existing == null) {
                     SyncEntry(
@@ -1696,6 +1695,8 @@ class RemoteGather(
         }
     }
 
+    private fun leavesRow(path: String, enabled: Boolean, existing: SyncEntry?, renamedFrom: String?): Boolean = keepsPendingUpload(enabled, existing, renamedFrom) || localMoves.keptBack(path)
+
     // archive#1040 S2 (the owner's decision of 2026-10-20), the mount: another device created an item at the path of a file whose
     // upload is still pending here, and the cache copy is its only copy. Merging it would give the pending row that item's id, hash and size while the cache holds the
     // local bytes: the replay and the reap guard would no longer see them as owed, and no conflict would ever be raised.
@@ -1753,10 +1754,9 @@ class RemoteGather(
         }
         val byId = db.getEntryByRemoteId(item.id)
         if (byId != null && DuplicateNames.keyOf(byId.path, byId.remotePath) == null) {
-            // A re-delivery never re-keys the row; only a rename does.
-            if ((byId.remotePath ?: byId.path) == PathNormalizer.nfc(path)) return byId to null
-            // archive#595: a renamed item arrives under its new path. Its row moves there, and the row on the new path (a
-            // different item, replaced by the upsert) is moved out of the way first when the delivery says where it goes.
+            if ((byId.remotePath ?: byId.path) == PathNormalizer.nfc(path)) return byId to null // A re-delivery never re-keys the row; only a rename does.
+            if (displacement.keepPendingUploads && localMoves.keepsBack(byId, path)) return null to null // #1597: the listing predates the engine's own move
+            // archive#595: a renamed item arrives under its new path. Its row moves there, and the row on the new path (a different item, replaced by the upsert) is moved out of the way first when the delivery says where it goes.
             displacement.makeRoomFor(path, item)
             // A pending upload on the new path (the mount, the S2 residual of archive#1040) has no cloud identity to move to: it
             // moves aside under a keep-both name instead of being evicted by the upsert with its unsent bytes.
@@ -1883,13 +1883,12 @@ class RemoteGather(
             // A namespace root is added below from its own path (moveNamespaceRoots), not from this map's aliasing.
             if (!item.isFolder || item.deleted || PlacedNamespace.isRootId(item.id)) continue
             if (staleDeltaItem(path, item, remoteChanges)) continue
-            // A row already at this remote path is this item, already placed. A different row there is an occupant
-            // (it may be leaving in this same delta); the id lookup below is still this item's rename.
+            // A row already at this remote path is this item, already placed. A different row there is an occupant (it may be leaving in this same delta); the id lookup below is still this item's rename.
             val atDest = db.getEntryByRemotePath(path)
             if (atDest != null && atDest.remoteId == item.id) continue
             val row = db.getEntryByRemoteId(item.id) ?: continue
             val to = applyReverseFolders(path, folderOverrides).takeIf { it != path } ?: applyReverseTop(path, remoteToLocalTop)
-            if (!row.isFolder || row.path == to) continue
+            if (!row.isFolder || row.path == to || localMoves.keepsBack(row, path)) continue // #1597: not back over the engine's own move
             // archive#403: below a twin folder the key is the decorated path; the cloud path is the item's canonical one.
             val cloudPath = if (path != item.path && DuplicateNames.keyOf(path, item.path) != null) item.path else path
             pending += PendingFolder(item.id, to, cloudPath, row.path, row.remotePath)
