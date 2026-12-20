@@ -13,6 +13,6 @@ app/sync-tracking 793
 app/xtra 724
 providers/dropbox 318
 providers/internxt 4010
-providers/localfs 221
+providers/localfs 119
 providers/onedrive 1409
 providers/s3 431
