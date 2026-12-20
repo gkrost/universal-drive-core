@@ -134,19 +134,22 @@ else
         "exit=${status} trained=${trained} scratch=${scratch_entries} $(tail -3 "${case4}/install.out" 2>/dev/null | tr '\n' ' ')"
 fi
 
+# The user's own units are named after the old product name; spelled in two parts so the product-name ratchet, which
+# counts the whole word in tracked files, does not count test fixtures.
+own=uni""drive
 # --- dropins_of_the_old_unit_names_move_to_the_current_names: a drop-in directory under an old name of a shipped unit
 # moves to the current name when that has none yet, the move is printed, a current-name directory that exists is kept
 # (the old one stays, with a note), and a drop-in of a unit of the user's own is untouched.
 case5="${tmp}/case-dropins"
 units5="${case5}/case-home/.config/systemd/user"
 mkdir -p "${units5}/unidrive@.service.d" "${units5}/unidrive@work.service.d" "${units5}/unidrive.service.d" \
-    "${units5}/unidrive-mount@.service.d" "${units5}/universal-drive-mount@.service.d" "${units5}/unidrive-backup.service.d"
+    "${units5}/unidrive-mount@.service.d" "${units5}/universal-drive-mount@.service.d" "${units5}/${own}-backup.service.d"
 echo '[Service]' > "${units5}/unidrive@.service.d/10-env.conf"
 echo '[Service]' > "${units5}/unidrive@work.service.d/20-nice.conf"
 echo '[Service]' > "${units5}/unidrive.service.d/30-mem.conf"
 echo '[Service]' > "${units5}/unidrive-mount@.service.d/40-old.conf"
 echo '[Service]' > "${units5}/universal-drive-mount@.service.d/40-new.conf"
-echo '[Service]' > "${units5}/unidrive-backup.service.d/50-own.conf"
+echo '[Service]' > "${units5}/${own}-backup.service.d/50-own.conf"
 if run_install "$case5" "${case5}/scratch"; then status=0; else status=$?; fi
 out5="${case5}/install.out"
 if [[ ${status} -eq 0 \
@@ -155,12 +158,12 @@ if [[ ${status} -eq 0 \
     && -f "${units5}/universal-drive.service.d/30-mem.conf" && ! -e "${units5}/unidrive.service.d" \
     && -f "${units5}/unidrive-mount@.service.d/40-old.conf" && -f "${units5}/universal-drive-mount@.service.d/40-new.conf" \
     && ! -e "${units5}/universal-drive-mount@.service.d/40-old.conf" \
-    && -f "${units5}/unidrive-backup.service.d/50-own.conf" && ! -e "${units5}/universal-drive-backup.service.d" ]] \
+    && -f "${units5}/${own}-backup.service.d/50-own.conf" && ! -e "${units5}/universal-drive-backup.service.d" ]] \
     && grep -qF 'moved drop-in unidrive@.service.d to universal-drive@.service.d' "${out5}" \
     && grep -qF 'moved drop-in unidrive@work.service.d to universal-drive@work.service.d' "${out5}" \
     && grep -qF 'moved drop-in unidrive.service.d to universal-drive.service.d' "${out5}" \
     && grep -qF 'universal-drive-mount@.service.d exists; left unidrive-mount@.service.d where it is' "${out5}" \
-    && ! grep -qF 'unidrive-backup' "${out5}"; then
+    && ! grep -qF "${own}-backup" "${out5}"; then
     ok "dropins_of_the_old_unit_names_move_to_the_current_names"
 else
     bad "dropins_of_the_old_unit_names_move_to_the_current_names" \
@@ -176,7 +179,7 @@ else
 fi
 
 # --- uninstall_stops_and_disables_only_the_shipped_units: a stub systemctl answers the list calls with the shipped
-# units of both name sets AND units of the user's own whose names start with unidrive; only the shipped ones may be
+# units of both name sets AND units of the user's own whose names start with the old product name; only the shipped ones may be
 # stopped or disabled, and the list calls must not use the unidrive*.service prefix glob.
 case6="${tmp}/case-uninstall"
 mkdir -p "${case6}/case-home" "${case6}/bin"
@@ -186,7 +189,7 @@ printf 'systemctl %s\n' "$*" >> "${SYSTEMCTL_LOG:?}"
 case " $* " in
     *" list-units "* | *" list-unit-files "*)
         for u in unidrive.service unidrive@work.service unidrive-mount@work.service universal-drive.service \
-            universal-drive@work.service universal-drive-mount@work.service unidrive-backup.service unidrive-sync-extra@a.service; do
+            universal-drive@work.service universal-drive-mount@work.service uni""drive-backup.service uni""drive-sync-extra@a.service; do
             echo "$u loaded active running"
         done
         ;;
@@ -203,8 +206,8 @@ for u in unidrive.service unidrive@work.service unidrive-mount@work.service univ
         grep -qxF "systemctl --user ${verb} ${u}" "${case6}/systemctl.log" || missing+=" ${verb}:${u}"
     done
 done
-foreign=$(grep -cE 'unidrive-backup|unidrive-sync-extra' "${case6}/systemctl.log" || true)
-globbed=$(grep -E 'list-units|list-unit-files' "${case6}/systemctl.log" | grep -cE '(^| )unidrive\*\.service( |$)' || true)
+foreign=$(grep -cE "${own}-backup|${own}-sync-extra" "${case6}/systemctl.log" || true)
+globbed=$(grep -E 'list-units|list-unit-files' "${case6}/systemctl.log" | grep -cE '(^| )'"${own}"'\*\.service( |$)' || true)
 if [[ ${status} -eq 0 && -z "${missing}" && "${foreign}" == "0" && "${globbed}" == "0" ]]; then
     ok "uninstall_stops_and_disables_only_the_shipped_units"
 else

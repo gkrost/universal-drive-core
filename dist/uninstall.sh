@@ -23,7 +23,7 @@ echo "Uninstalling Universal Drive..."
 
 # Stop and disable only the shipped units, under the current and the old names (single, per-profile and mount
 # instances) if systemctl is around. A unit of the user's own is never touched, even when its name starts with
-# unidrive: the match is the six shipped names exactly, no glob over the prefix.
+# the old product name: the match is the six shipped names exactly, no glob over the prefix.
 SHIPPED_UNITS=(unidrive.service 'unidrive@*.service' 'unidrive-mount@*.service' universal-drive.service 'universal-drive@*.service' 'universal-drive-mount@*.service')
 if command -v systemctl >/dev/null 2>&1; then
     while read -r unit _; do
