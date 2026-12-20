@@ -40,8 +40,7 @@
 4 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt
 1 core/app/xtra/src/main/kotlin/org/krost/unidrive/xtra/AgeV1Strategy.kt
 1 core/app/xtra/src/main/kotlin/org/krost/unidrive/xtra/XtraStaging.kt
-2 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxConfig.kt
-1 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxItems.kt
+1 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxConfig.kt
 3 core/providers/internxt/README.md
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt
