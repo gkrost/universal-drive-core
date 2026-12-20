@@ -92,7 +92,7 @@ class MountSetTimes internal constructor(
                 is Asked.Changed -> answer.item
                 is Asked.Refused -> return answer.reply
             }
-        if (!record(path, row, item)) log.info("set_times of '{}': the row moved on meanwhile; the next listing brings the cloud's time", LogPath.of(path))
+        record(path, row, item)?.let { why -> log.info("set_times of '{}': {}; the next listing brings what the cloud holds", LogPath.of(path), why) }
         emit(HydrationEvent.ViewInvalidated(paths = listOf(path)))
         return SetTimesReply(mtimeMs = (item.modified ?: Instant.ofEpochMilli(mtimeMs)).toEpochMilli()).encode()
     }
@@ -141,15 +141,15 @@ class MountSetTimes internal constructor(
 
     // The row takes the item as the provider now reports it, so the next listing reads as no change. Not when the row moved
     // on while the provider was asked (a listing delivered the item already, a rename, an edit), or when the item names other
-    // bytes than the row records: the row then stays, and the next listing brings what the cloud holds. False when it stayed.
+    // bytes than the row records: the row then stays, and the next listing brings what the cloud holds. Null when recorded, else why.
     private fun record(
         path: String,
         before: SyncEntry,
         item: CloudItem,
-    ): Boolean =
+    ): String? =
         db.batch {
-            val now = db.getEntry(path)?.takeIf { sameVersion(it, before) } ?: return@batch false
-            if (item.hash != null && before.remoteHash != null && item.hash != before.remoteHash) return@batch false
+            val now = db.getEntry(path)?.takeIf { sameVersion(it, before) } ?: return@batch "the row moved on meanwhile"
+            if (item.hash != null && before.remoteHash != null && item.hash != before.remoteHash) return@batch "the cloud's item names other bytes than the row records"
             val updated =
                 now.copy(
                     remoteModified = item.modified ?: now.remoteModified,
@@ -159,7 +159,7 @@ class MountSetTimes internal constructor(
             // The bytes are the ones this machine sent: the upload's digest names the version the time change made.
             val digest = now.uploadDigest?.takeIf { it.versionKey == now.remoteVersionKey }?.copy(versionKey = updated.remoteVersionKey)
             db.upsertEntry(updated.copy(uploadDigest = digest).stampedLocal(), keepMarks = true)
-            true
+            null
         }
 
     // The row still records the version [before] did, with no edit on it since.

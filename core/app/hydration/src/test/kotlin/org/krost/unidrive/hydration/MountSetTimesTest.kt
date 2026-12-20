@@ -1,5 +1,9 @@
 package org.krost.unidrive.hydration
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CapabilityResult
@@ -7,15 +11,20 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteConflictException
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.sync.model.UploadDigest
 import org.krost.unidrive.testing.TestScratch
+import org.slf4j.LoggerFactory
+import java.nio.file.Files
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -224,4 +233,81 @@ class MountSetTimesTest {
             assertEquals("""{"ok":true,"mtime_ms":$wanted}""", setTimes(provider).handle(request("/a.txt")))
             assertEquals("etag-poll", entry("/a.txt").remoteVersion)
         }
+
+    private fun infoLines(block: () -> Unit): List<String> {
+        val logger = LoggerFactory.getLogger(MountSetTimes::class.java) as Logger
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        val level = logger.level
+        logger.level = Level.INFO
+        logger.addAppender(appender)
+        try {
+            block()
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
+        }
+        return appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
+    }
+
+    @Test
+    fun `the log names a row that moved on meanwhile as such`() {
+        row("/docs/a.txt")
+        val provider =
+            TimeProvider(answer = { id, path, m, _ ->
+                db.upsertEntry(entry(path).copy(remoteVersion = "etag-poll"))
+                CapabilityResult.Success(CloudItem(id = id, name = "a.txt", path = path, size = 5, isFolder = false, modified = m, created = null, hash = "h", mimeType = null, version = "etag-after"))
+            })
+
+        val lines = infoLines { runBlocking { setTimes(provider).handle(request("/docs/a.txt")) } }
+
+        val line = lines.single { "set_times" in it }
+        assertTrue("the row moved on meanwhile" in line, line)
+        assertTrue(LogPath.of("/docs/a.txt") in line, line)
+        assertFalse("/docs/a.txt" in line, line)
+    }
+
+    @Test
+    fun `the log names an item with other bytes as such and not as a row that moved on`() {
+        row("/docs/a.txt")
+        val provider = TimeProvider(answer = { id, path, m, _ -> CapabilityResult.Success(CloudItem(id = id, name = "a.txt", path = path, size = 9, isFolder = false, modified = m, created = null, hash = "other", mimeType = null, version = "v9")) })
+
+        val lines = infoLines { runBlocking { setTimes(provider).handle(request("/docs/a.txt")) } }
+
+        val line = lines.single { "set_times" in it }
+        assertTrue("other bytes" in line, line)
+        assertFalse("moved on" in line, line)
+        assertTrue(LogPath.of("/docs/a.txt") in line, line)
+        assertFalse("/docs/a.txt" in line, line)
+    }
+
+    @Test
+    fun `an edit begun while the provider is asked keeps its base, so its upload meets the changed version as a conflict`() =
+        runBlocking<Unit> {
+            row("/a.txt")
+            val cloud = FakeCloudProvider().apply { metadataOverride["/a.txt"] = item("/a.txt", "etag-before") }
+            val provider =
+                TimeProvider(inner = cloud, answer = { _, path, m, _ ->
+                    // open_write lands while the PATCH is in flight: it marks the edit from the version the row records.
+                    assertTrue(db.markEdited(path, "etag-before"))
+                    cloud.metadataOverride[path] = item(path, "etag-after", m)
+                    CapabilityResult.Success(item(path, "etag-after", m))
+                })
+
+            assertEquals("""{"ok":true,"mtime_ms":$wanted}""", setTimes(provider).handle(request("/a.txt")))
+
+            val after = entry("/a.txt")
+            assertEquals("etag-before", after.editBase, "the edit keeps the version it started from")
+            assertEquals("etag-before", after.remoteVersion, "the edited row is not moved under the edit")
+            // The upload's If-Match (MountEngine.uploadMountWriteFromCache) names the base; the cloud holds the time change's eTag.
+            val ifMatch = after.ifMatchFor(after.editBase, providerReportsVersions = true)
+            assertEquals("etag-before", ifMatch)
+            val bytes = TestScratch.file("ud-set-times-race", ".txt").also { Files.writeString(it, "edited") }
+            assertFailsWith<RemoteConflictException> { cloud.upload(bytes, "/a.txt", "id-/a.txt", ifMatch, null) }
+        }
+
+    private fun item(
+        path: String,
+        version: String,
+        modified: Instant = recorded,
+    ) = CloudItem(id = "id-$path", name = path.substringAfterLast('/'), path = path, size = 5, isFolder = false, modified = modified, created = null, hash = "h", mimeType = null, version = version)
 }
