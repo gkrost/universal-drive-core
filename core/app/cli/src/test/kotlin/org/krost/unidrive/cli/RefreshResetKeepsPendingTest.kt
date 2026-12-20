@@ -37,6 +37,9 @@ class RefreshResetKeepsPendingTest {
 
     private val watermark = Instant.parse("2026-03-01T00:00:00Z")
 
+    // The cache copy's mtime each row recorded when it landed; the settle stamp (lastSynced) comes after it.
+    private val baseline = watermark.minusSeconds(60)
+
     @BeforeTest
     fun setUp() {
         tmp = TestScratch.directory("ud-reset-keeps")
@@ -64,7 +67,7 @@ class RefreshResetKeepsPendingTest {
         remoteHash = null,
         remoteSize = 1,
         remoteModified = null,
-        localMtime = 1_000,
+        localMtime = baseline.toEpochMilli(),
         localSize = 1,
         isFolder = false,
         isPinned = false,
@@ -173,13 +176,24 @@ class RefreshResetKeepsPendingTest {
         db.upsertEntry(row("/edited.txt", remoteId = "id-edited"))
         db.upsertEntry(row("/read-only.txt", remoteId = "id-read-only"))
         cacheCopy("/edited.txt", watermark.plusSeconds(60))
-        cacheCopy("/read-only.txt", watermark.minusSeconds(60))
+        cacheCopy("/read-only.txt", baseline)
 
         refresh("""{"verb":"refresh.run","reset":true}""")
 
         assertNotNull(db.getEntry("/edited.txt"), "the cache holds an edit the cloud has not seen")
         assertNull(db.getEntry("/read-only.txt"), "the cache copy is what the cloud has")
         assertNull(db.getEntry("/synced.txt"), "no cache copy at all")
+    }
+
+    @Test
+    fun `a row whose cache copy the recovery scanner replays is kept though it is not past the settle stamp (#1624)`() {
+        db.upsertEntry(row("/cp-p.txt", remoteId = "id-cp-p"))
+        cacheCopy("/cp-p.txt", baseline.plusSeconds(30))
+
+        refresh("""{"verb":"refresh.run","reset":true}""")
+
+        assertNotNull(db.getEntry("/cp-p.txt"), "the scanner replays this copy: it may be the only copy of an edit")
+        assertNull(db.getEntry("/synced.txt"))
     }
 
     @Test

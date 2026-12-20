@@ -1149,6 +1149,24 @@ class HydrationImplNamespaceTest {
     }
 
     @Test
+    fun rmdir_recursive_refuses_a_copy_the_recovery_scanner_replays_though_not_past_the_settle_stamp() = runTest {
+        // #1624: `cp -p` over a landed copy, its mtime between the baseline and the settle stamp.
+        val env = freshEnv()
+        val baseline = Instant.now().minusSeconds(120)
+        env.db.upsertEntry(row("/dir", "rid-dir", isFolder = true))
+        env.db.upsertEntry(
+            row("/dir/landed.txt", "rid-landed", lastSynced = baseline.plusSeconds(60))
+                .copy(localMtime = baseline.toEpochMilli(), localSize = 5),
+        )
+        val cached = env.cacheBytes("/dir/landed.txt")
+        java.nio.file.Files.setLastModifiedTime(cached, java.nio.file.attribute.FileTime.from(baseline.plusSeconds(30)))
+
+        assertEquals(RmdirResult.NotEmpty("unsynced_bytes", "/dir/landed.txt"), env.impl.rmdir("/dir", recursive = true))
+        assertEquals(null, env.provider.lastDeletedPath)
+        assertTrue(Files.exists(cached))
+    }
+
+    @Test
     fun rmdir_discarding_local_deletes_the_tree_a_local_only_file_would_refuse() = runTest {
         // gkrost/unidrive-cli#445: the caller vouches that the user deleted the local copies, so the guard above gives way.
         val env = freshEnv()
