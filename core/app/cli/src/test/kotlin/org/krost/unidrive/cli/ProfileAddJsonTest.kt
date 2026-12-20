@@ -145,9 +145,7 @@ class ProfileAddJsonTest {
         assertEquals("localfs", r.getValue("type").jsonPrimitive.content)
         assertEquals("mount", r.getValue("mode").jsonPrimitive.content)
         assertEquals("My \"docs\"", r.getValue("label").jsonPrimitive.content)
-        assertEquals(dir.resolve("docs").resolve("sync-root").toString(), r.getValue("sync_root").jsonPrimitive.content)
-        // #65 P9: a mount profile names its root as mount_root too; sync_root stays for one contract version.
-        assertEquals(r.getValue("sync_root").jsonPrimitive.content, r.getValue("mount_root").jsonPrimitive.content)
+        assertEquals(dir.resolve("docs").resolve("sync-root").toString(), r.getValue("mount_root").jsonPrimitive.content)
         assertEquals(JsonNull, r.getValue("default_profile"))
         assertEquals(0, r.getValue("warnings").jsonArray.size)
         assertEquals("none", r.getValue("next").jsonPrimitive.content)
@@ -163,6 +161,31 @@ class ProfileAddJsonTest {
         assertTrue(Files.isDirectory(dir.resolve("docs")))
         val outcome = OwnerOnly.restrictDirectory(dir.resolve("docs"))
         assertTrue(outcome is OwnerOnly.Outcome.Unchanged || outcome is OwnerOnly.Outcome.Unsupported, "profile folder not owner-only: $outcome")
+    }
+
+    @Test
+    fun `issue1413 profile add --json for a mount profile prints mount_root and no sync_root, the TOML key stays`() {
+        assertEquals(0, run("profile", "add", "--type", "localfs", "--name", "m", "--mode", "mount", "--option", "root_path=" + rp("data-m"), "--json"))
+
+        val r = json()
+        assertFalse("sync_root" in r, "a mount profile has no sync root on the wire (#1413): $r")
+        val root = dir.resolve("m").resolve("sync-root").toString()
+        assertEquals(root, r.getValue("mount_root").jsonPrimitive.content)
+        // The TOML key keeps the mount profile's local root.
+        val stored = SyncConfig.parseRaw(Files.readString(configFile)).providers.getValue("m").sync_root
+        assertEquals(root.replace('\\', '/'), stored?.replace('\\', '/'))
+    }
+
+    @Test
+    fun `issue1413 the sync_root_not_allowed refusal points at the mount point of unidrive mount`() {
+        assertEquals(1, run("profile", "add", "--type", "localfs", "--mode", "mount", "--sync-root", "/r", "--option", "root_path=" + rp("x"), "--json"))
+
+        val r = json()
+        assertEquals("sync_root_not_allowed", r.getValue("error").jsonPrimitive.content)
+        val message = r.getValue("message").jsonPrimitive.content
+        assertTrue("unidrive mount <mount point>" in message, message)
+        assertFalse("mount root" in message, "no option sets a mount root: $message")
+        assertFalse(Files.exists(configFile))
     }
 
     @Test
