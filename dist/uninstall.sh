@@ -21,21 +21,31 @@ SYSTEMD_ALIAS_DIR="${HOME}/.local/share/systemd/user"
 
 echo "Uninstalling Universal Drive..."
 
-# Stop and disable every unit under the current and the old names (single, per-profile and mount instances) if
-# systemctl is around
+# Stop and disable only the shipped units, under the current and the old names (single, per-profile and mount
+# instances) if systemctl is around. A unit of the user's own is never touched, even when its name starts with
+# unidrive: the match is the six shipped names exactly, no glob over the prefix.
+SHIPPED_UNITS=(unidrive.service 'unidrive@*.service' 'unidrive-mount@*.service' universal-drive.service 'universal-drive@*.service' 'universal-drive-mount@*.service')
 if command -v systemctl >/dev/null 2>&1; then
     while read -r unit _; do
-        if [[ "${unit}" == unidrive*.service || "${unit}" == universal-drive*.service ]]; then
-            systemctl --user stop "${unit}"
-            echo "  Stopped ${unit}"
-        fi
-    done < <(systemctl --user list-units --state=active --no-legend --plain 'unidrive*.service' 'universal-drive*.service' 2>/dev/null || true)
+        # shellcheck disable=SC2053  # the right side is a glob on purpose
+        for shipped in "${SHIPPED_UNITS[@]}"; do
+            if [[ "${unit}" == ${shipped} ]]; then
+                systemctl --user stop "${unit}"
+                echo "  Stopped ${unit}"
+                break
+            fi
+        done
+    done < <(systemctl --user list-units --state=active --no-legend --plain "${SHIPPED_UNITS[@]}" 2>/dev/null || true)
     while read -r unit _; do
-        if [[ "${unit}" == unidrive*.service || "${unit}" == universal-drive*.service ]]; then
-            systemctl --user disable "${unit}"
-            echo "  Disabled ${unit}"
-        fi
-    done < <(systemctl --user list-unit-files --state=enabled --no-legend --plain 'unidrive*.service' 'universal-drive*.service' 2>/dev/null || true)
+        # shellcheck disable=SC2053  # the right side is a glob on purpose
+        for shipped in "${SHIPPED_UNITS[@]}"; do
+            if [[ "${unit}" == ${shipped} ]]; then
+                systemctl --user disable "${unit}"
+                echo "  Disabled ${unit}"
+                break
+            fi
+        done
+    done < <(systemctl --user list-unit-files --state=enabled --no-legend --plain "${SHIPPED_UNITS[@]}" 2>/dev/null || true)
 fi
 
 # Enablement links systemctl left behind: template instances, links under an old name, or no systemctl at all

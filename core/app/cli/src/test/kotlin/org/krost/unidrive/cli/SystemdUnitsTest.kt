@@ -190,6 +190,39 @@ class SystemdUnitsTest {
         }
     }
 
+    @Test
+    fun an_upgrade_moves_the_dropins_of_the_old_names_unless_the_current_name_has_some_and_leaves_other_units_alone() {
+        assumeTrue("install.sh: Linux only", isLinux())
+        installFakeSystemctl()
+        fun dropin(unit: String, file: String) {
+            Files.writeString(Files.createDirectories(unitDir().resolve("$unit.d")).resolve(file), "[Service]\n")
+        }
+        dropin("unidrive@.service", "10-a.conf")
+        dropin("unidrive@work.service", "20-b.conf")
+        dropin("unidrive.service", "30-c.conf")
+        dropin("unidrive-mount@.service", "40-old.conf")
+        dropin("universal-drive-mount@.service", "40-new.conf")
+        dropin("unidrive-backup.service", "50-own.conf")
+
+        val out = run("install.sh", fakeJar().toString())
+
+        for ((unit, file) in listOf("universal-drive@.service" to "10-a.conf", "universal-drive@work.service" to "20-b.conf", "universal-drive.service" to "30-c.conf")) {
+            assertTrue(Files.isRegularFile(unitDir().resolve("$unit.d/$file")), "$unit.d/$file moved")
+        }
+        for (old in listOf("unidrive@.service.d", "unidrive@work.service.d", "unidrive.service.d")) {
+            assertFalse(Files.exists(unitDir().resolve(old)), "$old gone")
+        }
+        assertTrue("moved drop-in unidrive@.service.d to universal-drive@.service.d" in out, out)
+        // The current name had a directory already: both stay and the install says so.
+        assertTrue(Files.isRegularFile(unitDir().resolve("unidrive-mount@.service.d/40-old.conf")), "the old directory stays")
+        assertTrue(Files.isRegularFile(unitDir().resolve("universal-drive-mount@.service.d/40-new.conf")), "the new one is as it was")
+        assertFalse(Files.exists(unitDir().resolve("universal-drive-mount@.service.d/40-old.conf")), "nothing merged")
+        assertTrue("universal-drive-mount@.service.d exists; left unidrive-mount@.service.d where it is" in out, out)
+        // A unit of the user's own is not a shipped one.
+        assertTrue(Files.isRegularFile(unitDir().resolve("unidrive-backup.service.d/50-own.conf")), "the user's own drop-in stays")
+        assertFalse(Files.exists(unitDir().resolve("universal-drive-backup.service.d")))
+    }
+
     private val currentNames = listOf("universal-drive.service", "universal-drive@.service", "universal-drive-mount@.service")
     private val oldToCurrent =
         mapOf(
@@ -212,7 +245,7 @@ class SystemdUnitsTest {
 
     private fun fakeJar(): Path = dir.resolve("unidrive-1.jar").also { Files.writeString(it, "jar") }
 
-    private fun run(script: String, vararg args: String) {
+    private fun run(script: String, vararg args: String): String {
         val pb = ProcessBuilder(listOf("bash", distDir().resolve(script).toString()) + args).redirectErrorStream(true)
         pb.environment()["HOME"] = home.toString()
         pb.environment()["PATH"] = "${dir.resolve("bin")}:/usr/bin:/bin"
@@ -220,5 +253,6 @@ class SystemdUnitsTest {
         val out = p.inputStream.readAllBytes().decodeToString()
         assertTrue(p.waitFor(60, TimeUnit.SECONDS), "$script timed out")
         assertEquals(0, p.exitValue(), out)
+        return out
     }
 }
