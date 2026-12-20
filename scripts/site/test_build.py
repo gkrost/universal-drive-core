@@ -64,6 +64,27 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(b'contact\n', (target / '.well-known/security.txt').read_bytes())
         self.assertTrue((target / '.nojekyll').is_file())
 
+    def test_build_renders_release_json_and_does_not_publish_it(self):
+        release = {'version': '0.0.9', 'date': '2026-12-18', 'previous': '0.0.8', 'upcoming': None, 'assets': ['a-{version}.jar']}
+        (self.source / 'release.json').write_text(json.dumps(release), encoding='utf-8')
+        (self.source / 'index.html').write_text('v{{version}} {{date}} <span data-build>development</span>', encoding='utf-8')
+        for name in ('install/index.html', 'releases/index.html', 'android.html'):
+            (self.source / name).parent.mkdir(exist_ok=True)
+            (self.source / name).write_text('x', encoding='utf-8')
+        with patch('subprocess.check_output', return_value='abcdef123456\n'):
+            with self.assertRaisesRegex(SystemExit, 'disagree'):
+                self.build('output')  # the pages do not carry the release the file names
+        self.assertFalse((self.root / 'output').exists())
+
+    def test_build_fails_on_a_placeholder_the_file_cannot_fill(self):
+        release = {'version': '0.0.9', 'date': '2026-12-18', 'previous': '0.0.8', 'upcoming': None, 'assets': ['a.jar']}
+        (self.source / 'release.json').write_text(json.dumps(release), encoding='utf-8')
+        (self.source / 'index.html').write_text('{{upcoming}}', encoding='utf-8')
+        with patch('subprocess.check_output', return_value='abcdef123456\n'):
+            with self.assertRaisesRegex(SystemExit, 'no value'):
+                self.build('output')
+        self.assertFalse((self.root / 'output').exists())
+
     def test_build_writes_the_language_folder_and_stamps_the_copy(self):
         # The stamp is what the build writes, whatever a translation puts around it; the tables are not published.
         (self.source / 'i18n').mkdir()

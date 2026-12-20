@@ -1,0 +1,13 @@
+{
+  "version": "0.0.9",
+  "date": "2026-12-18",
+  "previous": "0.0.8",
+  "upcoming": null,
+  "assets": [
+    "unidrive-{version}.jar",
+    "unidrive-{version}.jar.asc",
+    "unidrive-{version}.jar.sha256",
+    "unidrive-{version}.jar.sha256.asc",
+    "unidrive-{version}.bom.json"
+  ]
+}

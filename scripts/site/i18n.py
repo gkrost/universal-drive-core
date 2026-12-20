@@ -23,6 +23,8 @@ import re
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
+import release
+
 ORIGIN = 'https://unidrive.krost.org'  # the origin check.py knows
 ENGLISH_ONLY = {'404.html', 'releases/index.html'}
 ENGLISH = {'lang': 'en', 'name': 'English'}
@@ -279,8 +281,15 @@ def load(tables):
         try:
             table = json.loads(path.read_text(encoding='utf-8'))
             language = {key: table[key] for key in ('lang', 'name', 'name_en', 'strings')} | {'dir': table.get('dir', 'ltr')}
+            language |= {key: table[key] for key in ('date_format', 'months', 'digits') if key in table}
             if language['dir'] not in ('ltr', 'rtl'):
                 raise ValueError('dir is ltr or rtl')
+            if 'date_format' in language and not all(f'{{{name}}}' in language['date_format'] for name in ('day', 'month', 'year')):
+                raise ValueError('date_format names {day}, {month} and {year}')
+            if 'months' in language and not (isinstance(language['months'], list) and len(language['months']) == 12 and all(language['months'])):
+                raise ValueError('months are twelve names')
+            if 'digits' in language and not (isinstance(language['digits'], str) and len(language['digits']) == 10):
+                raise ValueError('digits are ten numerals, 0 to 9')
             found.append((path.stem, language))
         except (json.JSONDecodeError, KeyError, ValueError) as error:
             raise SystemExit(f'{path}: {error}')
@@ -420,6 +429,10 @@ def generate(source, target):
         for piece, _ in pieces(page, root):
             catalogue.setdefault(piece, rel)
     cut, problems = {}, []
+    data = release.load(source)
+    if data:
+        # The tables hold {{version}} and a date format, not the release's own words.
+        languages = [(folder, release.for_table(language, data, catalogue)) for folder, language in languages]
     for folder, language in languages:
         cut[folder], found = checked(f'site/i18n/{folder}.json', language, catalogue)
         problems += found
@@ -439,7 +452,9 @@ if __name__ == '__main__':
     for path in sorted(pathlib.Path('site').rglob('*.html')):
         rel = path.relative_to('site').as_posix()
         if rel not in ENGLISH_ONLY:
-            page = Page(path.read_text(encoding='utf-8'))
+            data = release.load('site')
+            raw = path.read_text(encoding='utf-8')
+            page = Page(release.render(raw, data, str(path)) if data else raw)
             for piece, _ in pieces(page, structure(page)):
                 catalogue.setdefault(piece, rel)
     for piece, rel in catalogue.items():

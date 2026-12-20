@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Universal Drive engine v0.0.9: what it does, upgrade notes, measurements and what comes next.">
+<meta name="description" content="Universal Drive engine v{{version}}: what it does, upgrade notes, measurements and what comes next.">
 <meta property="og:title" content="Universal Drive engine release notes">
-<meta property="og:description" content="v0.0.9, upgrade notes and what comes next.">
+<meta property="og:description" content="v{{version}}, upgrade notes and what comes next.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://unidrive.krost.org/releases/">
 <link rel="canonical" href="https://unidrive.krost.org/releases/">
@@ -37,19 +37,19 @@
 <main id="main" class="wrap doc">
   <div class="doc-head">
     <p class="kicker">Release notes</p>
-    <h1>Universal Drive engine v0.0.9</h1>
-    <p class="lead">The latest signed download is v0.0.9, published on 18 December 2026. This page describes what v0.0.9 does and what is planned next.</p>
-    <p><a href="../install/">Install and verify v0.0.9</a> · <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.9">The release on GitHub</a></p>
+    <h1>Universal Drive engine v{{version}}</h1>
+    <p class="lead">The latest signed download is v{{version}}, published on {{date}}. This page describes what v{{version}} does and what is planned next.</p>
+    <p><a href="../install/">Install and verify v{{version}}</a> · <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">The release on GitHub</a></p>
   </div>
 
   <div class="doc-grid">
     <nav class="toc" aria-label="Contents of this page">
       <ol>
-        <li><a href="#v0.0.9">v0.0.9 · latest</a></li>
-        <li><a href="#v009-new">New in v0.0.9</a></li>
-        <li><a href="#v009-features">What the engine does</a></li>
-        <li><a href="#v009-before-upgrading">Upgrading to v0.0.9</a></li>
-        <li><a href="#v009-client-authors">For client authors</a></li>
+        <li><a href="#v{{version}}">v{{version}} · latest</a></li>
+        <li><a href="#v{{vid}}-new">New in v{{version}}</a></li>
+        <li><a href="#v{{vid}}-features">What the engine does</a></li>
+        <li><a href="#v{{vid}}-before-upgrading">Upgrading to v{{version}}</a></li>
+        <li><a href="#v{{vid}}-client-authors">For client authors</a></li>
         <li><a href="#measurements">Measurements</a></li>
         <li><a href="#next">Coming next</a></li>
         <li><a href="#older">Older releases</a></li>
@@ -57,19 +57,19 @@
     </nav>
 
     <div>
-      <article class="release" id="v0.0.9" aria-labelledby="v009-title">
+      <article class="release" id="v{{version}}" aria-labelledby="v{{vid}}-title">
         <div class="release-head">
-          <h2 id="v009-title">v0.0.9</h2>
+          <h2 id="v{{vid}}-title">v{{version}}</h2>
           <span class="badge ok">Released · latest</span>
         </div>
         <dl class="meta">
-          <dt>Date</dt><dd>18 December 2026</dd>
-          <dt>Assets</dt><dd><a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.9">GitHub release v0.0.9</a>
-            <ul class="assets"><li>unidrive-0.0.9.jar</li><li>unidrive-0.0.9.jar.asc</li><li>unidrive-0.0.9.jar.sha256</li><li>unidrive-0.0.9.jar.sha256.asc</li><li>unidrive-0.0.9.bom.json</li></ul></dd>
-          <dt>Verify</dt><dd>The jar and its SHA-256 checksum file each carry a detached OpenPGP signature by the release key; <code>unidrive-0.0.9.bom.json</code> is a CycloneDX inventory of the jar's components. The jar needs Java 25 or newer. <a href="../install/">Verification instructions</a></dd>
+          <dt>Date</dt><dd>{{date}}</dd>
+          <dt>Assets</dt><dd><a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">GitHub release v{{version}}</a>
+            <ul class="assets">{{assets}}</ul></dd>
+          <dt>Verify</dt><dd>The jar and its SHA-256 checksum file each carry a detached OpenPGP signature by the release key; <code>unidrive-{{version}}.bom.json</code> is a CycloneDX inventory of the jar's components. The jar needs Java 25 or newer. <a href="../install/">Verification instructions</a></dd>
         </dl>
 
-        <h3 id="v009-new">New in v0.0.9</h3>
+        <h3 id="v{{vid}}-new">New in v{{version}}</h3>
         <ul>
           <li><strong>A fresh quota, without the wait.</strong> <code>unidrive quota</code> asks a running daemon for a fresh reading first and labels it cached only when that fetch failed. The daemon also reads the quota again after a sync pass has sent its deletes to the cloud and after an explicit <code>refresh</code>, so freed space shows up at once. <a href="https://github.com/gkrost/universal-drive-core/issues/1319">#1319</a></li>
           <li><strong>OneDrive: slow downloads can be re-dialled.</strong> One OneDrive download rides one connection, and the rate differs a lot from stream to stream. With <code>download_slow_redial = true</code> in the profile, a stream whose rate over 20 seconds stays under a quarter of the recent streams' median is closed and asked again from the bytes already on disk, at most 3 times per download. Off by default.</li>
@@ -80,19 +80,19 @@
           <li><strong>Placement data for every command.</strong> <code>sync</code>, the mirror watcher and <code>get</code> now record which files were placed and read, as the mount's daemon did already. It is the data a later cache eviction policy will read.</li>
         </ul>
 
-        <h3 id="v009-features">What the engine does</h3>
+        <h3 id="v{{vid}}-features">What the engine does</h3>
         <ul>
           <li><strong>Providers.</strong> Internxt (zero-knowledge, end-to-end encrypted), Microsoft OneDrive, Dropbox and S3-compatible storage, plus a local-folder provider for tests. OneDrive and Internxt are the main providers; S3 is tested in CI against MinIO, Dropbox only by hand. An interrupted OneDrive or Internxt download resumes from the bytes already staged and is checked whole against the provider's hash.</li>
           <li><strong>Sync and state.</strong> Every profile has a fixed mode: <code>mirror</code> keeps a local folder in step with the cloud (<code>sync</code>, <code>sync --watch</code>), <code>mount</code> serves the drive to a platform client that fetches a file when it is opened. Sync state is kept locally. <code>status</code>, <code>pending</code>, <code>verify</code> (a report-only audit), <code>doctor</code>, <code>log</code>, <code>conflicts</code>, <code>scope</code> and <code>dedupe</code> show and steer it. Ignore rules are layered, and the configuration is validated strictly: a key of the wrong type is named with its file and line.</li>
           <li><strong>The mount.</strong> On a mount profile, <code>get</code> downloads a file, or every file below a folder, into the cache, and <code>free</code> drops a cached copy; a file that is open, transferring or not yet uploaded keeps it (exit 75). <code>pin</code> and <code>unpin</code> keep matching files cached and download them at once; a pin past the cache budget still pins and warns. A client can read the first bytes of a large file while its download runs. On Linux the mount is the FUSE co-daemon from <a href="https://github.com/gkrost/unidrive-mount-linux">unidrive-mount-linux</a>; on Windows it is the separate Universal Drive for Windows app.</li>
           <li><strong>The daemon and IPC.</strong> One daemon per profile (<code>daemon run</code>, <code>status</code>, <code>stop</code>), installed as systemd user units (<code>universal-drive.service</code>, <code>universal-drive@.service</code>, <code>universal-drive-mount@.service</code>) that run <code>unidrive autostart</code>. A daemon started without a person unlocks the vault from a systemd credential, an unlock helper or an environment variable; one that starts locked serves status and waits for <code>vault.unlock</code>. <code>quota.refresh</code> reads the account's quota on demand. <code>unidrive --version</code> and <code>doctor --json</code> name the IPC contract level without a running daemon.</li>
           <li><strong>Safety.</strong> With <code>require_presence</code> (<code>off</code>, <code>destructive</code> or <code>admin</code>, in <code>[general]</code> or per profile), <code>profile remove</code>, <code>trash purge --remote</code>, the X-tra key exports, <code>relocate --delete-source</code> and <code>vault change-passphrase</code> need a presence proof, a signature by the user's platform credential such as Windows Hello. A one-shot sync that would delete more than its limits allow (a share of the tracked entries, a count, a share of one top-level folder, or more than half of everything) stops before deleting anything, and <code>sync --watch</code> defers those deletes. <code>relocate --delete-source</code> removes only what it transferred. Conflict backups can be restored, and items can be restored from the provider's trash (Internxt; OneDrive Personal by item ID). Credentials sit in the platform store (Secret Service, DPAPI, Keychain) and can also be sealed under the vault. WARN and ERROR log lines name cloud paths as a keyed hash, not in clear.</li>
-          <li><strong>X-tra encryption (preview).</strong> Optional per-profile content encryption, off by default: AES-GCM with a symmetric master key (the default for new keys), Tink AES-GCM, RSA-wrapped AES-GCM or age-v1. File names, sizes and the folder tree stay in clear; this engine refuses to turn name encryption on. Turning X-tra on for a profile without sync state is refused while the remote already holds plain files. <a href="https://github.com/gkrost/universal-drive-core/blob/v0.0.9/README.md#client-side-encryption-x-tra">X-tra in the README</a></li>
+          <li><strong>X-tra encryption (preview).</strong> Optional per-profile content encryption, off by default: AES-GCM with a symmetric master key (the default for new keys), Tink AES-GCM, RSA-wrapped AES-GCM or age-v1. File names, sizes and the folder tree stay in clear; this engine refuses to turn name encryption on. Turning X-tra on for a profile without sync state is refused while the remote already holds plain files. <a href="https://github.com/gkrost/universal-drive-core/blob/v{{version}}/README.md#client-side-encryption-x-tra">X-tra in the README</a></li>
           <li><strong>Signed releases with an SBOM.</strong> The release ships the jar, its checksum, a detached signature for each and a CycloneDX component inventory. <code>--version</code> and <code>doctor</code> name the build channel and commit; only the signature proves a release.</li>
         </ul>
 
-        <h3 id="v009-before-upgrading">Upgrading to v0.0.9</h3>
-        <p>From v0.0.8 no step is needed. From an older engine, these changes may need a step on your side:</p>
+        <h3 id="v{{vid}}-before-upgrading">Upgrading to v{{version}}</h3>
+        <p>From v{{previous}} no step is needed. From an older engine, these changes may need a step on your side:</p>
         <ul>
           <li><strong>The name.</strong> The product is Universal Drive. The command <code>unidrive</code>, the jar and asset names, the configuration and data folders and the <code>UNIDRIVE_*</code> variables stay. The systemd units are <code>universal-drive.service</code>, <code>universal-drive@.service</code> and <code>universal-drive-mount@.service</code>; the old <code>unidrive*</code> names stay as aliases until the second engine release after the rename, and <code>dist/install.sh</code> moves existing enablement to the new names.</li>
           <li><strong><code>--version</code> prints a third line,</strong> <code>IPC contract level &lt;N&gt;</code>. A script that reads the first line keeps working; one that expects exactly two lines does not.</li>
@@ -103,8 +103,8 @@
           <li><strong>A locked keyring on a Linux desktop</strong> counts as a store, not as its absence: existing plain OneDrive and Dropbox token files still load, with one WARN, but a new sign-in or secret is refused until the keyring is unlocked.</li>
         </ul>
 
-        <h3 id="v009-client-authors">For client authors</h3>
-        <p>v0.0.9 speaks IPC protocol 2 and advertises contract level 38. A client reads the level without a daemon from the third line of <code>unidrive --version</code> or from <code>build.contract_level</code> in <code>doctor --json</code>; <code>daemon.status</code> reports the same number and the capabilities this daemon serves. Negotiate optional operations through those capabilities, which depend on the profile's mode and provider: the mount's hydration set (among them <code>hydration.open_read_async</code>, <code>hydration.open_read_stream</code> for reading while a download runs, <code>hydration.cache_stats</code> and <code>deletes.sweep_guard</code>), the <code>history.*</code> set, <code>trash.list</code>, <code>trash.restore</code>, <code>trash.empty</code> and <code>trash.purge</code> where the provider has them, <code>quota.refresh:v1</code> where the provider reports an account quota, <code>share.create</code>, <code>scope.get</code> and <code>scope.set</code>, the vault set (<code>vault-unlock:v1</code>, <code>vault-xtra:v1</code>, <code>vault-locked:v1</code>, <code>vault-internxt-password:v1</code>) and <code>user-presence:v1</code> once a presence anchor is enrolled. The verbs <code>hydration.pin</code> and <code>hydration.unpin</code> take an owner token. Per-profile presence raises no level: a client reads <code>require_presence_effective</code> in <code>profile list --json</code>. <a href="https://github.com/gkrost/universal-drive-core/blob/v0.0.9/core/app/cli/src/test/kotlin/org/krost/unidrive/cli/IpcContractLevelTest.kt">Contract changes by level</a> · <a href="https://github.com/gkrost/universal-drive-core/blob/v0.0.9/docs/dev/specs/ipc-authentication.md">IPC authentication and presence</a></p>
+        <h3 id="v{{vid}}-client-authors">For client authors</h3>
+        <p>v{{version}} speaks IPC protocol 2 and advertises contract level 38. A client reads the level without a daemon from the third line of <code>unidrive --version</code> or from <code>build.contract_level</code> in <code>doctor --json</code>; <code>daemon.status</code> reports the same number and the capabilities this daemon serves. Negotiate optional operations through those capabilities, which depend on the profile's mode and provider: the mount's hydration set (among them <code>hydration.open_read_async</code>, <code>hydration.open_read_stream</code> for reading while a download runs, <code>hydration.cache_stats</code> and <code>deletes.sweep_guard</code>), the <code>history.*</code> set, <code>trash.list</code>, <code>trash.restore</code>, <code>trash.empty</code> and <code>trash.purge</code> where the provider has them, <code>quota.refresh:v1</code> where the provider reports an account quota, <code>share.create</code>, <code>scope.get</code> and <code>scope.set</code>, the vault set (<code>vault-unlock:v1</code>, <code>vault-xtra:v1</code>, <code>vault-locked:v1</code>, <code>vault-internxt-password:v1</code>) and <code>user-presence:v1</code> once a presence anchor is enrolled. The verbs <code>hydration.pin</code> and <code>hydration.unpin</code> take an owner token. Per-profile presence raises no level: a client reads <code>require_presence_effective</code> in <code>profile list --json</code>. <a href="https://github.com/gkrost/universal-drive-core/blob/v{{version}}/core/app/cli/src/test/kotlin/org/krost/unidrive/cli/IpcContractLevelTest.kt">Contract changes by level</a> · <a href="https://github.com/gkrost/universal-drive-core/blob/v{{version}}/docs/dev/specs/ipc-authentication.md">IPC authentication and presence</a></p>
       </article>
 
       <section class="prose" id="measurements" aria-labelledby="measurements-title">
@@ -142,7 +142,7 @@
 
       <section class="prose" id="older" aria-labelledby="older-title">
         <h2 id="older-title">Older releases</h2>
-        <p id="v0.0.7"><a href="https://github.com/gkrost/universal-drive-core/releases">v0.0.8 and earlier are on GitHub</a>, with their assets and signatures.</p>
+        <p id="v0.0.7"><a href="https://github.com/gkrost/universal-drive-core/releases">v{{previous}} and earlier are on GitHub</a>, with their assets and signatures.</p>
       </section>
     </div>
   </div>
