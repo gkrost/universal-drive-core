@@ -240,7 +240,10 @@ the scope are refused (§7).
   (`If-Match` the recorded eTag); S3 copies the object onto itself with the new
   `x-amz-meta-mtime` (`x-amz-metadata-directive: REPLACE`, `x-amz-copy-source-if-match`;
   its other metadata, content headers, storage class and SSE-S3 encryption named again), one server-side
-  request; an object above the 5 GiB single-copy limit or encrypted with a KMS or
+  request. The copy names no ACL: S3 does not carry an object's ACL over a copy, so the
+  object takes the default one (`private`; a bucket with ACLs disabled has none to lose).
+  An upload and a rename name none either, so the object stands as after an upload; an ACL
+  another tool set on the object is not kept. An object above the 5 GiB single-copy limit or encrypted with a KMS or
   customer key answers `unsupported` untouched. Every other provider, and an X-tra
   profile, answers `unsupported` (Internxt until its own time update is wired).
   `daemon.status` lists `hydration.set_times` in `capabilities` only where the provider
