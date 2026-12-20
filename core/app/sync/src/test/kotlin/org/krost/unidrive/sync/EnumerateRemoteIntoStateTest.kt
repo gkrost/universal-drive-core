@@ -258,7 +258,7 @@ class EnumerateRemoteIntoStateTest {
         }
 
     @Test
-    fun `reap is deferred for a copy the recovery scanner replays though it is not past the settle stamp (#1624)`() =
+    fun `reap is deferred for a copy the recovery scanner replays though it is not past the settle stamp`() =
         runTest {
             provider.putRemote("/cp-p.bin", "R")
             engine.enumerateRemoteIntoState(reset = false)

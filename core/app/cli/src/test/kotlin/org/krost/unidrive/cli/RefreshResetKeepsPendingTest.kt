@@ -186,7 +186,7 @@ class RefreshResetKeepsPendingTest {
     }
 
     @Test
-    fun `a row whose cache copy the recovery scanner replays is kept though it is not past the settle stamp (#1624)`() {
+    fun `a row whose cache copy the recovery scanner replays is kept though it is not past the settle stamp`() {
         db.upsertEntry(row("/cp-p.txt", remoteId = "id-cp-p"))
         cacheCopy("/cp-p.txt", baseline.plusSeconds(30))
 

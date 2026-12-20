@@ -1150,7 +1150,7 @@ class HydrationImplNamespaceTest {
 
     @Test
     fun rmdir_recursive_refuses_a_copy_the_recovery_scanner_replays_though_not_past_the_settle_stamp() = runTest {
-        // #1624: `cp -p` over a landed copy, its mtime between the baseline and the settle stamp.
+        // `cp -p` over a landed copy, its mtime between the baseline and the settle stamp.
         val env = freshEnv()
         val baseline = Instant.now().minusSeconds(120)
         env.db.upsertEntry(row("/dir", "rid-dir", isFolder = true))

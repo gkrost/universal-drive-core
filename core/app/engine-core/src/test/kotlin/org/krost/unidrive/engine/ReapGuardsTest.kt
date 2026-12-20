@@ -85,7 +85,7 @@ class ReapGuardsTest {
     }
 
     @Test
-    fun `a copy the recovery scanner would replay is held even when it is not past the settle stamp (#1624)`() {
+    fun `a copy the recovery scanner would replay is held even when it is not past the settle stamp`() {
         // `cp -p` over the cache copy: new bytes, an mtime between the baseline and the settle stamp.
         cacheFile("/between.txt", baseline.plusSeconds(30))
         cacheFile("/at-settle.txt", watermark)
@@ -100,7 +100,7 @@ class ReapGuardsTest {
     }
 
     @Test
-    fun `the guard holds what the recovery scanner replays, except the untouched copy (#1624)`() {
+    fun `the guard holds what the recovery scanner replays, except the untouched copy`() {
         // One function decides both; the guard also keeps its own older rule (a copy past the settle stamp).
         val settled = row("/grid.txt")
         val unsettled = settled.copy(lastSynced = baseline)
