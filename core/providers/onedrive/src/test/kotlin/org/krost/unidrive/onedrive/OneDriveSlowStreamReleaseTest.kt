@@ -11,17 +11,21 @@ import io.ktor.http.headersOf
 import io.ktor.utils.io.cancel
 import io.ktor.utils.io.writeFully
 import io.ktor.utils.io.writer
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import org.krost.unidrive.QuickXorHash
+import org.krost.unidrive.http.DownloadRates
 import org.krost.unidrive.http.ResumableStaging
+import org.krost.unidrive.http.SlowStreamPolicy
+import org.krost.unidrive.http.SlowStreams
 import org.krost.unidrive.http.StreamGauge
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
@@ -41,7 +45,8 @@ import kotlin.time.Duration.Companion.seconds
  * #1415 R2: a download body counts as an open stream of the profile from its start until it ends, however it ends; a
  * count left behind would make every later stream look shared and lower the floor for good. The re-dial's own end is tested
  * with it; here a body ends in failure: cut off on the plain staged path, cut off on the resumable path, and a resumed body
- * whose bytes fail the quickXorHash. The key is off: every body is measured (for the history) whether or not it may be re-dialled.
+ * whose bytes fail the quickXorHash. The key is off but in the cancel test, which arms it to watch its clock: every body is
+ * measured (for the history) whether or not it may be re-dialled.
  */
 class OneDriveSlowStreamReleaseTest {
     private val itemId = "item-release"
@@ -103,15 +108,16 @@ class OneDriveSlowStreamReleaseTest {
         return respond(body, status(from), headers(from))
     }
 
-    /** 8 KiB of the body, then nothing more until the reader hangs up (its download was cancelled). */
-    @OptIn(DelicateCoroutinesApi::class)
-    private fun MockRequestHandleScope.stall(from: Int): HttpResponseData {
+    /** 8 KiB of the body, then nothing more until [scope] ends. */
+    private fun MockRequestHandleScope.stall(
+        from: Int,
+        scope: CoroutineScope,
+    ): HttpResponseData {
         val body =
-            GlobalScope
+            scope
                 .writer(autoFlush = true) {
                     channel.writeFully(content, from, from + CUT_AFTER)
-                    val deadline = System.currentTimeMillis() + 30_000
-                    while (!channel.isClosedForWrite && System.currentTimeMillis() < deadline) delay(5)
+                    awaitCancellation()
                 }.channel
         return respond(body, status(from), headers(from))
     }
@@ -121,7 +127,7 @@ class OneDriveSlowStreamReleaseTest {
         return """{"id":"$itemId","name":"f.bin","size":${content.size},$version"@microsoft.graph.downloadUrl":"$cdnUrl"}"""
     }
 
-    private fun newService(): GraphApiService {
+    private fun newService(slowStreams: SlowStreams? = null): GraphApiService {
         dir = TestScratch.directory("od-slow-release")
         destination = dir.resolve("f.bin")
         val engine =
@@ -136,7 +142,7 @@ class OneDriveSlowStreamReleaseTest {
                 }
             }
         val config = OneDriveConfig(tokenPath = dir.resolve("token"))
-        return GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" }).also { service ->
+        return GraphApiService(config = config, httpClient = HttpClient(engine), slowStreams = slowStreams, tokenProvider = { _, _ -> "test-token" }).also { service ->
             service.onSlowStreamGauge = { _, gauge -> gauges += gauge }
         }
     }
@@ -201,12 +207,19 @@ class OneDriveSlowStreamReleaseTest {
     @Test
     fun `a download cancelled while its body is under way no longer counts as open`() =
         runTest(timeout = 60.seconds) {
-            onContent = { n, from -> if (n == 0) stall(from) else whole(from) }
-            val service = newService()
+            onContent = { n, from -> if (n == 0) stall(from, backgroundScope) else whole(from) }
+            // Armed, a gauge reads its clock after each chunk it counts: the clock says when the 8 KiB are in.
+            // It never moves, so the gauge never ends the stream.
+            val counted = CompletableDeferred<Unit>()
+            val policy = SlowStreamPolicy(enabled = true, minObjectBytes = 0L, minHistory = 1)
+            val streams =
+                SlowStreams(policy, DownloadRates().apply { record(1.0) }) {
+                    if ((gauges.getOrNull(0)?.bytes ?: 0L) >= CUT_AFTER) counted.complete(Unit)
+                    0L
+                }
+            val service = newService(streams)
             val download = launch(Dispatchers.IO) { service.downloadFile(itemId, destination) }
-            withContext(Dispatchers.IO) {
-                withTimeout(30_000) { while ((gauges.getOrNull(0)?.bytes ?: 0L) < CUT_AFTER) delay(5) } // real time: the body runs on real threads
-            }
+            counted.await()
 
             download.cancelAndJoin()
 
