@@ -162,11 +162,12 @@ cat > m/src/main/NearMiss.kt <<'EOF'
 val x = "unidrive"
 val y = ".unidrive-newthing"
 val z = "the unidrive sync runs"
+val worker = "unidrive-http-worker"
 EOF
 echo "UniDrive in a living doc" > docs/dev/notes.md
 echo "UniDrive in an ADR" > docs/dev/adr/0001-x.md
 git add -A
-if check --list && [[ $(grep -c '^m/src/main/NearMiss.kt:' "$tmp/out") == 3 ]] && grep -q '^docs/dev/notes.md:' "$tmp/out" &&
+if check --list && [[ $(grep -c '^m/src/main/NearMiss.kt:' "$tmp/out") == 4 ]] && grep -q '^docs/dev/notes.md:' "$tmp/out" &&
   ! grep -q '^docs/dev/adr/' "$tmp/out" && ! grep -q '^docs/dev/plan-' "$tmp/out"; then
   ok "near misses of the allow-list and undated docs/dev files count"
 else
