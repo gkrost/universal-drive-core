@@ -3,8 +3,8 @@
 # This file is expected to be part of source control.
 # To regenerate this file, run: ./gradlew :app:cli:dependencies --write-locks
 at.favre.lib:hkdf:2.0.0=runtimeClasspath,testRuntimeClasspath
-ch.qos.logback:logback-classic:1.6.8=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
-ch.qos.logback:logback-core:1.6.8=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+ch.qos.logback:logback-classic:1.6.10=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
+ch.qos.logback:logback-core:1.6.10=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 com.akuleshov7:ktoml-core-jvm:0.7.1=runtimeClasspath,testRuntimeClasspath
 com.akuleshov7:ktoml-core:0.7.1=runtimeClasspath,testRuntimeClasspath
 com.akuleshov7:ktoml-file-jvm:0.7.1=runtimeClasspath,testRuntimeClasspath

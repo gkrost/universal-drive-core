@@ -4,7 +4,7 @@ kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 sqlite-jdbc = "3.55.0.0"
 ktoml = "0.7.1"
-logback = "1.6.8"
+logback = "1.6.10"
 # slf4j-api for the library modules; only :app:cli ships a backend (logback). Kept at the version the classpath resolves (#270-2): ktor 3.6.2 raises it to 2.0.20, logback 1.6.8 declares 2.0.19.
 slf4j = "2.0.20"
 picocli = "4.7.7"
