@@ -33,10 +33,10 @@ The engine lists the directory's children (`CloudProvider.listChildren`) and the
 
 ## Safety
 
-- **Empty-verify before delete.** Some providers (Internxt) trash a folder by cascading its whole subtree, so a
-  delete on a non-empty directory would take untracked children with it. The engine never relies on the provider
-  refusing a non-empty directory; the `listChildren` gate is the primary guard, and a wrong deletion is never issued.
-  A `FolderNotEmptyException` from a provider that does refuse is a deferral, not a failure.
+- **Empty listing before delete.** The engine skips deletion whenever `listChildren` returns a child.
+  Listing and deletion are separate provider calls. If another writer adds a child between them, a provider
+  with cascading deletion can trash that child along with the directory. A provider that rejects the deletion
+  with `FolderNotEmptyException` leaves the directory pending for a later pass.
 - **Best-effort.** A provider error on one directory is logged, persisted for retry and skipped; it never aborts the
   pass. A not-found error means the goal is met (trashed elsewhere, or an ancestor's reap cascaded), so a persisted
   retry is cleared rather than retried forever.
