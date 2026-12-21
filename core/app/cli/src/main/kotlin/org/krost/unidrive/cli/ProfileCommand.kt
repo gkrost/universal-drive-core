@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import org.krost.unidrive.AccountName
 import org.krost.unidrive.ProviderMetadata
 import org.krost.unidrive.sync.ProfileInfo
+import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.generateProfileToml
 import org.krost.unidrive.sync.isProfileAuthenticated
