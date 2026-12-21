@@ -1,5 +1,6 @@
 [versions]
 kotlin = "2.5.0"
+# Dependency review on every bump of this version: RequestMetrics.kt isCancelledBySiblingFailure() matches the internal class kotlinx.coroutines.JobCancellationException by name (#1496). JobCancellationCanaryTest fails with the new name when a release renames or moves it; run it, and use a public way to tell a parent-failure cancel apart if coroutines has gained one.
 kotlinx-coroutines = "1.11.0"
 kotlinx-serialization = "1.13.0"
 sqlite-jdbc = "3.55.0.0"
