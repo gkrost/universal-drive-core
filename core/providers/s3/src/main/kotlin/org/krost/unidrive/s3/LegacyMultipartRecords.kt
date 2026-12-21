@@ -7,7 +7,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.Properties
 
-/** Reading the pre-#441 item 14 `<sha256(key)>.upload` properties files that [MultipartStore] converts on first use. */
+/** Reads the old `<sha256(key)>.upload` properties files that [MultipartStore] converts on first use. */
 internal object LegacyMultipartRecords {
     private const val LEGACY_SUFFIX = ".upload"
 

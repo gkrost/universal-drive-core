@@ -12,13 +12,11 @@ import java.time.Instant
  * parts S3 already holds. An entry is only reused for the same local file, unchanged (size, mtime and plaintext
  * digest), split the same way (part size).
  *
- * One record per upload, each its own [ResumeSessionStore] file `<sha256(key)[0,32]>.json` under [dir] (atomic
- * owner-only write, a torn file moved aside; #441 item 14), so a damaged record costs that one upload. The file name is
- * derived from the key, so a lookup reads its own record and no other (#676). The key inside is compared too, so a
- * digest prefix two keys share can never hand one key's upload to the other.
+ * One record per upload, each its own [ResumeSessionStore] file `<sha256(key)[0,32]>.json` under [dir], so a damaged
+ * record costs that one upload and a lookup reads only its own record. The key inside is compared too, so a digest
+ * prefix two keys share can never hand one key's upload to the other.
  *
- * Before #441 item 14 each record was a `<sha256(key)>.upload` properties file in the same folder. The first use of the
- * store converts those, one record at a time (see [migrate]); an open upload keeps resuming across the upgrade.
+ * Old `<sha256(key)>.upload` properties files in the same folder are converted on first use (see [migrate]).
  */
 internal class MultipartStore(
     private val dir: Path,
@@ -34,7 +32,6 @@ internal class MultipartStore(
         val proofSha256: String? = null,
     )
 
-    /** What the first use converted: records written, and old files that could not be read (named, kept aside). */
     data class Migration(
         val converted: Int,
         val unreadable: List<String>,
@@ -56,7 +53,6 @@ internal class MultipartStore(
 
     private var migrated = false
 
-    /** The conversion this instance did, or null when there was nothing to convert. */
     @Volatile
     var migration: Migration? = null
         private set
@@ -104,7 +100,7 @@ internal class MultipartStore(
 
     private fun fileNameOf(key: String): String = SigV4Signer.sha256Hex(key.toByteArray(Charsets.UTF_8)).take(32) + RECORD_SUFFIX
 
-    // The entries of one record file; a torn file is moved aside by the store (with a WARN) and reads as empty.
+    // A torn file is moved aside by the store (with a WARN) and reads as empty.
     private fun storeOf(fileName: String) = ResumeSessionStore(dir, Stored.serializer(), fileName = fileName)
 
     private fun write(record: Stored) {
@@ -118,17 +114,10 @@ internal class MultipartStore(
         return names.flatMap { storeOf(it).load().values }
     }
 
-    /**
-     * Folds the old per-upload files into per-upload records, one file at a time. Safe to run again at any point:
-     * - a record is written (atomically) BEFORE its old file is deleted, so a crash leaves the old file, the new record,
-     *   or both, never neither;
-     * - an old file whose key already has a record is a leftover of a crashed run: the newer of the two wins, and the old
-     *   file goes either way;
-     * - a file whose contents cannot be parsed is named at WARN and renamed to `<name>.corrupt` (bytes kept), so it neither blocks the
-     *   others nor is re-parsed at every start; its upload id is lost with it.
-     * An I/O exception (a record cannot be read or written) leaves that old file and the ones after it in place; the next call
-     * converts them again.
-     */
+    // Safe to run again at any point: a record is written BEFORE its old file is deleted (a crash leaves one or both,
+    // never neither); when the key already has a record the newer wins and the old file goes either way; an unparseable
+    // file is renamed to `<name>.corrupt`, so it neither blocks the others nor is re-parsed at every start.
+    // An I/O exception leaves that old file and the ones after it for the next call.
     private fun migrate() {
         val legacy = LegacyMultipartRecords.files(dir)
         if (legacy.isEmpty()) return

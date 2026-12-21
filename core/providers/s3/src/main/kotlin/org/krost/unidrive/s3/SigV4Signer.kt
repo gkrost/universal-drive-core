@@ -9,9 +9,8 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * AWS Signature Version 4 for S3, header and query (presigned) forms. Built from AWS's published algorithm and checked
- * against its published examples. The canonical request takes the path as it is already encoded (S3 does not encode
- * twice) and the query from the same encoded pairs the URL is built from.
+ * AWS Signature Version 4 for S3, header and query (presigned) forms. The canonical request takes the path as it is
+ * already encoded (S3 does not encode twice) and the query from the same encoded pairs the URL is built from.
  */
 class SigV4Signer(
     private val accessKey: String,
