@@ -18,14 +18,13 @@ import org.krost.unidrive.http.truncateErrorBody
 import kotlin.time.Duration.Companion.minutes
 
 /**
- * Dropbox sign-in and the token it yields: OAuth 2 authorization code with PKCE (a public client, no secret) and
- * `token_access_type=offline`, so the grant carries a refresh token next to the short-lived access token. The
- * browser comes back to a loopback callback ([DropboxConfig.redirectUri]). Dropbox has no device-code flow.
+ * Dropbox sign-in: OAuth 2 authorization code with PKCE (no secret) and `token_access_type=offline`, so the grant
+ * carries a refresh token. The browser returns to a loopback callback; Dropbox has no device-code flow.
  */
 class DropboxAuth(
     private val config: DropboxConfig,
     private val httpClient: HttpClient,
-    // A short timeout makes a stalled token endpoint reachable in a test; a test seam.
+    // A test seam: a short timeout makes a stalled token endpoint reachable.
     private val refreshLatch: RefreshableTokenLatch = RefreshableTokenLatch(),
 ) {
     private val log = org.slf4j.LoggerFactory.getLogger(DropboxAuth::class.java)
@@ -49,17 +48,12 @@ class DropboxAuth(
         refreshLatch.replace { token = loaded }
     }
 
-    /**
-     * Drops the grant from memory (archive#1186): [accessToken] fails as not signed
-     * in from now on, and a refresh still under way stores nothing. The token file goes only with [removeStored]
-     * (a sign-out of this instance itself); the daemon's instance leaves it to the sign-out that already removed it.
-     */
+    /** Drops the grant from memory (a refresh still under way stores nothing); the token file goes only with [removeStored]. */
     suspend fun forget(removeStored: Boolean = false) {
         refreshLatch.replace { token = null }
         if (removeStored) store.delete()
     }
 
-    /** Signs in through the browser and keeps the grant. */
     suspend fun signInWithBrowser(console: org.krost.unidrive.SignInConsole) {
         val state = java.util.UUID.randomUUID().toString()
         val verifier = Pkce.generateVerifier()
@@ -81,10 +75,9 @@ class DropboxAuth(
     }
 
     /**
-     * Persists a freshly exchanged grant (the browser flow and the no-redirect flow share it). A grant of another account
-     * than the one the profile's state belongs to ([AccountOwner], the token answer's `account_id`) is refused before
-     * anything is stored ([org.krost.unidrive.AccountChangedException]). A sign-in may replace a token.json sealed under
-     * a key this process lacks (#797); the refresh keeps the strict save.
+     * Persists a freshly exchanged grant. A grant of another account than the profile's state belongs to ([AccountOwner],
+     * the token answer's `account_id`) is refused before anything is stored ([org.krost.unidrive.AccountChangedException]).
+     * A sign-in may replace a token.json sealed under a key this process lacks; the refresh keeps the strict save.
      */
     internal fun saveToken(fresh: DropboxToken) {
         AccountOwner.requireSameUser(config.tokenPath, fresh.accountId)
@@ -93,10 +86,7 @@ class DropboxAuth(
         AccountOwner.record(config.tokenPath, fresh.accountId)
     }
 
-    /**
-     * The authorization url. With [redirect] (the browser flow) Dropbox calls back to [DropboxConfig.redirectUri];
-     * without it (archive#866) Dropbox shows the user a code to paste instead of calling back.
-     */
+    /** The authorization url. Without [redirect] Dropbox shows the user a code to paste instead of calling back. */
     internal fun authorizationUrl(
         state: String,
         challenge: String,
@@ -113,7 +103,6 @@ class DropboxAuth(
                 parameters.append("state", state)
             }.buildString()
 
-    /** The token exchange of the no-redirect flow: no `redirect_uri`, the code the user pasted. */
     internal suspend fun exchangeCodeNoRedirect(
         code: String,
         verifier: String,
@@ -144,11 +133,10 @@ class DropboxAuth(
         )
 
     /**
-     * A usable access token: the stored one, or a refreshed one when it is near its expiry or [forceRefresh] is set
-     * (the API refused it). One refresh at a time; a caller that waited for another's refresh takes its result.
-     * A caller that names the token its rejected request carried ([rejectedAccessToken]) also takes a stored
-     * token that already differs from it: another caller's refresh answered the 401, and the rotation must not
-     * run again. Without a name, the token observed at entry decides, as before.
+     * A usable access token: the stored one, or a refreshed one when it is near its expiry or [forceRefresh] is set.
+     * One refresh at a time; a caller that waited for another's refresh takes its result. Naming the token the
+     * rejected request carried ([rejectedAccessToken]) also takes a stored token that already differs from it, so the
+     * rotation does not run twice for one 401; without a name the token observed at entry decides.
      */
     suspend fun accessToken(
         forceRefresh: Boolean = false,
@@ -173,7 +161,7 @@ class DropboxAuth(
     private fun signedIn(): DropboxToken = token ?: throw AuthenticationException("Not signed in to Dropbox. Run 'unidrive auth'.")
 
     private suspend fun refresh(): DropboxToken {
-        // Read before the grant: a sign-out after this point keeps the refreshed token from being stored.
+        // Read before the grant: a sign-out after this keeps the refreshed token from being stored.
         val generation = refreshLatch.generation()
         val refreshToken = signedIn().refreshToken ?: throw AuthenticationException("The Dropbox sign-in expired. Run 'unidrive auth' again.")
         val fresh =
@@ -224,8 +212,7 @@ class DropboxAuth(
         val response = httpClient.submitForm(config.tokenUrl, form)
         val body = response.bodyAsText()
         if (!response.status.isSuccess()) tokenRefused(response.status.value, body, refreshing = previousRefreshToken != null)
-        // A decode error's message quotes the JSON it choked on — for a token answer that is the grant itself;
-        // rethrow in the same exception family with only the shape named (issue#83 E).
+        // A decode error's message quotes the JSON it choked on, and for a token answer that is the grant itself.
         val parsed =
             try {
                 json.decodeFromString(DropboxTokenResponse.serializer(), body)
@@ -254,7 +241,7 @@ class DropboxAuth(
     }
 }
 
-/** The line printed before the browser opens: Dropbox matches this string exactly against the app's redirect URIs (#142). */
+// Dropbox matches the redirect URI exactly against the app's registered ones.
 internal fun redirectNotice(redirectUri: String): String = "Redirect URI (must be registered for this app key exactly): $redirectUri"
 
 internal fun bindFailureHint(redirectUri: String): String =
@@ -262,8 +249,8 @@ internal fun bindFailureHint(redirectUri: String): String =
         "Set ${DropboxConfig.OAUTH_PORT_ENV} to a free port, rerun sign-in, and register the exact redirect URI " +
         "printed on retry with the Dropbox app."
 
-// A refresh that meets an outage or a throttle at the token endpoint (408, 429, 5xx) is retryable: it says nothing about
-// the grant. (A code exchange has no refresh token and keeps failing as a refused sign-in.)
+// A refresh that meets an outage or throttle at the token endpoint (408, 429, 5xx) is retryable and says nothing about
+// the grant; a code exchange has no refresh token and fails as a refused sign-in.
 private fun tokenRefused(
     status: Int,
     body: String,
