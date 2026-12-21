@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import org.krost.unidrive.io.OwnerOnly
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
@@ -64,7 +65,6 @@ internal class JvmDaemonDiagnostics(
         recording = null
         Files.createDirectories(diagDir)
         OwnerOnly.restrictDirectory(diagDir)
-        pruneOldRecordings()
         val path = diagDir.resolve("daemon-${STAMP.format(Instant.ofEpochMilli(nowMs()))}.jfr")
         val settings = jdk.jfr.Configuration.getConfiguration("default").settings.toMutableMap()
         PRIVATE_EVENTS.forEach { settings["$it#enabled"] = "false" }
@@ -77,6 +77,7 @@ internal class JvmDaemonDiagnostics(
                 start()
             }
         recording = started
+        pruneOldRecordings()
         return DaemonDiagnostics.Outcome.Recording(path, nowMs() + durationMs)
     }
 
@@ -100,7 +101,15 @@ internal class JvmDaemonDiagnostics(
     }
 
     private fun pruneOldRecordings() {
-        val old = Files.list(diagDir).use { s -> s.filter { it.fileName.toString().endsWith(".jfr") }.sorted().toList() }
+        val old =
+            runCatching {
+                Files.list(diagDir).use { s ->
+                    s
+                        .filter { RECORDING_NAME.matches(it.fileName.toString()) && Files.isRegularFile(it, LinkOption.NOFOLLOW_LINKS) }
+                        .sorted()
+                        .toList()
+                }
+            }.getOrDefault(emptyList())
         old.dropLast(KEEP_RECORDINGS - 1).forEach { runCatching { Files.deleteIfExists(it) } }
     }
 
@@ -110,6 +119,7 @@ internal class JvmDaemonDiagnostics(
         private const val NMT_OFF = "Native memory tracking is not enabled"
         private const val MAX_REPORT_CHARS = 64 * 1024
         private const val KEEP_RECORDINGS = 5
+        private val RECORDING_NAME = Regex("daemon-\\d{8}-\\d{6}-\\d{3}\\.jfr")
         private val PRIVATE_EVENTS = listOf("jdk.InitialEnvironmentVariable", "jdk.InitialSystemProperty", "jdk.SystemProcess")
         private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS").withZone(ZoneOffset.UTC)
     }
