@@ -69,6 +69,47 @@ class DaemonDiagRpcHandlerTest {
             assertEquals(Level.INFO, context.getLogger("org.krost.unidrive.sync.IpcServer").effectiveLevel)
         }
 
+    private fun groupsOf(line: String): String = obj(line).getValue("groups").toString()
+
+    @Test
+    fun `a reset whose group is not a string is refused and every level and deadline stays`() =
+        runTest {
+            val h = handler()
+            h.logLevel("""{"action":"set","group":"sync","level":"DEBUG","ttl_ms":60000}""")
+            h.logLevel("""{"action":"set","group":"http","level":"DEBUG","ttl_ms":90000}""")
+            val before = groupsOf(h.logLevel("""{}"""))
+            for (bad in listOf("""["http"]""", "5", "null", "true", """{"a":1}""")) {
+                assertEquals("unknown_group", error(h.logLevel("""{"action":"reset","group":$bad}""")), bad)
+                assertEquals(before, groupsOf(h.logLevel("""{}""")), bad)
+            }
+        }
+
+    @Test
+    fun `a reset with the group key omitted still resets every group`() =
+        runTest {
+            val h = handler()
+            h.logLevel("""{"action":"set","group":"sync","level":"DEBUG","ttl_ms":60000}""")
+            h.logLevel("""{"action":"set","group":"http","level":"DEBUG","ttl_ms":90000}""")
+            val after = groupsOf(h.logLevel("""{"action":"reset"}"""))
+            assertTrue("debug" !in after, after)
+            assertEquals(LogLevelPolicy.GROUPS.size, Regex("\"revert_at_ms\":null").findAll(after).count(), after)
+            assertEquals(Level.INFO, context.getLogger("org.krost.unidrive.sync.IpcServer").effectiveLevel)
+        }
+
+    @Test
+    fun `a set whose group is not a string and an action that is not a string are refused and change nothing`() =
+        runTest {
+            val h = handler()
+            h.logLevel("""{"action":"set","group":"sync","level":"DEBUG","ttl_ms":60000}""")
+            val before = groupsOf(h.logLevel("""{}"""))
+            assertEquals("unknown_group", error(h.logLevel("""{"action":"set","group":["http"],"level":"DEBUG"}""")))
+            for (bad in listOf("""["reset"]""", "5", "null", "true")) {
+                assertEquals("invalid_action", error(h.logLevel("""{"action":$bad}""")), bad)
+                assertEquals("invalid_action", error(h.logLevel("""{"action":$bad,"group":"sync"}""")), bad)
+            }
+            assertEquals(before, groupsOf(h.logLevel("""{}""")))
+        }
+
     @Test
     fun `log_level refusals are registry tokens and change nothing`() =
         runTest {

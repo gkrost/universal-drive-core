@@ -21,9 +21,13 @@ internal class DaemonDiagRpcHandler(
         val request = parse(json) ?: return error(IpcErrorTokens.InvalidRequest)
         if (!levels.available) return ErrorReply(error = IpcErrorTokens.Unsupported.token, message = "the logging backend is not logback").encode()
         val group = request.string("group")
-        when (request.string("action") ?: "get") {
+        val action = request.string("action")
+        if (action == null && "action" in request) return error(IpcErrorTokens.InvalidAction)
+        val malformedGroup = group == null && "group" in request
+        when (action ?: "get") {
             "get" -> Unit
             "set" -> {
+                if (malformedGroup) return error(IpcErrorTokens.UnknownGroup)
                 val g = group ?: return error(IpcErrorTokens.MissingGroup)
                 if (g !in LogLevelPolicy.GROUPS) return error(IpcErrorTokens.UnknownGroup)
                 val raw = request.string("level") ?: return error(IpcErrorTokens.MissingLevel)
@@ -34,7 +38,7 @@ internal class DaemonDiagRpcHandler(
                 levels.set(g, level, ttlMs)
             }
             "reset" -> {
-                if (group != null && group !in LogLevelPolicy.GROUPS) return error(IpcErrorTokens.UnknownGroup)
+                if (malformedGroup || (group != null && group !in LogLevelPolicy.GROUPS)) return error(IpcErrorTokens.UnknownGroup)
                 levels.reset(group)
             }
             else -> return error(IpcErrorTokens.InvalidAction)
