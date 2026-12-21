@@ -13,11 +13,10 @@ import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * The symmetric master key of the `aes-gcm-sym` content algorithm ([AesGcmStrategy.symmetric]), one per
- * installation, beside the other X-tra key stores. Nothing in this chain is public-key cryptography: the passphrase
- * derives a key-encryption key (PBKDF2-HMAC-SHA256), that key seals a random 256-bit master key (AES-256-GCM), and the
- * master key wraps each per-file key (AES-256-GCM). AES-256 keeps its security margin against a quantum attacker
- * (Grover halves it to 128 bits), where the RSA-2048 wrap of `aes-gcm` and the X25519 wrap of `age-v1` fall to Shor.
+ * The symmetric master key of the `aes-gcm-sym` algorithm ([AesGcmStrategy.symmetric]), one per installation. No
+ * public-key cryptography: the passphrase derives a key-encryption key (PBKDF2-HMAC-SHA256), that key seals a random
+ * 256-bit master key (AES-256-GCM), and the master key wraps each per-file key (AES-256-GCM). AES-256 keeps a 128-bit
+ * margin against Grover, where the RSA wrap of `aes-gcm` and the X25519 wrap of `age-v1` fall to Shor.
  *
  * Key file layout (86 bytes), all integers big-endian:
  * ```
@@ -30,27 +29,21 @@ import javax.crypto.spec.SecretKeySpec
  *     26   12  GCM nonce
  *     38   48  AES-256-GCM(kek, master key (32)) ‖ tag (16), associated data = bytes 0..37
  * ```
- * The associated data binds the KDF parameters: an iteration count lowered in place fails the seal like a wrong
- * passphrase. The upper bound keeps a changed count from turning a load into a CPU burn before the seal is checked.
+ * The associated data binds the KDF parameters, so a lowered iteration count fails the seal like a wrong passphrase;
+ * the upper bound keeps a changed count from becoming a CPU burn before the seal is checked.
  *
  * Wrapped file key (the [XtraHeader] slot, 60 bytes): `nonce (12) ‖ AES-256-GCM(master key, file key (32)) ‖ tag (16)`,
- * associated data [WRAP_LABEL]. AES-GCM rather than AES-KW (RFC 3394): the module already seals everything with the
- * JDK's AES-GCM, so the wrap adds no second primitive and no provider dependency, and its tag is the same 128-bit check
- * every other seal here makes. Its one cost, a random 96-bit nonce per wrap, bounds one master key to about 2^32
- * wraps (files written) before nonce collisions become a concern, which is far above any profile's file count.
- *
- * The passphrase is the one X-tra passphrase every key file shares ([XtraKeyManager.MIN_PASSPHRASE_LENGTH] applies).
- * Writes are owner-only and atomic with verify-before-replace, as for every X-tra key file.
+ * associated data [WRAP_LABEL]. AES-GCM rather than AES-KW, so the wrap adds no second primitive; its random 96-bit
+ * nonce bounds one master key to about 2^32 wraps, far above any profile's file count.
  */
 class XtraSymmetricKeyStore(
     private val keyPath: Path,
 ) {
     private var masterKey: ByteArray? = null
 
-    /** The key file's bytes the master key came from: a change re-seals it only over the same file (#1065). */
+    /** The key file's bytes the master key came from: a change re-seals it only over the same file. */
     private var loadedFile: ByteArray? = null
 
-    /** The key file's path, for messages that name it. */
     val path: Path
         get() = keyPath
 
@@ -60,9 +53,8 @@ class XtraSymmetricKeyStore(
     fun exists(): Boolean = Files.exists(keyPath)
 
     /**
-     * A fresh random master key under [passphrase]; never over an existing key file (it is every file's only key). The
-     * install is a create-new ([createKeyFileExclusively]): of two generates racing for one path exactly one lands, and
-     * the other throws [IllegalStateException] holding no key.
+     * A fresh random master key under [passphrase], never over an existing key file; a create-new, so of two racing
+     * generates one lands and the other throws [IllegalStateException].
      */
     fun generate(passphrase: CharArray) {
         requirePassphrase(passphrase)
@@ -72,21 +64,16 @@ class XtraSymmetricKeyStore(
         masterKey = key
     }
 
-    /** Opens the key file; a wrong passphrase or a changed file fails here (`AEADBadTagException`). */
     fun load(passphrase: CharArray) {
         val blob = Files.readAllBytes(keyPath)
         masterKey = openKeyFile(blob, passphrase, keyPath.toString())
         loadedFile = blob
     }
 
-    /** Whether [passphrase] opens the key file. */
     fun opens(passphrase: CharArray): Boolean =
         runCatching { openKeyFile(Files.readAllBytes(keyPath), passphrase, keyPath.toString()).fill(0) }.isSuccess
 
-    /**
-     * Re-seals the loaded master key under [newPassphrase]; the master key (what decrypts the files) is unchanged. Under
-     * the imports' lock the file must still be the one the key was loaded from (#1065): a key imported since stays.
-     */
+    /** Re-seals the loaded master key under [newPassphrase]; refused if the file changed since the load (an import). */
     fun changePassphrase(newPassphrase: CharArray) {
         val key = checkNotNull(masterKey) { "Key not loaded — call load() first" }
         requirePassphrase(newPassphrase)
@@ -96,7 +83,6 @@ class XtraSymmetricKeyStore(
         }
     }
 
-    /** The header slot for [fileKey]: `nonce ‖ AES-256-GCM(master key, file key) ‖ tag`. */
     fun wrapKey(fileKey: ByteArray): ByteArray {
         val key = checkNotNull(masterKey) { "Key not loaded" }
         val nonce = ByteArray(NONCE_LENGTH).also { SecureRandom().nextBytes(it) }
@@ -113,17 +99,12 @@ class XtraSymmetricKeyStore(
         return gcm(Cipher.DECRYPT_MODE, key, nonce, WRAP_LABEL).doFinal(wrapped, NONCE_LENGTH, wrapped.size - NONCE_LENGTH)
     }
 
-    /** The key file as stored: it opens only under its passphrase, so the export is safe to keep offline. */
     fun exportKey(): ByteArray = Files.readAllBytes(keyPath)
 
     /**
-     * Installs [data] as this installation's key file. Never replaces one without [force]; a forced replace keeps the
-     * retired file beside the new one. The layout is checked here (magic, version, length); whether the passphrase
-     * opens it is the caller's probe, as for the RSA key file.
-     *
-     * The check, the backup and the install are one step ([withKeyFileLock]). Into an installation without a key the
-     * install is a create-new ([createKeyFileExclusively]), so of two imports racing for it exactly one lands and the
-     * other throws [IllegalStateException]; two forced imports each retire the key the other left, and none is lost.
+     * Installs [data] as this installation's key file; never replaces one without [force], and a forced replace keeps the
+     * retired file. Only the layout is checked here; whether the passphrase opens it is the caller's probe. Check, backup
+     * and install are one step; without an existing key the install is a create-new, so one of two racing imports lands.
      */
     fun importKey(
         data: ByteArray,
@@ -143,18 +124,14 @@ class XtraSymmetricKeyStore(
     }
 
     companion object {
-        /** The wrapped file key's length in the header slot. */
         const val WRAPPED_KEY_LENGTH = 12 + 32 + 16
 
-        /** The key file's length. */
         const val KEY_FILE_LENGTH = 86
 
         /** The associated data of every file-key wrap: a wrap is never confused with another use of the master key. */
         val WRAP_LABEL: ByteArray = FrozenNames.XTRA_SYM_WRAP_LABEL.toByteArray(Charsets.US_ASCII)
     }
 }
-
-// ── The key file envelope, file-level so the class stays small ────────────────────────────────────────────────
 
 private val MAGIC = "XSYM".toByteArray(Charsets.US_ASCII)
 private const val VERSION: Byte = 1
@@ -214,8 +191,7 @@ private fun openKeyFile(
     }
 }
 
-// archive#1053, the vault's rule: the key file is the only copy of what decrypts the account's content, so the new
-// bytes replace the old only once they open back to the key that was written.
+// The key file is the only copy of what decrypts the content: the new bytes replace the old only once they open back.
 private fun writeKeyFile(
     keyPath: Path,
     passphrase: CharArray,

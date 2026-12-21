@@ -6,12 +6,11 @@ import org.krost.unidrive.DeleteRequest
 import org.slf4j.Logger
 
 /**
- * [S3Provider.deleteMany] (gkrost/unidrive-cli#972): the file ids of [items] go to `DeleteObjects` up to
- * [S3Api.MAX_BATCH_DELETE] keys per call; a folder id (a trailing slash) and the empty key keep their single delete
- * ([single]). One answer per item, in order: null when its key is gone, else the error its own `deleteById` would have
- * thrown. A key S3 reports as not deleted fails every item that names it; a call that is refused or fails as a whole (a
- * vendor without `DeleteObjects`, a key it will not address) is asked key by key, except a refused sign-in, which answers every item that has not been
- * deleted and sends nothing more, so one bad item never takes the others with it.
+ * [S3Provider.deleteMany]: the file ids of [items] go to `DeleteObjects`, up to [S3Api.MAX_BATCH_DELETE] keys per call; a
+ * folder id (trailing slash) and the empty key keep their [single] delete. One answer per item, in order: null when its key
+ * is gone, else the error its own `deleteById` would have thrown. A call that fails as a whole (a vendor without
+ * `DeleteObjects`, a key it will not address) is redone key by key; a refused sign-in answers every remaining item and sends
+ * nothing more, so one bad item never takes the others with it.
  */
 @Suppress("TooGenericExceptionCaught") // each failure is the item's own answer, handed back unchanged
 internal suspend fun deleteFileKeys(
@@ -59,7 +58,7 @@ private suspend fun deleteKeyCatching(
         e
     }
 
-/** What `DeleteObjects` refused of [keys] as the errors their own DELETE would raise; null when the call must be redone key by key (or [onAuth] saw the sign-in refused). */
+// Null: the call must be redone key by key, or [onAuth] saw the sign-in refused.
 @Suppress("TooGenericExceptionCaught") // a failed batch is retried key by key
 private suspend fun refusalsOf(
     api: S3Api,

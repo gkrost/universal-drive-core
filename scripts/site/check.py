@@ -8,8 +8,14 @@ another origin, a meta Content-Security-Policy. Content pages (all but 404.html)
 footer's .foot-base and a canonical link equal to og:url that names the page itself.
 
 Stylesheets: no @import and no url(), so the CSS loads nothing.
+
+Release: with a second argument, the site's release.json (site/release.json), the pages must name exactly that release
+(scripts/site/release.py): the latest version and its date, the assets, the upcoming entry. A placeholder left in a page
+({{version}} and the like, filled in by build.py) fails with or without the argument.
 """
 import pathlib, re, sys
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import release
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, unquote
 
@@ -20,6 +26,7 @@ RESOURCE_SRC = {'img', 'script', 'iframe', 'source', 'audio', 'video', 'embed', 
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'site').resolve()
 errors = []
+release_file = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else None
 
 
 def own(url):
@@ -130,6 +137,14 @@ for file, page in pages.items():
             names = target_of(root / 'index.html', unquote(urlsplit(page.canonical).path).lstrip('/'))
             if not own(page.canonical) or names != file:
                 errors.append(f'{file}: canonical {page.canonical} does not name this page')
+
+for file in pages:
+    if re.search(r'\{\{\s*[a-z_]+\s*\}\}', file.read_text(encoding='utf-8')):
+        errors.append(f'{file}: a release placeholder was not rendered (build.py renders it from site/release.json)')
+if release_file:
+    data = release.load(release_file.parent) if release_file.name == 'release.json' else None
+    if data is None: errors.append(f'{release_file}: not a release.json')
+    else: errors += release.problems(root, data)
 
 for css in root.rglob('*.css'):
     text = css.read_text(encoding='utf-8')

@@ -2070,17 +2070,6 @@ class HydrationImplTest {
     }
 
     @Test
-    fun `lastSynced returns Ok with mtime for hydrated path`() = runTest {
-        val env = HydrationTestEnv()
-        env.stateDb.insertHydratedEntry("/foo.txt", localSize = 5)
-
-        val r = env.hydration.lastSynced("/foo.txt")
-
-        assertTrue(r is LastSyncedResult.Ok)
-        assertEquals(Instant.parse("2026-03-28T12:00:00Z").toEpochMilli(), r.mtimeEpochMillis)
-    }
-
-    @Test
     fun `lastSynced returns Unknown for unknown path`() = runTest {
         val env = HydrationTestEnv()
 

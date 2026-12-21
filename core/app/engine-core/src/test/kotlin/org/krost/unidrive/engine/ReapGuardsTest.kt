@@ -1,6 +1,8 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.sync.model.replayWatermark
+import org.krost.unidrive.sync.model.replaysAsEdit
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -8,6 +10,7 @@ import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
@@ -35,6 +38,9 @@ class ReapGuardsTest {
 
     private val watermark = Instant.parse("2026-03-01T00:00:00Z")
 
+    // The cache copy's mtime the row recorded when it landed; the settle stamp (lastSynced) comes after it.
+    private val baseline = watermark.minusSeconds(60)
+
     private fun row(
         path: String,
         remoteId: String? = "id-$path",
@@ -45,8 +51,8 @@ class ReapGuardsTest {
         remoteHash = null,
         remoteSize = 1,
         remoteModified = null,
-        localMtime = 1,
-        localSize = 1,
+        localMtime = baseline.toEpochMilli(),
+        localSize = 5,
         isFolder = false,
         isPinned = false,
         isHydrated = hydrated,
@@ -65,17 +71,99 @@ class ReapGuardsTest {
     }
 
     @Test
+    fun sizeChangeDuringEviction() {
+        val path = "/race.txt"
+        cacheFile(path, baseline)
+        val file = cacheRoot.resolve("race.txt")
+        val snapshot = cacheEvictionSnapshot(path, guards(), org.slf4j.LoggerFactory.getLogger("test"))!!
+        assertFalse(guards().holdsUnsyncedEdit(path, row(path)))
+        Files.writeString(file, "longer bytes")
+        Files.setLastModifiedTime(file, FileTime.from(baseline))
+        evictCacheCopies(listOf(snapshot), guards())
+        assertTrue(Files.exists(file), "edited file was deleted")
+    }
+
+    @Test
+    fun sizeChangeAfterSettlement() {
+        val path = "/after.txt"
+        cacheFile(path, baseline)
+        val file = cacheRoot.resolve("after.txt")
+        Files.writeString(file, "longer bytes")
+        Files.setLastModifiedTime(file, FileTime.from(baseline))
+        assertTrue(guards().holdsUnsyncedEdit(path, row(path)))
+    }
+    @Test
     fun `a cache copy newer than the row's last-synced watermark is an unsynced edit`() {
         cacheFile("/edited.txt", watermark.plusSeconds(60))
         assertTrue(guards().holdsUnsyncedEdit("/edited.txt", row("/edited.txt")))
     }
 
     @Test
-    fun `a cache copy no newer than the watermark is not`() {
-        cacheFile("/clean.txt", watermark.minusSeconds(60))
-        cacheFile("/same.txt", watermark)
+    fun `the untouched cache copy is not an unsynced edit`() {
+        cacheFile("/clean.txt", baseline)
+        cacheFile("/older.txt", baseline.minusSeconds(60))
         assertFalse(guards().holdsUnsyncedEdit("/clean.txt", row("/clean.txt")))
-        assertFalse(guards().holdsUnsyncedEdit("/same.txt", row("/same.txt")))
+        assertFalse(guards().holdsUnsyncedEdit("/older.txt", row("/older.txt")))
+    }
+
+    @Test
+    fun `a copy the recovery scanner would replay is held even when it is not past the settle stamp`() {
+        // `cp -p` over the cache copy: new bytes, an mtime between the baseline and the settle stamp.
+        cacheFile("/between.txt", baseline.plusSeconds(30))
+        cacheFile("/at-settle.txt", watermark)
+        cacheFile("/one-past.txt", baseline.plusMillis(1))
+        for (path in listOf("/between.txt", "/at-settle.txt", "/one-past.txt")) {
+            val row = row(path)
+            val copy = Files.getLastModifiedTime(cacheRoot.resolve(path.removePrefix("/"))).toMillis()
+            assertTrue(copy >= row.replayWatermark()!!, "precondition: the scanner replays $path")
+            assertTrue(row.replaysAsEdit(copy, 5), "precondition: $path is not the untouched copy")
+            assertTrue(guards().holdsUnsyncedEdit(path, row), "$path: what the scanner replays may not be reaped")
+        }
+    }
+
+    @Test
+    fun `the guard holds what the recovery scanner replays, except the untouched copy`() {
+        // One function decides both; the guard also keeps its own older rule (a copy past the settle stamp).
+        val settled = row("/grid.txt")
+        val unsettled = settled.copy(lastSynced = baseline)
+        val notHydrated = settled.copy(isHydrated = false)
+        for (entry in listOf(settled, unsettled, notHydrated)) {
+            for (offset in listOf(-1000L, -1L, 0L, 1L, 2L, 30_000L, 60_000L, 61_000L)) {
+                val copy = baseline.plusMillis(offset)
+                cacheFile("/grid.txt", copy)
+                val replays = copy.toEpochMilli() >= entry.replayWatermark()!!
+                val untouched = copy.toEpochMilli() == entry.localMtime
+                val pastSettle = copy.isAfter(entry.lastSynced)
+                assertEquals(
+                    (replays && !untouched) || pastSettle,
+                    guards().holdsUnsyncedEdit("/grid.txt", entry),
+                    "hydrated=${entry.isHydrated} settled=${entry.lastSynced} copy=$copy",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `a row settled in the same millisecond as its copy does not hold the untouched copy`() {
+        // Rows written before landings stamped past their copy: the scanner replays the untouched copy (no edit, the
+        // same bytes); holding it would refuse every reap and recursive rmdir of a clean file.
+        val legacy = row("/legacy.txt").copy(lastSynced = baseline)
+        cacheFile("/legacy.txt", baseline)
+        assertFalse(guards().holdsUnsyncedEdit("/legacy.txt", legacy))
+
+        val file = cacheRoot.resolve("legacy.txt")
+        Files.writeString(file, "longer bytes")
+        Files.setLastModifiedTime(file, FileTime.from(baseline))
+        assertTrue(guards().holdsUnsyncedEdit("/legacy.txt", legacy), "same mtime, other size: an edit")
+    }
+
+    @Test
+    fun `a row with no recorded mtime keeps the settle-stamp rule only`() {
+        val row = row("/nomtime.txt").copy(localMtime = null)
+        cacheFile("/nomtime.txt", watermark.minusSeconds(1))
+        assertFalse(guards().holdsUnsyncedEdit("/nomtime.txt", row))
+        cacheFile("/nomtime.txt", watermark.plusSeconds(1))
+        assertTrue(guards().holdsUnsyncedEdit("/nomtime.txt", row))
     }
 
     @Test

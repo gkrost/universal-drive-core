@@ -8,6 +8,8 @@ import org.krost.unidrive.auth.CredentialSeal
 import org.krost.unidrive.auth.KeyedCredentialProtector
 import org.krost.unidrive.sync.ConfigSecretSeal
 import org.krost.unidrive.sync.ConfigSecrets
+import org.krost.unidrive.sync.ProfileInfo
+import org.krost.unidrive.sync.RawProvider
 import org.krost.unidrive.sync.Vault
 import org.krost.unidrive.testing.TestScratch
 import picocli.CommandLine
@@ -44,18 +46,18 @@ class JsonNeverPromptsTest {
     @BeforeTest
     fun setUp() {
         dir = TestScratch.directory("json-never-prompts")
-        val remote = Files.createDirectories(dir.resolve("remote"))
-        val local = Files.createDirectories(dir.resolve("local"))
+        // #1392: the vault is read only for a profile with vaulted fields, so the fixture's secret_access_key
+        // lives only in the vault: the vault-backed refusals below keep their profile under the skip.
         Files.writeString(
             dir.resolve("config.toml"),
             """
             [providers.test]
-            type = "localfs"
-            sync_root = "${local.toString().replace('\\', '/')}"
-            root_path = "${remote.toString().replace('\\', '/')}"
+            type = "s3"
+            bucket = "synthetic-bucket"
+            access_key_id = "synthetic-access-key-id"
             """.trimIndent() + "\n",
         )
-        Vault(dir.resolve("vault.enc")).write(vaultPass.toCharArray(), mapOf("test" to mapOf("password" to "synthetic")))
+        Vault(dir.resolve("vault.enc")).write(vaultPass.toCharArray(), mapOf("test" to mapOf("secret_access_key" to "synthetic")))
         System.setOut(PrintStream(out, true, Charsets.UTF_8))
         System.setErr(PrintStream(err, true, Charsets.UTF_8))
         System.setIn(
@@ -142,7 +144,7 @@ class JsonNeverPromptsTest {
     @Test
     fun `human_mode_still_prompts_for_the_vault_passphrase`() {
         val main = newMain().apply { nonInteractive = false }
-        main.createProvider()
+        main.createProvider().close()
         assertEquals(1, consoleReads, "without --json the passphrase is asked for on the console")
         assertTrue(err.toByteArray().isEmpty() || !err.toString(Charsets.UTF_8).contains("Error"))
     }
@@ -207,7 +209,12 @@ class JsonNeverPromptsTest {
     @Test
     fun `a locked vault does not fail the credential health of a profile that needs no vaulted field`() {
         val main = newMain().apply { nonInteractive = true }
-        main.checkCredentialHealth(main.resolveCurrentProfile(), dir)
+        val independent =
+            ProfileInfo(
+                "test", "s3", dir,
+                RawProvider(type = "s3", bucket = "synthetic-bucket", access_key_id = "synthetic-access-key-id", secret_access_key = "synthetic-config-secret"),
+            )
+        main.checkCredentialHealth(independent, dir)
         assertEquals(0, consoleReads)
     }
 

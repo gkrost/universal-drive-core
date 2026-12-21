@@ -15,10 +15,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Installs [bytes] as the new key file [keyPath] only if no file is there, atomically: two initializations (or imports)
- * racing for one key file leave exactly one key, the first to land, and the other refuses ([IllegalStateException]) before
- * its key encrypted anything. A replace would let the second silently overwrite the first, and every file the first key
- * already sealed would become unreadable.
+ * Installs [bytes] as the new key file [keyPath] only if no file is there, atomically: of two initializations (or
+ * imports) racing for one path, the first lands and the other refuses ([IllegalStateException]) before its key
+ * encrypted anything. A replace would make every file the first key sealed unreadable.
  */
 internal fun createKeyFileExclusively(
     keyPath: Path,
@@ -37,13 +36,11 @@ internal fun createKeyFileExclusively(
 }
 
 /**
- * Writes [bytes] to [target] only if nothing is there (a dangling link included), or throws [FileAlreadyExistsException]
- * and leaves what is there: the key files' install and the CLI's key exports, which must never replace a file (#1066).
- *
- * The bytes go first to an owner-only staged sibling (written, synced and checked by [verify] through
- * [OwnerOnlyAtomicWrite]), which is then hard-linked to [target]: creating a link fails when the target exists, on
- * POSIX and on NTFS alike, so the existence check and the install are one step. A file system without hard links
- * (FAT, exFAT, some shares) falls back to [publishByMove].
+ * Writes [bytes] to [target] only if nothing is there (a dangling link included), or throws
+ * [FileAlreadyExistsException] and leaves what is there. The bytes go first to an owner-only staged sibling (synced and
+ * checked by [verify]), which is then hard-linked to [target]: creating a link fails when the target exists, on POSIX
+ * and NTFS alike, so existence check and install are one step. Without hard links (FAT, exFAT, some shares) it falls
+ * back to [publishByMove].
  */
 fun createOwnerOnlyExclusively(
     target: Path,
@@ -69,11 +66,10 @@ fun createOwnerOnlyExclusively(
 }
 
 /**
- * Publishes [staged] at [target] where hard links are not available: a create-new placeholder takes the name (it fails
- * with [FileAlreadyExistsException] on anything there, a dangling link included), and the staged file then replaces that
- * placeholder in one rename, so a file landing at [target] meanwhile is refused instead of replaced. The rename keeps the
- * staged file itself, so the published file has the staged file's owner-only permissions; the placeholder is empty. A
- * crash between the two steps leaves an empty file at [target], which the next export or install refuses by name.
+ * Publishes [staged] at [target] where hard links are unavailable: a create-new placeholder takes the name (failing on
+ * anything there, a dangling link included), then one rename replaces it, so a file landing at [target] meanwhile is
+ * refused instead of replaced. A crash between the two steps leaves an empty file at [target], which the next export or
+ * install refuses by name.
  */
 internal fun publishByMove(
     staged: Path,
@@ -85,10 +81,9 @@ internal fun publishByMove(
 
 /**
  * Runs [action] holding the one lock every replacement of the key file [keyPath] takes, across threads and processes: a
- * monitor per path for this JVM (a file lock does not exclude two threads of one process) and an exclusive lock on the
- * persistent `<key file>.lock` beside it, the pattern of the config transaction. The key file is every encrypted file's only
- * key, so a replacement is a check, a backup of the key it retires and the replace as one step: two forced imports
- * interleaving would otherwise both retire the same key and the first import's key would be gone with no copy.
+ * monitor per path for this JVM (a file lock does not exclude two threads of one process) plus an exclusive lock on the
+ * persistent `<key file>.lock`. The key file is every encrypted file's only key, so check, backup of the retired key
+ * and replace are one step: two forced imports interleaving would otherwise retire the same key and lose the first.
  */
 internal fun <T> withKeyFileLock(
     keyPath: Path,
@@ -109,7 +104,7 @@ internal fun <T> withKeyFileLock(
 
 private val keyFileMonitors = ConcurrentHashMap<Path, Any>()
 
-/** The refusal of a change-passphrase whose loaded key no longer is the one in [keyPath] (#1065). */
+/** The refusal of a change-passphrase whose loaded key is no longer the one in [keyPath]. */
 internal fun keyFileChangedSinceLoad(keyPath: Path): String =
     "The X-tra key file at $keyPath changed since this run loaded it (another run replaced it); the passphrase was not " +
         "changed and the key now there is unchanged. Run the change again."
@@ -130,9 +125,9 @@ private fun createLockFile(lockPath: Path) {
 }
 
 /**
- * Copies the key file [keyPath] to a retired sibling `<name>.bak-<millis>` (the next free millisecond when that name is
- * taken, so a retired key is never overwritten by a later one) before a forced import replaces it, so the files the old
- * key encrypted stay decryptable after the import turns out to be the wrong one. Call it inside [withKeyFileLock].
+ * Copies the key file [keyPath] to a retired sibling `<name>.bak-<millis>` (the next free millisecond if taken) before
+ * a forced import replaces it, so the files the old key encrypted stay decryptable if the import was the wrong one.
+ * Call it inside [withKeyFileLock].
  */
 internal fun retireKeyFile(keyPath: Path) {
     var stamp = System.currentTimeMillis()

@@ -925,17 +925,15 @@ class MountEngine private constructor(
                 // this is the current truth. Without it a remote that changed size since the last
                 // enumeration leaves remoteSize stale, and the openForRead size guard would EIO a
                 // perfectly valid re-download.
-                // archive#560 U6: the cache copy is the row's only local file (no sync root). Its stats
-                // become the baseline: HydrationImpl.lastSynced() and the co-daemon's crash-recovery
-                // scanner use this localMtime as their watermark, so an external cache write after
-                // this point is a dirty overwrite the replay picks up.
+                // The cache copy is the row's only local file: its stats become the baseline of lastSynced's
+                // watermark, so a later external cache write is a dirty overwrite the co-daemon's replay picks up.
                 val current = db.getEntry(path) ?: entry
                 val rebaselined = current.copy(
                     isHydrated = true,
                     remoteSize = downloadedSize,
                     localMtime = Files.getLastModifiedTime(cachePath).toMillis(),
                     localSize = Files.size(cachePath),
-                    lastSynced = Instant.now(),
+                    lastSynced = landingWatermark(Instant.now(), Files.getLastModifiedTime(cachePath).toMillis()),
                     cacheBacked = true,
                     // The cache copy is the cloud's now: a mark left by an edit whose copy is gone (see servesFromLocalCopy) ends.
                     editBase = null,

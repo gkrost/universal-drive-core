@@ -40,30 +40,15 @@ import org.krost.unidrive.io.withLocalIoRetry
 /** The [ContentProof.method] of a localfs answer: both files were read and compared byte for byte. */
 internal const val METHOD_BYTE_COMPARE = "byte_compare"
 
-// A staging file whose mtime is older than this has no writer: it is the orphan of an engine killed
-// mid-upload (#1560). Safe because an upload in flight touches its staging file's mtime continuously —
-// every write of the copy refreshes it, and nothing else ever sets it: the source's possibly-years-old
-// mtime goes onto the placed file after the placement, never onto the staging file. A live staging file
-// reads fresh at every moment, however long the scheduler parks its writer between two calls; an hour
-// of silence cannot be a live upload on the local storage localfs is for, it can only be a kill.
+// A staging file older than this has no writer: it is the orphan of an engine killed mid-upload. Safe because every
+// write of a live copy refreshes the staging file's mtime and nothing else sets it (the source's mtime goes onto the
+// placed file only after the placement).
 private const val STALE_STAGING_MAX_AGE_MS = 60L * 60 * 1000
 
 /**
- * A no-auth, local-filesystem [CloudProvider]. Treats one local directory
- * ([root], the profile's `root_path`) as the "cloud": every remote path maps to
- * a file under [root].
- *
- * Purpose: offline development and testing. There is no network and no
- * credentials, and [authenticate] always succeeds — so a daemon configured with
- * a `localfs` profile passes `DaemonRuntime`'s auth-before-bind gate and binds
- * its IPC socket without any cloud round-trip. This is the missing piece that
- * `ProviderRegistry.defaultProvider()` and the `SyncConfig` docs already
- * reference ("localfs … never fails the auth step") but the greenfield rewrite
- * never carried over.
- *
- * Remote paths are POSIX-style with a leading slash (`/dir/file.txt`); `/` is the
- * root. All path mapping is anti-traversal: a resolved path that escapes [root]
- * is rejected.
+ * A no-auth, local-filesystem [CloudProvider] for offline development and testing: one local directory ([root], the
+ * profile's `root_path`) is the "cloud". Remote paths are POSIX-style with a leading slash; `/` is the root. A
+ * resolved path that escapes [root] is rejected.
  */
 class LocalFsProvider(
     root: Path,
@@ -85,16 +70,12 @@ class LocalFsProvider(
         withContext(Dispatchers.IO) {
             refuseVanishedRoot()
             Files.createDirectories(rootNorm)
-            // archive#910: the account is a two-way mirror, so "authenticated" has to mean the root is
-            // actually usable, not merely present — a profile pointed at an unreadable or
-            // read-only directory must fail here with its token instead of surfacing later as
-            // a mysterious `io` error on the first transfer.
+            // "Authenticated" means the root is usable, not merely present: fail here with the token, not as an `io` error later.
             val token = RootAccess.validate(rootNorm)
             if (token != null) {
                 throw ProviderException("localfs $token: $rootNorm is not usable as a sync root")
             }
-            // #1560: the start is the moment the root is owed its sweep of staging files left by a killed
-            // engine — before any upload of this process can stage one of its own.
+            // Before any upload of this process stages a file of its own.
             sweepStaleStagingUnderRoot()
         }
         rootSeenMarker?.let { rememberRoot(it) }
@@ -102,16 +83,14 @@ class LocalFsProvider(
         log.debug("localfs authenticated, root={}", rootNorm)
     }
 
-    // [authenticate] is a check of the root directory alone: there are no stored credentials to pick up and
-    // nothing interactive it could fall back to, so the reload decision is that same check.
+    // authenticate is a check of the root alone: there are no stored credentials to reload.
     override suspend fun reloadCredentials() {
         authenticate()
     }
 
-    // A root below a mount point that is not mounted (an unplugged drive, a share not yet connected) is gone.
-    // Re-created empty, it would read as a complete, empty drive and the next sync would delete every mirrored
-    // file. Only a root this profile has never seen is created, and that goes for a write below it as well:
-    // createDirectories of an upload's or a folder's parent would make the root again.
+    // A root below an unmounted mount point (unplugged drive, share not connected) is gone. Re-created empty it would
+    // read as a complete, empty drive and the next sync would delete every mirrored file. Only a never-seen root is
+    // created, and writes call this first because createDirectories of a parent would make the root again.
     private fun refuseVanishedRoot() {
         if (rootSeenMarker != null && !Files.exists(rootNorm) && Files.exists(rootSeenMarker)) {
             throw ProviderException(vanishedRootMessage(rootNorm))
@@ -126,28 +105,22 @@ class LocalFsProvider(
                     Files.createFile(marker)
                 }
             } catch (e: java.io.IOException) {
-                // Without the marker the next start behaves as today: a missing root is created.
+                // Without the marker the next start creates a missing root.
                 log.warn("localfs: cannot record that the root was seen ({}): {}", LogPath.of(marker), e.javaClass.simpleName)
                 log.debug("localfs: cannot record that the root was seen ({}): {}", marker, e.message)
             }
         }
     }
 
-    // ── path mapping (anti-traversal) ───────────────────────────────────────
-
     private fun toLocal(remotePath: String): Path {
-        // Strip only path separators, never whitespace: a remote filename may legally
-        // start or end with spaces (e.g. "/dir/report "), and trimming them here would
-        // silently redirect reads/writes to the wrong file.
+        // Only separators, never whitespace: a name may legally start or end with spaces ("/dir/report ").
         val rel = remotePath.trim('/')
         val resolved = if (rel.isEmpty()) rootNorm else rootNorm.resolve(rel).normalize()
         require(resolved == rootNorm || resolved.startsWith(rootNorm)) {
             "path escapes localfs root: $remotePath"
         }
-        // Symlink-aware guard: a symlink *under* the root can still point outside it, and the
-        // java.nio operations below follow symlinks — so the lexical check alone would let a
-        // read/write/delete escape through a symlinked directory. Resolve the real path of the
-        // deepest existing ancestor and require it to stay within the real root.
+        // A symlink under the root can point outside it and java.nio follows it, so the lexical check alone is not
+        // enough: the deepest existing ancestor's real path must stay within the real root.
         if (Files.exists(rootNorm)) {
             val realRoot = realPathOf(rootNorm)
             var probe = resolved
@@ -168,7 +141,6 @@ class LocalFsProvider(
         return toItem(norm, Files.isDirectory(norm), Files.readAttributes(norm, BasicFileAttributes::class.java))
     }
 
-    /** The item for [norm] (absolute, normalized) from attributes already read: the walk's own, no further syscall. */
     private fun toItem(
         norm: Path,
         isDir: Boolean,
@@ -191,13 +163,8 @@ class LocalFsProvider(
         )
     }
 
-    /**
-     * True when an existing [local] entry's real path stays within the real root — the
-     * symlink-safe filter for enumeration (listChildren / delta), mirroring [toLocal]'s
-     * guard for direct operations. False if the path can't be resolved.
-     */
-    // Test seams: told of every real-path resolution (gkrost/unidrive-cli#877 item 7), of each listed child before its
-    // attributes are read (it can vanish under a live sync), and of each walked folder before it reads its own afresh.
+    // Test seams: told of every real-path resolution, of each listed child before its attributes are read (it can
+    // vanish under a live sync), and of each walked folder before it reads its own afresh.
     internal var realPathObserver: ((Path) -> Unit)? = null
     internal var beforeChildAttributes: ((Path) -> Unit)? = null
     internal var beforeFolderAttributes: ((Path) -> Unit)? = null
@@ -207,6 +174,7 @@ class LocalFsProvider(
         return path.toRealPath()
     }
 
+    // The symlink-safe filter for enumeration, mirroring toLocal's guard; false if the path cannot be resolved.
     private fun withinRoot(
         local: Path,
         realRoot: Path,
@@ -216,14 +184,10 @@ class LocalFsProvider(
             real == realRoot || real.startsWith(realRoot)
         }.getOrDefault(false)
 
-    /**
-     * The walk's item for [path], or null when it is not to be listed. A plain file or directory reached by the walk
-     * lies in a directory already proved to be within the root, so it is within the root too: no real-path check. A
-     * plain file is built from the walk's [attrs] alone. A directory reads its attributes afresh: on Windows the walk
-     * takes them from the parent's listing, where NTFS updates a directory's modification time late. That is one read
-     * (gkrost/universal-drive-core#1172), and that read, not the walk, says folder or file. Only a link or a reparse
-     * point (a Windows junction reads as "other") pays the real-path check, as before.
-     */
+    // The walk's item for [path], or null when it is not to be listed. A plain file or directory lies in a directory
+    // already proved to be within the root: no real-path check; only a link or reparse point (a Windows junction
+    // reads as "other") pays one. A directory reads its attributes afresh because on Windows the walk takes them from
+    // the parent's listing, where NTFS updates a directory's mtime late.
     private fun walkedItem(
         path: Path,
         attrs: BasicFileAttributes,
@@ -231,7 +195,7 @@ class LocalFsProvider(
     ): CloudItem? {
         val norm = path.toAbsolutePath().normalize()
         val plain = !attrs.isSymbolicLink && !attrs.isOther
-        // The provider's own in-progress upload (#1171) is not the user's file: never listed, so no row and no tombstone follow.
+        // The provider's own in-progress upload is not the user's file: never listed, so no row and no tombstone follow.
         if (isUploadStagingName(norm.fileName.toString()) && plain && attrs.isRegularFile) return null
         return when {
             plain && attrs.isRegularFile -> toItem(norm, false, attrs)
@@ -244,19 +208,15 @@ class LocalFsProvider(
         }
     }
 
-    // ── reads ──────────────────────────────────────────────────────────────
-
     override suspend fun listChildren(path: String): List<CloudItem> =
         withContext(Dispatchers.IO) {
             val dir = toLocal(path)
             if (!Files.isDirectory(dir)) return@withContext emptyList<CloudItem>()
-            // The real root is resolved once per listing, not once per entry; only a link or a reparse point pays a real-path
-            // check of its own (walkedItem), so the symlink-escape guard holds and the cost does not grow with the entry count.
+            // The real root is resolved once per listing, not once per entry.
             val realRoot = realPathOf(rootNorm)
             Files.newDirectoryStream(dir).use { stream ->
-                // A null is the link check's deliberate exclusion. A child deleted between the directory read and its attributes is no
-                // longer a child (a routine race under a live sync) and is skipped; every other error propagates, because callers take
-                // the list for complete and a dropped child would be a silent undercount.
+                // A child deleted between the directory read and its attributes is skipped (a routine race under a live
+                // sync); every other error propagates, because callers take the list for complete.
                 stream.mapNotNull { entry ->
                     try {
                         beforeChildAttributes?.invoke(entry)
@@ -268,12 +228,12 @@ class LocalFsProvider(
             }
         }
 
-    /** The walks' own test (#1171), name first: a staging-shaped name that is a regular file itself, a link never. */
+    // Name first: a staging-shaped name that is a regular file itself, a link never.
     private fun isStagingFile(p: Path): Boolean =
         isUploadStagingName(p.fileName.toString()) &&
             Files.readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS).isRegularFile
 
-    // A name the walks hide (#1171) is never handed to a user file: the upload would be acknowledged, then read as a delete.
+    // A name the walks hide is never handed to a user file: the upload would be acknowledged, then read as a delete.
     private fun refuseStagingName(
         dest: Path,
         what: String,
@@ -283,12 +243,9 @@ class LocalFsProvider(
         }
     }
 
-    // ── stale staging sweep (#1560) ────────────────────────────────────────
-
-    // Removes one staging file that no upload in flight owns: a true staging name (StagingName.kt — a
-    // bare `x.unidrive-tmp` is a user file and stays), a regular file (a link is never followed, never
-    // removed), untouched for STALE_STAGING_MAX_AGE_MS. Best effort: a file that cannot be removed (its
-    // writer came back, a scanner holds it, another process swept it first) stays for the next sweep.
+    // Removes a staging file no upload in flight owns: a true staging name (a bare `x.unidrive-tmp` is a user file),
+    // a regular file (a link is never followed), untouched for STALE_STAGING_MAX_AGE_MS. Best effort: a file that
+    // cannot be removed (its writer came back, a scanner holds it, another sweep got it first) waits for the next sweep.
     private fun dropIfStaleStaging(
         file: Path,
         attrs: BasicFileAttributes,
@@ -303,9 +260,8 @@ class LocalFsProvider(
         }
     }
 
-    // The next start's sweep: the whole root, one walk, every stale staging file gone. The walk's own
-    // attributes describe each entry, so the sweep costs no system call per entry; a part of the tree
-    // that cannot be read is skipped and left for the next start, like the delta walk skips it.
+    // The start-up sweep: one walk of the whole root, using the walk's own attributes (no call per entry); an
+    // unreadable part of the tree is skipped, as the delta walk skips it.
     private fun sweepStaleStagingUnderRoot() {
         try {
             Files.walkFileTree(
@@ -330,11 +286,9 @@ class LocalFsProvider(
         }
     }
 
-    // The next upload's sweep: one pass over the destination's folder, stale staging siblings of any
-    // name gone (the short form is a sibling of this destination, the `.ud-` form of a long-named one
-    // into this folder). Only a staging-shaped name is asked for its attributes, so a folder without
-    // leftovers pays one directory read for the whole pass — and the uploads pay it, never the
-    // listings (#1172).
+    // The upload's sweep: one pass over the destination's folder for stale staging siblings of any name (the `.ud-`
+    // form belongs to a long-named destination). Only a staging-shaped name is stat'ed, so a folder without leftovers
+    // pays one directory read, and the uploads pay it, never the listings.
     private fun sweepStaleStagingBeside(dest: Path) {
         val dir = dest.parent ?: return
         try {
@@ -346,9 +300,7 @@ class LocalFsProvider(
         }
     }
 
-    // One entry of the upload sweep's pass: a staging-shaped name only (the shape check is a plain
-    // string compare, the folder pays no stat for it); the attribute read races a placement or another
-    // sweep, and a gone file is gone either way.
+    // The attribute read races a placement or another sweep; a gone file is gone either way.
     private fun dropIfStaleStagingSibling(entry: Path) {
         if (!isUploadStagingName(entry.fileName.toString())) return
         val attrs =
@@ -381,9 +333,8 @@ class LocalFsProvider(
         }
 
     /**
-     * gkrost/unidrive-cli#580: a localfs item has no content hash ([CloudItem.hash] is null), but its bytes are one read away, so the
-     * proof is the comparison itself: the sizes, then the bytes. It lets the engine tell the file a killed upload had already put
-     * at the target (the same bytes: settled as done) from somebody else's file of the same name (other bytes: a conflict).
+     * A localfs item has no content hash, so the proof is the byte comparison itself (sizes, then bytes). It tells the
+     * file a killed upload already put at the target (same bytes: done) from somebody else's (other bytes: conflict).
      * Null when there is nothing to compare: the item is gone, or not a regular file.
      */
     override suspend fun contentMatchesLocal(
@@ -398,13 +349,11 @@ class LocalFsProvider(
             ContentProof(same, METHOD_BYTE_COMPARE)
         }
 
-    // ── writes ─────────────────────────────────────────────────────────────
-
     override suspend fun upload(
         localPath: Path,
         remotePath: String,
         existingRemoteId: String?,
-        // archive#291: a filesystem copy has no optimistic-concurrency token; a replace (existingRemoteId set) ignores it.
+        // A filesystem copy has no optimistic-concurrency token; a replace (existingRemoteId set) ignores it.
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
     ): CloudItem =
@@ -414,7 +363,7 @@ class LocalFsProvider(
             refuseVanishedRoot()
             dest.parent?.let { Files.createDirectories(it) }
             sweepStaleStagingBeside(dest)
-            // A create (no id, no token) never replaces: a file that appeared at the name since the plan is somebody's data.
+            // A create (no id, no token) never replaces: a file that appeared since the plan is somebody's data.
             val create = existingRemoteId == null && ifMatchETag == null
             withLocalIoRetry { copyDurably(localPath, dest, create) }
             val size = Files.size(dest)
@@ -422,8 +371,8 @@ class LocalFsProvider(
             toItem(dest)
         }
 
-    // GHSA-2gr6 item 2: a source with a real file is that file's upload; one without (X-tra's re-derived ciphertext) is
-    // streamed into the same staging sibling, stamped with the source's own mtime, and placed the same way.
+    // A source without a real file (X-tra's re-derived ciphertext) is streamed into the same staging sibling, stamped
+    // with the source's own mtime, and placed the same way.
     override suspend fun upload(
         source: org.krost.unidrive.UploadSource,
         remotePath: String,
@@ -451,29 +400,22 @@ class LocalFsProvider(
         }
     }
 
-    /**
-     * Copies keeping the source mtime (stamped onto the placed file after the placement) and flushes the copy to
-     * disk, through a staging sibling that is moved over [to] only when it is complete (archive#1057): a copy that
-     * fails (the source is held open by another process, unreadable, the disk is full) leaves an existing [to] as
-     * it was, where `Files.copy(REPLACE_EXISTING)` deletes it first. The copy is made writable before the flush:
-     * a read-only copy can be neither flushed here nor replaced by the next copy.
-     */
+    // Copies through a staging sibling moved over [to] only when complete: a copy that fails (source held open,
+    // unreadable, disk full) leaves an existing [to] as it was, where Files.copy(REPLACE_EXISTING) deletes it first.
     private fun copyDurably(
         from: Path,
         to: Path,
         create: Boolean = false,
     ) =
         writeDurably(to, create, Files.getLastModifiedTime(from)) { staging ->
-            // No COPY_ATTRIBUTES: it stamps the source's — possibly years old — mtime onto the staging file
-            // at the end of the copy, and the stale-staging sweep judges by mtime age. The source's mtime
-            // goes onto the placed file after the placement (writeDurably), never onto the staging file.
-            // #1600: a stream copy, not Files.copy(Path, Path): on Windows that is CopyFileEx, which stamps the source's
-            // last-write time onto the staging file whatever the options, and a concurrent sweep then deletes it.
+            // A stream copy, not Files.copy(Path, Path) and no COPY_ATTRIBUTES: on Windows CopyFileEx stamps the source's
+            // (possibly years old) last-write time onto the staging file whatever the options, and a concurrent sweep
+            // then deletes it as stale.
             Files.newInputStream(from).use { Files.copy(it, staging, StandardCopyOption.REPLACE_EXISTING) }
         }
 
-    // [copyDurably] for any writer of the staging sibling: fill writes the staging file, finalMtime is
-    // the modified time the placed file carries, the rest is the same.
+    // fill writes the staging file; finalMtime is the mtime the placed file carries. The copy is made writable before
+    // the flush: a read-only copy can be neither flushed nor replaced by the next copy.
     @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
     private fun writeDurably(
         to: Path,
@@ -487,28 +429,23 @@ class LocalFsProvider(
             staging.toFile().setWritable(true)
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
             if (create) placeWithoutReplacing(staging, to) else Files.move(staging, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            // The source's mtime goes onto the placed file, after the placement: the staging file carries
-            // only write-refreshed mtimes from its creation to its removal, so the sweep can never mistake
-            // a live one for an orphan, however long the scheduler parks this thread between two calls.
+            // After the placement, so the staging file only ever carries write-refreshed mtimes and the sweep cannot
+            // mistake a live one for an orphan.
             Files.setLastModifiedTime(to, finalMtime)
         } catch (e: Exception) {
             val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
             try {
                 Files.deleteIfExists(staging)
             } finally {
-                if (held) StagingDrops.dropped(to) // #1407: a streamed read may hold bytes of this attempt
+                if (held) StagingDrops.dropped(to) // a streamed read may hold bytes of this attempt
             }
             throw e
         }
     }
 
-    /**
-     * Puts the finished [staging] file at [to] only if nothing is there. A hard link fails atomically when the name is
-     * taken, on every platform (a plain rename replaces silently on POSIX); where the file system has no hard links the
-     * move without REPLACE_EXISTING is the fallback, which refuses a taken name. That move must not carry ATOMIC_MOVE:
-     * an atomic move replaces an existing destination unless REPLACE_EXISTING is refused — which it cannot be together
-     * with ATOMIC_MOVE — so it would silently overwrite the file that appeared since the plan.
-     */
+    // Puts [staging] at [to] only if nothing is there. A hard link fails atomically when the name is taken (a plain
+    // rename replaces silently on POSIX); without hard links the fallback is a move without REPLACE_EXISTING. That
+    // move must not carry ATOMIC_MOVE, which replaces an existing destination and cannot be combined with refusing it.
     private fun placeWithoutReplacing(
         staging: Path,
         to: Path,
@@ -525,14 +462,14 @@ class LocalFsProvider(
                     moveNoReplace(staging, to)
                     true
                 } catch (_: IOException) {
-                    // no hard links on this file system, or the name was taken meanwhile: the move decides
+                    // No hard links here, or the name was taken meanwhile: the move decides.
                     moveNoReplace(staging, to)
                     true
                 }
         if (!linked) throw nameTaken(to)
     }
 
-    // internal for the no-replace regression test: the move both fallback paths of [placeWithoutReplacing] end in.
+    // internal for the no-replace regression test.
     internal fun moveNoReplace(
         staging: Path,
         to: Path,
@@ -555,19 +492,14 @@ class LocalFsProvider(
         }
     }
 
-    // archive#1178: localfs has no trash; delete already deletes for good.
+    // localfs has no trash; delete already deletes for good.
     override suspend fun deletePermanently(remotePath: String) {
         delete(remotePath, null)
     }
 
-    /**
-     * Recursive delete that never follows symlinks: a symlinked entry is removed as the link
-     * itself, not descended into. Prevents a symlink *inside* a deleted directory from
-     * redirecting the delete outside root_path (kotlin's File.deleteRecursively / FileTreeWalk
-     * would follow it).
-     */
     private fun deleteRecursivelyNoFollow(path: Path) {
-        // A junction reads as a directory without following links, too: LinkedEntries deletes it as the entry itself.
+        // Never follows links, so a symlink inside a deleted directory cannot redirect the delete outside the root;
+        // a junction reads as a directory too, and is deleted as the entry itself.
         LinkedEntries.deleteTree(path)
     }
 
@@ -601,30 +533,20 @@ class LocalFsProvider(
             toItem(to)
         }
 
-    // ── enumeration ──────────────────────────────────────────────────────────
-
-    /**
-     * Full-walk enumeration. localfs has no native change feed, so every call
-     * returns the current inventory under [root]. The walk is tolerant (archive#910): a
-     * directory that cannot be read (an NTFS `$RECYCLE.BIN` per-SID folder, a
-     * `System Volume Information`) is skipped, logged (once per path), and the
-     * page comes back `complete = false` — the engine must not infer deletions
-     * for a part of the tree it never saw. The well-known Windows system folders
-     * are skipped by policy even when readable, without flipping the page
-     * incomplete: they are never meant to sync. The [cursor] is advisory (a
-     * wall-clock stamp) and ignored on the next call. Folders are emitted
-     * before/with their children via the natural pre-order walk.
-     */
+    // localfs has no change feed: every delta is a full walk. A directory that cannot be read (an NTFS per-SID
+    // `$RECYCLE.BIN` folder, `System Volume Information`) is skipped and the page comes back `complete = false`, so
+    // the engine infers no deletions for a part of the tree it never saw. The Windows system folders are skipped by
+    // policy without flipping the page incomplete. The cursor is a wall-clock stamp and is ignored.
     override val deltaIsFullListing: Boolean get() = true
 
-    // #268: a directory holds one entry per name.
+    // A directory holds one entry per name.
     override val allowsDuplicateNames: Boolean get() = false
 
-    // #268: a file copy carries no write token, so neither a replace nor a delete checks the one it is handed.
+    // A file copy carries no write token, so neither a replace nor a delete checks the one it is handed.
     override val conditionalWrite: ConditionalWrite get() = ConditionalWrite.NONE
 
-    // The drive is a directory: it tells names apart as the file system holding the root does (asked once, at the root
-    // or its nearest existing ancestor), the host's usual behaviour when the file system cannot tell.
+    // Asked once of the file system holding the root (or its nearest existing ancestor); the host's usual behaviour
+    // when it cannot tell.
     override val caseSensitivity: CaseSensitivity by lazy { CaseSensitivity.ofDirectory(rootNorm) ?: CaseSensitivity.host }
 
     /** The paths the last [delta] skipped, oldest first, capped at twenty. */
@@ -639,15 +561,12 @@ class LocalFsProvider(
         withContext(Dispatchers.IO) {
             val items = mutableListOf<CloudItem>()
             val skips = DeltaSkips()
-            // A root that is gone (an unmounted drive, a disconnected share) is not an empty drive: the
-            // engine would read an empty, complete listing as "everything was deleted".
+            // A gone root is not an empty drive: an empty, complete listing would read as "everything was deleted".
             if (!Files.exists(rootNorm)) skips.unreadable(rootNorm, java.nio.file.NoSuchFileException(rootNorm.toString()))
             if (Files.exists(rootNorm)) {
                 // Resolved once per walk, not once per entry: on Windows each toRealPath opens a handle.
                 val realRoot = realPathOf(rootNorm)
-                // walkFileTree instead of Files.walk: a stream throws out of forEach on the
-                // first unreadable directory and aborts the whole listing; the visitor skips
-                // the entry (visitFileFailed) and lets the rest through.
+                // walkFileTree, not Files.walk: a stream aborts the whole listing on the first unreadable directory.
                 Files.walkFileTree(
                     rootNorm,
                     object : SimpleFileVisitor<Path>() {
@@ -662,8 +581,7 @@ class LocalFsProvider(
                                 skips.policySkip(norm)
                                 return FileVisitResult.SKIP_SUBTREE
                             }
-                            // A symlink whose real path escapes the root is a policy skip (see
-                            // withinRoot); an unreadable directory is an incomplete one.
+                            // A symlink escaping the root is a policy skip; an unreadable directory is an incomplete one.
                             try {
                                 val item = walkedItem(dir, attrs, realRoot) ?: return FileVisitResult.SKIP_SUBTREE
                                 items.add(item)
@@ -711,18 +629,13 @@ class LocalFsProvider(
             )
         }
 
-    /** Windows folders that exist on every drive and are never meant to be synced. */
     private val systemFolderNames = setOf("\$RECYCLE.BIN", "System Volume Information")
 
     private val skipNamesKept = 20
 
-    /**
-     * Skips of one walk. A policy skip (system folder, symlink escape) is deliberate; an
-     * unreadable entry means part of the tree is unknown and the page must not read as
-     * complete. Paths are recorded once each, capped so a hostile tree cannot grow the
-     * list without bound. The unreadable ones are kept apart: they are the only skips the
-     * page names, and the status passes them on so the blocked folder can be told (archive#1234).
-     */
+    // Skips of one walk. A policy skip (system folder, symlink escape) is deliberate; an unreadable entry means part
+    // of the tree is unknown, so the page must not read as complete. Paths are recorded once and capped, so a hostile
+    // tree cannot grow the list; only the unreadable ones are named on the page.
     private inner class DeltaSkips {
         private val seen = linkedSetOf<String>()
         private val unreadableSeen = linkedSetOf<String>()
@@ -752,7 +665,7 @@ class LocalFsProvider(
 
         fun summarize() {
             if (hasUnreadable) {
-                // The skipped paths are local paths, and the local path is the cloud path: count at WARN, name at DEBUG.
+                // The local path is the cloud path: count at WARN, name at DEBUG.
                 log.warn("localfs: enumeration skipped {} unreadable path(s); reporting the listing as incomplete", seen.size)
                 log.debug(
                     "localfs: enumeration skipped {} unreadable path(s), first: {}; reporting the listing as incomplete",
@@ -780,7 +693,7 @@ class LocalFsProvider(
         }
 }
 
-/** What a profile that has used its root is told when the root is gone; the factory and [LocalFsProvider.authenticate] refuse alike. */
+// Shared by the factory and LocalFsProvider.authenticate.
 internal fun vanishedRootMessage(root: Path): String =
     "localfs root_not_creatable: $root does not exist; it is not re-created for a profile that has " +
         "used it before (mount or restore it, or create the folder by hand)"
