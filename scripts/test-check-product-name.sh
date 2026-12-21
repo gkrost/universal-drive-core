@@ -28,6 +28,8 @@ val a = listOf(".unidrive-trash", ".unidrive.ignore", "unidrive:trash", "unidriv
 val b = "run `unidrive vault init`, or 'unidrive -p work auth'"
 val c = "~/.config/unidrive/config.toml, unidrive-0.0.6.jar, unidrive@.service, unidrive-vault-pass"
 val d = UnidriveJson
+// the command's name as a process name: the start log line, the dump header, the deploy output, thread names
+val e = listOf(log.info("unidrive {} starting (built {})", v, t), "unidrive coroutine dump: 3", "Deployed unidrive 1.0", Thread(r, "unidrive-http"))
 EOF
 # History and tests are not counted.
 echo "UniDrive in a dated plan" > docs/dev/plan-2026-12-01.md
@@ -160,11 +162,12 @@ cat > m/src/main/NearMiss.kt <<'EOF'
 val x = "unidrive"
 val y = ".unidrive-newthing"
 val z = "the unidrive sync runs"
+val worker = "unidrive-http-worker"
 EOF
 echo "UniDrive in a living doc" > docs/dev/notes.md
 echo "UniDrive in an ADR" > docs/dev/adr/0001-x.md
 git add -A
-if check --list && [[ $(grep -c '^m/src/main/NearMiss.kt:' "$tmp/out") == 3 ]] && grep -q '^docs/dev/notes.md:' "$tmp/out" &&
+if check --list && [[ $(grep -c '^m/src/main/NearMiss.kt:' "$tmp/out") == 4 ]] && grep -q '^docs/dev/notes.md:' "$tmp/out" &&
   ! grep -q '^docs/dev/adr/' "$tmp/out" && ! grep -q '^docs/dev/plan-' "$tmp/out"; then
   ok "near misses of the allow-list and undated docs/dev files count"
 else

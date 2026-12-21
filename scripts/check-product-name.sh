@@ -111,6 +111,16 @@ ALLOWED=(
   '/usr/lib/unidrive'
   '(~|%h)/unidrive/'
   "(config|cache|share|APPDATA)['\"]?\\)? *[/ ] *['\"]unidrive['\"]"
+  # the command's own name where it is a process name or a log or build line, not a statement about the product
+  # (decided 2026-12-20, #1481): the daemon's start log line (Main.kt), the header of the coroutine dump
+  # (CoroutineDebug.kt, which CoroutineDebugTest pins), the Gradle deploy output (core/app/cli/build.gradle.kts), the
+  # names of the threads (a thread dump and a log line name the process, so they keep the command's name) and the
+  # title of the gitleaks configuration. The threads are listed exactly; a new thread name does not join by wildcard.
+  'log\.info\("unidrive \{\} starting'
+  'unidrive coroutine dump:'
+  'Deployed unidrive '
+  '"unidrive-(watcher-coalescer|http|sync-shutdown|exit-watchdog|internxt-notifications-refresh|onedrive-notifications)"'
+  'unidrive gitleaks config(uration)?'
   # internal code identifiers (camelCase, snake_case, dotted keys), which may stay
   'unidrive\.[a-z][A-Za-z]*'
   '[A-Za-z0-9_]+[Uu]nidrive[A-Za-z0-9_]*'

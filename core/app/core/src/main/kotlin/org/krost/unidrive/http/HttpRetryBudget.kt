@@ -35,7 +35,7 @@ import kotlin.coroutines.coroutineContext
  *
  * Three cross-request levers, plus a lane reservation:
  *
- *  1. **Circuit breaker.** When at least [stormThreshold] throttles land inside [stormWindowMs],
+ *  1. **Circuit breaker.** When at least [stormThreshold] throttles (4 by default, never more than [maxConcurrency]) land inside [stormWindowMs],
  *     [awaitSlot] blocks new request starts until `max(retryAfter) x 1.2`, capped at
  *     [noThrottleWindowMs] (see [recordThrottle]), has elapsed. Requests already past [awaitSlot] run on.
  *  2. **Concurrency halving.** Each storm halves [currentConcurrency] once (floor 1); throttles within
@@ -58,7 +58,7 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
     private val maxConcurrency: Int,
     // Floored at 1 permit for the background lane, so a storm that halves the bound still leaves the poll one.
     private val reservedForUserSlots: Int = 0,
-    private val stormThreshold: Int = 4,
+    stormThreshold: Int = 4,
     private val stormWindowMs: Long = 20_000L,
     private val stormBackoffFactor: Double = 1.2,
     private val minSpacingMs: Long = 200L,
@@ -69,6 +69,8 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     private val log = LoggerFactory.getLogger(HttpRetryBudget::class.java)
+
+    private val stormThreshold: Int = minOf(stormThreshold, maxConcurrency).coerceAtLeast(1)
 
     private val recentThrottles = ConcurrentLinkedDeque<Long>()
     private val lastRetryAfterInWindowMs = AtomicLong(0)

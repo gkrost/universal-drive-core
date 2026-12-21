@@ -549,7 +549,7 @@ class InternxtApiServiceTest {
             var virtualMs = 1_000L
             val budget =
                 org.krost.unidrive.http.HttpRetryBudget(
-                    maxConcurrency = 2,
+                    maxConcurrency = 4,
                     minSpacingMs = 500,
                     stormSpacingMs = 1_000,
                     clock = { virtualMs },

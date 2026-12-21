@@ -3,7 +3,7 @@ package org.krost.unidrive.s3
 import org.krost.unidrive.PermanentUploadFailureException
 
 /**
- * A key with a `.` or `..` path segment cannot be addressed (gkrost/unidrive-cli#845, item #748-4): the client normalises
+ * A key with a `.` or `..` path segment cannot be addressed: the client normalises
  * the URL path before it sends, so the signature would cover a different path than the one requested, and the request
  * would fail or reach another object. Such a key is left out of listings and never signed.
  */

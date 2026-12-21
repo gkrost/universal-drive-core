@@ -13,29 +13,23 @@ import com.google.crypto.tink.streamingaead.StreamingAeadConfig
 import org.krost.unidrive.FrozenNames
 
 /**
- * The Tink content algorithm of the X-tra layer (algorithm 3, config key `xtra_algorithm = "tink-aes-gcm"`):
- * Tink's AES-GCM-HKDF streaming ([XtraTinkKeyStore.PARAMETERS] — 256-bit content keys, SHA-256
- * HKDF, 64 KiB ciphertext segments) under the associated data [AAD_PREFIX] ‖ the serialized XTRA header (magic through
- * IV, the wrapped-key slot with its "TKID" key id included), so a header byte changed after the write fails the seal
- * like a changed body byte. A stored file's body is a Tink
- * stream: a constant-size header (random salt + nonce prefix) followed by segments whose tags ride inside the
- * 64 KiB segment size, so the first segment carries [XtraTinkKeyStore]-derived constants of plaintext only (see
- * [plaintextSizeOf]).
+ * The Tink content algorithm (algorithm 3, `xtra_algorithm = "tink-aes-gcm"`): Tink's AES-GCM-HKDF streaming
+ * ([XtraTinkKeyStore.PARAMETERS]: 256-bit content keys, SHA-256 HKDF, 64 KiB ciphertext segments) under the associated
+ * data [AAD_PREFIX] ‖ the serialized XTRA header (the wrapped-key slot with its "TKID" key id included), so a changed
+ * header byte fails the seal like a changed body byte. A stored body is a Tink stream: a constant-size header (random
+ * salt + nonce prefix), then segments whose tags ride inside the segment size (see [plaintextSizeOf]).
  *
- * The strategy owns its key material end-to-end (the #802 SPI): the keyset lives in [XtraTinkKeyStore]. The XTRA
- * header's wrapped-key slot carries no key; it names the sealing keyset's primary key id, so a file sealed by
+ * The header's wrapped-key slot carries no key but names the sealing keyset's primary key id, so a file sealed by
  * another keyset is told apart from a tampered one (Tink reports both with the same message).
  *
- * Measured against the sweep (520–675 MiB/s streaming, seekable channel ~28 ms per ranged MiB on idle hardware):
- * the fastest of the candidates, with the tradeoff that a stored file decrypts only with Tink code — no external
- * recovery tool, unlike age-v1. The keyset is loaded lazily, so listings-only commands never demand a passphrase.
+ * Fastest of the candidates (520–675 MiB/s streaming, ~28 ms per ranged MiB on a seekable channel, idle hardware), but
+ * a stored file decrypts only with Tink code, unlike age-v1. The keyset loads lazily, so listings-only commands never
+ * demand a passphrase.
  */
 class TinkStreamingStrategy(
     private val keyStore: Lazy<XtraTinkKeyStore>,
     private val passphrase: () -> CharArray,
 ) : XtraEncryptionStrategy {
-    // The Tink types stay inside this module: the caller hands the key store and the passphrase, the handle is
-    // loaded here.
     private val handle: Lazy<KeysetHandle> = lazy {
         val phrase = passphrase()
         try {
@@ -49,29 +43,23 @@ class TinkStreamingStrategy(
 
     override val algorithmId: Byte = 3
 
-    // Tink draws its own salt and nonce prefixes per file; nothing external is mixed in.
     override val ivLength: Int = 0
 
-    // The slot's length, kept in the stored layout [plaintextSizeOf] inverts.
     override val wrappedKeyLength: Int = VESTIGIAL_KEY_LENGTH
 
-    // The slot carries no key material: [FINGERPRINT_MAGIC] ‖ the primary key id (big-endian) ‖ zeros. The
-    // encrypt right after loads the keyset anyway, so naming its key id demands nothing the write path does not.
+    // No key material: [FINGERPRINT_MAGIC] ‖ the primary key id (big-endian) ‖ zeros.
     override fun wrapFileKey(fileKey: ByteArray): ByteArray =
         ByteBuffer.allocate(wrappedKeyLength).put(FINGERPRINT_MAGIC).putInt(handle.value.primary.id).array()
 
-    // Tink answers a foreign keyset with the same "No matching key" message as a damaged header, which the
-    // provider turns into a permanent content refusal. Checked here, a wrong or replaced keyset is a key problem
-    // of this installation instead — the file itself is fine and decrypts once the right keyset is back.
-    //
-    // The slot's key id is read before anything is authenticated, so someone who edits it gets "wrong keyset"
-    // rather than "tampered". Accepted by owner decision (#1096 item 8): keep the keyset answer.
+    // Tink answers a foreign keyset with the same "No matching key" message as a damaged header, which the provider
+    // refuses for good as content. Checked here, a wrong keyset is a key problem of this installation instead: the file
+    // is fine and decrypts once the right keyset is back. The slot's key id is read before anything is authenticated,
+    // so editing it yields "wrong keyset" rather than "tampered" (accepted).
     override fun unwrapFileKey(wrapped: ByteArray): ByteArray {
-        // The keyset loads first, magic or not: a key file the passphrase does not open fails its own GCM tag, and
-        // inside the decrypt that AEADBadTagException would be refused as damaged content (#1037).
+        // The keyset loads first, magic or not: a key file the passphrase does not open fails its GCM tag, and inside
+        // the decrypt that AEADBadTagException would be refused as damaged content.
         val keyset = handle.value
-        // A slot without the magic names no keyset; the decrypt then answers for the file (a damaged slot is a
-        // damaged header, and Tink refuses the stream either way).
+        // A slot without the magic names no keyset; the decrypt then answers for the file.
         val prefix = FINGERPRINT_MAGIC.size + Int.SIZE_BYTES
         if (wrapped.size < prefix || !wrapped.copyOfRange(0, FINGERPRINT_MAGIC.size).contentEquals(FINGERPRINT_MAGIC)) {
             return ByteArray(0)
@@ -87,10 +75,8 @@ class TinkStreamingStrategy(
         return ByteArray(0)
     }
 
-    // The stream's constant header (random salt + nonce prefix), measured from a zero-byte encrypt with a
-    // throwaway keyset minus that empty payload's own final chunk tag — an empty payload is one empty final
-    // chunk, the same convention as the other algorithms. Measuring keeps the size arithmetic anchored if a
-    // Tink version changes the header, instead of trusting a hard-coded constant.
+    // The stream's constant header, measured from a zero-byte encrypt with a throwaway keyset minus the empty
+    // payload's final chunk tag, so the arithmetic follows a Tink header change instead of a hard-coded constant.
     private val headerBytes: Long by lazy {
         val throwaway = KeysetHandle.generateNew(XtraTinkKeyStore.PARAMETERS, RegistryConfiguration.get())
         val out = ByteArrayOutputStream()
@@ -100,18 +86,13 @@ class TinkStreamingStrategy(
         out.size().toLong() - TAG_BYTES
     }
 
-    // The corrected size law (probed, not assumed): the header rides INSIDE the first segment's plaintext
-    // budget — the first segment carries SEGMENT_SIZE - header - TAG plaintext bytes, later ones SEGMENT_SIZE -
-    // TAG — so a k-segment file holds k·(SEGMENT_SIZE − TAG) − header plaintext bytes in total, and the segment
-    // count of a plaintext is ceil((plaintext + header) / (SEGMENT_SIZE − TAG)) for any plaintext including zero.
+    // Probed: the header rides inside the first segment's budget, so a plaintext takes ceil((plaintext + header) /
+    // (SEGMENT_SIZE − TAG)) segments, zero included.
     override fun plaintextSizeOf(ciphertextSize: Long): Long? {
         val fixed = HEADER_FIXED_BYTES + wrappedKeyLength + ivLength
         if (ciphertextSize < fixed) return null
         val remaining = ciphertextSize - fixed
         if (remaining < headerBytes + TAG_BYTES) return null
-        // Every segment but the last contributes SEGMENT_SIZE bytes to the remaining length, and the 40-byte
-        // header sits inside the first segment's budget, so remaining = SEGMENT_SIZE·(segments−1) + lastSegment.
-        // Overflow-safe: remaining is bounded by real file sizes.
         val segments = (remaining + SEGMENT_SIZE - 1) / SEGMENT_SIZE
         val plaintext = remaining - headerBytes - TAG_BYTES * segments
         if (plaintext < 0L) return null
@@ -133,8 +114,8 @@ class TinkStreamingStrategy(
         iv: ByteArray,
         header: ByteArray,
     ) {
-        // The fileKey and iv are the AES-GCM strategy's per-file parameters; this algorithm's keys live in the
-        // keyset. Closing the Tink stream emits the final segment's tag — required, or the decrypt refuses.
+        // fileKey and iv are AesGcmStrategy's parameters; the keys live in the keyset. Closing the Tink stream emits
+        // the final segment's tag, required or the decrypt refuses.
         streamingAead.newEncryptingStream(CloseShield(output), associatedData(header)).use { stream ->
             val buffer = ByteArray(COPY_BUFFER)
             var read: Int
@@ -142,15 +123,12 @@ class TinkStreamingStrategy(
         }
     }
 
-    // Tink reports its own seal failures — wrong keyset, tampered or truncated header or segments, wrong
-    // associated data — as IOExceptions carrying Tink-generated messages ("No matching key found for the
-    // ciphertext in the stream." for header-side and missing-final-chunk failures, a "Tag mismatch | …"
-    // message when a damaged segment's tag fails). It does NOT distinguish a local read error: once the
-    // header is parsed, Tink swallows a source stream's IOException, treats the stream as ended and raises its
-    // own integrity message (probed). Classification therefore leans on guards around our streams: whatever
-    // our source or our output threw is the true, retryable local cause and is rethrown verbatim; only an
-    // IOException with an authentication cause (or Tink's uncategorized header message) and no guard failure is a seal failure, which becomes
-    // AEADBadTagException — the provider's permanent content refusal.
+    // Tink reports its seal failures (wrong keyset, tampered or truncated header or segments, wrong associated data) as
+    // IOExceptions with its own messages ("No matching key found for the ciphertext in the stream.", "Tag mismatch | …").
+    // It cannot tell a local read error apart: once the header is parsed, Tink swallows a source IOException and raises
+    // its own integrity message (probed). So the guards around our streams decide: what our source or output threw is
+    // the true, retryable cause and is rethrown; only an IOException with an authentication cause (or Tink's header
+    // message) and no guard failure becomes the AEADBadTagException the provider refuses for good.
     override fun decrypt(
         input: InputStream,
         output: OutputStream,
@@ -175,13 +153,10 @@ class TinkStreamingStrategy(
             }
             throw e
         }
-        // The decrypting stream is not closed here on purpose: closing it would close the staged ciphertext's
-        // stream, and the output is written by this loop — the caller owns both streams and syncs the output's
-        // file descriptor after this returns.
+        // Deliberately not closed: that would close the staged ciphertext stream, which the caller owns.
     }
 
-    // Remembers the first IOException its stream raised, so the strategy can rethrow the true local cause even
-    // when Tink swallows it and reports one of its own integrity messages instead.
+    // Remembers the first IOException its stream raised, so the true local cause can be rethrown when Tink swallows it.
     private class GuardedSource(private val inner: InputStream) : java.io.FilterInputStream(inner) {
         var failure: IOException? = null
 
@@ -234,9 +209,8 @@ class TinkStreamingStrategy(
         }
     }
 
-    // Tink closes the stream it wraps when its own stream closes (probed), but the caller's output must outlive
-    // the call (the provider syncs the staging file's fd after encrypt returns): the shield's close is a flush,
-    // not a close.
+    // Tink closes the stream it wraps when its own stream closes (probed), but the caller's output must outlive the
+    // call (the provider syncs the staging file's fd afterwards): the shield's close is a flush.
     private class CloseShield(output: OutputStream) : java.io.FilterOutputStream(output) {
         override fun close() {
             out.flush()

@@ -14,14 +14,8 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 /**
- * SPI factory for the [LocalFsProvider]. Registered via
- * `META-INF/services/org.krost.unidrive.ProviderFactory` and discovered by
- * `ProviderRegistry` at runtime, exactly like the cloud provider modules.
- *
- * Required config: `root_path` — the local directory to treat as the remote.
- * (Main maps `rp.sync_root ?: rp.root_path` onto the `root_path` property, so a
- * profile that sets only `root_path` lands here unambiguously while the daemon's
- * own `sync_root` stays the separate local hydration mirror.)
+ * SPI factory for the [LocalFsProvider]. Required config: `root_path`, the local directory to treat as the remote
+ * (distinct from the daemon's own `sync_root`, the local hydration mirror).
  */
 class LocalFsProviderFactory : ProviderFactory {
     override val id: String = "localfs"
@@ -39,8 +33,7 @@ class LocalFsProviderFactory : ProviderFactory {
             signupUrl = null,
             tier = "Local",
             maxConcurrentTransfers = 8,
-            // archive#655: quota() probes the machine's FileStore — machine storage, not an
-            // account plan — so daemon.status carries no quota snapshot for localfs.
+            // quota() probes the machine's FileStore, not an account plan: no quota snapshot in daemon.status.
             hasQuota = false,
         )
 
@@ -55,11 +48,9 @@ class LocalFsProviderFactory : ProviderFactory {
                     "missing required 'root_path' (the local directory to treat as the remote)",
                 )
         val root = Paths.get(expandTilde(rootRaw)).toAbsolutePath().normalize()
-        // Once a profile has seen its root, a missing root is gone, not new: refused here, before a command opens any
-        // state (RootAccess.validate(create = false) would pass it, since it could be created). A ProviderException, as
-        // authenticate throws it, and not a ConfigurationException: Main ends the process on that one, and an unplugged
-        // drive or an offline share is no misconfiguration. It must not take down a status listing, a sign-out
-        // (`logout --json` owes its caller a JSON object) or a daemon's start-up cleanup.
+        // Once a profile has seen its root, a missing root is gone, not new, and RootAccess.validate(create = false)
+        // would pass it. A ProviderException, not a ConfigurationException: Main ends the process on that one, and an
+        // unplugged drive is no misconfiguration; it must not take down a status listing, a sign-out or a start-up cleanup.
         val rootSeen = tokenPath.resolve(ROOT_SEEN_MARKER)
         val seen = Files.exists(rootSeen)
         if (seen && !Files.exists(root)) throw ProviderException(vanishedRootMessage(root))
@@ -75,7 +66,6 @@ class LocalFsProviderFactory : ProviderFactory {
         return LocalFsProvider(root, rootSeen)
     }
 
-    // archive#917: `profile add` refuses an unusable root with the same tokens, without creating the folder.
     override fun preflightAdd(properties: Map<String, String?>): AddRefusal? {
         val allow = properties["allow_drive_root"]
         if (allow != null && allow != "true" && allow != "false") {
@@ -95,8 +85,7 @@ class LocalFsProviderFactory : ProviderFactory {
         allowDriveRoot: Boolean,
         create: Boolean,
     ): AddRefusal? {
-        // archive#910: a filesystem/drive root (X:\, /) holds the system folders and, for a two-way
-        // mirror, everything else on the volume — refuse it unless the profile says otherwise.
+        // A drive/filesystem root (X:\, /) holds the system folders and everything else on the volume.
         if (root.parent == null && !allowDriveRoot) {
             return AddRefusal(
                 "root_is_drive_root",
@@ -116,7 +105,6 @@ class LocalFsProviderFactory : ProviderFactory {
         }
     }
 
-    /** localfs has no credentials, but it's only usable once root_path is configured. */
     override fun isAuthenticated(
         properties: Map<String, String?>,
         profileDir: Path,
@@ -135,7 +123,6 @@ class LocalFsProviderFactory : ProviderFactory {
                 isMasked = false,
                 required = true,
             ),
-            // Optional: only a drive/filesystem root needs it (Enter leaves it unset, which refuses one).
             PromptSpec(
                 key = "allow_drive_root",
                 label = "Accept a drive root as that directory (true/false)",
@@ -152,7 +139,7 @@ class LocalFsProviderFactory : ProviderFactory {
         }
 
     companion object {
-        // In the profile folder: the profile has used its root, so a missing root is gone, not new.
+        // Marker file in the profile folder: present once the profile has used its root.
         const val ROOT_SEEN_MARKER = "localfs-root-seen"
     }
 }

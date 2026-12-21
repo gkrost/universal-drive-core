@@ -3,7 +3,6 @@ package org.krost.unidrive.engine
 import kotlinx.coroutines.delay
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.sync.SyncScope
-import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.TreeSet
 
@@ -128,7 +127,7 @@ class ScopeSwap(
 
     private class Survey(
         val effect: Effect,
-        val evictions: List<Triple<String, Path, Long?>>,
+        val evictions: List<CacheEviction>,
     )
 
     private fun survey(
@@ -139,7 +138,7 @@ class ScopeSwap(
         val guards = wiring.enumeration.reapGuards
         val leaving = TreeSet<String>()
         val unsynced = TreeSet<String>()
-        val evictions = mutableListOf<Triple<String, Path, Long?>>()
+        val evictions = mutableListOf<CacheEviction>()
         var tops = 0
         var folders = 0
         var placeholders = 0

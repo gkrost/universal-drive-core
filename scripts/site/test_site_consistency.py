@@ -1,21 +1,30 @@
 """The pages repeat a header, a footer and the release versions by hand; these tests keep the copies in step.
 
 Header and footer: after every link is resolved to its path on the site and aria-current is dropped, each content page
-carries the same markup. Versions: the release notes page is the source (the entry whose badge says "latest", and the
-entry marked "upcoming"); the home, install and Android pages and the notes' own lead and contents name the same ones.
+carries the same markup. Versions: site/release.json is the source (scripts/site/release.py renders it into the pages):
+the entry whose badge says "latest" and the entry marked "upcoming" on the release notes page, the home, install and
+Android pages, the notes' own lead and contents, and the README's "the latest is" line name the same ones.
 """
 import pathlib
 import re
+import sys
+import tempfile
 import unittest
 from urllib.parse import urljoin
 
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import release
+
 SITE = pathlib.Path(__file__).resolve().parents[2] / 'site'
+README = SITE.parent / 'README.md'
+RELEASE = release.load(SITE)
 BASE = 'https://site.invalid'
 CONTENT = {'index.html': '/', 'install/index.html': '/install/', 'releases/index.html': '/releases/', 'android.html': '/android.html'}
 
 
 def read(rel):
-    return (SITE / rel).read_text(encoding='utf-8')
+    """The page as the build renders it from site/release.json."""
+    return release.render((SITE / rel).read_text(encoding='utf-8'), RELEASE, rel)
 
 
 def block(rel, pattern):
@@ -62,6 +71,20 @@ class SharedChromeTest(unittest.TestCase):
                 else:
                     self.assertEqual(1, len(current))
                     self.assertEqual(path, urljoin(BASE + path, current[0])[len(BASE):])
+
+
+class ReleaseFileTest(unittest.TestCase):
+    def test_the_pages_say_what_release_json_says(self):
+        self.assertIsNotNone(RELEASE, 'site/release.json is missing')
+        with tempfile.TemporaryDirectory() as directory:
+            for rel in ('index.html', 'install/index.html', 'releases/index.html', 'android.html'):
+                target = pathlib.Path(directory) / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(read(rel), encoding='utf-8')
+            self.assertEqual([], release.problems(directory, RELEASE))
+
+    def test_the_readme_names_the_latest_release(self):
+        self.assertEqual([], release.readme_problems(README, RELEASE))
 
 
 class VersionStringsTest(unittest.TestCase):

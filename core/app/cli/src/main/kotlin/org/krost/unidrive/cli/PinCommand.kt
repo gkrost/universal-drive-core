@@ -8,7 +8,7 @@ import picocli.CommandLine.Parameters
 import picocli.CommandLine.ParentCommand
 import picocli.CommandLine.Spec
 
-@Command(name = "pin", description = ["Add eager-download rule"], mixinStandardHelpOptions = true)
+@Command(name = "pin", description = ["Add eager-download rule; without a pattern, list the stored rules"], mixinStandardHelpOptions = true)
 class PinCommand : Runnable {
     @ParentCommand
     lateinit var parent: Main
@@ -16,10 +16,16 @@ class PinCommand : Runnable {
     @Spec
     lateinit var spec: CommandSpec
 
-    @Parameters(index = "0", description = ["Glob pattern to pin"])
-    lateinit var pattern: String
+    @Parameters(index = "0", arity = "0..1", description = ["Glob pattern to pin; without it, the stored rules are listed"])
+    var pattern: String? = null
 
     override fun run() {
+        val pattern = this.pattern
+        if (pattern == null) {
+            val exit = parent.mountPinListing()
+            if (exit != 0) System.exit(exit)
+            return
+        }
         if (pattern.isEmpty()) {
             throw CommandLine.ParameterException(
                 spec.commandLine(),

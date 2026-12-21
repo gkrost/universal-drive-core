@@ -42,11 +42,11 @@
   </div>
 
   <div class="prose">
-    <div class="note warn"><p><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.9">v0.0.9</a> is available now (below).</p></div>
+    <div class="note warn"><p><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">v{{version}}</a> is available now (below).</p></div>
 
-    <h2 id="jar">Signed Java jar (v0.0.9)</h2>
+    <h2 id="jar">Signed Java jar (v{{version}})</h2>
     <p>Requires Java 25 or newer. Import the release key, then check the fingerprint before you trust it. Every step runs only if the one before it succeeded, so a bad signature or checksum stops the install.</p>
-<pre><code>ver=0.0.9
+<pre><code>ver={{version}}
 base=https://github.com/gkrost/universal-drive-core/releases/download/v${ver}
 for f in unidrive-${ver}.jar unidrive-${ver}.jar.asc unidrive-${ver}.jar.sha256 unidrive-${ver}.jar.sha256.asc; do curl -fsSLO ${base}/${f} || break; done
 
@@ -56,7 +56,7 @@ gpg --fingerprint releases@unidrive.krost.org
 gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp; gpg --verify unidrive-${ver}.jar.asc unidrive-${ver}.jar &amp;&amp; sha256sum --ignore-missing -c unidrive-${ver}.jar.sha256 &amp;&amp; java -jar unidrive-${ver}.jar --help</code></pre>
     <p>What the commands fetch and check, in order:</p>
     <ol class="steps">
-      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.9">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>unidrive-0.0.9.bom.json</code>, which the manifest lists too.</li>
+      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>{{bom}}</code>, which the manifest lists too.</li>
       <li>The release public key from this site, and its fingerprint, which you compare with the one below and with an independent channel.</li>
       <li>Both signatures, then the jar's checksum. Only then does the jar run.</li>
     </ol>
