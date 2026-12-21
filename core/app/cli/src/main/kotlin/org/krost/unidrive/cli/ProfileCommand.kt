@@ -474,7 +474,7 @@ class ProfileListCommand : Callable<Int> {
         val dash = GlyphRenderer.dash()
         for ((name, rp) in raw.providers.toSortedMap()) {
             val type = rp.type ?: name
-            val syncRoot = rp.sync_root ?: SyncConfig.defaultSyncRoot(type).toString()
+            val syncRoot = listedRoot(name, raw, rp, type)
             val authLabel =
                 when (authState(main, name, rp)) {
                     "ok" -> AnsiHelper.green(GlyphRenderer.tick())
@@ -509,6 +509,17 @@ class ProfileListCommand : Callable<Int> {
         return if (credentialNeedsReauth(health)) "expired" else "ok"
     }
 
+    private fun listedMode(rp: org.krost.unidrive.sync.RawProvider): ProfileMode? = runCatching { ProfileMode.fromConfig(rp.mode) }.getOrNull()
+
+    private fun listedRoot(
+        name: String,
+        raw: org.krost.unidrive.sync.RawSyncConfig,
+        rp: org.krost.unidrive.sync.RawProvider,
+        type: String,
+    ): String =
+        runCatching { SyncConfig.resolveProfile(name, raw).syncRoot.toString() }
+            .getOrElse { rp.sync_root ?: raw.general.sync_root ?: SyncConfig.defaultSyncRoot(type).toString() }
+
     private fun profilesJson(
         main: Main,
         raw: org.krost.unidrive.sync.RawSyncConfig,
@@ -525,9 +536,9 @@ class ProfileListCommand : Callable<Int> {
                             put("type", type)
                             // Absent stays absent: a modeless profile is reported as such, never defaulted.
                             put("mode", rp.mode)
-                            val root = rp.sync_root ?: SyncConfig.defaultSyncRoot(type).toString()
+                            val root = listedRoot(name, raw, rp, type)
                             // #1413 (contract level 39): a mount profile's root under its mount name only; the TOML key stays sync_root.
-                            put(if (rp.mode == "mount") "mount_root" else "sync_root", root)
+                            put(if (listedMode(rp) == ProfileMode.MOUNT) "mount_root" else "sync_root", root)
                             for (spec in ProfileSettings.SPECS) put(spec.key, spec.read(rp))
                             // #1553: the policy the profile's daemon runs with (its own value, else [general]'s); null when
                             // either value is not one of the three, never a made-up one.

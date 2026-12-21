@@ -93,4 +93,61 @@ class ProfileListMountRootTest {
         val home = lines.first { it.startsWith("home ") }
         assertTrue(Regex("""^home\s+localfs\s+mirror\s+/tmp/home-root\s""").containsMatchIn(home), home)
     }
+
+    private fun relist(toml: String) = Files.writeString(dir.resolve("config.toml"), toml.trimIndent() + "\n")
+
+    @Test
+    fun `issue1413 a mount mode spelled with other case or padding still lists mount_root only`() {
+        relist(
+            """
+            [general]
+
+            [providers.upper]
+            type = "localfs"
+            mode = "MOUNT"
+            sync_root = "/tmp/upper-root"
+
+            [providers.padded]
+            type = "localfs"
+            mode = " mount "
+            sync_root = "/tmp/padded-root"
+
+            [providers.bad]
+            type = "localfs"
+            mode = "bogus"
+            sync_root = "/tmp/bad-root"
+            """,
+        )
+        for (n in listOf("upper", "padded")) {
+            val p = listed(n)
+            assertFalse("sync_root" in p, "$n: $p")
+            assertEquals("/tmp/$n-root", p.getValue("mount_root").jsonPrimitive.content)
+        }
+        val bad = listed("bad")
+        assertEquals("/tmp/bad-root", bad.getValue("sync_root").jsonPrimitive.content)
+        assertFalse("mount_root" in bad, "an unparseable mode still lists: $bad")
+    }
+
+    @Test
+    fun `issue1413 a listed root is the resolved root, inheriting general sync_root unless the profile overrides it`() {
+        relist(
+            """
+            [general]
+            sync_root = "/tmp/general-root"
+
+            [providers.inherit]
+            type = "localfs"
+            mode = "mount"
+
+            [providers.own]
+            type = "localfs"
+            mode = "mirror"
+            sync_root = "/tmp/own-root"
+            """,
+        )
+        assertEquals("/tmp/general-root", listed("inherit").getValue("mount_root").jsonPrimitive.content)
+        assertEquals("/tmp/own-root", listed("own").getValue("sync_root").jsonPrimitive.content)
+        val line = run("profile", "list").lines().first { it.startsWith("inherit ") }
+        assertTrue("/tmp/general-root" in line, line)
+    }
 }
