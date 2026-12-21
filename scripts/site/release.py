@@ -57,6 +57,11 @@ def load(site):
         elif sum(a.endswith('.bom.json') for a in data['assets']) > 1:
             problems.append('at most one asset is the .bom.json')
         if not problems:
+            jar = f"unidrive-{data['version']}.jar"
+            expected = {jar + suffix for suffix in ('', '.asc', '.sha256', '.sha256.asc')}
+            names = assets(data)
+            if not expected.issubset(names) or len(names) != len(set(names)):
+                problems.append(f'assets must contain the jar and its matching checksum and signatures for {jar}')
             if as_tuple(data['previous']) >= as_tuple(data['version']):
                 problems.append('previous is older than version')
             if data['upcoming'] and as_tuple(data['upcoming']) <= as_tuple(data['version']):

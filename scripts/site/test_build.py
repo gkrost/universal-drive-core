@@ -65,7 +65,7 @@ class BuildTest(unittest.TestCase):
         self.assertTrue((target / '.nojekyll').is_file())
 
     def test_build_renders_release_json_and_does_not_publish_it(self):
-        release = {'version': '0.0.9', 'date': '2026-12-18', 'previous': '0.0.8', 'upcoming': None, 'assets': ['a-{version}.jar']}
+        release = {'version': '0.0.9', 'date': '2026-12-18', 'previous': '0.0.8', 'upcoming': None, 'assets': [f'unidrive-{{version}}.jar{suffix}' for suffix in ('', '.asc', '.sha256', '.sha256.asc')]}
         (self.source / 'release.json').write_text(json.dumps(release), encoding='utf-8')
         (self.source / 'index.html').write_text('v{{version}} {{date}} <span data-build>development</span>', encoding='utf-8')
         for name in ('install/index.html', 'releases/index.html', 'android.html'):
@@ -77,7 +77,7 @@ class BuildTest(unittest.TestCase):
         self.assertFalse((self.root / 'output').exists())
 
     def test_build_fails_on_a_placeholder_the_file_cannot_fill(self):
-        release = {'version': '0.0.9', 'date': '2026-12-18', 'previous': '0.0.8', 'upcoming': None, 'assets': ['a.jar']}
+        release = {'version': '0.0.9', 'date': '2026-12-18', 'previous': '0.0.8', 'upcoming': None, 'assets': [f'unidrive-{{version}}.jar{suffix}' for suffix in ('', '.asc', '.sha256', '.sha256.asc')]}
         (self.source / 'release.json').write_text(json.dumps(release), encoding='utf-8')
         (self.source / 'index.html').write_text('{{upcoming}}', encoding='utf-8')
         with patch('subprocess.check_output', return_value='abcdef123456\n'):

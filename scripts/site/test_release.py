@@ -27,6 +27,19 @@ class FileTest(unittest.TestCase):
         data = release.load(SITE)
         self.assertRegex(data['version'], r'^\d+\.\d+\.\d+$')
 
+    def test_jar_and_sidecars_match_release(self):
+        data = release.load(SITE)
+        data['assets'][0] = 'unidrive-0.0.1.jar'
+        with folder_with(data) as directory, self.assertRaisesRegex(SystemExit, 'assets'):
+            release.load(directory)
+
+    def test_pages_require_the_promised_inventory(self):
+        data = release.load(SITE)
+        data['assets'] = [name for name in data['assets'] if not name.endswith('.bom.json')]
+        for page in ('install/index.html', 'releases/index.html'):
+            with self.subTest(page=page), self.assertRaisesRegex(SystemExit, 'bom'):
+                release.render((SITE / page).read_text(encoding='utf-8'), data)
+
     def test_a_folder_without_the_file_has_no_release(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertIsNone(release.load(directory))

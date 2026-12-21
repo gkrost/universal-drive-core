@@ -56,7 +56,7 @@ gpg --fingerprint releases@unidrive.krost.org
 gpg --verify unidrive-${ver}.jar.sha256.asc unidrive-${ver}.jar.sha256 &amp;&amp; gpg --verify unidrive-${ver}.jar.asc unidrive-${ver}.jar &amp;&amp; sha256sum --ignore-missing -c unidrive-${ver}.jar.sha256 &amp;&amp; java -jar unidrive-${ver}.jar --help</code></pre>
     <p>What the commands fetch and check, in order:</p>
     <ol class="steps">
-      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>unidrive-{{version}}.bom.json</code>, which the manifest lists too.</li>
+      <li>The jar, its detached signature, the checksum manifest and the manifest's signature from the <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">GitHub release</a>. The release also carries a CycloneDX component inventory, <code>{{bom}}</code>, which the manifest lists too.</li>
       <li>The release public key from this site, and its fingerprint, which you compare with the one below and with an independent channel.</li>
       <li>Both signatures, then the jar's checksum. Only then does the jar run.</li>
     </ol>

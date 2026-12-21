@@ -233,7 +233,7 @@ class TableTest(unittest.TestCase):
                     '{"lang": "xx", "name": "X", "name_en": "X", "dir": "sideways", "strings": {}}'):
             with self.subTest(raw=raw):
                 self.site.table('xx', 'xx', 'Tëst', 'Test', raw=raw)
-                with self.assertRaisesRegex(SystemExit, 'i18n/xx.json'):
+                with self.assertRaisesRegex(SystemExit, re.escape(str(pathlib.Path('i18n') / 'xx.json'))):
                     self.site.build()
 
 
