@@ -57,6 +57,7 @@ class JobCancellationCanaryTest {
                         "class by name, so it now answers false for every sibling cancel and those cancels log at WARN again " +
                         "(#1496). Find the class that carries the \"Parent job is Cancelling\" cancel in this coroutines version " +
                         "and update JOB_CANCELLATION_EXCEPTION.",
+                    e,
                 )
             }
         assertTrue(CancellationException::class.java.isAssignableFrom(loaded), "$expectedName must still be a CancellationException")
