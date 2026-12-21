@@ -126,7 +126,7 @@ allprojects {
     configurations.all {
         resolutionStrategy {
             force("com.squareup.okhttp3:okhttp:5.5.1")
-            force("org.json:json:20260814")
+            force("org.json:json:20261213")
         }
     }
 }
