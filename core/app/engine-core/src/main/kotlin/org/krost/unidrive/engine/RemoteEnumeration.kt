@@ -19,6 +19,8 @@ import org.krost.unidrive.sync.setSyncStateIfChanged
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 
@@ -103,7 +105,10 @@ class RemoteEnumeration(
                 val cachePath = cachePathOf(path)
                 Files.exists(cachePath) &&
                     (row.editBase != null || Files.getLastModifiedTime(cachePath).toMillis().let { copy ->
-                        copy > row.lastSynced.toEpochMilli() || row.replaysAsEdit(copy, Files.size(cachePath))
+                        val size = Files.size(cachePath)
+                        copy > row.lastSynced.toEpochMilli() ||
+                            (copy == row.localMtime && row.localSize != null && size != row.localSize) ||
+                            row.replaysAsEdit(copy, size)
                     })
             }.getOrDefault(false)
         }
@@ -406,7 +411,7 @@ class RemoteEnumeration(
         // archive#149: cache files are evicted AFTER the batch commits — a filesystem
         // delete is a non-transactional side effect and must not lengthen the
         // SQLite lock window.
-        val cacheEvictions = mutableListOf<Triple<String, Path, Long?>>()
+        val cacheEvictions = mutableListOf<CacheEviction>()
         // archive#595: only the rows the merge actually changed (new, or a different remote id,
         // hash, size or modified time) invalidate the view — the Internxt delta rewinds
         // its cursor on purpose and re-delivers the same items every poll, which used to
@@ -470,7 +475,7 @@ class RemoteEnumeration(
             // the flips go through markDeletedChunked — a large reap no longer holds the monitor and every writer
             // behind it for one unbounded transaction (the merge was chunked for the same reason, archive#147).
             val rows = mutableListOf<Pair<String, SyncEntry>>()
-            val snapshots = mutableMapOf<String, Triple<String, Path, Long?>>()
+            val snapshots = mutableMapOf<String, CacheEviction>()
             for (path in corroborated) {
                 val row = pairedRow(db, path, remoteChanges.getValue(path)).row ?: continue
                 val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
@@ -656,13 +661,21 @@ class RemoteEnumeration(
     }
 }
 
+internal data class CacheEviction(val path: String, val cache: Path, val stamp: CacheStamp)
+internal data class CacheStamp(val mtime: FileTime, val size: Long, val key: Any?)
+
+private fun cacheStamp(path: Path): CacheStamp? = runCatching {
+    val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+    CacheStamp(attrs.lastModifiedTime(), attrs.size(), attrs.fileKey())
+}.getOrNull()
+
 // Take the snapshot before the safety check: a later write must not become the baseline for eviction.
 internal fun cacheEvictionSnapshot(
     path: String,
     guards: RemoteEnumeration.ReapGuards,
     log: Logger,
-): Triple<String, Path, Long?>? = CachePaths.forRow(path, log, guards.cachePathOf)?.let { cache ->
-    Triple(path, cache, runCatching { Files.getLastModifiedTime(cache).toMillis() }.getOrNull())
+): CacheEviction? = CachePaths.forRow(path, log, guards.cachePathOf)?.let { cache ->
+    cacheStamp(cache)?.let { CacheEviction(path, cache, it) }
 }
 
 // archive#149: the cache copies of reaped rows go after the batch commits — a filesystem delete is a non-transactional side effect
@@ -671,13 +684,13 @@ internal fun cacheEvictionSnapshot(
 // a copy is kept when an upload is queued for it or the file is no longer the one the reap decided on. Each entry: the
 // row's path, its cache copy, and the copy's mtime at the reap.
 internal fun evictCacheCopies(
-    cacheEvictions: List<Triple<String, Path, Long?>>,
+    cacheEvictions: List<CacheEviction>,
     reapGuards: RemoteEnumeration.ReapGuards,
 ) {
-    for ((path, cachePath, mtimeAtReap) in cacheEvictions) {
+    for ((path, cachePath, stamp) in cacheEvictions) {
         runCatching {
-            if (mtimeAtReap == null || reapGuards.uploadInFlight(path)) return@runCatching
-            val unchanged = runCatching { Files.getLastModifiedTime(cachePath).toMillis() }.getOrNull() == mtimeAtReap
+            if (reapGuards.uploadInFlight(path)) return@runCatching
+            val unchanged = cacheStamp(cachePath) == stamp
             if (unchanged) {
                 Files.deleteIfExists(cachePath)
                 if (!Files.exists(cachePath)) reapGuards.onCacheCopyDropped(path)

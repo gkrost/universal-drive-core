@@ -71,6 +71,28 @@ class ReapGuardsTest {
     }
 
     @Test
+    fun sizeChangeDuringEviction() {
+        val path = "/race.txt"
+        cacheFile(path, baseline)
+        val file = cacheRoot.resolve("race.txt")
+        val snapshot = cacheEvictionSnapshot(path, guards(), org.slf4j.LoggerFactory.getLogger("test"))!!
+        assertFalse(guards().holdsUnsyncedEdit(path, row(path)))
+        Files.writeString(file, "longer bytes")
+        Files.setLastModifiedTime(file, FileTime.from(baseline))
+        evictCacheCopies(listOf(snapshot), guards())
+        assertTrue(Files.exists(file), "edited file was deleted")
+    }
+
+    @Test
+    fun sizeChangeAfterSettlement() {
+        val path = "/after.txt"
+        cacheFile(path, baseline)
+        val file = cacheRoot.resolve("after.txt")
+        Files.writeString(file, "longer bytes")
+        Files.setLastModifiedTime(file, FileTime.from(baseline))
+        assertTrue(guards().holdsUnsyncedEdit(path, row(path)))
+    }
+    @Test
     fun `a cache copy newer than the row's last-synced watermark is an unsynced edit`() {
         cacheFile("/edited.txt", watermark.plusSeconds(60))
         assertTrue(guards().holdsUnsyncedEdit("/edited.txt", row("/edited.txt")))
