@@ -2,10 +2,12 @@ package org.krost.unidrive.http
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,7 +31,7 @@ class JobCancellationCanaryTest {
         val seen = CompletableDeferred<Throwable>()
         runCatching {
             coroutineScope {
-                launch {
+                launch(start = CoroutineStart.UNDISPATCHED) {
                     try {
                         awaitCancellation()
                     } catch (e: CancellationException) {
@@ -40,7 +42,8 @@ class JobCancellationCanaryTest {
                 launch { throw failure }
             }
         }
-        return seen.await()
+        return withTimeoutOrNull(5_000) { seen.await() }
+            ?: fail("the sibling's failure never reached the observer's catch: the cancel is not observable this way any more")
     }
 
     @Test
@@ -54,6 +57,7 @@ class JobCancellationCanaryTest {
                         "class by name, so it now answers false for every sibling cancel and those cancels log at WARN again " +
                         "(#1496). Find the class that carries the \"Parent job is Cancelling\" cancel in this coroutines version " +
                         "and update JOB_CANCELLATION_EXCEPTION.",
+                    e,
                 )
             }
         assertTrue(CancellationException::class.java.isAssignableFrom(loaded), "$expectedName must still be a CancellationException")
