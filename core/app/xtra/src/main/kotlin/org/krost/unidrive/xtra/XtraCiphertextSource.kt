@@ -9,17 +9,16 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /**
- * How one file is sealed segment by segment (GHSA-2gr6 item 2): [seal] of segment `index` of the plaintext, the last one
- * flagged, under the file's key, IV and header. A strategy hands one out only when the same segment under the same index
- * always seals to the same bytes (AES-GCM, [AesGcmStrategy.segmentSealer]), so the ciphertext can be derived again at any
- * offset instead of being kept in a file.
+ * How one file is sealed segment by segment: [seal] of segment `index` of the plaintext, the last one flagged, under
+ * the file's key, IV and header. A strategy hands one out only when the same segment under the same index always seals
+ * to the same bytes (AES-GCM, [AesGcmStrategy.segmentSealer]), so the ciphertext can be derived again at any offset
+ * instead of being kept in a file.
  */
 class XtraSegmentSealer(
     val segmentSize: Int,
     val tagBytes: Int,
     private val sealer: (index: Long, last: Boolean, plaintext: ByteArray) -> ByteArray,
 ) {
-    /** The segment count of a plaintext of [plaintextLength] bytes: an empty one is one empty final segment. */
     fun segments(plaintextLength: Long): Long = if (plaintextLength == 0L) 1L else (plaintextLength + segmentSize - 1) / segmentSize
 
     fun seal(
@@ -30,18 +29,18 @@ class XtraSegmentSealer(
 }
 
 /**
- * The ciphertext of [plain] as an [UploadSource] that no file holds (GHSA-2gr6 item 2, docs/dev/specs/xtra-streaming.md):
- * the [header], then the sealed segments, derived again on every [open] at any offset. Nothing is staged in a shared temp
- * folder, so nobody can swap the bytes between the encrypt and the upload.
+ * The ciphertext of [plain] as an [UploadSource] that no file holds (docs/dev/specs/xtra-streaming.md): the [header],
+ * then the sealed segments, derived again on every [open] at any offset. Nothing is staged in a shared temp folder, so
+ * nobody can swap the bytes between the encrypt and the upload.
  *
- * Nonce safety: a re-read seals a segment under the nonce it was sealed under before, which is safe only for the same
- * plaintext. Construction reads [plain] once and keeps a 64-bit digest of every segment (8 bytes per 64 KiB, 128 MiB for a
- * 1 TiB file); every later read seals exactly the bytes it read and only after they matched that digest. Any difference
- * (or a changed size or mtime) throws [UploadSourceChangedException] before a byte is sealed, and the caller starts over
- * with a new file key and IV. The same pass answers [plaintextSha256], the digest the engines record as sent.
+ * Nonce safety: a re-read seals a segment under a nonce used before, which is safe only for the same plaintext.
+ * Construction reads [plain] once and keeps a 64-bit digest per segment (128 MiB for a 1 TiB file); every later read
+ * seals only bytes that matched that digest. Any difference (or a changed size or mtime) throws
+ * [UploadSourceChangedException] before a byte is sealed, and the caller starts over with a new file key and IV. The
+ * same pass answers [plaintextSha256], the digest the engines record as sent.
  *
- * The times are the plaintext's; [resumeKey] is null (an interrupted upload starts over, under a new key), and so is
- * [localPath]: a provider can only read through [open].
+ * Times are the plaintext's; [resumeKey] and [localPath] are null (an interrupted upload starts over under a new key,
+ * and a provider can only read through [open]).
  */
 class XtraCiphertextSource(
     private val plain: UploadSource,
@@ -53,7 +52,6 @@ class XtraCiphertextSource(
     private val segmentDigests: LongArray
     private val ciphertextSegment = sealer.segmentSize.toLong() + sealer.tagBytes
 
-    /** The SHA-256 of the plaintext, hex: what the first pass read and every later read is held to. */
     val plaintextSha256: String
 
     init {
@@ -89,7 +87,6 @@ class XtraCiphertextSource(
 
     override fun ensureUnchanged() = plain.ensureUnchanged()
 
-    // The plaintext of segment [index], read in full from [input] positioned at its start.
     private fun readSegment(
         input: InputStream,
         index: Long,
@@ -104,8 +101,8 @@ class XtraCiphertextSource(
 
     private fun digestOf(segment: ByteArray): Long = ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(segment)).long
 
-    // The ciphertext from an offset on: the header's rest, then sealed segments, each sealed only after its plaintext
-    // matched the first pass.
+    // The ciphertext from an offset on: the header's rest, then segments, each sealed only after its plaintext matched
+    // the first pass.
     private inner class CiphertextStream(
         offset: Long,
     ) : InputStream() {
@@ -143,7 +140,6 @@ class XtraCiphertextSource(
             return sealer.seal(index, last = index == segmentCount - 1, segment)
         }
 
-        // True when a byte is buffered; seals the next segment when the buffer is used up.
         private fun fill(): Boolean {
             while (position >= buffer.size) {
                 if (nextIndex >= segmentCount) return false

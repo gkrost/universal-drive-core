@@ -15,17 +15,12 @@ import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
 
 /**
- * The RSA-2048 key pair of the X-tra layer (client-side encryption of a profile's file content, config key
- * `xtra_encryption`). One key per installation, beside the credential vault.
- *
- * Key file format: the versioned [VaultEnvelope] of the credential `Vault` under its own magic (`UD-XTRSA`):
- * version, KDF id and iteration count bound as associated data, then salt ‖ iv ‖ AES-256-GCM(PKCS#8 private key);
- * PBKDF2-HMAC-SHA256, 600,000 iterations. A file without the magic is the legacy `salt ‖ iv ‖ ciphertext`, still
- * read, and rewritten as v1 by the next write. The public key is derived
- * from the private CRT key at load time; no second file.
- *
- * Per-file content keys are wrapped with RSA-OAEP (SHA-256), so the key pair exports to a second machine
- * (`unidrive xtra export-key` / `import-key`) and one leaked file key exposes only its file.
+ * The RSA-2048 key pair of the X-tra layer (`xtra_encryption`), one per installation beside the credential vault.
+ * Key file: the versioned [VaultEnvelope] of the credential `Vault` under its own magic (`UD-XTRSA`), PBKDF2-HMAC-SHA256
+ * with 600,000 iterations over AES-256-GCM(PKCS#8 private key); a file without the magic is the legacy
+ * `salt ‖ iv ‖ ciphertext`, still read and rewritten as v1 by the next write. The public key is derived from the
+ * private CRT key at load time. Per-file keys are wrapped with RSA-OAEP (SHA-256), so the pair exports to a second
+ * machine (`unidrive xtra export-key` / `import-key`) and one leaked file key exposes only its file.
  */
 class XtraKeyManager(private val keyPath: Path) {
     companion object {
@@ -40,7 +35,7 @@ class XtraKeyManager(private val keyPath: Path) {
     private var privateKey: java.security.PrivateKey? = null
     private var publicKey: java.security.PublicKey? = null
 
-    /** The key file's bytes the loaded key came from: a change re-wraps the key only over the same file (#1065). */
+    /** The key file's bytes the loaded key came from: a change re-wraps the key only over the same file. */
     private var loadedFile: ByteArray? = null
 
     val isLoaded: Boolean
@@ -49,9 +44,8 @@ class XtraKeyManager(private val keyPath: Path) {
     fun exists(): Boolean = Files.exists(keyPath)
 
     /**
-     * A fresh key pair under [passphrase]; never over an existing key file. The install is a create-new
-     * ([createKeyFileExclusively]): of two generates racing for one path exactly one lands, and the other throws
-     * [IllegalStateException] holding no key.
+     * A fresh key pair under [passphrase], never over an existing key file; a create-new, so of two racing generates
+     * one lands.
      */
     fun generate(passphrase: CharArray) {
         require(passphrase.size >= MIN_PASSPHRASE_LENGTH) { "Passphrase must be at least $MIN_PASSPHRASE_LENGTH characters" }
@@ -82,10 +76,7 @@ class XtraKeyManager(private val keyPath: Path) {
         loadedFile = blob
     }
 
-    /**
-     * Re-encrypts the loaded key under [newPassphrase]; the key pair itself is unchanged. Under the imports' lock the file
-     * must still be the one the key was loaded from (#1065): a key imported since stays, and the change is refused.
-     */
+    /** Re-encrypts the loaded key under [newPassphrase], refused if the file changed since the load (an import landed). */
     fun changePassphrase(newPassphrase: CharArray) {
         val priv = checkNotNull(privateKey) { "Key not loaded — call load() first" }
         require(newPassphrase.size >= MIN_PASSPHRASE_LENGTH) { "Passphrase must be at least $MIN_PASSPHRASE_LENGTH characters" }
@@ -115,30 +106,24 @@ class XtraKeyManager(private val keyPath: Path) {
         data: ByteArray,
         force: Boolean = false,
     ) {
-        // The key file is the only copy of what decrypts the account's content, so it is never truncated in place
-        // (archive#1053, the vault's rule), and an import never silently replaces one: a mistyped --input, or the
-        // other machine's older key, would make every file this installation already encrypted undecryptable. The
-        // check, the backup of a retired key and the install are one step (withKeyFileLock), and into an installation
-        // without a key the install is a create-new: of two imports racing for it exactly one lands.
+        // The key file is the only copy of what decrypts the account's content: never truncated in place, and an import
+        // never silently replaces one (a mistyped --input or another machine's older key would make every file already
+        // encrypted undecryptable). Check, backup and install are one step; without an existing key it is a create-new.
         withKeyFileLock(keyPath) {
             val replaced = exists()
             check(force || !replaced) { "A key already exists at $keyPath; import with --force to replace it, after an export of it is safe" }
-            // Parseability needs a passphrase the import itself does not have; the length floor is what can be checked
-            // here — the command loads the imported bytes from a temp path first, and a wrong file fails that load
-            // instead of replacing a key.
+            // Parseability needs a passphrase the import lacks, so only the length floor is checked here; the command
+            // loads the imported bytes from a temp path first, and a wrong file fails that load.
             require(data.size >= MIN_KEY_FILE_BYTES) { "The imported bytes are not an X-tra key file (too short)" }
             if (!replaced) {
                 createKeyFileExclusively(keyPath, data) {}
                 return@withKeyFileLock
             }
-            // A forced replace keeps the key it retires beside the new one, so the files the old key encrypted
-            // stay decryptable after the import turns out to be the wrong one.
+            // Keeps the retired key so its files stay decryptable if the import was the wrong one.
             retireKeyFile(keyPath)
             OwnerOnlyAtomicWrite.replace(keyPath, data)
         }
     }
-
-    // ── Internal ─────────────────────────────────────────────────────────────
 
     private fun publicOf(priv: java.security.PrivateKey): java.security.PublicKey {
         val rsaPriv = priv as RSAPrivateCrtKey
@@ -149,8 +134,8 @@ class XtraKeyManager(private val keyPath: Path) {
         val sealed = VaultEnvelope.XTRA_RSA.seal(passphrase, pkcs8Bytes)
         val blob = sealed.blob
         Files.createDirectories(keyPath.parent)
-        // archive#1053, the vault's rule: the key file is the only copy of what decrypts the account's content,
-        // so the new bytes replace the old only once they decrypt back to what was written.
+        // The key file is the only copy of what decrypts the content: the new bytes replace the old only once
+        // they decrypt back.
         val verify = { tmp: Path ->
             val onDisk = Files.readAllBytes(tmp)
             check(onDisk.contentEquals(blob)) { "The new key file is truncated; the old one was kept." }
@@ -168,9 +153,7 @@ class XtraKeyManager(private val keyPath: Path) {
     }
 }
 
-// The OAEP parameters the class KDoc names: an explicit spec, because OAEPParameterSpec.DEFAULT would silently
-// override the transformation's SHA-256 with SHA-1 (the spec given to init() wins over the JCA name), and the
-// transformation string alone leaves MGF1 on its SHA-1 default. File-level, so the class stays under detekt's
-// function count.
+// Explicit OAEP spec: OAEPParameterSpec.DEFAULT would override the transformation's SHA-256 with SHA-1 (the spec given
+// to init() wins over the JCA name), and the transformation string alone leaves MGF1 on SHA-1.
 private fun oaepSpec(): OAEPParameterSpec =
     OAEPParameterSpec("SHA-256", "MGF1", java.security.spec.MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT)

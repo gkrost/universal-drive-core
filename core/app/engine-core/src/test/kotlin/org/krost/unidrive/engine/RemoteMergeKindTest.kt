@@ -100,7 +100,7 @@ class RemoteMergeKindTest {
             remoteHash = if (folder) null else "h-$id",
             remoteSize = if (folder) 0 else 5,
             remoteModified = null,
-            localMtime = if (folder) null else 222,
+            localMtime = if (folder) null else synced.minusSeconds(60).toEpochMilli(),
             localSize = if (folder) null else 222,
             isFolder = folder,
             isPinned = !folder,
@@ -161,7 +161,7 @@ class RemoteMergeKindTest {
             for ((path, mtime) in listOf("/x" to synced.minusSeconds(60), "/y" to synced.plusSeconds(60))) {
                 val file = cachePath(path)
                 Files.createDirectories(file.parent)
-                Files.writeString(file, "bytes")
+                Files.writeString(file, "b".repeat(222)) // the size the row recorded: only the mtime tells the copies apart
                 Files.setLastModifiedTime(file, FileTime.from(mtime))
             }
             provider.items = listOf(item("folder2", "/x", folder = true), item("folder4", "/y", folder = true))

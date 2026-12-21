@@ -258,6 +258,35 @@ class EnumerateRemoteIntoStateTest {
         }
 
     @Test
+    fun `reap is deferred for a copy the recovery scanner replays though it is not past the settle stamp`() =
+        runTest {
+            provider.putRemote("/cp-p.bin", "R")
+            engine.enumerateRemoteIntoState(reset = false)
+            val baseline = Instant.parse("2026-03-01T00:00:00Z")
+            db.upsertEntry(
+                db.getEntry("/cp-p.bin")!!.copy(
+                    isHydrated = true,
+                    localMtime = baseline.toEpochMilli(),
+                    localSize = 1,
+                    lastSynced = baseline.plusSeconds(60),
+                ),
+            )
+            val cache =
+                engine.resolveCachePath("/cp-p.bin").also {
+                    Files.createDirectories(it.parent)
+                    Files.writeString(it, "REWRITTEN WITH cp -p")
+                    Files.setLastModifiedTime(it, FileTime.from(baseline.plusSeconds(30)))
+                }
+
+            provider.removeRemote("/cp-p.bin")
+            val r = engine.enumerateRemoteIntoState(reset = true)
+
+            assertEquals(0, r.reaped, "the scanner replays this copy, so it may hold the only copy of an edit")
+            assertNotNull(db.getEntry("/cp-p.bin"))
+            assertTrue(Files.exists(cache))
+        }
+
+    @Test
     fun `enumerate resumes from the persisted cursor unless reset`() =
         runTest {
             provider.putRemote("/a.txt", "A")

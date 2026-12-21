@@ -33,7 +33,7 @@ jobs:
       - name: Build and check site
         run: |
           python3 scripts/site/build.py site-build
-          python3 scripts/site/check.py site-build
+          python3 scripts/site/check.py site-build site/release.json
       - name: Archive Pages artifact
         if: github.event_name != 'pull_request'
         run: tar --dereference --hard-dereference -C site-build -cf "$RUNNER_TEMP/artifact.tar" .

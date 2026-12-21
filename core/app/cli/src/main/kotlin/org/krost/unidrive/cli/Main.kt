@@ -335,7 +335,7 @@ open class Main : Runnable {
         // vault fallback below — reads them. An undecodable protected value throws naming the field and
         // is never silently replaced by the vault's copy.
         // #859: a value sealed under the vault key decodes only once the vault is open and its key installed.
-        val vaultData = loadVaultData()
+        val vaultData = if (profileNeedsVaultedFields(profile)) loadVaultData() else emptyMap()
         val rp = ConfigSecrets.decode(profile.rawProvider, profile.name, baseConfigDir.resolve("config.toml"))
         val vaultCreds = vaultData[profile.name] ?: return rp
         if (rp == null) {

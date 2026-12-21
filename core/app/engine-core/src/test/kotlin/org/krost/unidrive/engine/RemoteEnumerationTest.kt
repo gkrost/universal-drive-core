@@ -1498,7 +1498,6 @@ class RemoteEnumerationTest {
     fun `a write during the eviction guard keeps its cache copy`() {
         val path = "/race.txt"
         val cache = cacheFile(path)
-        val before = Files.getLastModifiedTime(cache).toMillis()
         val guards = RemoteEnumeration.ReapGuards(
             uploadInFlight = {
                 Files.writeString(cache, "new bytes")
@@ -1507,7 +1506,8 @@ class RemoteEnumerationTest {
             },
             cachePathOf = ::cachePath,
         )
-        evictCacheCopies(listOf(Triple(path, cache, before)), guards)
+        val snapshot = cacheEvictionSnapshot(path, guards, org.slf4j.LoggerFactory.getLogger("test"))!!
+        evictCacheCopies(listOf(snapshot), guards)
         assertEquals("new bytes", Files.readString(cache))
     }
 

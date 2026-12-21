@@ -14,39 +14,25 @@ import org.bouncycastle.crypto.InvalidCipherTextException
 import org.krost.unidrive.ProviderException
 
 /**
- * The age v1 content algorithm of the X-tra layer (client-side encryption of a profile's file content, config key
- * `xtra_encryption` + `xtra_algorithm = "age-v1"`): a stored file's body is a **complete standard age file**
- * (age-encryption.org/v1) — its own header wraps a fresh random 128-bit file key to the account's X25519 identity
- * (one per installation, [XtraAgeKeyStore]), and its payload is a 16-byte nonce plus 64 KiB ChaCha20-Poly1305
- * STREAM chunks. The [XtraHeader] stays the dispatcher, but for this algorithm its wrapped-key slot is vestigial:
- * the age file carries its own wrap of its own key, so the strategy fills the slot with zeroes — no key material,
- * no wrap, no RSA pair anywhere on this path (the slot's length stays part of the stored layout, which
- * [plaintextSizeOf] inverts; files written when the provider did the RSA wrap carry a wrapped slot of the same
- * length, which reads back the same way: nothing consumes it).
+ * The age v1 content algorithm (`xtra_algorithm = "age-v1"`): a stored body is a complete standard age file whose own
+ * header wraps a fresh file key to the installation's X25519 identity ([XtraAgeKeyStore]); the payload is a 16-byte
+ * nonce plus 64 KiB ChaCha20-Poly1305 STREAM chunks. The [XtraHeader]'s wrapped-key slot is vestigial: zero-filled,
+ * consumed by nothing, its length kept because [plaintextSizeOf] inverts the stored layout.
  *
- * What this buys against the default [AesGcmStrategy], at its measured ~4x-lower raw throughput (still >100x the
- * engines' transfer rates): every stored object decrypts offline with the standard `age` tool from the identity
- * alone — no unidrive code in the recovery path — and the format's chunk layout supports seekable decryption
- * (kage's `decryptSeekable`, which [rangedReader] serves plaintext ranges over — the basis of the future ranged
- * hydration). The identity is loaded lazily, so listings-only commands never touch the key store.
+ * Against [AesGcmStrategy] it has ~4x lower raw throughput (still >100x the engines' transfer rates), but every stored
+ * object decrypts offline with the standard `age` tool from the identity alone, and the chunk layout supports seekable
+ * decryption ([rangedReader]). The identity loads lazily, so listings-only commands never touch the key store.
  *
- * The limit that recovery path sets: the age format has no associated data, so this strategy cannot bind the
- * [XtraHeader] to its seal (the `header` of [encrypt] and [decrypt] is ignored) — binding it would mean a body that
- * `age -d` no longer opens. The header's only field this algorithm consumes is the algorithm byte, which the provider
- * checks before any key demand (a file naming another algorithm is refused, not read as age); the slot is vestigial
- * and the IV empty, so a changed slot byte changes nothing the decrypt reads (a changed length prefix shifts the age
- * file out of its parse), and the age file's own header MAC and ChaCha20-Poly1305 seal still authenticate every
- * content byte.
- *
- * The accepted format trade-off is recorded beside the algorithm table in README.md.
+ * Limit: age has no associated data, so the [XtraHeader] is not bound to the seal (`header` is ignored; binding it
+ * would break `age -d`). Only the algorithm byte is consumed, checked by the provider before any key demand; a changed
+ * slot byte changes nothing the decrypt reads, a changed length prefix shifts the age file out of its parse, and the
+ * age header MAC and chunk seals authenticate every content byte. Trade-off recorded beside README.md's algorithm table.
  */
 class AgeV1Strategy(
     keyStore: Lazy<XtraAgeKeyStore>,
     private val passphrase: () -> CharArray,
 ) : XtraEncryptionStrategy {
-    // The kage types stay inside this module: the caller hands the key store and the passphrase, the identity
-    // is loaded here. The passphrase's last use is the load — zeroed once it answered, also when it throws
-    // (#1322), the way [TinkStreamingStrategy] zeroes its own copy.
+    // The passphrase is zeroed after the load, also when it throws.
     private val identity: Lazy<X25519Identity> = lazy {
         val phrase = passphrase()
         try {
@@ -58,29 +44,23 @@ class AgeV1Strategy(
 
     override val algorithmId: Byte = 2
 
-    // age draws its own 16-byte payload nonce per file; nothing external is mixed in.
     override val ivLength: Int = 0
 
-    // The vestigial slot's length, kept in the stored layout [plaintextSizeOf] inverts.
     override val wrappedKeyLength: Int = RSA_WRAPPED_KEY_LENGTH
 
-    // The slot is layout-only here: zero-filled (it carries no key material), and filled without the identity —
-    // no passphrase demand belongs to the write path of an algorithm whose key lives inside the age file.
     override fun wrapFileKey(fileKey: ByteArray): ByteArray = ByteArray(wrappedKeyLength)
 
-    // The read path's key demand is here, not in [decrypt]: a key file the passphrase does not open fails its own GCM
-    // tag, an AEADBadTagException, which the provider reads from the decrypt as damaged content and refuses for good
-    // (#1037). Loaded before the decrypt, a wrong passphrase stays this installation's error.
+    // The key demand sits here, not in [decrypt]: a key file the passphrase does not open fails its GCM tag with an
+    // AEADBadTagException, which the provider reads as damaged content and refuses for good. Loaded first, a wrong
+    // passphrase stays this installation's error.
     override fun unwrapFileKey(wrapped: ByteArray): ByteArray {
         identity.value
         return ByteArray(0)
     }
 
-    // The age file's constant overhead — the header's length for one X25519 stanza plus the payload's 16-byte
-    // nonce — measured from a zero-byte encrypt with a throwaway public recipient, minus that empty payload's
-    // final chunk tag. kage seals an empty payload as one empty final chunk, the same convention as AES-GCM. Using
-    // a throwaway recipient keeps metadata sizing independent of the protected installation identity and its
-    // passphrase callback; a kage format change still moves the measured overhead and its size arithmetic.
+    // The age file's constant overhead: the header of one X25519 stanza plus the 16-byte payload nonce, measured from a
+    // zero-byte encrypt to a throwaway recipient (independent of the installation identity and its passphrase), minus
+    // the empty payload's final chunk tag.
     private val ageFileOverhead: Long by lazy {
         val out = ByteArrayOutputStream()
         Age.encryptStream(listOf(X25519Identity.Companion.new().recipient()), ByteArrayInputStream(ByteArray(0)), out, false)
@@ -93,8 +73,7 @@ class AgeV1Strategy(
         val fixed = HEADER_FIXED_BYTES + wrappedKeyLength + ivLength
         val body = ciphertextSize - fixed - ageFileOverhead
         if (body < TAG_BYTES) return null
-        // body = plaintext + TAG_BYTES * segments, segments = max(1, ceil(plaintext / SEGMENT_BYTES)); the same
-        // uniqueness argument as the AES-GCM strategy's (two segment counts cannot both fit).
+        // Same arithmetic as AesGcmStrategy.plaintextSizeOf.
         val guess = (body + SEGMENT_BYTES + TAG_BYTES - 1) / (SEGMENT_BYTES + TAG_BYTES)
         for (segments in longArrayOf(guess - 1, guess, guess + 1)) {
             if (segments < 1L) continue
@@ -113,13 +92,11 @@ class AgeV1Strategy(
         iv: ByteArray,
         header: ByteArray,
     ) {
-        // The fileKey and iv are the AES-GCM strategy's per-file parameters; this algorithm's file key is drawn
-        // and X25519-wrapped inside the age format itself.
+        // fileKey and iv are AesGcmStrategy's parameters; the age format draws and wraps its own file key.
         Age.encryptStream(listOf(recipient()), input, CloseShield(output), false)
     }
 
-    // kage's decrypt API throws unchecked Kotlin exceptions across its layers, so the generic catch is the
-    // mechanism: the cause chain is what decides between an integrity refusal and a rethrow.
+    // kage throws unchecked exceptions across its layers; the cause chain decides integrity refusal or rethrow.
     @Suppress("TooGenericExceptionCaught")
     override fun decrypt(
         input: InputStream,
@@ -136,17 +113,13 @@ class AgeV1Strategy(
     }
 
     /**
-     * Opens [AgeV1RangedReader] over one stored object: [source] serves the stored bytes (the X-tra header
-     * included), [storedSize] the size the listing answered for it. The header goes through the same checks as the
-     * whole-file download ([validHeaderFor]), so a stored file is answered the same way whichever path reads it: a
-     * file of another algorithm is [XtraAlgorithmMismatchException], a damaged header a content refusal. The age
-     * file behind it goes to kage's seekable decrypt, which authenticates the payload's last chunk up front, so a
-     * truncated or tail-tampered object fails the open itself ([AEADBadTagException]). The sizes must agree with
-     * what the listings answer for the same stored object: the engines hold reads against that size. Every other
-     * failure, a source that ends early included, is a [ProviderException] — kage's own types stay inside the
-     * module. The identity is demanded only after the header and size checks, as [decrypt] demands it.
+     * Opens [AgeV1RangedReader] over one stored object: [source] serves the stored bytes (X-tra header included),
+     * [storedSize] is the size the listing answered. The header gets the same checks as the whole-file download
+     * ([validHeaderFor]): another algorithm is [XtraAlgorithmMismatchException], a damaged header a content refusal.
+     * kage's seekable decrypt authenticates the last chunk up front, so a truncated or tail-tampered object fails the
+     * open ([AEADBadTagException]). The sizes must agree with the listings, which the engines hold reads against. Any
+     * other failure is a [ProviderException]. The identity is demanded only after the header and size checks.
      */
-    // The refusals are the contract: each names one way the stored object cannot be served, so the open throws per case.
     @Suppress("ThrowsCount", "TooGenericExceptionCaught") // the open's integrity verdict arrives as kage's own unchecked types
     fun rangedReader(
         source: RangedCiphertextSource,
@@ -156,10 +129,9 @@ class AgeV1Strategy(
         validHeaderFor(this, XtraHeader.read(ByteArrayInputStream(headOf(source, headerLength))), "stored object")
         val expectedSize = plaintextSizeOf(storedSize)
             ?: throw ProviderException("stored size holds no well-formed file of this algorithm: $storedSize")
-        // Before the try, as unwrapFileKey (#1037): a key file the passphrase does not open is not bad content (#1066).
+        // Before the try, as in unwrapFileKey: a key file the passphrase does not open is not bad content.
         val installed = identity.value
         return try {
-            // The source kage sees starts at the age file, so kage's positions stay positions inside it.
             val seekable = Age.decryptSeekable(
                 listOf<Identity>(installed),
                 RandomAccessSource { ciphertext, destOffset, length, sourceOffset ->
@@ -168,8 +140,6 @@ class AgeV1Strategy(
                 storedSize - headerLength,
             )
             if (seekable.plaintextSize != expectedSize) {
-                // The stored object must be exactly the header plus one age file: a payload that answers another
-                // plaintext size than the listing's arithmetic is not an object this layer wrote.
                 throw ProviderException(
                     "the stored size and the age payload disagree: $storedSize stored answers ${seekable.plaintextSize} plaintext, expected $expectedSize",
                 )
@@ -204,12 +174,8 @@ class AgeV1Strategy(
     }
 }
 
-// The helpers of the age-v1 path, file-level so the class stays under detekt's function count: the refusal
-// translation both decrypt halves share, and the head read the ranged open starts from.
-
-// The provider maps AEADBadTagException to the engines' permanent content refusal; kage surfaces the seal's
-// authentication failure as BouncyCastle's InvalidCipherTextException in the cause chain (its own exception
-// type is internal) — the same outcome, so it translates, and everything else rethrows as it is.
+// The provider maps AEADBadTagException to the permanent content refusal; kage surfaces a failed seal as BouncyCastle's
+// InvalidCipherTextException in the cause chain (its own type is internal), so that translates and the rest rethrows.
 internal fun authenticationRefusal(e: Exception): Exception =
     if (carriesAuthenticationFailure(e)) {
         AEADBadTagException(e.message ?: "age payload failed its authentication").also { it.initCause(e) }
@@ -217,9 +183,8 @@ internal fun authenticationRefusal(e: Exception): Exception =
         e
     }
 
-// The ranged paths' translation: an authentication failure is the refusal, a ProviderException stays as it is,
-// and anything else — kage's own StreamException when the source ends early, say — becomes a ProviderException,
-// so no kage type reaches a caller outside this module. The whole-file decrypt keeps its rethrow as it is.
+// The ranged paths' translation: an authentication failure is the refusal and a ProviderException stays; anything
+// else (kage's StreamException when the source ends early, say) becomes one, so no kage type leaves the module.
 internal fun rangedFailure(e: Exception): Exception =
     when (val translated = authenticationRefusal(e)) {
         is AEADBadTagException, is ProviderException -> translated
@@ -229,8 +194,8 @@ internal fun rangedFailure(e: Exception): Exception =
 private fun carriesAuthenticationFailure(e: Throwable): Boolean =
     generateSequence(e as Throwable?) { it.cause }.any { it is InvalidCipherTextException }
 
-// The stored object's first bytes, over as many short reads as the source answers; a source that answers no byte
-// (the end, by the source contract) leaves a truncated head, which the header read refuses.
+// The stored object's first bytes over short reads; a source that answers no byte leaves a truncated head, which the
+// header read refuses.
 private fun headOf(
     source: RangedCiphertextSource,
     length: Int,
