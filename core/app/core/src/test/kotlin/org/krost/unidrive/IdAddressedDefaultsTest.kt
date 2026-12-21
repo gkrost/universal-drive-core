@@ -17,6 +17,7 @@ class IdAddressedDefaultsTest {
     private class PathOnlyProvider(
         private val declared: Boolean?,
         private val failing: Set<String> = emptySet(),
+        private val capabilities: Set<Capability> = setOf(Capability.PermanentDelete),
     ) : CloudProvider {
         override val allowsDuplicateNames: Boolean get() = declared ?: super.allowsDuplicateNames
         val calls = mutableListOf<String>()
@@ -24,7 +25,7 @@ class IdAddressedDefaultsTest {
         override val displayName = "Path only"
         override var isAuthenticated = true
 
-        override fun capabilities(): Set<Capability> = setOf(Capability.PermanentDelete)
+        override fun capabilities(): Set<Capability> = capabilities
 
         override suspend fun authenticate() {}
 
@@ -124,6 +125,17 @@ class IdAddressedDefaultsTest {
             assertFailsWith<UnsupportedOperationException> { p.deletePermanentlyById("id-2", "/b.txt") }
             assertFailsWith<UnsupportedOperationException> { p.moveById("id-3", "/c.txt", "/d.txt") }
             assertEquals(emptyList(), p.calls)
+        }
+
+    @Test
+    fun `an undeclared permanent delete answers Unsupported by id even on a provider that allows twins`() =
+        runBlocking {
+            val twins = PathOnlyProvider(declared = null, capabilities = emptySet())
+            val unique = PathOnlyProvider(declared = false, capabilities = emptySet())
+
+            assertEquals(true, twins.deletePermanentlyById("id-1", "/a.txt") is CapabilityResult.Unsupported)
+            assertEquals(true, unique.deletePermanentlyById("id-2", "/b.txt") is CapabilityResult.Unsupported)
+            assertEquals(emptyList(), twins.calls + unique.calls)
         }
 
     // gkrost/unidrive-cli#831: a provider without batched deletes is asked item by item, and each item gets its own answer.
