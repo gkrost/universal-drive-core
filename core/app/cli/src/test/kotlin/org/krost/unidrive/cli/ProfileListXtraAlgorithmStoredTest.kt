@@ -88,8 +88,9 @@ class ProfileListXtraAlgorithmStoredTest {
         assertEquals(JsonPrimitive("mount"), p.getValue("mode"))
         assertEquals(JsonPrimitive(true), p.getValue("xtra_encryption"))
         assertEquals(JsonPrimitive("aes-gcm-sym"), p.getValue("xtra_algorithm"))
-        for (k in listOf("sync_root", "mount_root", "auth", "auth_reason", "profile_dir", "account")) {
+        for (k in listOf("mount_root", "auth", "auth_reason", "profile_dir", "account")) {
             assertEquals(true, p.containsKey(k), k)
         }
+        assertEquals(false, p.containsKey("sync_root"), "a mount profile lists no sync_root (#1413)")
     }
 }
