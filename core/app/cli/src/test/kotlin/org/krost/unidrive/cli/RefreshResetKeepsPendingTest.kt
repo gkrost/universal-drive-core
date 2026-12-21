@@ -81,7 +81,7 @@ class RefreshResetKeepsPendingTest {
     ) {
         val file = engine.resolveCachePath(path)
         Files.createDirectories(file.parent)
-        Files.writeString(file, "bytes")
+        Files.writeString(file, "b")
         Files.setLastModifiedTime(file, FileTime.from(modified))
     }
 
