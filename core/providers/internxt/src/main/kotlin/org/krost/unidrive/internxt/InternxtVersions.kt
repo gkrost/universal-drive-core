@@ -17,7 +17,7 @@ import java.time.format.DateTimeParseException
 import java.time.format.ResolverStyle
 
 // The keep_overwritten archives ([keepOverwrittenArchiveName]) are a file's versions; only the exact stamp shape is one, so a
-// user's file with other text after the infix is never touched. A restore is two renames; a prune trashes (deleteById).
+// user's file with other text after the infix is never touched, nor an archive two files could own (a cut stem). A restore is two renames; a prune trashes (deleteById).
 internal class InternxtVersions(
     private val provider: CloudProvider,
     private val now: () -> Instant = Instant::now,
@@ -91,7 +91,11 @@ internal class InternxtVersions(
                 if (remoteId != null) named.firstOrNull { it.id == remoteId } else named.singleOrNull()
             } ?: throw RemoteItemNotFoundException("no single file at $remotePath to list the versions of")
         val archives =
-            siblings.mapNotNull { item -> archiveOf(leaf, item.name)?.let { (stamp, counter) -> Archive(item, stamp, counter) } }
+            siblings.mapNotNull { item ->
+                archiveOf(leaf, item.name)
+                    ?.takeIf { siblings.none { other -> other.name != leaf && archiveOf(other.name, item.name) != null } }
+                    ?.let { (stamp, counter) -> Archive(item, stamp, counter) }
+            }
                 .sortedWith(compareByDescending<Archive> { it.stamp }.thenByDescending { it.counter })
         return Snapshot(current, archives, siblings.mapTo(HashSet()) { it.name })
     }
@@ -118,15 +122,17 @@ internal class InternxtVersions(
         ): Pair<Instant, Int>? {
             if (name == leaf) return null
             val match = ARCHIVE.matchEntire(name) ?: return null
-            val (stem, stamp, counter) = match.destructured
-            if (stem + match.groupValues[4] != leaf) return null
+            val (_, stamp, counter) = match.destructured
             val at =
                 try {
                     LocalDateTime.parse(stamp, STAMP).toInstant(ZoneOffset.UTC)
                 } catch (_: DateTimeParseException) {
                     return null
                 }
-            return at to (counter.toIntOrNull() ?: 1)
+            val n = counter.toIntOrNull() ?: 1
+            val (leafStem, type) = splitLeaf(leaf)
+            if (keepOverwrittenArchiveName(leafStem, at, n, type) + (type?.let { ".$it" } ?: "") != name) return null
+            return at to n
         }
 
         private fun parentOf(path: String): String = path.trimEnd('/').substringBeforeLast('/', "").ifEmpty { "/" }

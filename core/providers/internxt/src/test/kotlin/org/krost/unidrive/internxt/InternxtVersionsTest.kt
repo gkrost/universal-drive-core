@@ -2,6 +2,7 @@ package org.krost.unidrive.internxt
 
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
+import org.krost.unidrive.RemoteVersion
 import org.krost.unidrive.VersionRestoreOutcome
 import org.krost.unidrive.testing.served
 import java.time.Instant
@@ -105,5 +106,71 @@ class InternxtVersionsTest {
             assertEquals(listOf("u1"), outcome.skipped.map { it.id })
             assertEquals(setOf("v1", "v2"), drive.trashed.toSet())
             assertTrue(drive.items.containsKey("u1"), "the user's file stays")
+        }
+
+    private val at = Instant.parse("2026-12-01T10:00:00Z")
+    private val longStem = "a".repeat(230)
+    private val archiveOfLong = keepOverwrittenArchiveName(longStem, at, 1, "txt")
+    private val shortened = archiveOfLong.substringBefore(".unidrive-prev-")
+
+    private fun longDrive(vararg extra: FakeMoveItem) =
+        FakeMoveDrive(
+            listOf(
+                file("A", longStem, "txt"),
+                file("B", shortened, "txt"),
+                file("AV", archiveOfLong, "txt"),
+            ) + extra,
+        )
+
+    @Test
+    fun `a truncated archive of a long name alone is a version of its own file`() =
+        runBlocking<Unit> {
+            val drive = FakeMoveDrive(listOf(file("A", longStem, "txt"), file("AV", archiveOfLong, "txt")))
+            assertTrue(shortened.length < longStem.length, "the stem really was cut")
+            assertEquals(listOf("A", "AV"), provider(drive).listVersions("/$longStem.txt").served().map { it.id })
+        }
+
+    @Test
+    fun `an archive that two files could own is a version of neither`() =
+        runBlocking<Unit> {
+            val provider = provider(longDrive())
+            assertEquals(listOf("A"), provider.listVersions("/$longStem.txt").served().map { it.id })
+            assertEquals(listOf("B"), provider.listVersions("/$shortened.txt").served().map { it.id })
+        }
+
+    @Test
+    fun `restoring an archive that two files could own renames nothing`() =
+        runBlocking<Unit> {
+            val drive = longDrive()
+            val provider = provider(drive)
+            assertEquals(VersionRestoreOutcome.NotAVersion, provider.restoreVersion("/$longStem.txt", "AV").served())
+            assertEquals(VersionRestoreOutcome.NotAVersion, provider.restoreVersion("/$shortened.txt", "AV").served())
+            assertEquals(emptyList(), drive.legs.toList())
+        }
+
+    @Test
+    fun `pruning an archive that two files could own trashes nothing of it`() =
+        runBlocking<Unit> {
+            val drive = longDrive()
+            val provider = provider(drive)
+            val asked = listOf(RemoteVersion("AV", null, 0L, archived = at))
+            for (path in listOf("/$longStem.txt", "/$shortened.txt")) {
+                val outcome = provider.pruneVersions(path, asked).served()
+                assertEquals(emptyList(), outcome.trashed)
+                assertEquals(listOf("AV"), outcome.skipped.map { it.id })
+            }
+            assertEquals(emptyList(), drive.trashed.toList())
+        }
+
+    @Test
+    fun `a clear archive is still pruned beside an ambiguous one`() =
+        runBlocking<Unit> {
+            val drive = longDrive(file("r", "report"), file("rv", "report.unidrive-prev-2026-12-01T10-00-00", "docx"))
+            val provider = provider(drive)
+            val asked = listOf("AV", "rv").map { RemoteVersion(it, null, 0L, archived = at) }
+            val outcome = provider.pruneVersions("/report.docx", asked).served()
+            assertEquals(listOf("rv"), outcome.trashed.map { it.id })
+            assertEquals(listOf("AV"), outcome.skipped.map { it.id })
+            assertEquals(listOf("rv"), drive.trashed.toList())
         }
 }
