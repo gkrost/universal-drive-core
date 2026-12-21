@@ -185,6 +185,27 @@ class MountPinUnpinTest {
         }
 
     @Test
+    fun `pin without a pattern on an unreadable state db fails nonzero and never claims there are no rules`() =
+        withMountFixture { f ->
+            Files.write(f.profileDir.resolve("state.db"), ByteArray(4096) { (it * 31 + 7).toByte() })
+            val run = f.run("pin")
+            assertEquals(1, run.exit, run.output)
+            assertTrue("cannot read the stored pin rules" in run.output, run.output)
+            assertFalse("No pin rules stored" in run.output, run.output)
+        }
+
+    @Test
+    fun `pin without a pattern on a truncated state db fails nonzero`() =
+        withMountFixture { f ->
+            f.withDb { it.addPinRule("x/*", pinned = true) }
+            val db = f.profileDir.resolve("state.db")
+            Files.write(db, Files.readAllBytes(db).copyOf(100))
+            val run = f.run("pin")
+            assertEquals(1, run.exit, run.output)
+            assertFalse("No pin rules stored" in run.output, run.output)
+        }
+
+    @Test
     fun `status stays silent about the stored pin rules`() =
         withMountFixture { f ->
             f.withDb { it.addPinRule("x/*", pinned = true) }
