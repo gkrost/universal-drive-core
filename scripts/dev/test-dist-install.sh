@@ -183,15 +183,24 @@ fi
 # stopped or disabled, and the list calls must not use the unidrive*.service prefix glob.
 case6="${tmp}/case-uninstall"
 mkdir -p "${case6}/case-home" "${case6}/bin"
+mkdir -p "${case6}/case-home/.local/bin"
+touch "${case6}/case-home/.local/bin/unidrive"
 cat > "${case6}/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash
 printf 'systemctl %s\n' "$*" >> "${SYSTEMCTL_LOG:?}"
 case " $* " in
     *" list-units "* | *" list-unit-files "*)
+        if [[ "$*" == *"list-units"* && "$*" == *"activating"* ]]; then
+            echo "universal-drive@starting.service loaded activating auto-restart"
+            echo 'uni''drive-backup@starting.service loaded activating auto-restart'
+        fi
         for u in unidrive.service unidrive@work.service unidrive-mount@work.service universal-drive.service \
             universal-drive@work.service universal-drive-mount@work.service uni""drive-backup.service uni""drive-sync-extra@a.service; do
             echo "$u loaded active running"
         done
+        ;;
+    *" stop universal-drive@starting.service "*)
+        [[ -f "${HOME}/.local/bin/unidrive" ]] || exit 1
         ;;
 esac
 exit 0
@@ -200,6 +209,7 @@ chmod +x "${case6}/bin/systemctl"
 if (cd "${case6}" && HOME="${case6}/case-home" SYSTEMCTL_LOG="${case6}/systemctl.log" PATH="${case6}/bin:${PATH}" \
     bash "${repo}/dist/uninstall.sh" > "${case6}/uninstall.out" 2>&1); then status=0; else status=$?; fi
 missing=""
+grep -qxF "systemctl --user stop universal-drive@starting.service" "${case6}/systemctl.log" || missing+=" starting"
 for u in unidrive.service unidrive@work.service unidrive-mount@work.service universal-drive.service \
     universal-drive@work.service universal-drive-mount@work.service; do
     for verb in stop disable; do

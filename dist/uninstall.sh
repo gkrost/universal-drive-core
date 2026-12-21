@@ -35,7 +35,7 @@ if command -v systemctl >/dev/null 2>&1; then
                 break
             fi
         done
-    done < <(systemctl --user list-units --state=active --no-legend --plain "${SHIPPED_UNITS[@]}" 2>/dev/null || true)
+    done < <(systemctl --user list-units --state=active,activating,reloading --no-legend --plain "${SHIPPED_UNITS[@]}" 2>/dev/null || true)
     while read -r unit _; do
         # shellcheck disable=SC2053  # the right side is a glob on purpose
         for shipped in "${SHIPPED_UNITS[@]}"; do
