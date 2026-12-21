@@ -15,6 +15,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 
 import i18n
+import release
 
 HERE = pathlib.Path(__file__).resolve().parent
 SITE = HERE.parents[1] / 'site'
@@ -232,7 +233,7 @@ class TableTest(unittest.TestCase):
                     '{"lang": "xx", "name": "X", "name_en": "X", "dir": "sideways", "strings": {}}'):
             with self.subTest(raw=raw):
                 self.site.table('xx', 'xx', 'Tëst', 'Test', raw=raw)
-                with self.assertRaisesRegex(SystemExit, 'i18n/xx.json'):
+                with self.assertRaisesRegex(SystemExit, re.escape(str(pathlib.Path('i18n') / 'xx.json'))):
                     self.site.build()
 
 
@@ -368,15 +369,25 @@ class RealSiteTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.languages = i18n.load(SITE / 'i18n')
+        cls.release = release.load(SITE)
+
+    def built(self, directory):
+        """The real site as build.py makes it: copied, rendered from release.json, translated."""
+        target = pathlib.Path(directory) / 'site-build'
+        shutil.copytree(SITE, target, ignore=shutil.ignore_patterns('i18n', 'release.json'))
+        release.render_tree(target, self.release)
+        i18n.generate(SITE, target)
+        return target
 
     def test_every_language_table_carries_exactly_the_english_pieces(self):
         catalogue = {}
         for path in sorted(SITE.rglob('*.html')):
             if path.relative_to(SITE).as_posix() not in i18n.ENGLISH_ONLY:
-                for piece in texts(path):
+                for piece in texts(release.render(path.read_text(encoding='utf-8'), self.release, str(path))):
                     catalogue.setdefault(piece, path.relative_to(SITE).as_posix())
         for folder, language in self.languages:
             with self.subTest(language=folder):
+                language = release.for_table(language, self.release, catalogue)
                 _, problems = i18n.checked(f'site/i18n/{folder}.json', language, catalogue)
                 self.assertEqual([], problems, '\n'.join(problems))
 
@@ -387,9 +398,7 @@ class RealSiteTest(unittest.TestCase):
 
     def test_the_real_site_builds_and_passes_check(self):
         with tempfile.TemporaryDirectory() as directory:
-            target = pathlib.Path(directory) / 'site-build'
-            shutil.copytree(SITE, target, ignore=shutil.ignore_patterns('i18n'))
-            i18n.generate(SITE, target)
+            target = self.built(directory)
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout), patch.object(sys, 'argv', [str(CHECK), str(target)]):
                 runpy.run_path(str(CHECK), run_name='__main__')
@@ -400,9 +409,7 @@ class RealSiteTest(unittest.TestCase):
         # gkrost/unidrive-cli#1481: the product is Universal Drive on every page and in every language, and browser
         # translation leaves the brand alone. Only the release notes' past entries keep the old name.
         with tempfile.TemporaryDirectory() as directory:
-            target = pathlib.Path(directory) / 'site-build'
-            shutil.copytree(SITE, target, ignore=shutil.ignore_patterns('i18n'))
-            i18n.generate(SITE, target)
+            target = self.built(directory)
             for page in sorted(target.rglob('*.html')):
                 rel = page.relative_to(target).as_posix()
                 with self.subTest(page=rel):

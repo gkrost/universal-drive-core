@@ -42,7 +42,7 @@
   </div>
 
   <div class="prose">
-    <div class="note warn"><p><strong>Release status.</strong> The published releases (the latest is v0.0.9) provide the Java CLI. A public Android APK is not part of them, and the Android source is not yet public.</p></div>
+    <div class="note warn"><p><strong>Release status.</strong> The published releases (the latest is v{{version}}) provide the Java CLI. A public Android APK is not part of them, and the Android source is not yet public.</p></div>
 
     <h2 id="exists">What exists</h2>
     <p>The app shares the core, sync and provider modules of the Universal Drive engine through Gradle composite builds. It connects to OneDrive (browser sign-in with OAuth and PKCE) and Internxt (email, password and a two-factor code when required). It lists synced files and tracks remote-only items with placeholder sidecar files, keeping sync state in an SQLite database on the device. A sync worker that runs the shared engine is built.</p>
