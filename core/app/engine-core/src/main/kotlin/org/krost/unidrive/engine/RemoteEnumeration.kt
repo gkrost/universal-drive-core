@@ -14,10 +14,13 @@ import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.sync.model.replaysAsEdit
 import org.krost.unidrive.sync.setSyncStateIfChanged
 import org.slf4j.Logger
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 
@@ -82,8 +85,8 @@ class RemoteEnumeration(
          * - an upload of the path is queued or in flight ([uploadInFlight]);
          * - the row never reached the cloud (`SyncEntry.isPendingUpload`);
          * - the hydration cache holds a copy of an edit the mount noted as not seen by the cloud
-         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced stamp (a failed upload).
-         *   That is not the watermark the co-daemon's recovery scanner replays (`hydration.last_synced`, #1624).
+         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced stamp (a failed upload), or
+         *   one the co-daemon's recovery scanner replays as an edit ([replaysAsEdit]).
          * A cache path that cannot be resolved or read counts as no copy. The enumeration's reap and
          * `refresh.run`'s reset and a recursive `hydration.rmdir` (archive#1035) ask the same question here.
          */
@@ -101,7 +104,12 @@ class RemoteEnumeration(
             return runCatching {
                 val cachePath = cachePathOf(path)
                 Files.exists(cachePath) &&
-                    (row.editBase != null || Files.getLastModifiedTime(cachePath).toMillis() > row.lastSynced.toEpochMilli())
+                    (row.editBase != null || Files.getLastModifiedTime(cachePath).toMillis().let { copy ->
+                        val size = Files.size(cachePath)
+                        copy > row.lastSynced.toEpochMilli() ||
+                            (copy == row.localMtime && row.localSize != null && size != row.localSize) ||
+                            row.replaysAsEdit(copy, size)
+                    })
             }.getOrDefault(false)
         }
 
@@ -403,7 +411,7 @@ class RemoteEnumeration(
         // archive#149: cache files are evicted AFTER the batch commits — a filesystem
         // delete is a non-transactional side effect and must not lengthen the
         // SQLite lock window.
-        val cacheEvictions = mutableListOf<Triple<String, Path, Long?>>()
+        val cacheEvictions = mutableListOf<CacheEviction>()
         // archive#595: only the rows the merge actually changed (new, or a different remote id,
         // hash, size or modified time) invalidate the view — the Internxt delta rewinds
         // its cursor on purpose and re-delivers the same items every poll, which used to
@@ -467,18 +475,17 @@ class RemoteEnumeration(
             // the flips go through markDeletedChunked — a large reap no longer holds the monitor and every writer
             // behind it for one unbounded transaction (the merge was chunked for the same reason, archive#147).
             val rows = mutableListOf<Pair<String, SyncEntry>>()
-            val snapshots = mutableMapOf<String, Triple<String, Path, Long?>>()
+            val snapshots = mutableMapOf<String, CacheEviction>()
             for (path in corroborated) {
                 val row = pairedRow(db, path, remoteChanges.getValue(path)).row ?: continue
                 val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
                 // archive#301: refuse to reap a path whose hydration cache may hold the
                 // only copy of user bytes. A queued or in-flight upload means an
                 // edit written through the mount has not landed yet; a cache file
-                // newer than the row's last-synced stamp means the same for an
-                // edit whose upload crashed or failed. That stamp is not the watermark
-                // of the co-daemon's recovery scanner (see holdsUnsyncedEdit). Deleting
-                // the cache in that window destroyed the bytes everywhere — the upload
-                // then hit a missing cache path, and the remote copy (if any) was stale.
+                // the recovery scanner would replay means the same for an edit whose
+                // upload crashed or failed (see holdsUnsyncedEdit). Deleting the cache in
+                // that window destroyed the bytes everywhere — the upload then hit a
+                // missing cache path, and the remote copy (if any) was stale.
                 // Defer the whole reap: the row stays alive and the next complete
                 // enumeration re-evaluates once the upload has landed (or failed).
                 // A row whose path does not resolve inside the cache has no cache copy to
@@ -654,13 +661,21 @@ class RemoteEnumeration(
     }
 }
 
+internal data class CacheEviction(val path: String, val cache: Path, val stamp: CacheStamp)
+internal data class CacheStamp(val mtime: FileTime, val size: Long, val key: Any?)
+
+private fun cacheStamp(path: Path): CacheStamp? = runCatching {
+    val attrs = Files.readAttributes(path, BasicFileAttributes::class.java)
+    CacheStamp(attrs.lastModifiedTime(), attrs.size(), attrs.fileKey())
+}.getOrNull()
+
 // Take the snapshot before the safety check: a later write must not become the baseline for eviction.
 internal fun cacheEvictionSnapshot(
     path: String,
     guards: RemoteEnumeration.ReapGuards,
     log: Logger,
-): Triple<String, Path, Long?>? = CachePaths.forRow(path, log, guards.cachePathOf)?.let { cache ->
-    Triple(path, cache, runCatching { Files.getLastModifiedTime(cache).toMillis() }.getOrNull())
+): CacheEviction? = CachePaths.forRow(path, log, guards.cachePathOf)?.let { cache ->
+    cacheStamp(cache)?.let { CacheEviction(path, cache, it) }
 }
 
 // archive#149: the cache copies of reaped rows go after the batch commits — a filesystem delete is a non-transactional side effect
@@ -669,13 +684,13 @@ internal fun cacheEvictionSnapshot(
 // a copy is kept when an upload is queued for it or the file is no longer the one the reap decided on. Each entry: the
 // row's path, its cache copy, and the copy's mtime at the reap.
 internal fun evictCacheCopies(
-    cacheEvictions: List<Triple<String, Path, Long?>>,
+    cacheEvictions: List<CacheEviction>,
     reapGuards: RemoteEnumeration.ReapGuards,
 ) {
-    for ((path, cachePath, mtimeAtReap) in cacheEvictions) {
+    for ((path, cachePath, stamp) in cacheEvictions) {
         runCatching {
-            if (mtimeAtReap == null || reapGuards.uploadInFlight(path)) return@runCatching
-            val unchanged = runCatching { Files.getLastModifiedTime(cachePath).toMillis() }.getOrNull() == mtimeAtReap
+            if (reapGuards.uploadInFlight(path)) return@runCatching
+            val unchanged = cacheStamp(cachePath) == stamp
             if (unchanged) {
                 Files.deleteIfExists(cachePath)
                 if (!Files.exists(cachePath)) reapGuards.onCacheCopyDropped(path)
