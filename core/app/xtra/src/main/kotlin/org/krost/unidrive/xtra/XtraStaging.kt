@@ -12,13 +12,13 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 
 /**
- * Where X-tra keeps the ciphertext it cannot derive again (GHSA-2gr6 item 2): age-v1 and Tink uploads, which draw fresh
- * randomness per run, and downloads until they decrypt as they arrive. Never the shared temp folder itself, whose ACL on
- * Windows can grant other principals Modify: a per-process folder only the current user can reach
- * ([createOwnerOnlyTempDirectory]), made on first use, and made again if a temp cleaner removed it.
+ * Where X-tra keeps the ciphertext it cannot derive again: age-v1 and Tink uploads (fresh randomness per run) and
+ * downloads until they decrypt as they arrive. Never the shared temp folder itself, whose ACL on Windows can grant
+ * other principals Modify: a per-process folder only the current user can reach ([createOwnerOnlyTempDirectory]), made
+ * on first use and made again if a temp cleaner removed it.
  *
- * The first use also sweeps what earlier runs left behind in the temp root: `unidrive-xtra-*` folders and the
- * `xtra-*.tmp` files of versions that staged in the temp root itself, each when untouched for a day.
+ * The first use also sweeps what earlier runs left in the temp root: `unidrive-xtra-*` folders and `xtra-*.tmp` files,
+ * each untouched for a day.
  */
 internal object XtraStaging {
     private const val DIR_PREFIX = FrozenNames.XTRA_STAGING_DIR_PREFIX
@@ -70,8 +70,7 @@ internal object XtraStaging {
 
 /**
  * Ciphertext staged in [file] for the upload of [plain]: the bytes are the file's, everything a provider records is the
- * plaintext's (its times, not the staging file's). [resumeKey] and [localPath] are null, so every provider reads through
- * [open] and keeps no resume record: the next attempt encrypts under a new key.
+ * plaintext's. [resumeKey] and [localPath] are null, so every provider reads through [open] and keeps no resume record.
  */
 internal class StagedCiphertextSource(
     private val file: PathUploadSource,
