@@ -8,7 +8,7 @@ logback = "1.6.8"
 # slf4j-api for the library modules; only :app:cli ships a backend (logback). Kept at the version the classpath resolves (#270-2): ktor 3.6.2 raises it to 2.0.20, logback 1.6.8 declares 2.0.19.
 slf4j = "2.0.20"
 picocli = "4.7.7"
-ktor = "3.6.2"
+ktor = "3.6.3"
 shadow = "9.6.1"
 cyclonedx = "3.6.1"
 # 1.23.x line: detekt 2.0 is a config-format rewrite and still alpha. Invoked

@@ -41,6 +41,10 @@ class MountPinUnpinTest {
         localMtime = null, localSize = null, isFolder = false, isPinned = pinned, isHydrated = false, lastSynced = Instant.parse("2026-12-01T00:00:00Z"),
     )
 
+    // What the command printed itself: without the startup log lines, which lead with a timestamp (the dirty-build WARN).
+    private fun printedLines(run: MountRun): List<String> =
+        run.output.lines().filter { it.isNotBlank() && !Regex("^\\d{2}:\\d{2}:\\d{2}\\.\\d{3} ").containsMatchIn(it) }
+
     // ── through a daemon ─────────────────────────────────────────────────────────
 
     @Test
@@ -140,6 +144,57 @@ class MountPinUnpinTest {
             }
             assertEquals(0, f.run("unpin", "x/*").exit)
             f.withDb { assertFalse(it.getEntry("/x/a.bin")!!.isPinned) }
+        }
+
+    // ── pin without a pattern lists the rules (#1548) ────────────────────────────────
+
+    @Test
+    fun `pin without a pattern lists every stored rule in stored order, a negated rule as !pattern`() =
+        withMountFixture { f ->
+            f.withDb {
+                it.addPinRule("x/*", pinned = true)
+                it.addPinRule("y/*", pinned = false)
+                it.addPinRule("z/**", pinned = true)
+            }
+            val run = f.run("pin")
+            assertEquals(0, run.exit, run.output)
+            assertEquals(listOf("x/*", "!y/*", "z/**"), printedLines(run), run.output)
+        }
+
+    @Test
+    fun `pin without a pattern reads only the database, listing beside a daemon that holds the profile and asking it nothing`() =
+        withMountFixture { f ->
+            f.withDb {
+                it.addPinRule("x/*", pinned = true)
+                it.addPinRule("y/*", pinned = false)
+            }
+            f.withStandIn(mapOf()) { asked ->
+                val run = f.run("pin")
+                assertEquals(0, run.exit, run.output)
+                assertEquals(listOf("x/*", "!y/*"), printedLines(run), run.output)
+                assertTrue(asked.none { it.verb == MountPins.PIN || it.verb == MountPins.UNPIN }, run.output)
+            }
+        }
+
+    @Test
+    fun `pin without a pattern on a profile with no stored rule says so once and exits 0`() =
+        withMountFixture { f ->
+            val run = f.run("pin")
+            assertEquals(0, run.exit, run.output)
+            assertEquals(listOf("No pin rules stored for this profile."), printedLines(run), run.output)
+        }
+
+    @Test
+    fun `status stays silent about the stored pin rules`() =
+        withMountFixture { f ->
+            f.withDb { it.addPinRule("x/*", pinned = true) }
+            val text = f.run("status")
+            assertEquals(0, text.exit, text.output)
+            assertFalse("x/*" in text.output, text.output)
+            assertFalse("pin rule" in text.output, text.output)
+            val json = f.run("status", "--json")
+            assertEquals(0, json.exit, json.output)
+            assertFalse("x/*" in json.output, json.output)
         }
 
     // ── error paths ───────────────────────────────────────────────────────────────────

@@ -9,6 +9,7 @@
 #   ~/.config/systemd/user/universal-drive@.service       (per-profile template)
 #   ~/.config/systemd/user/universal-drive-mount@.service (per-profile FUSE mount template)
 #   ~/.local/share/systemd/user/unidrive*.service         (the old unit names, aliases of the three above)
+#   a drop-in directory under an old unit name (unidrive@.service.d/) moves to the current name when that has none yet
 #   ~/.local/share/unidrive/                       (log dir)
 #
 # Usage:
@@ -263,6 +264,22 @@ for old in unidrive.service unidrive@.service unidrive-mount@.service; do
     rm -f "${SYSTEMD_DIR}/${old}"
     ln -sfn "${SYSTEMD_DIR}/${unit}" "${SYSTEMD_ALIAS_DIR}/${old}"
     echo "  ${SYSTEMD_ALIAS_DIR}/${old} -> ${unit}"
+done
+# A drop-in directory under an old unit name (unidrive@.service.d/, unidrive@work.service.d/) applies to the unit only
+# while the old name is an alias; once the aliases are gone it would be silently ignored. Move it to the current
+# name, unless a directory of the current name exists already (then both stay: the user has set the new one up, and
+# merging two sets of drop-ins is not this script's call). Only the shipped units' names move; a drop-in of a unit of
+# the user's own with a similar name is left alone.
+for dropin in "${SYSTEMD_DIR}"/unidrive*.service.d; do
+    [[ -d "${dropin}" && ! -L "${dropin}" ]] || continue
+    renamed="$(current_unit_name "$(basename "${dropin}" .d)")"
+    [[ -n "${renamed}" ]] || continue
+    if [[ -e "${SYSTEMD_DIR}/${renamed}.d" || -L "${SYSTEMD_DIR}/${renamed}.d" ]]; then
+        echo "  NOTE: ${SYSTEMD_DIR}/${renamed}.d exists; left $(basename "${dropin}") where it is (it stops applying when the old names go)"
+        continue
+    fi
+    mv "${dropin}" "${SYSTEMD_DIR}/${renamed}.d"
+    echo "  moved drop-in $(basename "${dropin}") to ${renamed}.d"
 done
 # An enablement link under an old name (default.target.wants/unidrive@work.service) moves to the current name, so
 # that `systemctl --user disable universal-drive@work.service` finds it and it keeps working once the aliases are gone.

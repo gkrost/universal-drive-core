@@ -39,7 +39,7 @@ import java.util.HexFormat
  * A bucket on Amazon S3 or an S3-compatible service.
  *
  * - **Keys and paths:** the path `/a/b.txt` is the key `a/b.txt`, and the key is the item's id. Folders are key
- *   prefixes. A folder made on its own (empty) gets a marker object (`a/`); one that gets a file in the same sync pass gets none (#575), and one implied by keys below it is reported all the same.
+ *   prefixes. A folder made on its own (empty) gets a marker object (`a/`); one that gets a file in the same sync pass gets none, and one implied by keys below it is reported all the same.
  * - **Changes:** S3 has no change feed. [delta] lists the whole bucket ([deltaIsFullListing]), so the engine finds
  *   deletions by absence. Through the scan context, a listing cut off half-way resumes after the last key it kept.
  * - **Uploads:** above [S3Config.multipartThreshold], multipart, with parts streamed from the file and the open upload
@@ -47,14 +47,9 @@ import java.util.HexFormat
  *   the file's mtime as rclone writes it.
  * - **Conditional writes:** the engine's write token is the ETag it saw. Where the vendor honours `If-Match`
  *   (AWS), the write carries it and a 412 is a conflict. Elsewhere a HEAD compares first, which leaves a short race.
- *   A create carries `If-None-Match: *`, so a key taken since the plan is a conflict too; a vendor that refuses the
- *   header (501, 400) gets a HEAD that checks the key is free; with the profile key `s3_create_from_listing = true` that HEAD
- *   is left out and the listing that made the engine plan a create is trusted instead (#573: one request fewer per object, a
- *   longer window for another writer's object to be replaced; off by default).
+ *   A create carries `If-None-Match: *`; see [createGuarded] for a vendor that refuses it.
  * - **Copies** (moves) above 5 GiB go through UploadPartCopy on every vendor.
  */
-// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
-// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
 @Suppress("TooManyFunctions")
 class S3Provider(
     val config: S3Config,
@@ -67,12 +62,10 @@ class S3Provider(
 
     private val log = org.slf4j.LoggerFactory.getLogger(S3Provider::class.java)
 
-    // internal so tests can call the API service of a provider they built; nothing else outside this class uses it.
     internal val api = S3Api(config, engine, clock, uploadWatchdog = uploadWatchdog)
     private val uploads = MultipartStore(config.tokenPath.resolve("s3-uploads"))
 
-    // How many parts of one multipart upload are in flight at once. The daemon's --upload-concurrency sets it; the
-    // shared request budget still caps the requests of every transfer together.
+    // Parts of one multipart upload in flight at once (the daemon's --upload-concurrency); the shared request budget still caps all transfers together.
     @Volatile
     private var partConcurrency: Int = DEFAULT_PART_CONCURRENCY
 
@@ -91,27 +84,22 @@ class S3Provider(
 
     override val deltaIsFullListing: Boolean get() = true
 
-    // S3 object keys are case-sensitive: `a.txt` and `A.txt` are two objects.
     override val caseSensitivity: CaseSensitivity get() = CaseSensitivity.SENSITIVE
 
-    // #268: a key names one object.
     override val allowsDuplicateNames: Boolean get() = false
 
     override fun capabilities(): Set<Capability> = setOf(Capability.Delta, Capability.Share, Capability.VerifyItem, Capability.PermanentDelete, Capability.BatchDelete, Capability.ImplicitFolders, Capability.SetModifiedTime)
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.Md5Hex
 
-    // #268: AWS checks If-Match on the PUT and the multipart complete; elsewhere the upload, and every delete, compare the
-    // token with a HEAD first.
+    // AWS checks If-Match on the PUT and the multipart complete; elsewhere the upload, and every delete, compare the token with a HEAD first.
     override val conditionalWrite: ConditionalWrite
         get() = ConditionalWrite(upload = if (config.vendor.conditionalWrites) WriteGuard.ATOMIC else WriteGuard.EMULATED, delete = WriteGuard.EMULATED)
 
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = api.attachRequestMetrics(sink)
 
-    // gkrost/unidrive-cli#1214: the daemon reads this for daemon.status's `requests` object.
     override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = api.requestStatus()
 
-    /** The keys are the credential: one listing of a single key proves them against the bucket. */
     override suspend fun authenticate() {
         try {
             api.list("", maxKeys = 1)
@@ -127,21 +115,17 @@ class S3Provider(
         }
     }
 
-    /** archive#1240: the keys are the credential, and [authenticate] is already one non-interactive listing: no sign-in can start from it. */
+    // The keys are the credential and [authenticate] is already one non-interactive listing: no sign-in can start from it.
     override suspend fun checkCredentials(): CredentialProof {
         authenticate()
         return CredentialProof()
     }
 
-    // [authenticate] is one listing with the configured keys — there is no stored grant to pick up and nothing
-    // interactive it could fall back to, so the reload decision is that same proof.
     override suspend fun reloadCredentials() {
         authenticate()
     }
 
     override fun close() = api.close()
-
-    // ── reading ──
 
     override suspend fun listChildren(path: String): List<CloudItem> {
         val prefix = prefixOf(path)
@@ -160,10 +144,7 @@ class S3Provider(
         return out
     }
 
-    /**
-     * Whether [prefix] has a key a listing shows: a valid key or its own folder marker, below it at any depth. A folder whose
-     * whole subtree is dot-segment keys is not listed (owner decision 2026-11-26). Usually the first page settles it.
-     */
+    // Whether [prefix] has a key a listing shows, at any depth: a folder whose whole subtree is dot-segment keys is not listed.
     private suspend fun holdsListableKey(
         prefix: String,
         skipped: DotSegmentSkips,
@@ -192,8 +173,7 @@ class S3Provider(
         destination: Path,
     ): Long {
         val key = keyOf(remotePath)
-        // One GET, no HEAD before it (#569). What the HEAD supplied now comes from the GET itself: the declared size from its
-        // Content-Length (it sizes the body timeout and is what the byte count is checked against) and "gone" from its 404.
+        // One GET, no HEAD before it: the declared size comes from its Content-Length and "gone" from its 404.
         return try {
             api.get(key, destination)
         } catch (e: S3Exception) {
@@ -202,9 +182,8 @@ class S3Provider(
         }
     }
 
-    // #1406: the SHA-256 of the body is taken as it is written, so a row that owes one (an object of several parts has no MD5 to
-    // name it) is not hashed by a second read of the whole file; the stats are the file's when it was hashed. A caller that discards
-    // the digest (an MD5-named row, X-tra's ciphertext) gets the plain download: this receipt names nothing else.
+    // The SHA-256 is taken as the body is written, so a row that owes one (an object of several parts has no MD5) needs no second
+    // read of the file. A caller that discards the digest (an MD5-named row, X-tra's ciphertext) gets the plain download.
     override suspend fun downloadWithHash(remotePath: String, destination: Path, targetMtimeMillis: Long?): DownloadReceipt =
         if (!org.krost.unidrive.plaintextDigestWanted()) {
             DownloadReceipt(download(remotePath, destination))
@@ -243,10 +222,7 @@ class S3Provider(
         return ContentProof(actual.equals(expected, ignoreCase = true), SHA256_PROOF)
     }
 
-    /**
-     * The whole bucket, folders included (from markers and from the keys below them). With a scan context each page is
-     * persisted with its last key as the marker, and a resumed listing starts after it, from the items staged before.
-     */
+    /** The whole bucket, folders included. With a scan context each page is persisted with its last key as the marker; a resumed listing starts after it. */
     override suspend fun delta(
         cursor: String?,
         onPageProgress: ((itemsSoFar: Int) -> Unit)?,
@@ -285,16 +261,11 @@ class S3Provider(
     override suspend fun quota(): QuotaInfo = QuotaInfo(0, 0, 0)
 
     /**
-     * gkrost/unidrive-cli#508: the largest object a multipart upload to this vendor can build, its part limit times the 5 GiB
-     * part ceiling, the same bound [partSizeFor] refuses beyond. On AWS that is 10,000 parts, 48.8 TiB ("Amazon S3 multipart
-     * upload limits": https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html, "Maximum object size 48.8 TiB");
-     * on Scaleway 1,000 parts. An S3-compatible endpoint may enforce less.
+     * Part limit times the 5 GiB part ceiling, the bound [partSizeFor] refuses beyond. AWS: 10,000 parts, 48.8 TiB
+     * (https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html); Scaleway: 1,000. An S3-compatible endpoint may enforce less.
      */
     override fun maxFileSizeBytes(): Long = config.vendor.maxParts.toLong() * S3Config.MAX_PART_SIZE
 
-    // ── writing ──
-
-    // GHSA-2gr6 item 2: every read of the upload goes through the source (a file's upload is the SPI's PathUploadSource default).
     override suspend fun upload(
         source: org.krost.unidrive.UploadSource,
         remotePath: String,
@@ -308,9 +279,7 @@ class S3Provider(
         val mtime = Instant.ofEpochMilli(source.modifiedMillis)
         val sourceStats = mtime.toEpochMilli() to size
         val singlePart = size <= config.multipartThreshold
-        // One read of the file gives the SHA-256 proof and, for a single-part PUT, the MD5 that goes in Content-MD5 (#570): the
-        // proof pass was there already, so the header costs the MD5 arithmetic and no further read.
-        // A multipart upload takes each part's MD5 from the same pass (partSizeFor is fixed by the size), so the part reads only feed the bodies.
+        // One read gives the SHA-256 proof, the single-part Content-MD5 or, for multipart, each part's MD5 (partSizeFor is fixed by the size).
         val digests = digestsOf(source, md5 = singlePart, partSize = if (singlePart) 0L else partSizeFor(size))
         val digest = digests.sha256
         val contentMd5 = digests.md5
@@ -318,7 +287,7 @@ class S3Provider(
         val meta = mapOf("mtime" to S3Api.epochText(mtime), org.krost.unidrive.FrozenNames.S3_SHA256_METADATA_KEY to digest)
         if (ifMatchETag != null && !config.vendor.conditionalWrites) requireUnchanged(key, ifMatchETag)
         val ifMatch = ifMatchETag?.takeIf { config.vendor.conditionalWrites }
-        // gkrost/unidrive-cli#57: a create (nothing to replace, no token) must not replace an object that appeared after the plan.
+        // A create (nothing to replace, no token) must not replace an object that appeared after the plan.
         val create = existingRemoteId == null && ifMatchETag == null
         var put: S3PutResult? = null
         if (singlePart) {
@@ -337,26 +306,18 @@ class S3Provider(
                 }
             }
         }
-        // The stored object is the digest pass's bytes; no re-read proves it again. A single-part body carries the Content-MD5 of
-        // those bytes and S3 stores nothing for others (BadDigest, #748 finding 7), and every part body carries the MD5 its slice
-        // got in that pass. That the source still holds them is the stats check, size and mtime re-read after the send
-        // (gkrost/unidrive-cli#1406: the full re-hash read another 1.7 GB only to catch a same-size, same-mtime rewrite).
+        // No re-read proves the stored bytes: every body carries the MD5 of its slice of the digest pass (S3 stores nothing
+        // for others, BadDigest), and the size and mtime re-read after the send show the source still holds them.
         ensureSourceUnchanged(source, "'$remotePath' changed while it was uploaded")
         onProgress?.invoke(size, size)
-        // The digest describes the bytes just sent (the stats check above passed), so the item carries it as `sentSha256` and the
-        // engines record the row's local hash without reading the file a third time (gkrost/unidrive-cli#393, #1406).
-        // Profile key `s3_no_head` (#574): a single-part upload's item comes from the PUT's answer and the local file, no HEAD.
+        // The item carries the digest as `sentSha256`, so the engines need no further read; with `s3_no_head` it comes from the PUT's answer.
         if (config.noHead && put != null) return putItem(key, size, mtime, put).copy(sentSha256 = digest)
-        // The HEAD stays (#574): the engine records this item's `modified` and compares it with the listing's LastModified in whole
-        // seconds (#82 D), and no PUT or CompleteMultipartUpload answer carries that time (the `Date` header is the answer's time,
-        // not the object's); the HEAD also tells the encryption kind that decides whether the ETag is an MD5 (`fileItem`).
+        // The HEAD stays: no PUT or CompleteMultipartUpload answer carries the object's time (`Date` is the answer's), and
+        // the HEAD names the encryption kind that decides whether the ETag is an MD5 (`fileItem`).
         return fileItem(api.head(key) ?: throw ProviderException("S3 does not show '$key' right after its upload")).copy(sentSha256 = digest)
     }
 
-    /**
-     * The item for an object just PUT, without a HEAD (`s3_no_head`). `modified` is the answer's `Date` in whole seconds, or null
-     * when the answer has none ("unknown": the next listing supplies it); size and mtime are the local file's.
-     */
+    // The item for an object just PUT, without a HEAD (`s3_no_head`): `modified` is the answer's `Date` (null: the next listing supplies it).
     private fun putItem(
         key: String,
         size: Long,
@@ -445,7 +406,7 @@ class S3Provider(
             Digests(HexFormat.of().formatHex(sha.digest()), md?.digest(), partMd5s)
         }
 
-    // The racy form of a conditional write, for vendors without If-Match: the object must still carry the ETag the engine saw.
+    // The racy conditional write for vendors without If-Match.
     private suspend fun requireUnchanged(
         key: String,
         etag: String,
@@ -454,24 +415,16 @@ class S3Provider(
         if (current?.etag != etag) throw RemoteConflictException("'$key' changed on S3 since it was last synced")
     }
 
-    // gkrost/unidrive-cli#57: set once the vendor refused `If-None-Match` and a HEAD (or, opted in, the listing) took its place.
+    // Set once the vendor refused `If-None-Match` and a HEAD (or, opted in, the listing) took its place.
     @Volatile
     private var createGuardRefused = false
 
     /**
      * [write] as a create that a taken [key] refuses: with `If-None-Match: *` (AWS, MinIO, R2 answer 412, a conflict). A vendor
-     * that does not implement the header answers 501, or a 400 whose code names the header; then the key must be free by a HEAD
-     * ([requireAbsent]), the write goes without the header, and once that worked the header is not sent again. The HEAD is the
-     * racy form a guarded modify without If-Match has too: it narrows the window in which another writer's object is replaced to
-     * the time between that HEAD and the PUT, and it costs one request per object.
-     *
-     * That HEAD is the default, and it is what keeps a create from replacing an object that is already there, whoever calls: the
-     * provider's upload receives no proof that the key was absent in a listing (the sync's plan knows, a mount's direct upload
-     * does not). Profile key `s3_create_from_listing = true` ([S3Config.createFromListing], gkrost/unidrive-cli#573) drops the
-     * HEAD for a vendor that refused the header: the listing that made the caller plan a create is then trusted, so a create may
-     * replace an object that appeared on S3 after that listing, or one that was there all along when the caller had no listing.
-     * A vendor that honours the header keeps its atomic guard either way. Any other 400 (`RequestTimeout`, `IncompleteBody`, …)
-     * is a real failure, and a vendor that supports conditional writes never loses its guard to a refused create.
+     * that does not implement the header answers 501, or a 400 whose code names it; then a HEAD ([requireAbsent]) must find the
+     * key free, the write goes without the header, and once that worked the header is not sent again. The HEAD is racy and costs
+     * a request per object, but a mount's direct upload has no listing to prove the key was absent. [S3Config.createFromListing]
+     * drops it. A vendor that honours the header keeps its atomic guard; any other 400 is a real failure.
      */
     private suspend fun <T> createGuarded(
         key: String,
@@ -568,7 +521,7 @@ class S3Provider(
     }
 
     // The upload to send parts to: the one this profile left open for the same unchanged file, or a new one. A source without a
-    // [resumeKey] (X-tra's ciphertext, GHSA-2gr6) never resumes one; its upload is still recorded, so a stale one is aborted.
+    // [resumeKey] (X-tra's ciphertext) never resumes one; its upload is still recorded, so a stale one is aborted.
     private suspend fun openUpload(
         resumeKey: String?,
         key: String,
@@ -606,11 +559,9 @@ class S3Provider(
         return partSize
     }
 
-    // #748 finding 5: an upload whose file is never uploaded again (deleted, renamed, the profile moved on) keeps its parts billed
-    // until a lifecycle rule ends it, and nothing else ever reads its record. A record not written (or resumed) for
-    // [STALE_UPLOAD_DAYS] days is aborted, once per provider instance, when a multipart upload opens; [except] is the key about to open.
-    // Every other upload that opens meanwhile waits for the sweep, so it never resumes (or re-records) an upload the sweep then
-    // aborts or forgets. A record is dropped only when its abort went through: it is the one handle to the parts S3 still bills.
+    // An upload whose file is never uploaded again keeps its parts billed until a lifecycle rule ends it. A record idle for
+    // [STALE_UPLOAD_DAYS] days is aborted, once per provider instance, when a multipart upload opens ([except] is the key about to
+    // open); other uploads wait for the sweep. A record is dropped only when its abort went through: it is the one handle to the billed parts.
     private val staleSweep = kotlinx.coroutines.sync.Mutex()
 
     @Volatile
@@ -666,18 +617,16 @@ class S3Provider(
                 }
                 api.delete(key)
             }
-            // gkrost/unidrive-cli#447: a guarded delete is a file delete, and the file is gone already, which is what a
-            // delete wants (as on Dropbox and OneDrive). Keys under a same-named prefix are another tree: never touch them.
+            // A guarded delete is a file delete, and the file is gone already, which is what a delete wants. Keys under a
+            // same-named prefix are another tree: never touch them.
             ifMatchETag != null -> return
             // No object: a folder (every key below it goes, as a folder delete does on the other providers), or nothing.
             else -> deleteTree("$key/")
         }
     }
 
-    // gkrost/unidrive-cli#447: the engines delete a synced item by its id, which says what it is: a folder id ends in '/'
-    // (folderItem), a file id is the object's key (fileItem). A file id never takes the folder path, so a file that is gone
-    // already is done instead of turning into a delete of the keys under a same-named prefix. The id decides, not
-    // [remotePath] (archive#402: the id is the item the engine tracks); S3 has no rename, so the two name the same key.
+    // The id says what the item is: a folder id ends in '/' (folderItem), a file id is the object's key (fileItem). A file id
+    // never takes the folder path, so a file already gone is done instead of deleting the keys under a same-named prefix.
     override suspend fun deleteById(
         remoteId: String,
         remotePath: String,
@@ -691,12 +640,11 @@ class S3Provider(
         }
     }
 
-    // archive#1178: S3 has no trash; delete already deletes the object (or the tree below a folder key) for good.
+    // S3 has no trash; delete already deletes the object (or the tree below a folder key) for good.
     override suspend fun deletePermanently(remotePath: String) {
         delete(remotePath, null)
     }
 
-    // #972: the file keys of the batch go up to 1,000 per DeleteObjects call ([deleteFileKeys]); a folder id still deletes its tree.
     override suspend fun deleteMany(items: List<DeleteRequest>): List<Throwable?> =
         deleteFileKeys(api, items, log) { item -> deleteOneCatching(item) }
 
@@ -750,7 +698,7 @@ class S3Provider(
         return objects
     }
 
-    /** Every key under [prefix] with its ETag: what a move's destination already holds (#176). */
+    /** Every key under [prefix] with its ETag: what a move's destination already holds. */
     private suspend fun keysWithEtags(prefix: String): Map<String, String?> {
         val keys = linkedMapOf<String, String?>()
         val pages = pageGuard("The S3 listing under '$prefix'")
@@ -764,8 +712,7 @@ class S3Provider(
         return keys
     }
 
-    // #575: a folder that holds an object needs no marker; the engine asks for this one, and for createFolder only when the
-    // folder is empty at the end of the pass or the user made it.
+    // A folder that holds an object needs no marker; the engine calls createFolder only when the folder is empty at the end of the pass or the user made it.
     override fun implicitFolder(path: String): CloudItem = folderItem(path)
 
     override suspend fun createFolder(path: String): CloudItem {
@@ -775,12 +722,7 @@ class S3Provider(
         return folderItem(pathOf(key))
     }
 
-    /**
-     * Copy, then delete the source: S3 has no rename. A folder moves key by key. No key is copied over bytes it
-     * would replace (#176): [refuseTakenFileDestination] and [refuseTakenFolderDestination] run before the first
-     * copy and refuse a taken key with [RemoteConflictException], as every other provider refuses a taken
-     * destination.
-     */
+    /** Copy, then delete the source: S3 has no rename. A folder moves key by key; a taken destination key is refused ([RemoteConflictException]) before the first copy. */
     override suspend fun move(
         fromPath: String,
         toPath: String,
@@ -794,8 +736,7 @@ class S3Provider(
             api.delete(from)
             return fileItem(api.head(to) ?: throw ProviderException("S3 does not show '$to' right after the copy"))
         }
-        // The listing carries what the guard and a single copy need (key, size, ETag): no HEAD per key. Only an object
-        // above the single-copy limit is HEADed, for the mtime its multipart copy writes again.
+        // Only an object above the single-copy limit is HEADed, for the mtime its multipart copy writes again.
         val listed = allObjects("$from/")
         if (listed.isEmpty()) throw S3Exception("S3 has nothing at '$fromPath'", 404, "NoSuchKey")
         val keys = listed.map { it.key }
@@ -803,20 +744,15 @@ class S3Provider(
         refuseTakenFolderDestination(sources, from, to)
         copyAll(sources.map { (key, obj) -> obj to "$to/" + key.removePrefix("$from/") })
         // The source goes the way a folder delete goes: a key the store refuses to delete, or a vendor without
-        // DeleteObjects, must not leave the source standing beside its copy under a success (archive#1063).
+        // DeleteObjects, must not leave the source standing beside its copy under a success.
         deleteKeys(keys, "$from/")
         return folderItem(pathOf(to))
     }
 
-    // #176: a move refuses a key it would write when the key holds other bytes — Dropbox answers path/conflict,
-    // a Graph rename refuses nameAlreadyExists, and this one copied right over them. The check is per key the move
-    // writes, never over the keys it does not: a folder move beside foreign keys merges, as it always has, and a
-    // key holding exactly the source's bytes — the ETag a CopyObject leaves behind — is an interrupted attempt's
-    // leftover the copy may go over again. That leftover is what makes per-key the only safe scope: on the retry of
-    // a partly failed folder move the deleted source keys are gone, so a leftover there is indistinguishable from a
-    // foreign key, and refusing those would break the convergence archive#1063 pins. ETags that cannot be compared
-    // hold other bytes, the safe side.
-
+    // A move refuses a key it would write when the key holds other bytes. The check is per key the move writes: a folder move
+    // beside foreign keys merges, and a key holding exactly the source's bytes (the ETag a CopyObject leaves behind) is an
+    // interrupted attempt's leftover the copy may go over again. On the retry of a partly failed folder move the deleted source
+    // keys are gone, so only per-key checks converge. ETags that cannot be compared hold other bytes, the safe side.
     private suspend fun refuseTakenFileDestination(
         source: S3Object,
         to: String,
@@ -827,8 +763,6 @@ class S3Provider(
         }
     }
 
-    // One listing of the destination decides every target key in a single pass and carries the ETags the leftover
-    // comparison needs; one HEAD per key would be a call per source key for the same answer.
     private suspend fun refuseTakenFolderDestination(
         sources: List<Pair<String, S3Object>>,
         from: String,
@@ -837,8 +771,7 @@ class S3Provider(
         val there = keysWithEtags("$to/")
         for ((key, obj) in sources) {
             val target = "$to/" + key.removePrefix("$from/")
-            // containsKey, not a null-safe get: an object without an ETag is present, and its bytes are
-            // unknown — the same side the file-move guard's sameBytes lands on, never a silent overwrite.
+            // containsKey, not a null-safe get: an object without an ETag is present, with unknown bytes.
             if (!there.containsKey(target)) continue
             if (!sameBytes(obj.etag, there[target])) {
                 throw RemoteConflictException("'$target' is on S3 already; the move would replace its bytes")
@@ -852,11 +785,8 @@ class S3Provider(
         right: String?,
     ): Boolean = left != null && right != null && left == right
 
-    /**
-     * The copies of a folder move, [MOVE_COPY_CONCURRENCY] at a time (the shared budget still paces every request). A
-     * source key gone since the listing is skipped, as a HEAD that found nothing used to drop it. The first other
-     * failure cancels the copies still running and is thrown; the source is untouched then, as before.
-     */
+    // The copies of a folder move, [MOVE_COPY_CONCURRENCY] at a time. A source key gone since the listing is skipped; the
+    // first other failure cancels the copies still running and is thrown, with the source untouched.
     private suspend fun copyAll(copies: List<Pair<S3Object, String>>) {
         val permits = kotlinx.coroutines.sync.Semaphore(MOVE_COPY_CONCURRENCY)
         kotlinx.coroutines.coroutineScope {
@@ -906,17 +836,15 @@ class S3Provider(
         }
     }
 
-    // #968: a listing carries the service's Last-Modified, not the writable `x-amz-meta-mtime` (#875); setObjectTime compares that one itself.
+    // A listing carries the service's Last-Modified, not the writable `x-amz-meta-mtime`; setObjectTime compares that one itself.
     override val listsSettableTime: Boolean get() = false
 
-    // #968: a copy of the object onto itself with the new `x-amz-meta-mtime` (S3SetTimes.kt); the item is the next listing's.
+    // A copy of the object onto itself with the new `x-amz-meta-mtime` (S3SetTimes.kt); the item is the next listing's.
     override suspend fun setModifiedTime(remoteId: String, remotePath: String, modified: Instant, ifMatch: String?): CapabilityResult<CloudItem> =
         when (val set = api.setObjectTime(keyOf(remotePath), remotePath, modified, ifMatch)) {
             is S3TimeSet.Done -> CapabilityResult.Success(fileItem(set.obj))
             is S3TimeSet.Refused -> CapabilityResult.Unsupported(Capability.SetModifiedTime, "S3 cannot change this object's time in place: ${set.why}")
         }
-
-    // ── sharing ──
 
     /** A presigned GET. S3 caps it at seven days and cannot put a password on it. */
     override suspend fun share(
@@ -929,8 +857,6 @@ class S3Provider(
         return CapabilityResult.Success(api.presign(keyOf(path), seconds))
     }
 
-    // ── mapping ──
-
     private fun fileItem(obj: S3Object): CloudItem =
         CloudItem(
             id = obj.key,
@@ -938,7 +864,6 @@ class S3Provider(
             path = pathOf(obj.key),
             size = obj.size,
             isFolder = false,
-            // The listing's time: a listing carries no user metadata, and the engine compares the time it recorded.
             modified = obj.lastModified,
             created = null,
             // Listings do not say whether the object uses KMS or SSE-C; their ETags are opaque write tokens.
@@ -978,8 +903,7 @@ class S3Provider(
         private const val SHA256_PROOF = "s3_sha256_metadata"
 
         // Exactly one leading slash comes off: an object whose key starts with one (another tool's `/a.txt`, listed
-        // at `//a.txt`) must be addressed at that same key, not at the object without it (#82 E). Trailing slashes
-        // are folder addressing and never part of a file key.
+        // at `//a.txt`) must be addressed at that same key. Trailing slashes are folder addressing, never part of a file key.
         fun keyOf(path: String): String = path.removePrefix("/").trimEnd('/')
 
         private fun prefixOf(path: String): String = keyOf(path).let { if (it.isEmpty()) "" else "$it/" }
@@ -990,8 +914,7 @@ class S3Provider(
     }
 }
 
-// The paging loops of the listing, the delta and the folder deletes (#82 F); see PageGuard. Every loop follows the
-// token of a continuation only (page one is fetched first, without one), so the cap admits 10001 requests, not 10000.
+// Every loop follows the token of a continuation only (page one is fetched first, without one), so the cap admits 10001 requests, not 10000.
 private fun pageGuard(what: String) =
     PageGuard(
         "$what answered a page token it was already asked for; the listing stopped incomplete",

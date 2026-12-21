@@ -5,9 +5,8 @@ import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
- * The rules by which an incremental delta marks tracked paths as remote-absent: a tombstone for a folder,
- * a tombstone known only by its id, and a move. A delta lists none of the affected old paths, so without
- * these marks they would read as unchanged-present.
+ * Marks tracked paths remote-absent for an incremental delta (folder tombstone, id-only tombstone, move);
+ * a delta lists none of the affected old paths, so they would otherwise read as unchanged-present.
  */
 internal class DeltaAbsence(
     private val trackingSet: TrackingSet,
@@ -15,20 +14,14 @@ internal class DeltaAbsence(
 ) {
     private val log = LoggerFactory.getLogger(DeltaAbsence::class.java)
 
-    /**
-     * A tombstone for a folder stands for everything below it, and the delta lists none of those files.
-     * A provider may report a deleted folder as a plain deleted item, so the rule applies to any tombstone
-     * whose id does not resolve to exactly one tracked file (a file path is never a prefix of another path).
-     */
+    // A provider may report a deleted folder as a plain deleted item, so any tombstone whose id does not
+    // resolve to exactly one tracked file counts as a folder.
     fun coversSubtree(
         item: CloudItem,
         idPaths: List<String>,
     ): Boolean = item.deleted && idPaths.size != 1 && isUsableFilePath(item.path)
 
-    /**
-     * Every tracked file of this provider under [folderPath] is observed as remote-absent. The reconciler and
-     * the apply step still decide per file: a locally edited file is preserved, an untracked file is kept.
-     */
+    // The reconciler and apply step still decide per file: a locally edited file is preserved.
     fun markSubtreeAbsent(
         folderPath: String,
         out: MutableMap<String, RemoteObservation>,
@@ -42,11 +35,8 @@ internal class DeltaAbsence(
         }
     }
 
-    /**
-     * A tombstone describes the remote object's identity. Its path is frequently absent or a synthetic parent
-     * path, so the id is resolved to the tracking rows first; one id may be held by several rows (a move whose
-     * old path was kept).
-     */
+    // A tombstone's path is often absent or a synthetic parent path, so the id is resolved to tracking rows
+    // first; one id may be held by several rows (a move whose old path was kept).
     fun markTombstoned(
         item: CloudItem,
         idPaths: List<String>,
@@ -69,13 +59,9 @@ internal class DeltaAbsence(
         }
     }
 
-    /**
-     * An id is live at one path only: when it turns up at a new, not yet tracked path the path the walk saw it
-     * at before is superseded. Un-observing it reads as unchanged-present on an incremental pass, so it is
-     * dropped here and marked absent below if it has a row. A move arrives as the same id under a new path and
-     * says nothing about the old paths, which would otherwise be read as unchanged-present, so every other
-     * tracked path holding the id is remote-absent.
-     */
+    // An id is live at one path only. A move arrives as the same id under a new path and says nothing about
+    // the old ones, so every other tracked path holding the id is remote-absent; a not-yet-tracked earlier
+    // path seen in this walk is dropped, since un-observing it would read as unchanged-present.
     fun markMovedAbsent(
         item: CloudItem,
         out: MutableMap<String, RemoteObservation>,
