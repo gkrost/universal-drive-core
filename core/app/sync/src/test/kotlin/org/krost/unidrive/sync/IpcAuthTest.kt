@@ -384,7 +384,7 @@ class IpcAuthTest {
                 "hydration.close_handle", "hydration.mkdir", "hydration.unlink", "hydration.rmdir", "hydration.rename",
                 "hydration.cancel", "sync.enumerate", "hydration.matches_local", "hydration.refuse_name", "share.create", "history.retry", "history.report", "trash.restore", "uploads.parent_gone.resolve", "hydration.pin", "hydration.unpin", "hydration.set_times",
             )
-        val admin = setOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout", "auth.begin", "auth.complete", "auth.login", "auth.check", "vault.unlock", "vault.lock", "vault.internxt_password.set", "vault.internxt_password.clear", "scope.set", "presence.enroll", "presence.challenge", "deletes.sweep_begin", "deletes.sweep_add", "deletes.sweep_cancel", "trash.empty", "trash.purge", "versions.restore")
+        val admin = setOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout", "auth.begin", "auth.complete", "auth.login", "auth.check", "vault.unlock", "vault.lock", "vault.internxt_password.set", "vault.internxt_password.clear", "scope.set", "presence.enroll", "presence.challenge", "deletes.sweep_begin", "deletes.sweep_add", "deletes.sweep_cancel", "trash.empty", "trash.purge", "daemon.log_level", "daemon.diag", "versions.restore")
         assertEquals(read, IpcAuth.VERB_CLASSES.filterValues { it == IpcAuth.VerbClass.READ }.keys)
         assertEquals(write, IpcAuth.VERB_CLASSES.filterValues { it == IpcAuth.VerbClass.WRITE }.keys)
         assertEquals(admin, IpcAuth.VERB_CLASSES.filterValues { it == IpcAuth.VerbClass.ADMIN }.keys)

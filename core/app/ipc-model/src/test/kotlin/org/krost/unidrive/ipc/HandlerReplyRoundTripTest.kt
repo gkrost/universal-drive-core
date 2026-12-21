@@ -121,6 +121,18 @@ class HandlerReplyRoundTripTest {
         )
     }
 
+    // #1324: daemon.log_level answers every group, daemon.diag the action's outcome; both refuse plainly (unsupported with a message).
+    @Test
+    fun diagnostics_replies_round_trip_byte_for_byte() {
+        assertTrue(roundTrip("daemon.log_level") { plainRefusal(it) ?: LogLevelReply.serializer() } >= 4)
+        assertTrue(roundTrip("daemon.diag") { plainRefusal(it) ?: DiagReply.serializer() } >= 4)
+        assertEquals(
+            """{"ok":true,"groups":[{"group":"sync","level":"trace","configured":"info","revert_at_ms":7}]}""",
+            LogLevelReply(groups = listOf(LogLevelGroupState("sync", "trace", "info", 7L))).encode(),
+        )
+        assertEquals("""{"ok":true,"action":"nmt","report":"r"}""", DiagReply(action = "nmt", report = "r").encode())
+    }
+
     // #968: hydration.set_times answers the time the cloud now holds, or a plain refusal.
     @Test
     fun set_times_replies_round_trip_byte_for_byte() {

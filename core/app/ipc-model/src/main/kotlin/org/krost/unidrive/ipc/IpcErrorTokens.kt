@@ -205,6 +205,13 @@ enum class IpcErrorTokens(
 
     NotAVersion("not_a_version", false),
     AlreadyCurrent("already_current", false),
+    MissingGroup("missing_group", false),
+    UnknownGroup("unknown_group", false),
+    MissingLevel("missing_level", false),
+    InvalidLevel("invalid_level", false),
+    InvalidTtlMs("invalid_ttl_ms", false),
+    MissingAction("missing_action", false),
+    InvalidDurationMs("invalid_duration_ms", false),
 
     // The remaining request-validation refusals the corpus pins.
     InvalidRequest("invalid_request", false),

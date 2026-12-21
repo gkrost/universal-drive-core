@@ -37,6 +37,8 @@ import kotlinx.coroutines.runBlocking
         DaemonRunCommand::class,
         DaemonStatusCommand::class,
         DaemonStopCommand::class,
+        DaemonLogLevelCommand::class,
+        DaemonDiagCommand::class,
     ],
 )
 class DaemonCommand : Runnable {

@@ -85,6 +85,8 @@ val extraRuntimeModules =
         "jdk.charsets",
         "jdk.localedata",
         "jdk.zipfs",
+        // #1324: the DiagnosticCommand MBean that `daemon diag nmt|trim` calls (a platform MBean provider, invisible to jdeps).
+        "jdk.management",
     ) + (if (System.getProperty("os.name", "").lowercase().contains("win")) listOf("jdk.crypto.mscapi") else emptyList())
 
 // jlink produces a runtime of its own version, so the packaged image is

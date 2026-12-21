@@ -322,6 +322,7 @@ class IpcAuth(
                 // (owner decision 2026-12-07), its proof bound to the ids as the CLI's `trash purge --remote --id` signs them.
                 put("trash.purge", VerbClass.ADMIN)
                 put("versions.restore", VerbClass.ADMIN)
+                listOf("daemon.log_level", "daemon.diag").forEach { put(it, VerbClass.ADMIN) }
             }
 
         /**

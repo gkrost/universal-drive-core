@@ -1,0 +1,12 @@
+{"verb":"daemon.diag"}
+{"ok":false,"error":"missing_action"}
+{"verb":"daemon.diag","action":"heapdump"}
+{"ok":false,"error":"invalid_action"}
+{"verb":"daemon.diag","action":"jfr","duration_ms":999}
+{"ok":false,"error":"invalid_duration_ms"}
+{"verb":"daemon.diag","action":"nmt"}
+{"ok":false,"error":"unsupported","message":"native memory tracking is off: start the daemon's JVM with -XX:NativeMemoryTracking=summary"}
+{"verb":"daemon.diag","action":"jfr","duration_ms":600000}
+{"ok":true,"action":"jfr","jfr_path":"/home/u/.config/unidrive/contract_profile/diag/daemon-20261220-120000-000.jfr","stops_at_ms":1800000600000}
+{"verb":"daemon.diag","action":"jfr","duration_ms":600000}
+{"ok":false,"error":"busy"}

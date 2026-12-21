@@ -22,7 +22,7 @@ import org.krost.unidrive.ipc.VersionsListReply
 import org.krost.unidrive.ipc.VersionsRestoredReply
 import org.krost.unidrive.sync.PathNormalizer
 
-// versions.list and versions.restore: docs/dev/specs/unidrive-daemon-design.md section 4.20.
+// versions.list and versions.restore: docs/dev/specs/unidrive-daemon-design.md section 4.22.
 class VersionsRpcHandler(
     private val provider: CloudProvider,
     private val afterRestore: suspend (path: String?) -> Unit = {},

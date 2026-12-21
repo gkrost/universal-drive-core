@@ -274,7 +274,13 @@ class IpcContractLevelTest {
                 // own entries here): `hydration.set_times {path, mtime_ms}` (write class) sets a file's modification time in the
                 // cloud without an upload and records it, so the next hydration.list lists it; the capability is listed where the
                 // provider changes a time in place (OneDrive, S3), and elsewhere the verb answers `unsupported`.
-                setOf("verb:hydration.set_times", "capability:hydration.set_times") +
+                // #1324 at the same level: `daemon.log_level` reads, sets and resets the log level per logger group (a level finer
+                // than info reverts after its ttl), `daemon.diag` runs a flight recording, a native-memory summary or a heap trim
+                // in-process; both admin class, both capabilities listed on every daemon.
+                setOf(
+                    "verb:hydration.set_times", "capability:hydration.set_times",
+                    "verb:daemon.log_level", "capability:daemon.log_level:v1", "verb:daemon.diag", "capability:daemon.diag:v1",
+                ) +
                     // #850 at level 39 too (owner decision 2026-12-20): `versions.list {path, id}` (read class) and `versions.restore
                     // {path, version_id, id}` (admin, presence-destructive), listed where the provider keeps versions of its own.
                     setOf("verb:versions.list", "capability:versions.list", "verb:versions.restore", "capability:versions.restore"),
