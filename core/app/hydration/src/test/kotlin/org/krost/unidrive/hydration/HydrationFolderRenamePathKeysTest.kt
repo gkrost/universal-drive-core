@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
  */
 class HydrationFolderRenamePathKeysTest {
     private class Env(
-        private val dbFile: Path = TestScratch.directory("ud-1599-db").resolve("state.db"),
+        val dbFile: Path = TestScratch.directory("ud-1599-db").resolve("state.db"),
         private val cacheRoot: Path = TestScratch.directory("ud-1599-cache"),
         val provider: MemProvider = MemProvider().apply { deleteByKeyId = true },
     ) {
@@ -36,6 +36,14 @@ class HydrationFolderRenamePathKeysTest {
         }
 
         fun id(path: String) = db.getEntry(path)?.remoteId
+
+        // Makes the write of one row's id fail, as an interruption right after the folder's prefix moved would stop the rename there.
+        fun failRekeyOf(oldId: String) = sql("CREATE TRIGGER stop_rekey BEFORE UPDATE OF remote_id ON sync_entries WHEN OLD.remote_id = '$oldId' BEGIN SELECT RAISE(ABORT, 'stopped'); END")
+
+        fun healRekey() = sql("DROP TRIGGER IF EXISTS stop_rekey")
+
+        private fun sql(statement: String) =
+            java.sql.DriverManager.getConnection("jdbc:sqlite:$dbFile").use { c -> c.createStatement().use { it.execute(statement) } }
     }
 
     private val tree = listOf("/R/D", "/R/D/x.bin", "/R/D/sub", "/R/D/sub/y.bin")
@@ -139,5 +147,52 @@ class HydrationFolderRenamePathKeysTest {
         assertEquals("id-/R/D/x.bin", restarted.id("/R/D/x.bin"), "the file stays where it was")
         assertNull(restarted.db.getEntry("/R/D/x.renamed"), "the other item is not adopted as the moved one")
         assertTrue("/R/D/x.bin" in env.provider.items && "/R/D/x.renamed" in env.provider.items)
+    }
+
+    // #1599 review P2: the prefix move, the remote paths and the re-keying are one step; an interruption between them left the
+    // rows at the new path with the old keys and, with no row at the old path, nothing to roll forward.
+    @Test
+    fun `a folder rename stopped between its prefix move and its re-keying leaves every row at the old path with its old key`() = runTest {
+        val env = Env()
+        env.seedTree()
+        val rows = env.db.getEntryCount()
+        env.failRekeyOf("id-/R/D/sub/y.bin")
+
+        runCatching { env.hydration(this).rename("/R/D", "/R/E") }
+
+        for (path in tree) assertEquals("id-$path", env.id(path), "$path keeps its row and its key")
+        for (path in tree) assertNull(env.db.getEntry(renamed(path)), "${renamed(path)} has no row yet")
+        assertEquals(rows, env.db.getEntryCount())
+    }
+
+    @Test
+    fun `a folder rename stopped between its prefix move and its re-keying never leaves a row at the new path with an old key`() = runTest {
+        val env = Env()
+        env.seedTree()
+        env.failRekeyOf("id-/R/D/sub/y.bin")
+
+        runCatching { env.hydration(this).rename("/R/D", "/R/E") }
+
+        for (path in tree) {
+            val row = env.db.getEntry(renamed(path)) ?: continue
+            assertEquals("id-${renamed(path)}", row.remoteId, "${renamed(path)} is at the new path only with its new key")
+        }
+    }
+
+    @Test
+    fun `a folder rename whose record survived its interruption re-keys every row at the next start`() = runTest {
+        val env = Env()
+        env.seedTree()
+        env.failRekeyOf("id-/R/D/sub/y.bin")
+        runCatching { env.hydration(this).rename("/R/D", "/R/E") }
+        env.healRekey()
+        env.db.recordRenameIntent(org.krost.unidrive.sync.model.RenameIntent("/R/D", "/R/E", "id-/R/D", false))
+
+        val restarted = env.restart()
+        restarted.hydration(this).replayPendingUploads()
+
+        assertNull(restarted.db.getEntry("/R/D"))
+        for (path in tree) assertEquals("id-${renamed(path)}", restarted.id(renamed(path)), "${renamed(path)} carries its new key")
+        assertTrue(restarted.db.renameIntents().isEmpty(), "nothing is owed any more")
     }
 }

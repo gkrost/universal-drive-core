@@ -2074,10 +2074,12 @@ class MountEngine private constructor(
     ) {
         val oldRemote = remotePathOf(oldPath, oldEntry)
         val newRemote = remotePathOf(newPath, entry = null)
-        db.renamePrefix(oldPath, newPath)
-        db.rebaseRemotePaths(oldRemote, newRemote)
-        if (newRemote != newPath) db.assignRemotePaths(newPath, newRemote)
-        MoveRecord.follow(db, oldEntry, newPath, moved, heldBefore, gather.localMoves)
+        db.batch {
+            db.renamePrefix(oldPath, newPath)
+            db.rebaseRemotePaths(oldRemote, newRemote)
+            if (newRemote != newPath) db.assignRemotePaths(newPath, newRemote)
+            MoveRecord.follow(db, oldEntry, newPath, moved, heldBefore, gather.localMoves)
+        }
     }
 
     /**
