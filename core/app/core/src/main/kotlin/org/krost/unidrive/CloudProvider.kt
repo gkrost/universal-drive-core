@@ -265,6 +265,9 @@ interface CloudProvider {
         remoteId: String,
         remotePath: String,
     ): CapabilityResult<Unit> {
+        if (Capability.PermanentDelete !in capabilities()) {
+            return CapabilityResult.Unsupported(Capability.PermanentDelete, "Provider cannot delete for good")
+        }
         refusePathFallbackWithTwins(this, "deletePermanentlyById", remotePath)
         return deletePermanently(remotePath)
     }

@@ -231,7 +231,7 @@ internal class MinimalFakeProvider(
     var downloadCount: Int = 0
         private set
 
-    override fun capabilities(): Set<Capability> = setOf(Capability.Delta)
+    override fun capabilities(): Set<Capability> = if (supportsPermanent) setOf(Capability.Delta, Capability.PermanentDelete) else setOf(Capability.Delta)
 
     // Scripted views (the read-only virtual folders): what listView answers per kind, how often it was asked, and
     // what it throws instead while [viewFailure] is set. A kind with no answer is one the provider does not have.
