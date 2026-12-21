@@ -9,7 +9,7 @@ app/engine-core 6255
 app/hydration 5016
 app/ipc-model 292
 app/sync 5751
-app/sync-tracking 793
+app/sync-tracking 302
 app/xtra 724
 providers/dropbox 170
 providers/internxt 4010
