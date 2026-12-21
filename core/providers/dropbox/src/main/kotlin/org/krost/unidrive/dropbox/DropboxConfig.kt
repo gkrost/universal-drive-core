@@ -4,10 +4,7 @@ import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.io.defaultTokenPath
 import java.nio.file.Path
 
-/**
- * One Dropbox profile. [appKey] is the app key of a Dropbox app registered as a public client (PKCE, no secret) with
- * [redirectUri] among its redirect URIs; unidrive ships none of its own yet, so the profile names it.
- */
+/** One Dropbox profile. [appKey] is the key of a Dropbox app registered as a public client (PKCE, no secret) with [redirectUri] among its redirect URIs. */
 data class DropboxConfig(
     val appKey: String,
     val tokenPath: Path = defaultTokenPath("dropbox"),
@@ -20,12 +17,10 @@ data class DropboxConfig(
     val notifyBase: String = NOTIFY_BASE,
     val authorizeUrl: String = AUTHORIZE_URL,
     val tokenUrl: String = TOKEN_URL,
-    /** Files above this size go up through an upload session; below it, one `files/upload` call. */
     val simpleUploadMaxBytes: Long = SIMPLE_UPLOAD_MAX_BYTES,
     /** The size of one upload-session append; a multiple of Dropbox's 4 MiB block. */
     val uploadChunkBytes: Int = UPLOAD_CHUNK_BYTES,
-    // issue#83 B: protects token.json and the pending sign-in at rest, as OneDriveConfig.credentialProtector does.
-    // Null keeps the owner-only plaintext file; the Android app passes its Keystore-backed protector.
+    // Protects token.json and the pending sign-in at rest. Null keeps the owner-only plaintext file.
     val credentialProtector: CredentialProtector? = null,
 ) {
     companion object {
@@ -47,17 +42,12 @@ data class DropboxConfig(
         const val DEFAULT_REDIRECT_HOST = "127.0.0.1"
         const val FALLBACK_REDIRECT_HOST = "localhost"
 
-        /**
-         * The host of the redirect URI from the profile key [REDIRECT_HOST_KEY]. Only `localhost` (the fallback for an app
-         * registered before the move to the loopback IP) changes the default; anything else keeps `127.0.0.1`.
-         */
+        /** The redirect host from [REDIRECT_HOST_KEY]: only `localhost` (for an app registered with it) changes the default. */
         fun resolveRedirectHost(raw: String?): String =
             if (raw?.trim()?.lowercase() == FALLBACK_REDIRECT_HOST) FALLBACK_REDIRECT_HOST else DEFAULT_REDIRECT_HOST
 
-        /** Environment variable that moves the browser sign-in callback off the default port. */
         const val OAUTH_PORT_ENV = "UNIDRIVE_DROPBOX_OAUTH_PORT"
 
-        /** Environment variable that supplies the app key (`client_id`) when the profile does not. */
         const val CLIENT_ID_ENV = "UNIDRIVE_DROPBOX_CLIENT_ID"
 
         private val log = org.slf4j.LoggerFactory.getLogger(DropboxConfig::class.java)

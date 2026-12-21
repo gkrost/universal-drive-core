@@ -9,21 +9,15 @@ import org.krost.unidrive.TrashItem
 import org.krost.unidrive.map
 
 /**
- * The listing half of the X-tra layer (client-side encryption of a profile's file content, config key
- * `xtra_encryption`): every item this decorator hands up answers the plaintext size. What the provider stores is
- * the header plus the sealed content of [strategy], so its listed size is the ciphertext's — while the engines'
- * size contracts hold what a listing said against the bytes a download writes (the mount's #80 size confirmation,
- * the mirror's completeness check, the warm-cache size match and the incomplete-hydration guard), and those bytes
- * are the plaintext. [XtraEncryptionStrategy.plaintextSizeOf] inverts the strategy's fixed overhead; an item whose
- * size no well-formed file could have goes through unchanged, and its download fails closed on the header anyway.
+ * The listing half of the X-tra layer: every item this decorator hands up answers the plaintext size. The provider
+ * lists header plus sealed content, but the engines hold a listing's size against the bytes a download writes (the
+ * mount's size confirmation, the mirror's completeness check, the warm-cache match, the incomplete-hydration guard),
+ * and those are plaintext. [XtraEncryptionStrategy.plaintextSizeOf] inverts the overhead; a size no well-formed file
+ * could have goes through unchanged and its download fails closed on the header.
  *
- * A listing carries no header, so a file written under another algorithm than [strategy]'s is sized with
- * [strategy]'s overhead: a wrong plaintext size, or the ciphertext's. Its download is refused anyway
- * ([XtraAlgorithmMismatchException]); once the profile names its algorithm again the next listing sizes it right, and
- * the mount's #80 confirmation takes a download shorter than a stale row's size off this decorator's [getMetadata].
- *
- * The content half (the cipher, the receipts, the hash answers) lives in [XtraEncryptedProvider]; the CLI wires
- * the listings decorator below the cipher, so both halves see the same provider.
+ * A listing carries no header, so a file of another algorithm than [strategy]'s is sized wrongly until the profile
+ * names its algorithm again; its download is refused anyway ([XtraAlgorithmMismatchException]). The content half lives
+ * in [XtraEncryptedProvider]; the CLI wires this decorator below the cipher.
  */
 class XtraPlaintextListings(
     private val inner: CloudProvider,
@@ -76,8 +70,7 @@ class XtraPlaintextListings(
         inner.listVersions(remotePath, remoteId).map { versions -> versions.map { v -> v.copy(size = v.size?.let { strategy.plaintextSizeOf(it) ?: it }) } }
 }
 
-// What a listing may say about a file's size: the plaintext (see the class KDoc). A folder's size and one that
-// could not be a well-formed X-tra file go through unchanged.
+// The plaintext size (see the class KDoc); a folder and a size no well-formed file could have go through unchanged.
 internal fun CloudItem.plaintextSized(strategy: XtraEncryptionStrategy): CloudItem =
     strategy.plaintextSizeOf(size)?.let { copy(size = it) } ?: this
 

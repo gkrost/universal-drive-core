@@ -59,10 +59,7 @@ import org.krost.unidrive.http.withUploadWatchdog
 import org.krost.unidrive.http.writeStagedDownload
 import java.nio.file.Path
 
-/**
- * A refusal of the Dropbox API. [summary] is the `error_summary` (`path/not_found/..`, `path/conflict/file/..`), the
- * stable machine-readable part; [error] the structured `error` object when the body had one.
- */
+/** A refusal of the Dropbox API: [summary] is the `error_summary` (`path/not_found/..`), [error] the structured `error` object if any. */
 class DropboxApiException(
     message: String,
     val status: Int,
@@ -75,14 +72,12 @@ class DropboxApiException(
 }
 
 /**
- * The Dropbox HTTP API (v2): RPC calls (JSON in, JSON out) on the API host, uploads and downloads on the content host
- * with their arguments in the `Dropbox-API-Arg` header, and the long-poll on the notify host, which takes no token.
+ * The Dropbox HTTP API (v2): RPC calls on the API host, uploads and downloads on the content host (arguments in the
+ * `Dropbox-API-Arg` header), the tokenless long-poll on the notify host.
  *
- * Every authenticated request goes through [send]: a slot from the shared [budget], a forced token refresh and one
- * retry on 401 — naming the token the refused request carried, so the auth layer can take a token another caller
- * already rotated in for it (#215) — and the server's own wait on 429 and 503 (Dropbox's `Retry-After`, or
- * `retry_after` in the body). Anything else reaches the caller as it is, so a write that may have taken effect is
- * never repeated here.
+ * [send] retries once on 401 after a forced token refresh (naming the refused token, so the auth layer can reuse one
+ * another caller already rotated in) and waits the server's own time on 429 and 503. Anything else reaches the caller
+ * as it is, so a write that may have taken effect is never repeated here.
  */
 class DropboxApi(
     private val config: DropboxConfig,
@@ -90,8 +85,6 @@ class DropboxApi(
     engine: HttpClientEngine? = null,
     private val budget: HttpRetryBudget = HttpRetryBudget(maxConcurrency = MAX_CONCURRENCY),
     private val uploadWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
-    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into
-    // it. A parameter so that a test can read the registry it drives.
     private val requestInFlight: org.krost.unidrive.http.RequestInFlight = org.krost.unidrive.http.RequestInFlight(),
 ) : AutoCloseable {
     private val log = org.slf4j.LoggerFactory.getLogger(DropboxApi::class.java)
@@ -100,10 +93,7 @@ class DropboxApi(
 
     val httpClient: HttpClient = dropboxHttpClient(metrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight)
 
-    /**
-     * The `Dropbox-API-Path-Root` header value, set at sign-in when the account's root namespace is not its home
-     * namespace (a team space): paths then start at the team root, so team folders are visible too.
-     */
+    /** The `Dropbox-API-Path-Root` header value; set at sign-in when the root namespace is not the home one (a team space). */
     @Volatile
     var pathRoot: String? = null
 
@@ -111,12 +101,7 @@ class DropboxApi(
         metrics.sink = sink
     }
 
-    /**
-     * The api's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#1214): calls in
-     * flight per endpoint class with the oldest's age, and the free and reserved slots of the throttle budget (api).
-     * Reads state only. The budget paces its calls without a permit (see [HttpRetryBudget.withPermit]), so the free
-     * slots move only when a throttle storm has halved the bound.
-     */
+    /** The budget paces without a permit (see [HttpRetryBudget.withPermit]), so free slots move only when a throttle storm has halved the bound. */
     fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
         org.krost.unidrive.http.RequestStatusSnapshot(
             requestInFlight.snapshot(),
@@ -140,7 +125,6 @@ class DropboxApi(
         return parseOrThrow(response, endpoint)
     }
 
-    /** An upload-style call on the content host: [args] in the header, [body] built afresh for every attempt. */
     suspend fun content(
         endpoint: String,
         args: JsonElement,
@@ -150,8 +134,8 @@ class DropboxApi(
         val response =
             send("${config.contentBase}/$endpoint") {
                 header(API_ARG, headerSafeJson(args))
-                // The socket timeout is a read-idle timer that runs from the start of the request, and Dropbox is silent
-                // until the body is in: left at 60 s it cuts every upload a slow uplink needs longer than that for (archive#1058).
+                // The socket timeout is a read-idle timer from the start of the request, and Dropbox is silent until
+                // the body is in: left at 60 s it cuts every upload a slow uplink needs longer than that for (archive#1058).
                 if (requestTimeoutMs != null) {
                     timeout {
                         requestTimeoutMillis = requestTimeoutMs
@@ -165,11 +149,8 @@ class DropboxApi(
     }
 
     /**
-     * An upload-style call on the content host whose body of [sizeBytes] bytes is sent under the write-progress
-     * watchdog. Dropbox is silent until the whole body is in, so the socket timeout cannot tell a slow upload from a stuck
-     * one: the watchdog cuts the request when no body byte was written for the idle window, or when Dropbox did not
-     * answer within the response wait after the last byte. The request and socket timeouts are raised to an outer net
-     * behind it. [body] is built afresh for every attempt around that attempt's progress record.
+     * An upload under the write-progress watchdog: it cuts the request when no byte was written for the idle window, or
+     * Dropbox did not answer in time after the last byte. Request and socket timeouts are only an outer net.
      */
     suspend fun contentWatched(
         endpoint: String,
@@ -201,10 +182,7 @@ class DropboxApi(
             responseWaitMs = responseWaitMs(sizeBytes),
         )
 
-    /**
-     * Downloads [path] (a path or an `id:`) to [destination] through a sibling staging file that is moved over it only
-     * when complete. Returns the file's metadata (the `Dropbox-API-Result` header) and the bytes written.
-     */
+    /** Downloads [path] via a staging file moved over [destination] only when complete; returns the `Dropbox-API-Result` metadata and the bytes written. */
     suspend fun download(
         path: String,
         destination: Path,
@@ -217,10 +195,8 @@ class DropboxApi(
                     bearerAuth(token)
                     pathRoot?.let { header(PATH_ROOT, it) }
                     header(API_ARG, headerSafeJson(obj("path" to path)))
-                    // Ktor counts the request timeout up to the end of the `execute` block, and a size-based cap cannot be set
-                    // before the size is known: the call is unbounded and the cap is applied to the body once the headers are
-                    // in, sized from the response's own Content-Length (what a get_metadata first used to supply). The socket
-                    // timeout stays at its default: until the headers and during the body the read-idle timer is the stall detector.
+                    // Ktor counts the request timeout to the end of `execute` and the size is unknown before the headers: the
+                    // call is unbounded here and the body is capped in writeCapped. The socket timeout stays the stall detector.
                     timeout { requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS }
                 }
             statement.execute { response ->
@@ -241,10 +217,7 @@ class DropboxApi(
         }
     }
 
-    /**
-     * One long-poll on the notify host: blocks up to [timeoutSeconds] until something under [cursor] changes. Takes no
-     * token. The answer carries `changes` and, when Dropbox wants the client to wait before the next one, `backoff`.
-     */
+    /** One long-poll: blocks up to [timeoutSeconds] until something under [cursor] changes; the answer may carry a `backoff`. */
     suspend fun longpoll(
         cursor: String,
         timeoutSeconds: Int,
@@ -270,7 +243,7 @@ class DropboxApi(
         configure: HttpRequestBuilder.(UploadProgress?) -> Unit,
     ): HttpResponse {
         return budget.retryingAuthenticated(accessToken) { token, refreshed, retries ->
-            // One progress record per attempt: a replay after a 401 or a throttle starts its idle clock afresh.
+            // One progress record per attempt: a replay starts its idle clock afresh.
             val progress = watchedBytes?.let { UploadProgress(it) }
             val request: suspend () -> HttpResponse = {
                 httpClient.request {
@@ -305,10 +278,8 @@ class DropboxApi(
                     RetryOutcome.RetryAuth
                 }
                 isThrottle(response.status) && retries < MAX_THROTTLE_ATTEMPTS -> {
-                    // A bounded read of the answer for the retry hint: no megabyte String is built of a gateway page, and the JSON hint (Dropbox's
-                    // bodies are a few hundred bytes) is still read. The HTTP client has buffered the response by now; only the copy is bounded.
-                    // A full drive rides a 429-shaped answer (gkrost/unidrive-cli#1074): no point waiting out six of them — the typed
-                    // space refusal surfaces at once, so the engine defers the row instead of throttling into the same refusal.
+                    // Bounded read: a gateway page must not become a megabyte String. A full drive answers 429-shaped:
+                    // surface the typed space refusal at once instead of waiting out six of them.
                     val peeked = readBoundedErrorBody(response)
                     if (errorSummaryOf(peeked).startsWith(INSUFFICIENT_SPACE)) {
                         throw remoteSpaceRefused("Dropbox ${endpoint.substringAfter("/2/")}", truncateErrorBody(peeked), response.headers[REQUEST_ID])
@@ -345,8 +316,7 @@ class DropboxApi(
         val summary = parsed?.get("error_summary")?.jsonPrimitive?.contentOrNull ?: ""
         val message = "Dropbox $endpoint failed (${response.status.value}): ${truncateErrorBody(summary.ifEmpty { body })}"
         if (response.status == HttpStatusCode.Unauthorized) return AuthenticationException(message, requestId = requestId)
-        // A full drive is the typed space refusal (gkrost/unidrive-cli#1074), not a plain classified failure: the
-        // engine defers the row with the remote_space token instead of running its retry ladder against the refusal.
+        // A full drive is the typed space refusal, so the engine defers the row instead of retrying into it.
         if (summary.startsWith(INSUFFICIENT_SPACE)) {
             return remoteSpaceRefused("Dropbox $endpoint", truncateErrorBody(summary.ifEmpty { body }), requestId)
         }
@@ -355,8 +325,7 @@ class DropboxApi(
 
     private fun isThrottle(status: HttpStatusCode): Boolean = status.value == 429 || status.value == 503
 
-    // Dropbox's own wait first (the Retry-After header, or retry_after in the body), else exponential backoff;
-    // the shared throttleWaitMs applies the one-second floor and the cap to either.
+    // Dropbox's own wait (Retry-After header, or retry_after in the body), else exponential backoff.
     private fun backoffMs(
         response: HttpResponse,
         body: String,
@@ -381,10 +350,7 @@ class DropboxApi(
         private const val MIN_WAIT_MS = 1_000L
         private const val MAX_WAIT_MS = 300_000L
 
-        /**
-         * [value] as JSON fit for an HTTP header: Dropbox requires every character above 0x7E (DEL and all of
-         * non-ASCII) as a `\uXXXX` escape, or the header is refused or misread.
-         */
+        /** [value] as JSON for a header: Dropbox needs every character above 0x7E as a `\uXXXX` escape, or refuses or misreads it. */
         fun headerSafeJson(value: JsonElement): String {
             val raw = org.krost.unidrive.UnidriveJson.encodeToString(JsonElement.serializer(), value)
             val out = StringBuilder(raw.length + 16)
@@ -394,7 +360,6 @@ class DropboxApi(
             return out.toString()
         }
 
-        /** A JSON object of the given fields; null values are left out. */
         fun obj(vararg fields: Pair<String, Any?>): JsonObject =
             JsonObject(
                 fields
@@ -413,7 +378,6 @@ class DropboxApi(
     }
 }
 
-/** The words of the Dropbox API this client calls; every endpoint path is static, the data travels in bodies and headers. */
 internal object DropboxEndpoints {
     val classifier =
         EndpointClassifier(
@@ -445,8 +409,7 @@ internal fun dropboxHttpClient(
             requestTimeoutMillis = HttpDefaults.REQUEST_TIMEOUT_MS
         }
         install(UserAgent) { agent = userAgent }
-        // archive#644: the token path's leaf is the profile name; Dropbox maps no server request id header.
-        // gkrost/unidrive-cli#1214: the attempts open now are counted for daemon.status's `requests` object.
+        // The token path's leaf is the profile name; Dropbox maps no server request id header.
         install(RequestId) {
             metrics = tap
             this.inFlight = inFlight
@@ -458,9 +421,8 @@ internal fun dropboxHttpClient(
     return if (engine != null) HttpClient(engine, configure) else unidriveHttpClient(configure = configure)
 }
 
-// The body's time cap is sized from the response's own Content-Length, or, for a chunked answer without one, from the
-// `size` of the Dropbox-API-Result metadata. On IO it runs on the wall clock (under runTest the dispatcher's timer would be
-// virtual time).
+// The body's time cap comes from Content-Length, or for a chunked answer from the `size` in Dropbox-API-Result. It runs
+// on IO so that it uses the wall clock (a runTest dispatcher's timer is virtual).
 private suspend fun writeCapped(
     response: HttpResponse,
     destination: Path,

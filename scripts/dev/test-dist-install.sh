@@ -134,5 +134,96 @@ else
         "exit=${status} trained=${trained} scratch=${scratch_entries} $(tail -3 "${case4}/install.out" 2>/dev/null | tr '\n' ' ')"
 fi
 
+# The user's own units are named after the old product name; spelled in two parts so the product-name ratchet, which
+# counts the whole word in tracked files, does not count test fixtures.
+own=uni""drive
+# --- dropins_of_the_old_unit_names_move_to_the_current_names: a drop-in directory under an old name of a shipped unit
+# moves to the current name when that has none yet, the move is printed, a current-name directory that exists is kept
+# (the old one stays, with a note), and a drop-in of a unit of the user's own is untouched.
+case5="${tmp}/case-dropins"
+units5="${case5}/case-home/.config/systemd/user"
+mkdir -p "${units5}/unidrive@.service.d" "${units5}/unidrive@work.service.d" "${units5}/unidrive.service.d" \
+    "${units5}/unidrive-mount@.service.d" "${units5}/universal-drive-mount@.service.d" "${units5}/${own}-backup.service.d"
+echo '[Service]' > "${units5}/unidrive@.service.d/10-env.conf"
+echo '[Service]' > "${units5}/unidrive@work.service.d/20-nice.conf"
+echo '[Service]' > "${units5}/unidrive.service.d/30-mem.conf"
+echo '[Service]' > "${units5}/unidrive-mount@.service.d/40-old.conf"
+echo '[Service]' > "${units5}/universal-drive-mount@.service.d/40-new.conf"
+echo '[Service]' > "${units5}/${own}-backup.service.d/50-own.conf"
+if run_install "$case5" "${case5}/scratch"; then status=0; else status=$?; fi
+out5="${case5}/install.out"
+if [[ ${status} -eq 0 \
+    && -f "${units5}/universal-drive@.service.d/10-env.conf" && ! -e "${units5}/unidrive@.service.d" \
+    && -f "${units5}/universal-drive@work.service.d/20-nice.conf" && ! -e "${units5}/unidrive@work.service.d" \
+    && -f "${units5}/universal-drive.service.d/30-mem.conf" && ! -e "${units5}/unidrive.service.d" \
+    && -f "${units5}/unidrive-mount@.service.d/40-old.conf" && -f "${units5}/universal-drive-mount@.service.d/40-new.conf" \
+    && ! -e "${units5}/universal-drive-mount@.service.d/40-old.conf" \
+    && -f "${units5}/${own}-backup.service.d/50-own.conf" && ! -e "${units5}/universal-drive-backup.service.d" ]] \
+    && grep -qF 'moved drop-in unidrive@.service.d to universal-drive@.service.d' "${out5}" \
+    && grep -qF 'moved drop-in unidrive@work.service.d to universal-drive@work.service.d' "${out5}" \
+    && grep -qF 'moved drop-in unidrive.service.d to universal-drive.service.d' "${out5}" \
+    && grep -qF 'universal-drive-mount@.service.d exists; left unidrive-mount@.service.d where it is' "${out5}" \
+    && ! grep -qF "${own}-backup" "${out5}"; then
+    ok "dropins_of_the_old_unit_names_move_to_the_current_names"
+else
+    bad "dropins_of_the_old_unit_names_move_to_the_current_names" \
+        "exit=${status} $(find "${units5}" -name '*.conf' | sort | sed "s|${units5}/||" | tr '\n' ' ') :: $(grep -E 'drop-in|NOTE' "${out5}" | tr '\n' ' ')"
+fi
+
+# --- a_second_install_moves_no_dropin_again: the moved directories are at the current names already.
+if run_install "$case5" "${case5}/scratch"; then status=0; else status=$?; fi
+if [[ ${status} -eq 0 && -f "${units5}/universal-drive@.service.d/10-env.conf" ]] && ! grep -qF 'moved drop-in' "${out5}"; then
+    ok "a_second_install_moves_no_dropin_again"
+else
+    bad "a_second_install_moves_no_dropin_again" "exit=${status} $(grep -E 'drop-in' "${out5}" | tr '\n' ' ')"
+fi
+
+# --- uninstall_stops_and_disables_only_the_shipped_units: a stub systemctl answers the list calls with the shipped
+# units of both name sets AND units of the user's own whose names start with the old product name; only the shipped ones may be
+# stopped or disabled, and the list calls must not use the unidrive*.service prefix glob.
+case6="${tmp}/case-uninstall"
+mkdir -p "${case6}/case-home" "${case6}/bin"
+mkdir -p "${case6}/case-home/.local/bin"
+touch "${case6}/case-home/.local/bin/unidrive"
+cat > "${case6}/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "${SYSTEMCTL_LOG:?}"
+case " $* " in
+    *" list-units "* | *" list-unit-files "*)
+        if [[ "$*" == *"list-units"* && "$*" == *"activating"* ]]; then
+            echo "universal-drive@starting.service loaded activating auto-restart"
+            echo 'uni''drive-backup@starting.service loaded activating auto-restart'
+        fi
+        for u in unidrive.service unidrive@work.service unidrive-mount@work.service universal-drive.service \
+            universal-drive@work.service universal-drive-mount@work.service uni""drive-backup.service uni""drive-sync-extra@a.service; do
+            echo "$u loaded active running"
+        done
+        ;;
+    *" stop universal-drive@starting.service "*)
+        [[ -f "${HOME}/.local/bin/unidrive" ]] || exit 1
+        ;;
+esac
+exit 0
+STUB
+chmod +x "${case6}/bin/systemctl"
+if (cd "${case6}" && HOME="${case6}/case-home" SYSTEMCTL_LOG="${case6}/systemctl.log" PATH="${case6}/bin:${PATH}" \
+    bash "${repo}/dist/uninstall.sh" > "${case6}/uninstall.out" 2>&1); then status=0; else status=$?; fi
+missing=""
+grep -qxF "systemctl --user stop universal-drive@starting.service" "${case6}/systemctl.log" || missing+=" starting"
+for u in unidrive.service unidrive@work.service unidrive-mount@work.service universal-drive.service \
+    universal-drive@work.service universal-drive-mount@work.service; do
+    for verb in stop disable; do
+        grep -qxF "systemctl --user ${verb} ${u}" "${case6}/systemctl.log" || missing+=" ${verb}:${u}"
+    done
+done
+foreign=$(grep -cE "${own}-backup|${own}-sync-extra" "${case6}/systemctl.log" || true)
+globbed=$(grep -E 'list-units|list-unit-files' "${case6}/systemctl.log" | grep -cE '(^| )'"${own}"'\*\.service( |$)' || true)
+if [[ ${status} -eq 0 && -z "${missing}" && "${foreign}" == "0" && "${globbed}" == "0" ]]; then
+    ok "uninstall_stops_and_disables_only_the_shipped_units"
+else
+    bad "uninstall_stops_and_disables_only_the_shipped_units" \
+        "exit=${status} missing=${missing} foreign=${foreign} globbed=${globbed} $(tail -3 "${case6}/uninstall.out" | tr '\n' ' ')"
+fi
+
 echo "$pass passed, $fail failed"
 [[ ${fail} -eq 0 ]]

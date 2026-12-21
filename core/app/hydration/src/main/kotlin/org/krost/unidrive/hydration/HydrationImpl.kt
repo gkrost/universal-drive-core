@@ -54,6 +54,7 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.changeStamp
 import org.krost.unidrive.sync.model.RenameIntent
 import org.krost.unidrive.sync.model.ReplaceIntent
+import org.krost.unidrive.sync.model.replayWatermark
 import org.krost.unidrive.sync.recordPendingWriteSize
 import org.krost.unidrive.telemetry.TransferDirection
 import org.krost.unidrive.telemetry.TransferHandle
@@ -2687,8 +2688,7 @@ class HydrationImpl(
                 HydrationViews.ReadTarget.Missing -> return LastSyncedResult.Unknown("unknown_path")
             }
         val entry = stateDb.getEntry(real) ?: return LastSyncedResult.Unknown("unknown_path")
-        val mtime = entry.localMtime ?: return LastSyncedResult.Unknown("no_mtime")
-        return LastSyncedResult.Ok(mtime)
+        return entry.replayWatermark()?.let { LastSyncedResult.Ok(it) } ?: LastSyncedResult.Unknown("no_mtime")
     }
 
     // archive#1219: a path in a view is read as the real row it refers to, like every read verb.
