@@ -1,15 +1,13 @@
 # Product-name strings per file, counted by scripts/check-product-name.sh (#1480). Only goes down:
 # rewrite it with scripts/check-product-name.sh --lower after a rename lowered the count.
-2 .gitleaks.toml
-6 core/app/cli/build.gradle.kts
+4 core/app/cli/build.gradle.kts
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/BackupCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/BuildInfoReport.kt
-1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/CoroutineDebug.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonCommand.kt
 4 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/LegacyInventory.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/LegacyLogonEntry.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/LockContention.kt
-5 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/Main.kt
+3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/Main.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/MountCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ProfileCommand.kt
 3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/RefreshCommand.kt
@@ -17,7 +15,7 @@
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/RelocateCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ScopeCommand.kt
 3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/StaleMountDetector.kt
-3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt
+2 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/TrashCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraNameEncryption.kt
@@ -26,7 +24,6 @@
 1 core/app/core/src/main/kotlin/org/krost/unidrive/CloudProvider.kt
 1 core/app/core/src/main/kotlin/org/krost/unidrive/auth/LinuxSecretServiceCredentialProtector.kt
 1 core/app/core/src/main/kotlin/org/krost/unidrive/http/RequestIdPlugin.kt
-1 core/app/core/src/main/kotlin/org/krost/unidrive/http/UnidriveHttpClient.kt
 2 core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/DefaultExcludePatterns.kt
 1 core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ScanStaging.kt
 1 core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/StateDatabase.kt
@@ -34,7 +31,7 @@
 2 core/app/sync-tracking/README.md
 2 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/CloudRelocator.kt
 1 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuthClient.kt
-2 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/LocalWatcher.kt
+1 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/LocalWatcher.kt
 1 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/ProcessLock.kt
 2 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt
 4 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt
@@ -49,11 +46,9 @@
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtNameRules.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/NotificationsClient.kt
-1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/NotificationsSocket.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/ShardHashExpectation.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/ShardHashWire.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/UploadTombstoneStore.kt
-1 core/providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveChangeSocket.kt
 1 core/providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveConfig.kt
 1 dist/README.md
 6 dist/install.sh

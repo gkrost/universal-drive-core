@@ -26,6 +26,10 @@ the jar, the `UNIDRIVE_*` variables, the directories, the domain, and the comman
 `<code>` or single quotes, in help text and usage lines). Prose about the product counts. It skips tests and history:
 files with a date in the name and the ADRs, audits and benchmarks; the living docs under `docs/dev` count.
 
+The command's name also stays where it names the process, not the product (decided 2026-12-20): the daemon's start log
+line, the header of the coroutine dump, the Gradle deploy output, the exact thread names and the title of the gitleaks
+configuration. A new thread name is added to `ALLOWED` by decision, never by a wildcard.
+
 `scripts/product-name-baseline.txt` records the count per file, and every file must match it: a new name fails even
 when a rename elsewhere lowered the total, and a lower count fails until `scripts/check-product-name.sh --lower`
 records it and the baseline is committed with the rename. A moved file keeps its count under its new path: `--lower`
