@@ -1495,6 +1495,32 @@ class RemoteEnumerationTest {
     }
 
     @Test
+    fun `a vanished path keeps a cache copy of another length at the baseline mtime`() = runTest {
+        provider.items = listOf(file("1", "/a.txt"), file("2", "/same.txt"), file("3", "/other.txt"))
+        val enumeration = enumeration()
+        enumeration.enumerate(reset = false)
+        val baseline = Instant.parse("2026-03-01T00:00:00Z").minusSeconds(60).toEpochMilli()
+        for (path in listOf("/same.txt", "/other.txt")) {
+            val row = assertNotNull(db.getEntry(path))
+            db.upsertEntry(row.copy(isHydrated = true, localMtime = baseline, localSize = 5, lastSynced = Instant.ofEpochMilli(baseline + 60_000)))
+        }
+        val same = cacheFile("/same.txt")
+        Files.setLastModifiedTime(same, FileTime.fromMillis(baseline))
+        val other = cacheFile("/other.txt")
+        Files.writeString(other, "longer bytes")
+        Files.setLastModifiedTime(other, FileTime.fromMillis(baseline))
+
+        provider.items = listOf(file("1", "/a.txt"))
+        val result = enumeration.enumerate(reset = true)
+
+        assertTrue(result.ok)
+        assertNull(db.getEntry("/same.txt"), "the untouched copy is reaped")
+        assertFalse(Files.exists(same), "and evicted")
+        assertNotNull(db.getEntry("/other.txt"), "a copy of another length at the baseline mtime may be an edit")
+        assertEquals("longer bytes", Files.readString(other))
+    }
+
+    @Test
     fun `a write during the eviction guard keeps its cache copy`() {
         val path = "/race.txt"
         val cache = cacheFile(path)
