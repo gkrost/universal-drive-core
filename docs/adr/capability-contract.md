@@ -1,6 +1,6 @@
 # Provider capability contract
 
-> **Status: accepted and implemented** (amended 2026-11-27, #268, closed 2026-12-01). On `main`: `Capability` and `CapabilityResult`, the tier-2 descriptors, `deleteMany` (#972, PR #1191, 2026-12-01) and `CloudProviderConformanceTest` in `:app:core` testFixtures. Still as written: the destructive verbs throw `UnsupportedCapabilityException` until a future SPI version (#1519).
+> **Status: accepted and implemented** (amended 2026-11-27, #268, closed 2026-12-01). On `main`: `Capability` and `CapabilityResult`, the tier-2 descriptors, `deleteMany` (#972, PR #1191, 2026-12-01) and `CloudProviderConformanceTest` in `:app:core` testFixtures. Since #1519 the destructive verbs answer `CapabilityResult` too, and `UnsupportedCapabilityException` is gone (SPI change, [`core/app/core/SPI-CHANGELOG.md`](../../core/app/core/SPI-CHANGELOG.md)).
 
 ## Context
 
@@ -21,9 +21,10 @@ delete, the remote trash, delta with shared items, ...).
 
 1. `CloudProvider.capabilities(): Set<Capability>` is mandatory and enumerates what the adapter actually supports.
 2. An optional method whose capability is not declared answers `CapabilityResult.Unsupported(<capability>, <reason>)`
-   instead of silently no-op-ing. The destructive verbs (`deletePermanently`, `listTrash`, `emptyTrash`, `purgeTrash`)
-   throw `UnsupportedCapabilityException` instead; moving them onto `CapabilityResult` changes every CLI and IPC caller
-   and waits for a future SPI version.
+   instead of silently no-op-ing. This includes the destructive verbs (`deletePermanently`, `deletePermanentlyById`,
+   `listTrash`, `emptyTrash`, `purgeTrash`) and `implicitFolder` (#1519). Their default answers without a request, and
+   the CLI and IPC callers map the answer to the refusal tokens and exit codes they gave before (`remote_trash_unsupported`,
+   `permanent_delete_unsupported`, `unsupported`). Nothing throws for an undeclared capability.
 
 **Tier 2: behaviour descriptors, members of `CloudProvider`.** How a verb every adapter has behaves on this drive:
 `deltaIsFullListing`, `allowsDuplicateNames`, `caseSensitivity`, `hashAlgorithm()`, `reportsItemVersions`,

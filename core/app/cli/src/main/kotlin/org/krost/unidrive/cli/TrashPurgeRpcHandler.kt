@@ -9,9 +9,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.Capability
+import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashItem
-import org.krost.unidrive.UnsupportedCapabilityException
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
@@ -33,8 +33,8 @@ import org.krost.unidrive.ipc.TrashPurgedReply
  * - The reply is `{"ok":true,"result":"purged","count":N,"skipped":M}`, the words of `trash purge --remote --id ... --json`:
  *   `count` is what the provider purged, `skipped` what it found no longer in the trash when it looked again right before
  *   the delete (restored, or purged elsewhere since the listing) and left alone ([org.krost.unidrive.TrashPurgeOutcome]).
- * - Refusals: `unsupported` (the provider declares no [Capability.RemoteTrash], checked first, or its SPI refuses with
- *   [UnsupportedCapabilityException]), `missing_ids` (absent, not an array, or empty), `invalid_ids` (a member that is not a
+ * - Refusals: `unsupported` (the provider declares no [Capability.RemoteTrash], checked first, or its SPI answers
+ *   [CapabilityResult.Unsupported]), `missing_ids` (absent, not an array, or empty), `invalid_ids` (a member that is not a
  *   non-empty string), `not_in_trash`, `provider_error` with the redacted message.
  * - After a purge that purged something the daemon runs [afterPurge] off the reply (the quota refresh).
  */
@@ -57,25 +57,27 @@ class TrashPurgeRpcHandler(
         val outcome =
             try {
                 withContext(io) {
-                    val byId = provider.listTrash().groupBy { it.id }
+                    val listed = provider.listTrash() as? CapabilityResult.Success ?: return@withContext Outcome.Unsupported
+                    val byId = listed.value.groupBy { it.id }
                     val unknown = ids.filter { byId[it]?.size != 1 }
                     if (unknown.isNotEmpty()) {
                         Outcome.NotInTrash(unknown)
                     } else {
                         val selected: List<TrashItem> = ids.map { byId.getValue(it).single() }
-                        val purged = provider.purgeTrash(selected)
-                        Outcome.Purged(purged.purged.size, purged.skipped.size)
+                        when (val purged = provider.purgeTrash(selected)) {
+                            is CapabilityResult.Success -> Outcome.Purged(purged.value.purged.size, purged.value.skipped.size)
+                            is CapabilityResult.Unsupported -> Outcome.Unsupported
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: UnsupportedCapabilityException) {
-                return refusal(IpcErrorTokens.Unsupported)
             } catch (e: Exception) {
                 val reason = e.message?.let(UrlRedaction::redact) ?: e.javaClass.simpleName
                 return ErrorReply(error = IpcErrorTokens.ProviderError.token, message = reason).encode()
             }
         return when (outcome) {
+            Outcome.Unsupported -> refusal(IpcErrorTokens.Unsupported)
             is Outcome.NotInTrash -> TrashNotInTrashReply(ids = outcome.ids).encode()
             is Outcome.Purged -> {
                 if (outcome.count > 0) {
@@ -87,6 +89,8 @@ class TrashPurgeRpcHandler(
     }
 
     private sealed interface Outcome {
+        data object Unsupported : Outcome
+
         // Ids the listing does not hold exactly once: nothing was purged.
         class NotInTrash(
             val ids: List<String>,

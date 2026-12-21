@@ -11,8 +11,12 @@ internal fun Throwable.rethrowIfCancellation() {
 // archive#1178: a provider without the permanent-delete capability is a typed refusal, not a failed delete. (Moved here from
 // HydrationImpl for the size ratchet, gkrost/unidrive-cli#534.)
 internal fun permanentRefusalOrNull(e: Throwable): HydrationError? =
-    if (e is org.krost.unidrive.UnsupportedCapabilityException && e.capability == org.krost.unidrive.Capability.PermanentDelete) {
-        HydrationError.PermanentUnsupported
-    } else {
-        null
-    }
+    if (e is PermanentDeleteUnsupported) HydrationError.PermanentUnsupported else null
+
+internal class PermanentDeleteUnsupported(
+    reason: String,
+) : RuntimeException(reason)
+
+internal fun org.krost.unidrive.CapabilityResult<Unit>.orPermanentRefusal() {
+    if (this is org.krost.unidrive.CapabilityResult.Unsupported) throw PermanentDeleteUnsupported(reason)
+}

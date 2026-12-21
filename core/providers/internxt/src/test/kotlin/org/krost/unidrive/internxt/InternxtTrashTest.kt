@@ -25,6 +25,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import org.krost.unidrive.testing.served
 
 /**
  * #500: the trash surface's wire and the provider's walk over it — the two page types the server sorts apart
@@ -96,7 +97,7 @@ class InternxtTrashTest {
     fun `listTrash walks files then folders until a short page and maps the rows`() =
         runTest {
             val provider = buildProvider()
-            val items = provider.listTrash()
+            val items = provider.listTrash().served()
             assertEquals(63, items.size, "50 + 10 files and 3 folders")
             val first = items[0]
             assertEquals("file-1", first.id)
@@ -145,7 +146,7 @@ class InternxtTrashTest {
                     else -> fail("unexpected request: ${request.method.value} $path")
                 }
             }
-            val items = provider.listTrash()
+            val items = provider.listTrash().served()
             assertEquals("report.pdf", items[0].name, "the extension the server stores apart is joined back")
             assertEquals("a.txt", items[1].name, "a plainName that already ends in the type is not doubled")
             assertEquals("noext.bin", items[2].name, "a row without plainName still gets the extension over the encrypted name")
@@ -172,7 +173,7 @@ class InternxtTrashTest {
                     else -> fail("unexpected request: ${request.method.value} $path")
                 }
             }
-            val items = provider.listTrash()
+            val items = provider.listTrash().served()
             assertEquals(total.toInt(), items.size, "a finite trash is answered whole, past any round number")
             assertEquals(2, items.count { it.name == "dup.bin" }, "both same-named entries are in the answer (name = plainName + extension), so an ambiguous --path is refused")
         }
@@ -191,7 +192,7 @@ class InternxtTrashTest {
                 }
             }
             try {
-                provider.listTrash()
+                provider.listTrash().served()
                 fail("expected ProviderException")
             } catch (e: ProviderException) {
                 assertTrue(e.message!!.contains("repeats itself"), "actual: ${e.message}")
@@ -201,7 +202,7 @@ class InternxtTrashTest {
     @Test
     fun `emptyTrash reports the inline deletion as completed`() =
         runTest {
-            assertEquals(TrashEmptyOutcome.Completed, buildProvider().emptyTrash())
+            assertEquals(TrashEmptyOutcome.Completed, buildProvider().emptyTrash().served())
         }
 
     @Test
@@ -215,7 +216,7 @@ class InternxtTrashTest {
                     else -> fail("unexpected request: ${request.method.value} $path")
                 }
             }
-            assertEquals(TrashEmptyOutcome.Queued, provider.emptyTrash(), "an enqueued deletion is not a completion")
+            assertEquals(TrashEmptyOutcome.Queued, provider.emptyTrash().served(), "an enqueued deletion is not a completion")
         }
 
     /**
@@ -290,9 +291,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash()
             val provider = trash.provider()
-            val requested = provider.listTrash().filter { it.id in setOf("file-1", "file-3", "folder-1") }
+            val requested = provider.listTrash().served().filter { it.id in setOf("file-1", "file-3", "folder-1") }
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list", "delete"), trash.sequence(), "a fresh listing right before the one delete")
             assertEquals(listOf(itemsBody("file-1" to "file", "file-3" to "file", "folder-1" to "folder")), trash.deletes)
             assertEquals(listOf("file-1", "file-3", "folder-1"), outcome.purged.map { it.id })
@@ -306,10 +307,10 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash()
             val provider = trash.provider()
-            val requested = provider.listTrash() // the caller's listing; the user then restores file-2 (the confirmation wait)
+            val requested = provider.listTrash().served() // the caller's listing; the user then restores file-2 (the confirmation wait)
             trash.files.remove("file-2")
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list", "delete"), trash.sequence())
             assertEquals(listOf(itemsBody("file-1" to "file", "file-3" to "file", "folder-1" to "folder")), trash.deletes, "file-2 is not on the wire")
             assertEquals(listOf("file-1", "file-3", "folder-1"), outcome.purged.map { it.id })
@@ -320,7 +321,7 @@ class InternxtTrashTest {
     fun `an item is matched by its kind too, so a folder of a uuid does not purge the file of that uuid`() =
         runTest {
             val trash = PurgeTrash(files = mutableSetOf("same"), folders = mutableSetOf())
-            val outcome = trash.provider().purgeTrash(listOf(TrashItem(id = "same", isFolder = true, name = "same")))
+            val outcome = trash.provider().purgeTrash(listOf(TrashItem(id = "same", isFolder = true, name = "same"))).served()
             assertTrue(trash.deletes.isEmpty(), "no folder of that uuid is in the trash: nothing is sent")
             assertEquals(listOf("same"), outcome.skipped.map { it.id })
             assertEquals(setOf("same"), trash.files)
@@ -331,11 +332,11 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash()
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trash.files.clear()
             trash.folders.clear()
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list"), trash.sequence(), "the fresh listing only")
             assertTrue(trash.deletes.isEmpty())
             assertTrue(outcome.purged.isEmpty())
@@ -348,9 +349,9 @@ class InternxtTrashTest {
             // 503: the server did not act; the user restores file-2 while the purge waits to try again.
             val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(503)), onDelete = { if (it == 1) files.remove("file-2") })
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence(), "a listing before each delete")
             assertEquals(
                 listOf(
@@ -369,9 +370,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(500)), commitsOn = setOf(500))
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list", "delete", "list"), trash.sequence(), "no second delete: nothing requested is left in the trash")
             assertEquals(4, outcome.purged.size, "gone after our own ambiguous attempt: counted as purged")
             assertTrue(outcome.skipped.isEmpty())
@@ -382,9 +383,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(500, 502, 504)))
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested) }
+            val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested).served() }
             assertEquals(504, e.statusCode)
             assertEquals(
                 listOf("list", "delete", "list", "delete", "list", "delete", "list"),
@@ -398,9 +399,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(500, 502, 504)), commitsOn = setOf(504))
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list", "delete", "list", "delete", "list", "delete", "list"), trash.sequence())
             assertEquals(4, outcome.purged.size, "gone after our own last ambiguous attempt: counted as purged")
             assertTrue(outcome.skipped.isEmpty())
@@ -413,9 +414,9 @@ class InternxtTrashTest {
             val names = (1..25).map { "f-%02d".format(it) }
             val trash = PurgeTrash(files = names.toMutableSet(), folders = mutableSetOf(), deleteStatuses = ArrayDeque(listOf(500)), chunksBeforeFailure = ArrayDeque(listOf(2)))
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence())
             assertEquals(itemsBody(*names.drop(20).map { it to "file" }.toTypedArray()), trash.deletes[1], "only the 5 left are sent again")
             assertEquals(names.toSet(), outcome.purged.map { it.id }.toSet(), "the 20 gone after our ambiguous attempt count as purged")
@@ -435,9 +436,9 @@ class InternxtTrashTest {
                     chunksBeforeFailure = ArrayDeque(listOf(1, 1, 0)),
                 )
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val e = assertFailsWith<ProviderException> { provider.purgeTrash(requested) }
+            val e = assertFailsWith<ProviderException> { provider.purgeTrash(requested).served() }
             assertEquals(listOf("list", "delete", "list", "delete", "list", "delete", "list"), trash.sequence())
             assertTrue(e.message!!.startsWith("20 of 25 item(s) were purged before the failure: "), e.message)
             assertEquals(500, e.httpStatus)
@@ -449,9 +450,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash(files = (1..60).map { "f-%02d".format(it) }.toMutableSet(), folders = mutableSetOf(), deleteStatuses = ArrayDeque(listOf(202, 400)))
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val e = assertFailsWith<ProviderException> { provider.purgeTrash(requested) }
+            val e = assertFailsWith<ProviderException> { provider.purgeTrash(requested).served() }
             assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence())
             assertTrue(e.message!!.startsWith("50 of 60 item(s) were purged before the failure: API error: 400"), e.message)
             assertEquals(400, e.httpStatus, "the failure's status stays readable")
@@ -463,9 +464,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash(deleteStatuses = ArrayDeque(listOf(400)))
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested) }
+            val e = assertFailsWith<InternxtApiException> { provider.purgeTrash(requested).served() }
             assertEquals(400, e.statusCode)
             assertEquals(listOf("list", "delete"), trash.sequence())
         }
@@ -475,9 +476,9 @@ class InternxtTrashTest {
         runTest {
             val trash = PurgeTrash(files = (1..60).map { "f-%02d".format(it) }.toMutableSet(), folders = mutableSetOf())
             val provider = trash.provider()
-            val requested = provider.listTrash()
+            val requested = provider.listTrash().served()
             trashRequests.clear()
-            val outcome = provider.purgeTrash(requested)
+            val outcome = provider.purgeTrash(requested).served()
             assertEquals(60, outcome.purged.size)
             assertEquals(listOf(50, 10), trash.deletes.map { Json.parseToJsonElement(it).jsonObject["items"]!!.jsonArray.size })
             assertEquals(listOf("list", "delete", "list", "delete"), trash.sequence())

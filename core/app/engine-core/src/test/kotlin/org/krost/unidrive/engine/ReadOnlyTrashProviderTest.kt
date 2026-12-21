@@ -305,8 +305,9 @@ class ReadOnlyTrashProviderTest {
             calls += "delete $remotePath"
         }
 
-        override suspend fun deletePermanently(remotePath: String) {
+        override suspend fun deletePermanently(remotePath: String): org.krost.unidrive.CapabilityResult<Unit> {
             calls += "deletePermanently $remotePath"
+            return org.krost.unidrive.CapabilityResult.Success(Unit)
         }
 
         override suspend fun abandonNewUpload(remotePath: String) {
@@ -316,8 +317,9 @@ class ReadOnlyTrashProviderTest {
         override suspend fun deletePermanentlyById(
             remoteId: String,
             remotePath: String,
-        ) {
+        ): org.krost.unidrive.CapabilityResult<Unit> {
             calls += "deletePermanentlyById $remoteId $remotePath"
+            return org.krost.unidrive.CapabilityResult.Success(Unit)
         }
 
         override suspend fun deleteById(

@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeleteRequest
 import org.krost.unidrive.ProviderException
@@ -130,17 +131,17 @@ class ReadOnlyTrashProvider(
     }
 
     // archive#1178: a delete for good is a delete; `CloudProvider by inner` would hand it past the guard.
-    override suspend fun deletePermanently(remotePath: String) {
+    override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> {
         refuse(remotePath)
-        inner.deletePermanently(remotePath)
+        return inner.deletePermanently(remotePath)
     }
 
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ) {
+    ): CapabilityResult<Unit> {
         refuse(remotePath, remoteId)
-        inner.deletePermanentlyById(remoteId, remotePath)
+        return inner.deletePermanentlyById(remoteId, remotePath)
     }
 
     // gkrost/universal-drive-core#1385: the abandon of an upload can delete the item it reserved; `by inner` would hand it past the guard.

@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.Capability
+import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashItem
 import org.krost.unidrive.http.UrlRedaction
@@ -55,7 +56,10 @@ class TrashListRpcHandler(
         val after = member(body, "cursor")?.let { text(it)?.let { c -> decodeCursor(c, prefix) } ?: return refusal("invalid_cursor") }
         val items =
             try {
-                withContext(io) { provider.resolveTrashPaths(provider.listTrash()) }
+                withContext(io) {
+                    val listed = provider.listTrash() as? CapabilityResult.Success ?: return@withContext null
+                    provider.resolveTrashPaths(listed.value)
+                } ?: return refusal("unsupported")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

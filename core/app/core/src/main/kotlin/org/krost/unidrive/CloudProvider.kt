@@ -248,33 +248,38 @@ interface CloudProvider {
     /**
      * Deletes the item at [remotePath] FOR GOOD, bypassing the provider's trash where it has one (Internxt,
      * OneDrive, Dropbox). Never the default of any code path: only `rm --permanent` reaches it, behind its own
-     * confirmation. Providers that declare [Capability.PermanentDelete] override this; the default throws
-     * [UnsupportedCapabilityException] so an unsupported provider is a typed refusal, not a silent trash-delete.
+     * confirmation. Providers that declare [Capability.PermanentDelete] override this; the default answers
+     * [CapabilityResult.Unsupported] without a request, so an unsupported provider is a typed refusal, not a silent
+     * trash-delete (#1519: it threw before).
      */
-    suspend fun deletePermanently(remotePath: String): Unit =
-        throw UnsupportedCapabilityException(Capability.PermanentDelete, "Provider cannot delete for good")
+    suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> =
+        CapabilityResult.Unsupported(Capability.PermanentDelete, "Provider cannot delete for good")
 
     /**
      * [deletePermanently] by the row's cloud id, as [deleteById] is to [delete]: a delete for good must not reach
      * the wrong one of two same-named siblings. The default falls back to the path, and refuses on a provider that
-     * [allowsDuplicateNames], as [deleteById] does.
+     * [allowsDuplicateNames], as [deleteById] does. An undeclared [Capability.PermanentDelete] answers
+     * [CapabilityResult.Unsupported] as [deletePermanently] does.
      */
     suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ) {
+    ): CapabilityResult<Unit> {
+        if (Capability.PermanentDelete !in capabilities()) {
+            return CapabilityResult.Unsupported(Capability.PermanentDelete, "Provider cannot delete for good")
+        }
         refusePathFallbackWithTwins(this, "deletePermanentlyById", remotePath)
-        deletePermanently(remotePath)
+        return deletePermanently(remotePath)
     }
 
     /**
      * The items of the provider's OWN trash, the whole of it (the provider pages internally). Not the local
      * trash emulation of `TrashManager` — the items the provider's own deletes moved there, which count toward the
      * quota where the provider says so (Internxt). Providers that declare [Capability.RemoteTrash] override this;
-     * the default throws [UnsupportedCapabilityException] so an unsupported provider is a typed refusal.
+     * the default answers [CapabilityResult.Unsupported] without a request.
      */
-    suspend fun listTrash(): List<TrashItem> =
-        throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider does not expose its trash")
+    suspend fun listTrash(): CapabilityResult<List<TrashItem>> =
+        CapabilityResult.Unsupported(Capability.RemoteTrash, "Provider does not expose its trash")
 
     /**
      * [items] (as [listTrash] answered them) with [TrashItem.originalPath] filled in, the path each was trashed from. A
@@ -288,10 +293,10 @@ interface CloudProvider {
      * (`trash purge --remote --all`) reach it, behind their own confirmation. Answers [TrashEmptyOutcome]: a
      * provider that only enqueues the deletion (Internxt's does above 10,000 items) answers [TrashEmptyOutcome.Queued],
      * and the caller reports that, not a completion. Providers that declare [Capability.RemoteTrash] override this;
-     * the default throws [UnsupportedCapabilityException].
+     * the default answers [CapabilityResult.Unsupported] without a request.
      */
-    suspend fun emptyTrash(): TrashEmptyOutcome =
-        throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot empty its trash")
+    suspend fun emptyTrash(): CapabilityResult<TrashEmptyOutcome> =
+        CapabilityResult.Unsupported(Capability.RemoteTrash, "Provider cannot empty its trash")
 
     /**
      * Purges the given items from the provider's OWN trash for good; the [TrashItem.id]s are the ones
@@ -300,10 +305,10 @@ interface CloudProvider {
      * leaves out what is no longer there (Internxt does); the answer names what was purged and what was skipped
      * ([TrashPurgeOutcome]). The operator verbs (`trash purge --remote`) reach it, behind their own confirmation, and
      * the daemon's `trash.purge` IPC verb (#1321) does, behind its presence guard. Providers that declare
-     * [Capability.RemoteTrash] override this; the default throws [UnsupportedCapabilityException].
+     * [Capability.RemoteTrash] override this; the default answers [CapabilityResult.Unsupported] without a request.
      */
-    suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome =
-        throw UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot purge its trash")
+    suspend fun purgeTrash(items: List<TrashItem>): CapabilityResult<TrashPurgeOutcome> =
+        CapabilityResult.Unsupported(Capability.RemoteTrash, "Provider cannot purge its trash")
 
     /**
      * Puts [item] (one [listTrash] answered) back in the folder it was trashed from, never anywhere else: a parent that
@@ -318,9 +323,11 @@ interface CloudProvider {
 
     /**
      * The folder item of [path] with no request, for a folder that is going to hold an item (the engine's end-of-pass
-     * check writes the folder itself when it does not). Providers that declare [Capability.ImplicitFolders] override this.
+     * check writes the folder itself when it does not). Providers that declare [Capability.ImplicitFolders] override this;
+     * the default answers [CapabilityResult.Unsupported].
      */
-    fun implicitFolder(path: String): CloudItem = throw UnsupportedCapabilityException(Capability.ImplicitFolders, "Folders of this provider are not implicit")
+    fun implicitFolder(path: String): CapabilityResult<CloudItem> =
+        CapabilityResult.Unsupported(Capability.ImplicitFolders, "Folders of this provider are not implicit")
 
     /**
      * Creates several folders in one round trip where the API allows (Internxt's bulk `POST /folders`, capped at 5 per

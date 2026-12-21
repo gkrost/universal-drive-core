@@ -6,6 +6,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TrashItem
+import org.krost.unidrive.map
 
 /**
  * The listing half of the X-tra layer: every item this decorator hands up answers the plaintext size. The provider
@@ -60,7 +61,7 @@ class XtraPlaintextListings(
         toPath: String,
     ): CloudItem = inner.moveById(remoteId, fromPath, toPath).plaintextSized(strategy)
 
-    override suspend fun listTrash(): List<TrashItem> = inner.listTrash().map { it.plaintextSizedTrash(strategy) }
+    override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = inner.listTrash().map { items -> items.map { it.plaintextSizedTrash(strategy) } }
 }
 
 // The plaintext size (see the class KDoc); a folder and a size no well-formed file could have go through unchanged.

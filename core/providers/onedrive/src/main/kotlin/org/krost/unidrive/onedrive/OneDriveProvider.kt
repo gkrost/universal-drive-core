@@ -630,25 +630,23 @@ class OneDriveProvider(
 
     // archive#1178: rm --permanent. The item id resolves exactly as delete() does (a shared item by its
     // composite id, else by path); permanentDelete then bypasses the recycle bin.
-    override suspend fun deletePermanently(remotePath: String) {
+    override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> {
         rejectUnsupportedName(remotePath)
         val item =
             try {
                 itemAt(remotePath)
             } catch (e: GraphApiException) {
-                if (e.statusCode == 404) return // Already deleted
+                if (e.statusCode == 404) return CapabilityResult.Success(Unit) // Already deleted
                 throw e
             }
-        graphApi.permanentDeleteItem(item.id)
+        return CapabilityResult.Success(graphApi.permanentDeleteItem(item.id))
     }
 
+    // The id decides (see deleteById): a delete for good must not reach the item that took the path.
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ) {
-        // The id decides (see deleteById): a delete for good must not reach the item that took the path.
-        graphApi.permanentDeleteItem(remoteId)
-    }
+    ): CapabilityResult<Unit> = CapabilityResult.Success(graphApi.permanentDeleteItem(remoteId))
 
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreOneDriveTrashItem(graphApi, item.id)
     override suspend fun createFolder(path: String): CloudItem {

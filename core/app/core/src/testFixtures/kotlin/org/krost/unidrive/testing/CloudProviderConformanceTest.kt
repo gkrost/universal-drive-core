@@ -10,7 +10,6 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.NotSignedInException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteConflictException
-import org.krost.unidrive.UnsupportedCapabilityException
 import org.krost.unidrive.ViewKind
 import org.krost.unidrive.http.ResumableStaging
 import java.nio.file.Files
@@ -140,26 +139,30 @@ abstract class CloudProviderConformanceTest {
             }
         }
 
+    // #1519: the destructive verbs answer CapabilityResult like every other optional verb; nothing throws for an undeclared one.
     @Test
-    fun `destructive refusals are typed exactly when the capability is undeclared`() =
+    fun `a provider without trash capability answers Unsupported for each destructive verb`() =
         runBlocking<Unit> {
             val provider = newProvider()
             try {
                 val caps = provider.capabilities()
                 if (Capability.PermanentDelete !in caps) {
-                    assertFailsWith<UnsupportedCapabilityException>("deletePermanently refuses typed when undeclared") {
-                        provider.deletePermanently("/conformance-gone.txt")
+                    assertUnsupported(provider.deletePermanently("/conformance-gone.txt"), Capability.PermanentDelete)
+                    if (!provider.allowsDuplicateNames) {
+                        assertUnsupported(provider.deletePermanentlyById("conformance-id", "/conformance-gone.txt"), Capability.PermanentDelete)
                     }
                 }
                 if (Capability.RemoteTrash !in caps) {
-                    assertFailsWith<UnsupportedCapabilityException>("listTrash refuses typed when undeclared") { provider.listTrash() }
-                    assertFailsWith<UnsupportedCapabilityException>("emptyTrash refuses typed when undeclared") { provider.emptyTrash() }
-                    assertFailsWith<UnsupportedCapabilityException>("purgeTrash refuses typed when undeclared") { provider.purgeTrash(emptyList()) }
+                    assertUnsupported(provider.listTrash(), Capability.RemoteTrash)
+                    assertUnsupported(provider.emptyTrash(), Capability.RemoteTrash)
+                    assertUnsupported(provider.purgeTrash(listOf(org.krost.unidrive.TrashItem("conformance-trash", false, "gone.txt"))), Capability.RemoteTrash)
                 }
+                if (Capability.ImplicitFolders !in caps) assertUnsupported(provider.implicitFolder("/conformance-folder"), Capability.ImplicitFolders)
             } finally {
                 provider.close()
             }
         }
+
 
     @Test
     fun `reloadCredentials picks up the stored credentials`() =

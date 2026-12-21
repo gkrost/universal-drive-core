@@ -96,13 +96,10 @@ sealed class CapabilityResult<out T> {
     fun valueOrNull(): T? = (this as? Success)?.value
 }
 
-/**
- * Thrown by adapter-internal helpers that prefer to fail fast on capability misuse, and by the handful of public
- * [CloudProvider] members whose refusal must be a typed error rather than a result value: the destructive operators
- * ([CloudProvider.deletePermanently], [CloudProvider.listTrash], [CloudProvider.emptyTrash],
- * [CloudProvider.purgeTrash]). Every other public member answers [CapabilityResult.Unsupported] instead.
- */
-class UnsupportedCapabilityException(
-    val capability: Capability,
-    message: String,
-) : RuntimeException(message)
+/** [CapabilityResult.Success]'s value through [transform]; an [CapabilityResult.Unsupported] answer stays as it is. */
+inline fun <T, R> CapabilityResult<T>.map(transform: (T) -> R): CapabilityResult<R> =
+    when (this) {
+        is CapabilityResult.Success -> CapabilityResult.Success(transform(value))
+        is CapabilityResult.Unsupported -> this
+    }
+
