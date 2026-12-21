@@ -39,18 +39,23 @@ internal fun Main.mountPinListing(): Int {
     val profile = resolveCurrentProfile()
     if (profile.mode != ProfileMode.MOUNT) requireProfileMode(profile, ProfileMode.MIRROR, "pin")
     val file = providerConfigDir().resolve("state.db")
-    val db = if (Files.exists(file)) runCatching { StateDatabase(file, readOnly = true).also { it.initialize() } }.getOrNull() else null
-    try {
-        val rules = db?.getPinRules().orEmpty()
-        if (rules.isEmpty()) {
-            println("No pin rules stored for this profile.")
-            return 0
+    if (!Files.exists(file)) return 0.also { println("No pin rules stored for this profile.") }
+    val rules =
+        try {
+            val db = StateDatabase(file, readOnly = true)
+            try {
+                db.initialize()
+                db.getPinRules()
+            } finally {
+                db.close()
+            }
+        } catch (e: Exception) {
+            System.err.println("pin: cannot read the stored pin rules: ${e.message ?: e::class.simpleName}")
+            return 1
         }
-        for ((pattern, pinned) in rules) println(if (pinned) pattern else "!$pattern")
-        return 0
-    } finally {
-        db?.close()
-    }
+    if (rules.isEmpty()) return 0.also { println("No pin rules stored for this profile.") }
+    for ((pattern, pinned) in rules) println(if (pinned) pattern else "!$pattern")
+    return 0
 }
 
 internal fun mountUnpin(
