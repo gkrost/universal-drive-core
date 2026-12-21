@@ -118,8 +118,11 @@ the same unit as the new one, never a second unit:
 - `systemctl --user enable unidrive@work.service` enables `universal-drive@work.service` (the link gets the new
   name), and `disable` works by either name.
 - Unit files that refer to an old name (`After=unidrive.service` in a unit of your own) keep working.
-- A drop-in under an old name (`~/.config/systemd/user/unidrive@.service.d/`) still applies; move it to the new
-  name (`universal-drive@.service.d/`) before the aliases go.
+- A drop-in under an old name (`~/.config/systemd/user/unidrive@.service.d/`) still applies while the aliases
+  exist. `install.sh` moves each such directory of a shipped unit (`unidrive.service.d/`, `unidrive@.service.d/`,
+  `unidrive@work.service.d/`, `unidrive-mount@.service.d/` and so on) to the new name (`universal-drive@.service.d/`)
+  when that directory does not exist yet, and prints what it moved. When both exist it moves nothing, prints a note
+  and leaves the old one: merge the two by hand before the aliases go. A drop-in of a unit of your own is never moved.
 - The journal records the new name: `journalctl --user -u universal-drive@work.service`. Entries written before
   the upgrade are under the old name.
 
@@ -128,7 +131,9 @@ new names, deletes the old unit files from `~/.config/systemd/user/` (an old fil
 unit beside the new one), links the old names to the new units, and moves every enablement link of a shipped unit
 (`default.target.wants/unidrive@work.service`) to its new name, so what started at login before still does, once.
 Units of your own are left alone, even when their names start with `unidrive`. Units that were running are stopped
-before the copy and started again under their new names.
+before the copy and started again under their new names. `uninstall.sh` stops, disables and removes only the shipped
+units, under the old and the new names (`unidrive.service`, `unidrive@*.service`, `unidrive-mount@*.service` and the
+three `universal-drive` forms), never a unit that only starts with `unidrive`.
 
 ## Usage — released artefact
 

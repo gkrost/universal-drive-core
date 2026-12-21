@@ -8,25 +8,18 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Root usability probes shared by the factory (`profile add` must refuse an unusable
- * `root_path` with a token the wizard can map) and the provider (`authenticate` must not
- * report an unreadable or read-only root as authenticated — the localfs account is a
- * two-way mirror, so both directions have to work) (archive#910).
+ * Root usability probes shared by the factory (`profile add`) and the provider (`authenticate`). The account is a
+ * two-way mirror, so the root must be both readable and writable.
  *
- * The probes are real operations, not attribute checks: `Files.isReadable`/`isWritable`
- * consult the read-only attribute on Windows and cannot see an ACL that denies a
- * `$RECYCLE.BIN`-style traversal, while opening a directory stream and creating a file
- * fail exactly the way the engine's own later operations would.
+ * The probes are real operations, not attribute checks: on Windows `Files.isReadable`/`isWritable` consult the
+ * read-only attribute and cannot see an ACL that denies traversal.
  */
 internal object RootAccess {
     private val log = LoggerFactory.getLogger(RootAccess::class.java)
 
     /**
-     * Returns a refusal token when [root] is not usable as a sync root, null when it is.
-     *
-     * With [create] false (profile add: a typo must not leave a folder behind) a missing root is not
-     * created; it passes when it could be, i.e. its nearest existing ancestor is a directory this user
-     * can write to, and is refused with `root_not_creatable` otherwise.
+     * Returns a refusal token when [root] is not usable as a sync root, null when it is. With [create] false a missing
+     * root is not created: it passes when its nearest existing ancestor is a directory this user can write to.
      */
     fun validate(
         root: Path,

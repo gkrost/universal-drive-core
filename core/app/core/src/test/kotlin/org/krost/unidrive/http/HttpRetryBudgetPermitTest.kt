@@ -519,4 +519,36 @@ class HttpRetryBudgetPermitTest {
             holders.forEach { it.await() }
             assertEquals(1, budget.freeSlots(), "the freed permits are counted against the halved bound")
         }
+
+    // The tests below use the default threshold (no `stormThreshold` argument) to pin `min(4, maxConcurrency)`.
+    private fun defaultThresholdBudget(
+        maxConcurrency: Int,
+        clock: () -> Long,
+    ) = HttpRetryBudget(maxConcurrency = maxConcurrency, minSpacingMs = 0, stormSpacingMs = 0, clock = clock)
+
+    @Test
+    fun `a 2-permit budget opens its circuit after two throttles within 20 s`() {
+        val clock = FakeClock()
+        val budget = defaultThresholdBudget(maxConcurrency = 2, clock = clock)
+        budget.recordThrottle(1_000)
+        assertEquals(0L, budget.resumeAfterEpochMs(), "one throttle leaves the circuit closed")
+        clock.now += 19_000L
+        budget.recordThrottle(1_000)
+        assertTrue(budget.resumeAfterEpochMs() > clock.now, "the second throttle inside 20 s opens it")
+        assertEquals(1, budget.currentConcurrency(), "and halves the 2-permit bound")
+    }
+
+    @Test
+    fun `a budget of 4 or more keeps the threshold of 4`() {
+        for (max in listOf(4, 6, 8)) {
+            val clock = FakeClock()
+            val budget = defaultThresholdBudget(maxConcurrency = max, clock = clock)
+            repeat(3) { budget.recordThrottle(1_000) }
+            assertEquals(0L, budget.resumeAfterEpochMs(), "$max permits: three throttles leave the circuit closed")
+            assertEquals(max, budget.currentConcurrency(), "$max permits: no cut yet")
+            budget.recordThrottle(1_000)
+            assertTrue(budget.resumeAfterEpochMs() > clock.now, "$max permits: the fourth opens it")
+            assertEquals(max / 2, budget.currentConcurrency(), "$max permits: halved once")
+        }
+    }
 }

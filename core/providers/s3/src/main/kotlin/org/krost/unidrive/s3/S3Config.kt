@@ -21,20 +21,17 @@ data class S3Config(
     val minPartSize: Long = MIN_PART_SIZE,
     val vendor: Vendor = Vendor.of(endpoint),
     /**
-     * Profile key `s3_create_from_listing`, default off (gkrost/unidrive-cli#573). Only a vendor that refuses `If-None-Match`
-     * is affected: by default each of its creates is guarded by a HEAD (the key must be free) before the PUT. With this on, that
-     * HEAD is not sent and the sync's own listing is what says the key was free, which widens the window in which an object
-     * written by someone else after that listing is replaced from "the HEAD just before the PUT" to "the listing at plan time".
-     * A caller that has no listing (a mount's direct upload) is trusted all the same, so turn it on only where nothing else
-     * writes to the bucket.
+     * Profile key `s3_create_from_listing`, default off. Only a vendor that refuses `If-None-Match` is affected: its
+     * creates are normally guarded by a HEAD before the PUT. With this on the HEAD is skipped and the sync's listing
+     * says the key was free, so an object another writer added after that listing is overwritten. Turn it on only
+     * where nothing else writes to the bucket.
      */
     val createFromListing: Boolean = false,
     /**
-     * Profile key `s3_no_head`, default off (gkrost/unidrive-cli#574; rclone's `no_head`). A single-part upload then skips the HEAD
-     * after the PUT, one request fewer per object. What the HEAD supplied is replaced by the PUT's answer: the ETag, the encryption
-     * kind when the answer names one, and the answer's `Date` (whole seconds) as the item's `modified`, in place of `Last-Modified`.
-     * Turn it on only for a vendor whose `Last-Modified` equals the `Date` of the PUT's answer; if it differs by a second, the next
-     * listing reports a different time than the engine recorded (the "remote changed" failure of #82 D). Multipart uploads keep the HEAD.
+     * Profile key `s3_no_head`, default off (rclone's `no_head`). A single-part upload then skips the HEAD after the PUT
+     * and takes the ETag, the encryption kind and the answer's `Date` (whole seconds, as `modified`) from the PUT's
+     * answer. Turn it on only for a vendor whose `Last-Modified` equals that `Date`; otherwise the next listing shows a
+     * different time than the engine recorded and the file reads as remotely changed. Multipart uploads keep the HEAD.
      */
     val noHead: Boolean = false,
 ) {
@@ -52,7 +49,6 @@ data class S3Config(
             "secretKey=${maskSecret(secretKey)}, tokenPath=$tokenPath, multipartThreshold=$multipartThreshold, " +
             "minPartSize=$minPartSize, vendor=$vendor, createFromListing=$createFromListing, noHead=$noHead)"
 
-    /** What sets one S3 implementation apart from another for this provider. */
     data class Vendor(
         val name: String,
         /** Most parts one multipart upload may have. */
@@ -61,8 +57,7 @@ data class S3Config(
         val conditionalWrites: Boolean,
     ) {
         companion object {
-            // AWS: 10,000 parts, and If-Match on PutObject and CompleteMultipartUpload. Scaleway documents 1,000 parts.
-            // Every other vendor: AWS's part limit, and a HEAD comparison instead of a conditional write.
+            // Scaleway documents 1,000 parts; every other non-AWS vendor gets AWS's part limit and no conditional writes.
             fun of(endpoint: String): Vendor {
                 val host = runCatching { URI(endpoint).host?.lowercase() }.getOrNull() ?: ""
                 return when {
@@ -78,14 +73,12 @@ data class S3Config(
         const val MULTIPART_THRESHOLD: Long = 100L * 1024 * 1024
         const val MIN_PART_SIZE: Long = 16L * 1024 * 1024
 
-        /** The region when the profile names none — the factory's prompt default and [awsEndpoint]'s special case. */
         const val DEFAULT_REGION = "us-east-1"
 
         /** S3's own bounds: a part (and a single copy) holds at most 5 GiB, every part but the last at least 5 MiB. */
         const val MAX_PART_SIZE: Long = 5L * 1024 * 1024 * 1024
         const val MAX_SINGLE_COPY: Long = 5L * 1024 * 1024 * 1024
 
-        /** The endpoint when the profile names none: AWS in [region]. */
         fun awsEndpoint(region: String): String =
             if (region == DEFAULT_REGION) "https://s3.amazonaws.com" else "https://s3.$region.amazonaws.com"
     }

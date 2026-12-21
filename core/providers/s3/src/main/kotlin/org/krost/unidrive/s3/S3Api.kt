@@ -81,7 +81,6 @@ class AnonymousProbeAnswer(
     val bucketRegion: String? = null,
 )
 
-/** A key `DeleteObjects` did not delete, as the call's `<Error>` reports it. */
 data class S3DeleteRefusal(
     val key: String,
     val code: String,
@@ -96,17 +95,13 @@ data class S3Object(
     val size: Long,
     val lastModified: Instant?,
     val mtime: Instant? = null,
-    // Set by a HEAD: the object is stored with SSE-KMS (x-amz-server-side-encryption: aws:kms, DSSE included) or with
-    // SSE-C, either of which replaces the ETag-is-the-MD5 rule. A listing cannot establish the encryption kind.
+    // Set by a HEAD (a listing cannot tell): SSE-KMS (DSSE included) or SSE-C, either of which voids ETag-is-the-MD5.
     val sseKmsOrCustomer: Boolean = false,
     val encryptionKnown: Boolean = false,
     val proofSha256: String? = null,
 )
 
-/**
- * What a PUT's answer says about the object it stored (gkrost/unidrive-cli#574): the ETag, the server's `Date` in whole seconds
- * (the time of the answer, not the object's `Last-Modified`), and the encryption kind when the answer names one.
- */
+/** What a PUT's answer says about the object: the ETag, the server's `Date` in whole seconds (not the object's `Last-Modified`), and the encryption kind when named. */
 data class S3PutResult(
     val etag: String?,
     val serverDate: Instant?,
@@ -128,9 +123,8 @@ data class S3Part(
 
 /**
  * The S3 REST API, path-style, signed with [SigV4Signer]. Payloads are sent unsigned (`UNSIGNED-PAYLOAD`, over TLS)
- * except the small XML bodies, whose SHA-256 is signed. Every request takes a slot from the shared [budget]; a 500,
- * 503 (SlowDown) or 429 is retried with backoff, since every S3 call used here is safe to repeat. Anything else
- * reaches the caller.
+ * except the small XML bodies. A 500, 503 (SlowDown) or 429 is retried with backoff, since every call used here is
+ * safe to repeat; anything else reaches the caller.
  */
 class S3Api(
     private val config: S3Config,
@@ -138,19 +132,14 @@ class S3Api(
     private val clock: () -> Instant = Instant::now,
     private val budget: HttpRetryBudget = HttpRetryBudget(maxConcurrency = MAX_CONCURRENCY),
     private val uploadWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
-    // How long the body of a GET may take once its headers are in, from the Content-Length they declare. A test passes a short one.
     private val downloadBodyTimeoutMs: (declaredBytes: Long?) -> Long = ::defaultDownloadBodyTimeoutMs,
-    // The read-idle limit of every call: the only watchdog of a GET while its headers are awaited. A test passes a short one.
+    // The read-idle limit of every call: the only watchdog of a GET while its headers are awaited.
     socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
-    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into
-    // it. A parameter so that a test can read the registry it drives.
     private val requestInFlight: RequestInFlight = RequestInFlight(),
 ) : AutoCloseable {
 
     private val log = org.slf4j.LoggerFactory.getLogger(S3Api::class.java)
-    // How far S3's clock is ahead of this host's (negative: behind), learned from a RequestTimeTooSkewed answer. A
-    // signature carries its time and S3 refuses one more than 15 minutes off; a VM resumed with a stale clock signed
-    // every request wrong and read as refused keys (#453 item 4). Every later signature carries the corrected time.
+    // S3's clock minus this host's, learned from RequestTimeTooSkewed: S3 refuses a signature more than 15 minutes off.
     @Volatile
     private var clockOffsetMs: Long = 0L
     private val signer = SigV4Signer(config.accessKey, config.secretKey, config.region) { clock().plusMillis(clockOffsetMs) }
@@ -162,12 +151,8 @@ class S3Api(
         metrics.sink = sink
     }
 
-    /**
-     * The api's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#1214): calls in
-     * flight per endpoint class with the oldest's age, and the free and reserved slots of the throttle budget (s3).
-     * Reads state only. The budget paces its calls without a permit (see [HttpRetryBudget.withPermit]), so the free
-     * slots move only when a throttle storm has halved the bound.
-     */
+    // For daemon.status's `requests` object. The budget paces its calls without a permit ([HttpRetryBudget.withPermit]),
+    // so the free slots move only when a throttle storm has halved the bound.
     fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
         org.krost.unidrive.http.RequestStatusSnapshot(
             requestInFlight.snapshot(),
@@ -177,8 +162,6 @@ class S3Api(
         )
 
     override fun close() = httpClient.close()
-
-    // ── listing and metadata ──
 
     suspend fun list(
         prefix: String,
@@ -191,8 +174,7 @@ class S3Api(
             buildList {
                 add("list-type" to "2")
                 add("max-keys" to maxKeys.toString())
-                // XML 1.0 cannot carry a key with a control character (ASCII 0-10); S3 answers Key and Prefix
-                // URL-encoded when asked, so one such key does not fail the parse of the whole page.
+                // XML 1.0 cannot carry a key with a control character; URL-encoded answers keep one such key from failing the page.
                 add("encoding-type" to "url")
                 if (prefix.isNotEmpty()) add("prefix" to uriEncode(prefix))
                 if (delimiter != null) add("delimiter" to uriEncode(delimiter))
@@ -222,14 +204,9 @@ class S3Api(
         )
     }
 
-    /** The object at [key], or null when there is none. */
     suspend fun head(key: String): S3Object? = headKeeping(key)?.first
 
-    /**
-     * [head], with the headers a copy of the object onto itself must send again to keep it as it is (#968): its user metadata
-     * (`x-amz-meta-*`, names lower-cased), its content headers, its storage class and its SSE-S3 encryption; a REPLACE copy
-     * keeps none of them.
-     */
+    /** [head], with the headers a REPLACE copy onto itself must send again (it keeps none): user metadata (lower-cased), content headers, storage class, SSE-S3. */
     suspend fun headKeeping(key: String): Pair<S3Object, Map<String, String>>? {
         S3Keys.requireAddressable(key)
         val response = send(HttpMethod.Head, key)
@@ -253,24 +230,18 @@ class S3Api(
         ) to kept
     }
 
-    // ── content ──
-
     /**
-     * Downloads [key] to [destination] through a staging sibling moved over it only when complete: one GET, nothing before it.
-     *
-     * Ktor counts a request timeout up to the end of the `execute` block, and a size-based cap cannot be set before the
-     * size is known, so the call itself is unbounded and the cap is applied to the body once the headers are in, sized from
-     * the GET's own `Content-Length` (what a HEAD first used to supply). Until the headers arrive the connect and the
-     * read-idle socket timeout are the watchdog; during the body the read-idle timeout still is the stall detector and the
-     * size-based cap only ends a transfer that is steady but too slow for the floor throughput. A missing `Content-Length`
-     * gets the flat floor. The same header is what [writeStagedDownload] checks the byte count against.
+     * Downloads [key] to [destination] through a staging sibling moved over it only when complete: one GET. Ktor counts a
+     * request timeout up to the end of the `execute` block and a size cap needs the size, so the call is unbounded and the
+     * cap is applied to the body once the headers are in, sized from the GET's `Content-Length` (none: the flat floor;
+     * [writeStagedDownload] also checks the byte count against it). Read-idle timeouts still detect a stall.
      */
     suspend fun get(
         key: String,
         destination: Path,
     ): Long = fetch(key, destination, hashing = false).bytes
 
-    /** [get] that also answers the SHA-256 of the bytes, computed as they are written (#1406), and the stats of the file it left. */
+    /** [get] that also answers the SHA-256 (taken as the bytes are written) and the stats of the file it left. */
     suspend fun getHashing(
         key: String,
         destination: Path,
@@ -308,7 +279,7 @@ class S3Api(
                         val declared = response.contentLength()
                         val limitMs = downloadBodyTimeoutMs(declared)
                         // Not redundant with the IO switch inside writeStagedDownload: withTimeoutOrNull takes its timer from the dispatcher it is
-                        // entered on. Under runTest that is virtual time, the cap fires at once while the real body is still arriving. On IO it is the wall clock.
+                        // entered on, and under runTest that is virtual time.
                         val written =
                             withContext(Dispatchers.IO) {
                                 withTimeoutOrNull(limitMs) {
@@ -327,10 +298,7 @@ class S3Api(
         }
     }
 
-    /**
-     * PUTs [file] (or an empty body) to [key] with [meta]; [ifMatch] makes it conditional, [ifNoneMatch] makes it a create
-     * that a taken key refuses (`If-None-Match: *`). Returns what the answer carries about the new object.
-     */
+    /** PUTs [file] (or an empty body) to [key]; [ifMatch] makes it conditional, [ifNoneMatch] a create that a taken key refuses (`If-None-Match: *`). */
     suspend fun put(
         key: String,
         file: Path?,
@@ -343,7 +311,6 @@ class S3Api(
         return putFrom(key, file?.let { org.krost.unidrive.PathUploadSource(it) }, meta, ifMatch, ifNoneMatch, contentMd5)
     }
 
-    /** [put] of the bytes of [source] (GHSA-2gr6 item 2: X-tra's ciphertext is no file); null puts an empty body. */
     suspend fun putFrom(
         key: String,
         source: org.krost.unidrive.UploadSource?,
@@ -354,8 +321,7 @@ class S3Api(
     ): S3PutResult {
         S3Keys.requireAddressable(key)
         val size = source?.length ?: 0L
-        // [contentMd5] is the MD5 of the bytes of [file] as they were read before this call: S3 answers 400 BadDigest, and stores
-        // nothing, when what it received is not those bytes (the file changed since, or the body was damaged on the way).
+        // [contentMd5] is the MD5 of the bytes as read before this call: S3 answers 400 BadDigest and stores nothing when it received others.
         val headers =
             meta.mapKeys { "x-amz-meta-${it.key}" } + conditionHeaders(ifMatch, ifNoneMatch) +
                 listOfNotNull(contentMd5?.let { "Content-MD5" to Base64.getEncoder().encodeToString(it) })
@@ -377,8 +343,6 @@ class S3Api(
         )
     }
 
-    // ── multipart ──
-
     suspend fun createMultipart(
         key: String,
         meta: Map<String, String>,
@@ -388,7 +352,7 @@ class S3Api(
         return xml(requireOk(response).bodyAsText()).text("UploadId") ?: throw ProviderException("S3 started a multipart upload without an id")
     }
 
-    /** Uploads [length] bytes of [file] from [offset] as part [number], streamed; [md5] is their MD5 (S3 checks it). */
+    /** [md5] is the MD5 of the part's bytes, which S3 checks. */
     suspend fun uploadPart(
         key: String,
         uploadId: String,
@@ -399,7 +363,6 @@ class S3Api(
         md5: ByteArray,
     ): String = uploadPartFrom(key, uploadId, number, org.krost.unidrive.PathUploadSource(file), offset, length, md5)
 
-    /** [uploadPart] of [length] bytes of [source] from [offset] (GHSA-2gr6 item 2). */
     suspend fun uploadPartFrom(
         key: String,
         uploadId: String,
@@ -422,7 +385,6 @@ class S3Api(
         return requireOk(response).headers["ETag"]?.trim('"') ?: throw ProviderException("S3 accepted part $number without an ETag")
     }
 
-    /** Copies [range] of [sourceKey] into part [number]: how an object above [S3Config.MAX_SINGLE_COPY] is copied. */
     suspend fun uploadPartCopy(
         key: String,
         uploadId: String,
@@ -504,9 +466,6 @@ class S3Api(
         return parts
     }
 
-    // ── copy and delete ──
-
-    /** Copies [sourceKey] to [key] in one call (at most [S3Config.MAX_SINGLE_COPY]), metadata included. */
     suspend fun copy(
         sourceKey: String,
         key: String,
@@ -520,10 +479,9 @@ class S3Api(
     }
 
     /**
-     * Copies [key] onto itself with [headers] in place of its metadata (`x-amz-metadata-directive: REPLACE`, #968): one
-     * server-side request, no bytes sent. While [ifMatch] is given, only the version it names is copied
-     * (`x-amz-copy-source-if-match`; a 412 is a [RemoteConflictException]). [contentType] rides on the empty body, where the
-     * client keeps that header. Answers the copy's ETag and Last-Modified (whole seconds), each null when the answer has none.
+     * Copies [key] onto itself with [headers] in place of its metadata (`x-amz-metadata-directive: REPLACE`). With [ifMatch]
+     * only the version it names is copied (a 412 is a [RemoteConflictException]). [contentType] rides on the empty body, where
+     * the client keeps that header. Answers the copy's ETag and Last-Modified, each null when the answer has none.
      */
     suspend fun copyOntoItself(
         key: String,
@@ -548,10 +506,7 @@ class S3Api(
         if (response.status.value != 404) requireOk(response)
     }
 
-    /**
-     * Deletes up to 1,000 keys in one call; returns what S3 refused, with its code, message and the call's request id.
-     * Every key must be one an XML body can carry ([S3Keys.isXmlSafe]); the caller deletes the others one by one.
-     */
+    /** Deletes up to 1,000 keys in one call and returns what S3 refused. Every key must be XML-safe ([S3Keys.isXmlSafe]); the caller deletes the others singly. */
     suspend fun deleteMany(keys: List<String>): List<S3DeleteRefusal> {
         require(keys.size <= MAX_BATCH_DELETE)
         require(keys.all(S3Keys::isXmlSafe)) { "a key XML 1.0 cannot carry goes through a single delete" }
@@ -565,7 +520,7 @@ class S3Api(
         }
     }
 
-    /** The error a single DELETE of [refusal]'s key would have raised for the same S3 code: a credential code is an authentication failure, anything else that key's own refusal. */
+    /** The error a single DELETE of [refusal]'s key would raise: authentication failure for a credential code, else that key's own refusal. */
     fun refusalError(refusal: S3DeleteRefusal): Exception {
         val code = refusal.code.ifEmpty { "Unknown" }
         val message = "S3 DELETE of '${refusal.key}' failed ($code): ${truncateErrorBody(refusal.message.ifEmpty { code })}"
@@ -580,7 +535,6 @@ class S3Api(
             else -> 400
         }
 
-    /** A presigned GET of [key] valid for [seconds]. */
     fun presign(
         key: String,
         seconds: Long,
@@ -590,16 +544,11 @@ class S3Api(
         return base + path.removePrefix(basePath()) + "?" + signer.presignQuery(config.host, path, seconds).joinToString("&") { "${it.first}=${it.second}" }
     }
 
-    // ── doctor probe ──
-
     /**
-     * The one credential-less request of the doctor's bucket-exposure check (gkrost/unidrive-cli#1221, plan S9): a GET
-     * of the bucket's first listing page with no Authorization header at all. The status is the whole answer — 200 says
-     * the bucket lists for anyone, 403 says it refuses, anything else is not an answer this check can read; null when
-     * the endpoint was not reached. One request, never retried, body unread: the check asks whether the door is open,
-     * not what is behind it. A redirect carries the bucket region its answer names, when it does.
+     * The doctor's credential-less request: a GET of the first listing page with no Authorization header. 200 means the
+     * bucket lists for anyone, 403 that it refuses, anything else is no answer; null when the endpoint was not reached.
+     * Never retried, body unread.
      */
-    // Whatever fails in the probe, the answer "not an anonymous bucket" swallows it — only a cancellation escapes.
     @Suppress("TooGenericExceptionCaught")
     suspend fun anonymousProbe(): AnonymousProbeAnswer? =
         try {
@@ -607,11 +556,11 @@ class S3Api(
                 httpClient.request {
                     url(base.removeSuffix(basePath()) + path(null) + "?list-type=2&max-keys=1")
                     this.method = HttpMethod.Get
-                    // No signer call, deliberately: the request goes out with no credentials at all — that is the thing being asked.
+                    // No signer call, deliberately: the request goes out with no credentials.
                 }
             AnonymousProbeAnswer(response.status.value, response.headers["x-amz-bucket-region"])
         } catch (e: CancellationException) {
-            // The caller's timeout guard cancels this request; a cancellation is not an answer (review of #1232).
+            // The caller's timeout guard cancels this request; a cancellation is not an answer.
             throw e
         } catch (e: Exception) {
             log.info("the anonymous-bucket probe of {} was not answered: {}", config.host, e::class.simpleName)
@@ -619,10 +568,8 @@ class S3Api(
         }
 
     /**
-     * The second credential-less request of the doctor (gkrost/unidrive-cli#1233): a HEAD of one known [key] with no
-     * Authorization header. A bucket that refuses an anonymous listing can still serve objects (an `s3:GetObject` policy,
-     * per-object ACLs); the status says which: 200 anyone can read it, 403 or 404 the door is shut. One request, never
-     * retried, no body, never a write. Null when the endpoint was not reached.
+     * The doctor's second credential-less request: a HEAD of one known [key]. A bucket that refuses an anonymous listing
+     * can still serve objects (an `s3:GetObject` policy, per-object ACLs): 200 means anyone can read it. Never retried.
      */
     @Suppress("TooGenericExceptionCaught")
     suspend fun anonymousObjectHead(key: String): AnonymousProbeAnswer? =
@@ -631,7 +578,7 @@ class S3Api(
                 httpClient.request {
                     url(base.removeSuffix(basePath()) + path(key))
                     this.method = HttpMethod.Head
-                    // No signer call, as in [anonymousProbe]: the request goes out with no credentials at all.
+                    // No signer call, as in [anonymousProbe].
                 }
             AnonymousProbeAnswer(response.status.value, response.headers["x-amz-bucket-region"])
         } catch (e: CancellationException) {
@@ -640,8 +587,6 @@ class S3Api(
             log.info("the anonymous-object probe of {} was not answered: {}", config.host, e::class.simpleName)
             null
         }
-
-    // ── plumbing ──
 
     private fun basePath(): String = java.net.URI(base).rawPath ?: ""
 
@@ -685,7 +630,7 @@ class S3Api(
                     }
                 }
             if (!corrected && response.status.value == 403 && learnedClockSkew(response, skewBody(response))) {
-                // Signed again with the corrected time, once: the loop's one "refresh" is this client's re-sign.
+                // Signed again with the corrected time, once.
                 RetryOutcome.RetryAuth
             } else if (isRetryable(response.status.value) && retries < MAX_ATTEMPTS) {
                 val waitMs = backoffMs(response, retries)
@@ -698,16 +643,13 @@ class S3Api(
             }
         }
 
-    // The error body of a refused request (a HEAD has none). It is read again by the caller when this is no skew: the
-    // client keeps a response body it did not stream, so reading it here takes nothing from the caller.
+    // The client keeps a response body it did not stream, so reading it here takes nothing from the caller, who reads it again when this is no skew.
     private suspend fun skewBody(response: HttpResponse): String =
         if (response.call.request.method == HttpMethod.Head) "" else runCatching { response.bodyAsText() }.getOrDefault("")
 
-    /**
-     * True when [response] refused the request for its signing time, and the offset to S3's clock is learned from it:
-     * the `ServerTime` S3 names in a RequestTimeTooSkewed body, else the response's `Date`. A HEAD has no body to name
-     * the code, so for a 403 without one the `Date` alone counts when it is further off than S3 allows.
-     */
+    // True when [response] refused the request for its signing time, and learns the offset to S3's clock from the `ServerTime`
+    // of a RequestTimeTooSkewed body, else the `Date`. A HEAD has no body, so for a 403 without one the `Date` alone counts
+    // when it is further off than S3 allows.
     private fun learnedClockSkew(
         response: HttpResponse,
         body: String,
@@ -728,16 +670,14 @@ class S3Api(
         return true
     }
 
-    /** An upload body of [size] bytes, built afresh for every attempt around that attempt's progress record. */
+    // An upload body of [size] bytes, built afresh for every attempt around that attempt's progress record.
     private class WatchedBody(
         val size: Long,
         val body: (UploadProgress) -> OutgoingContent,
     )
 
-    // A body upload under the write-progress watchdog: S3 is silent until the whole body is in, so the socket timeout
-    // cannot tell a slow upload from a stuck one. The watchdog cuts the request when no body byte was written for the
-    // idle window, or when S3 did not answer within the response wait after the last byte; the request and socket
-    // timeouts are raised to an outer net behind it (the same scheme as the other providers' data-plane PUTs).
+    // S3 is silent until the whole body is in, so the socket timeout cannot tell a slow upload from a stuck one: the watchdog
+    // cuts it when no byte was written for the idle window or S3 did not answer after the last byte (the timeouts are an outer net).
     private suspend fun watchedRequest(
         watched: WatchedBody,
         method: HttpMethod,
@@ -804,9 +744,8 @@ class S3Api(
         val message = "S3 $what failed (${response.status.value} $code): ${truncateErrorBody(root?.text("Message") ?: body)}" + digestHint(code)
         val requestId = response.headers["x-amz-request-id"]
         return when {
-            // Only the credentials are an authentication failure. A 403 for one object (a policy deny, an object lock,
-            // a KMS key one may not use) is that object's refusal: as an AuthenticationException it stopped the whole
-            // sync (archive#1063). `authenticate` still treats a 403 on its probe listing as a refused sign-in.
+            // Only the credentials are an authentication failure: a 403 for one object (a policy deny, an object lock,
+            // a KMS key one may not use) is that object's refusal and must not stop the whole sync.
             response.status.value == 401 || (response.status.value == 403 && code in CREDENTIAL_CODES) ->
                 AuthenticationException(message, requestId = requestId)
             response.status.value == 412 -> RemoteConflictException(message, requestId = requestId)
@@ -814,8 +753,7 @@ class S3Api(
         }
     }
 
-    // A Content-MD5 the body does not match (#570) is not a credential or a policy problem and a later attempt can succeed, so the
-    // message says what it is. It is an ordinary failure of the transfer, never a permanent one: the engine sends the file again.
+    // A Content-MD5 mismatch is an ordinary transfer failure, never a permanent one: the engine sends the file again.
     private fun digestHint(code: String): String =
         when (code) {
             "BadDigest" -> " [the bytes S3 received are not the bytes whose MD5 was sent: the file changed on disk after it was read, or the body was damaged in transit; nothing was stored]"
@@ -839,9 +777,8 @@ class S3Api(
     companion object {
         const val MTIME_HEADER = "x-amz-meta-mtime"
 
-        // The headers of an object besides its user metadata that a copy onto itself with REPLACE must name again (#968).
-        // Content-Type is among them; it rides on the request's body ([copyOntoItself]). The SSE-S3 encryption too: a copy
-        // that names none takes the bucket's default, which may be none (a KMS or customer key is refused before the copy).
+        // The headers besides user metadata that a copy onto itself with REPLACE must name again. Content-Type rides on
+        // the request's body ([copyOntoItself]). SSE-S3 too: a copy that names none takes the bucket's default, which may be none.
         private val SELF_COPY_HEADERS =
             setOf(
                 "content-type", "content-encoding", "content-disposition", "content-language", "cache-control", "expires", "x-amz-storage-class",
@@ -852,7 +789,6 @@ class S3Api(
         private const val MAX_ATTEMPTS = 5
         private const val SKEWED_CODE = "RequestTimeTooSkewed"
 
-        // S3 refuses a signature more than 15 minutes from its own clock.
         private const val MAX_SIGNATURE_SKEW_MS = 15L * 60L * 1000L
 
         // The error codes with which a 403 says "these credentials are no good" (as opposed to "not this object").
@@ -867,7 +803,6 @@ class S3Api(
                 "InvalidSecurity",
                 "AccessKeyDisabled",
             )
-        // The shared one-second throttle floor; the cap stays this client's own.
         private const val MIN_WAIT_MS = 1_000L
         private const val MAX_WAIT_MS = 60_000L
 
@@ -875,11 +810,7 @@ class S3Api(
 
         fun md5Hex(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("MD5").digest(bytes))
 
-        /**
-         * `x-amz-meta-mtime` as rclone writes it: seconds since the epoch, with a fraction. The value is one signed decimal,
-         * as [parseEpoch] reads it, so before 1970 the positive nanosecond adjustment is added, not appended (-1 ms is
-         * `-0.001000000`); the digits are ASCII in every locale (#1604).
-         */
+        /** `x-amz-meta-mtime` as rclone writes it: one signed decimal of epoch seconds, so before 1970 the nanosecond part is added, not appended (-1 ms is `-0.001000000`). */
         fun epochText(instant: Instant): String =
             BigDecimal.valueOf(instant.epochSecond).add(BigDecimal.valueOf(instant.nano.toLong(), NANO_SCALE)).toPlainString()
 
@@ -891,9 +822,8 @@ class S3Api(
                 Instant.ofEpochSecond(seconds, it.subtract(seconds.toBigDecimal()).movePointRight(9).toLong())
             }
 
-        // Whole seconds on both sources: a listing carries milliseconds while a HEAD's RFC-1123 date cannot, and the
-        // engine compares the time it recorded with the listed one — sub-second listing precision made every uploaded
-        // file read as remotely changed (#82 D).
+        // Whole seconds on both sources: a listing carries milliseconds, a HEAD's RFC-1123 date cannot, and the engine
+        // compares the time it recorded with the listed one.
         private fun parseIso(text: String): Instant? = runCatching { Instant.parse(text).truncatedTo(ChronoUnit.SECONDS) }.getOrNull()
 
         private fun parseHttpDate(text: String): Instant? =
@@ -926,7 +856,6 @@ class S3Api(
     }
 }
 
-/** The longest a GET body of [declaredBytes] may take: the flat floor, or the time at the floor throughput when that is longer. */
 internal fun defaultDownloadBodyTimeoutMs(declaredBytes: Long?): Long = UploadTimeoutPolicy.computeRequestTimeoutMs(declaredBytes ?: 0L)
 
 internal fun s3HttpClient(
@@ -943,8 +872,6 @@ internal fun s3HttpClient(
             requestTimeoutMillis = HttpDefaults.REQUEST_TIMEOUT_MS
         }
         // Every path segment is a bucket or a key, so every one becomes {id}: nothing identifying reaches the metrics.
-        // archive#644: the token path's leaf is the profile name; S3 answers x-amz-request-id.
-        // gkrost/unidrive-cli#1214: the attempts open now are counted for daemon.status's `requests` object.
         install(RequestId) {
             metrics = tap
             this.inFlight = inFlight
@@ -955,6 +882,6 @@ internal fun s3HttpClient(
         }
     }
     // S3 is reported to close an idle connection after 3 to 5 s (see IDLE_CONNECTION_SECONDS): the 2 s probe covers that
-    // window, which the default's 10 s probe leaves unchecked (gkrost/unidrive-cli#1082, review of #1116).
+    // window, which the default's 10 s probe leaves unchecked.
     return if (engine != null) HttpClient(engine, configure) else unidriveHttpClient(staleProbeAfterIdleMs = 2_000L, configure = configure)
 }

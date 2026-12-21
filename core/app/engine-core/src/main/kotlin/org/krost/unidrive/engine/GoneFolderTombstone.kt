@@ -5,7 +5,6 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
-import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -61,7 +60,7 @@ class GoneFolderTombstone internal constructor(
         keep: Set<String>,
     ): Int {
         val id = folder.remoteId ?: return 0
-        val cacheEvictions = mutableListOf<Triple<String, Path, Long?>>()
+        val cacheEvictions = mutableListOf<CacheEviction>()
         val changed = mutableSetOf<String>()
         // Client-side review: the row lookups and the file-stat guards run before the write, and the flips go through
         // markDeletedChunked — a folder with tens of thousands of rows no longer holds the monitor and every writer
@@ -71,7 +70,7 @@ class GoneFolderTombstone internal constructor(
         val changes = mutableMapOf(key to CloudItem(id, key.substringAfterLast('/'), key, 0, true, null, null, null, null, deleted = true))
         gather.expandFolderTombstones(changes)
         val rows = mutableListOf<SyncEntry>()
-        val snapshots = mutableMapOf<String, Triple<String, Path, Long?>>()
+        val snapshots = mutableMapOf<String, CacheEviction>()
         for (path in changes.keys) {
             val row = rowOfTombstone(db, path) ?: continue
             val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)

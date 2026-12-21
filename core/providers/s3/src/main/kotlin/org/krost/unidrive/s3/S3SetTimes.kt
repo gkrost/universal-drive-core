@@ -15,13 +15,13 @@ internal sealed interface S3TimeSet {
 }
 
 /**
- * #968: the time set after an upload. S3 changes no metadata in place: the object at [key] is copied onto itself with the new `x-amz-meta-mtime`
- * (owner decision 2026-12-10), one server-side request and no upload, its other metadata, content headers, storage class and SSE-S3 encryption
- * named again ([S3Api.headKeeping], [S3Api.copyOntoItself]). The copy names no ACL, so the object takes the default one (`private`), as an
- * upload does, which names none either. Only the version [ifMatch] names is copied, checked on the HEAD ([RemoteConflictException]) and again by
- * the copy itself (`x-amz-copy-source-if-match`). An object that already carries the time is not copied. One above the single-copy limit, or
- * encrypted with a KMS or customer key the copy would have to name, or with a Content-Type the client cannot send again, is refused untouched.
- * The object answered carries the copy's Last-Modified, which the next listing reports as its time (a listing carries no user metadata, #875).
+ * Sets the time after an upload. S3 changes no metadata in place, so the object at [key] is copied onto itself with the
+ * new `x-amz-meta-mtime` (one server-side request, no upload), naming its other metadata, content headers, storage class
+ * and SSE-S3 encryption again ([S3Api.headKeeping], [S3Api.copyOntoItself]). The copy names no ACL, so the object takes
+ * the default `private`, as an upload does. Only the version [ifMatch] names is copied (HEAD check, then
+ * `x-amz-copy-source-if-match`; [RemoteConflictException]). An object that already carries the time is not copied; one
+ * above the single-copy limit, with KMS/customer-key encryption, or with an unsendable Content-Type is refused untouched.
+ * The answer carries the copy's Last-Modified, which the next listing reports as the time (a listing has no user metadata).
  */
 internal suspend fun S3Api.setObjectTime(
     key: String,

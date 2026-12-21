@@ -59,22 +59,11 @@ import java.time.Instant
 import java.time.temporal.ChronoUnit
 
 /**
- * Dropbox through its HTTP API v2 (no SDK).
- *
- * - **Changes:** `files/list_folder` (recursive, deletions included) and `list_folder/continue` are the delta; a
- *   `reset` answer is [DeltaCursorExpiredException]. `get_latest_cursor` is the fast bootstrap. The long-poll on the
- *   last cursor is the wake-up hint.
- * - **Conditional writes:** the engine's write token is the content hash it last saw. A guarded upload or delete reads
- *   the file's metadata, refuses when the hash moved on ([RemoteConflictException]), and otherwise writes against that
- *   metadata's `rev` (`update` mode, `parent_rev`), so a change landing in between is refused by Dropbox itself. A create
- *   uses `add` mode: a file of another content at the path is a conflict too.
- * - **Ids:** every item's `id:` addresses it directly, so the id-addressed download, move and delete never resolve by
- *   name.
- * - **Team spaces:** when the account's root namespace is not its home namespace, every call carries the root as its
- *   path root, so team folders are visible next to the member folder.
+ * Dropbox through its HTTP API v2 (no SDK). The delta is `list_folder` (recursive, deletions included) and its
+ * `continue`; a `reset` answer is [DeltaCursorExpiredException]. The write token is the content hash the engine last
+ * saw: a guarded upload or delete reads the file's metadata, refuses when the hash moved on ([RemoteConflictException]),
+ * and otherwise writes against its `rev`, so a change landing in between is refused by Dropbox itself.
  */
-// The class sits far over the function threshold on a detekt baseline; RequestStatusReporting (gkrost/unidrive-cli#1214)
-// moved the baseline key (it names the supertypes), so the rule is suppressed like InternxtProvider's instead of re-baselined.
 @Suppress("TooManyFunctions")
 class DropboxProvider(
     internal val config: DropboxConfig,
@@ -84,23 +73,18 @@ class DropboxProvider(
     override val id = "dropbox"
     override val displayName = "Dropbox"
 
-    // Dropbox paths are case-insensitive and case-preserving: `path_lower` is the key (DropboxItems).
     override val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
 
-    // #268: a folder holds one item per name.
     override val allowsDuplicateNames: Boolean get() = false
 
     private val log = org.slf4j.LoggerFactory.getLogger(DropboxProvider::class.java)
 
-    // internal so tests can call the API service of a provider they built; nothing else outside this class uses it.
     internal val api: DropboxApi = DropboxApi(config, { force, rejected -> auth.accessToken(force, rejected) }, engine, uploadWatchdog = uploadWatchdog)
 
-    // archive#867: upload sessions in flight, so an interrupted big upload resumes at the committed offset.
     private val sessionStore = DropboxSessionStore(config.tokenPath)
     private val auth: DropboxAuth = DropboxAuth(config, api.httpClient)
     private val items = DropboxItems()
 
-    /** Entries the delta walk map holds right now: only an incremental walk in progress fills it (tests). */
     internal val walkEntries: Int get() = items.walkSize
 
     private val pathRootLock = Mutex()
@@ -108,12 +92,10 @@ class DropboxProvider(
     @Volatile
     private var pathRootKnown = false
 
-    // The cursor of the last finished delta walk: what the long-poll waits on.
     @Volatile
     private var lastCursor: String? = null
 
-    // The engine's heartbeat climbs (itemsSoFar): the walk's running total across the delta calls that chain its
-    // pages, and whether the last page said hasMore (a no after it means the next call begins a new walk).
+    // The walk's running item total across its delta pages, and whether the last page said hasMore (if not, the next call begins a new walk).
     private var pageProgress = 0
     private var walkHasMore = false
 
@@ -143,16 +125,13 @@ class DropboxProvider(
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.DropboxContentHash
 
-    // #268: the token pins the item's rev, and the server refuses an upload (update + strict_conflict) or a delete
-    // (parent_rev) whose rev is no longer current.
+    // The token pins the item's rev; the server refuses an upload (update + strict_conflict) or a delete (parent_rev) whose rev moved on.
     override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.ATOMIC, delete = WriteGuard.ATOMIC)
 
     override fun attachRequestMetrics(sink: org.krost.unidrive.http.RequestMetricsSink?) = api.attachRequestMetrics(sink)
 
-    // gkrost/unidrive-cli#1214: the daemon reads this for daemon.status's `requests` object.
     override fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot = api.requestStatus()
 
-    // archive#1240: one users/get_space_usage with the stored grant; never the browser sign-in of signIn().
     override suspend fun checkCredentials(): CredentialProof {
         if (!auth.isAuthenticated) auth.load()
         if (!auth.isAuthenticated) throw NotSignedInException("no Dropbox grant is stored for this profile")
@@ -160,7 +139,6 @@ class DropboxProvider(
         return CredentialProof(AccountName.read(config.tokenPath))
     }
 
-    // #267: the stored grant only; the browser sign-in is signIn's.
     override suspend fun authenticate() {
         auth.load()
         if (!auth.isAuthenticated) throw NotSignedInException("no Dropbox grant is stored for this profile")
@@ -171,22 +149,19 @@ class DropboxProvider(
         if (!auth.isAuthenticated) auth.signInWithBrowser(console)
     }
 
-    // The grant a sign-in through the daemon stored, read in place; never the browser sign-in of signIn().
-    // A daemon reload has nobody to answer a sign-in: with nothing stored the instance stays unauthenticated and
-    // every later request fails as such.
+    // Never the browser sign-in: a reload has nobody to answer it.
     override suspend fun reloadCredentials() {
         auth.load()
     }
 
-    // archive#1052: auth/token/revoke disables the access token the call carries and the refresh token behind it. The
-    // provider of a sign-out is built fresh, so the stored grant is read first; without one the call has no token.
+    // auth/token/revoke disables the access token the call carries and the refresh token behind it. The sign-out's
+    // provider is built fresh, so the stored grant is read first.
     override suspend fun revokeToken(): TokenRevocation {
         auth.load()
         api.rpc("auth/token/revoke")
         return TokenRevocation.REVOKED
     }
 
-    // archive#1186: the daemon's own instance after a sign-out; the token file is already gone.
     override suspend fun forgetCredentials() {
         auth.forget()
         pathRootKnown = false
@@ -204,7 +179,6 @@ class DropboxProvider(
         api.close()
     }
 
-    // The account's root namespace, read once before the first call that names a path.
     private suspend fun ready() {
         if (pathRootKnown) return
         pathRootLock.withLock {
@@ -237,8 +211,7 @@ class DropboxProvider(
             try {
                 api.rpc("files/list_folder", listArgs(apiPath(path), recursive = false, includeDeleted = false))
             } catch (e: DropboxApiException) {
-                // #1453: Dropbox answers a file with HTTP 409 `path/not_folder` and a missing path with `path/not_found`;
-                // both become the typed signals the engine's RemoteErrors reads, never the raw 409.
+                // Dropbox answers a file with HTTP 409 `path/not_folder`, a missing path with `path/not_found`.
                 throw when {
                     e.isA("path/not_folder") -> RemoteNotAFolderException("Not a folder on Dropbox: $path", e, e.requestId, e.status)
                     e.isA("path/not_found") -> RemoteItemNotFoundException("Item not found: $path", e, e.requestId)
@@ -249,9 +222,8 @@ class DropboxProvider(
             page["entries"]?.jsonArray?.forEach { out += items.toCloudItem(it.jsonObject) }
             if (page["has_more"]?.jsonPrimitive?.booleanOrNull != true) return out
             val next = page.cursor()
-            // A cursor already asked for would page for ever (#82 F): the listing fails as an incomplete one, which
-            // the engine retries, and a page cap keeps even fresh cursors from going on for ever.
-            // Counts continuations only: page one is fetched unguarded, so up to MAX_PAGES + 1 requests (Graph counts every fetch).
+            // A repeated cursor would page for ever: the listing fails as incomplete (the engine retries), and a page
+            // cap bounds fresh cursors too. Counts continuations only, so up to MAX_PAGES + 1 requests.
             pages.follow(next)
             page = api.rpc("files/list_folder/continue", obj("cursor" to next))
         }
@@ -264,8 +236,7 @@ class DropboxProvider(
         return try {
             items.toCloudItem(metadata(target))
         } catch (e: DropboxApiException) {
-            // Dropbox answers a missing path with HTTP 409 `path/not_found`, which no caller reads as absence. The typed
-            // not-found message and a 404 are what the engine's one rule (RemoteErrors.isNotFound) recognises.
+            // A missing path is HTTP 409 `path/not_found`, which no caller reads as absence.
             if (e.isA("path/not_found")) throw RemoteItemNotFoundException("Item not found: $path", e, e.requestId)
             throw e
         }
@@ -291,7 +262,6 @@ class DropboxProvider(
     ): Long {
         ready()
         return try {
-            // One request: the download's own path/not_found answers "gone", and its Content-Length sizes the body's time cap.
             api.download(target, destination).second
         } catch (e: DropboxApiException) {
             if (e.isA("path/not_found")) {
@@ -301,7 +271,6 @@ class DropboxProvider(
         }
     }
 
-    // GHSA-2gr6 item 2: every read of the upload goes through the source (a file's upload is the SPI's PathUploadSource default).
     override suspend fun upload(
         source: org.krost.unidrive.UploadSource,
         remotePath: String,
@@ -316,8 +285,8 @@ class DropboxProvider(
         }
         ready()
         val size = source.length
-        // gkrost/unidrive-cli#57: a create (nothing to replace, no token) adds: a file that appeared at the path after the plan
-        // is a conflict for the caller to resolve, never overwritten. A replace without a token overwrites.
+        // A create (nothing to replace, no token) adds: a file that appeared at the path after the plan is a conflict
+        // for the caller to resolve, never overwritten. A replace without a token overwrites.
         val create = existingRemoteId == null && ifMatchETag == null
         val mode =
             when {
@@ -330,7 +299,7 @@ class DropboxProvider(
                 "path" to target,
                 "mode" to mode,
                 "autorename" to false,
-                // Dropbox keeps whole seconds; the engine's own record of the time comes back from this answer.
+                // Dropbox keeps whole seconds.
                 "client_modified" to java.time.Instant.ofEpochMilli(source.modifiedMillis).truncatedTo(ChronoUnit.SECONDS).toString(),
                 "strict_conflict" to (ifMatchETag != null),
             )
@@ -348,8 +317,7 @@ class DropboxProvider(
         return items.toCloudItem(meta)
     }
 
-    // The rev to write against when the caller saw the content [expectedHash]; a different content (or none) is a
-    // conflict. A token that is not a content hash is taken as a rev as it is.
+    // A token that is not a content hash is taken as a rev.
     private suspend fun currentRev(
         target: String,
         expectedHash: String,
@@ -374,16 +342,13 @@ class DropboxProvider(
         onProgress: ((Long, Long) -> Unit)?,
     ): JsonObject {
         val mtime = source.modifiedMillis
-        // A source without a resume key (X-tra's ciphertext, GHSA-2gr6) never resumes: no record is read or written.
+        // A source without a resume key (X-tra's ciphertext) never resumes: no record is read or written.
         val resumable = source.resumeKey != null
-        // archive#867: the session survives the process. A same-shaped local file resumes at the committed
-        // offset; a changed file (or an older session, or none) starts a new one.
         val stored = if (resumable) sessionStore.get(remotePath, size, mtime) else null
         var sessionId = stored?.sessionId
         var offset = stored?.committedOffset ?: 0L
         var offsetCorrected = false
-        // Each chunk is streamed from its byte range of the file, never copied. The session's first chunk rides on the
-        // start and the last one on the finish, so a session costs no request without a body (gkrost/unidrive-cli#841).
+        // The first chunk rides on the start and the last on the finish, so no request goes without a body.
         while (offset < size) {
             val length = minOf(config.uploadChunkBytes.toLong(), size - offset)
             if (sessionId != null && offset + length == size) break
@@ -418,7 +383,6 @@ class DropboxProvider(
             progressTrackingSourceRangeBody(source, 0L, length, it)
         }["session_id"]?.jsonPrimitive?.contentOrNull ?: throw ProviderException("Dropbox started an upload session without an id")
 
-    // The finish carries the bytes from [offset] to the end of the file (none when the session already holds them all).
     private suspend fun finishSession(
         remotePath: String,
         sessionId: String,
@@ -438,13 +402,8 @@ class DropboxProvider(
             throw e
         }
 
-    /**
-     * One append of [length] bytes of [source] at [offset]; the returned offset is Dropbox's correction to resume at
-     * (`incorrect_offset` answered with the offset the session actually holds — trusted once per
-     * session, a second mismatch means the session is not ours any more). A session Dropbox no longer
-     * has ([isDeadSession]) is dropped; any other failure keeps it — the next attempt resumes where
-     * this one stopped — and is the exception thrown.
-     */
+    // Returns Dropbox's correction when it answers `incorrect_offset`: trusted once per session, a second mismatch
+    // means the session is not ours. A dead session is dropped; any other failure keeps it for the next attempt.
     private suspend fun appendChunkOrCorrect(
         remotePath: String,
         sessionId: String,
@@ -478,11 +437,9 @@ class DropboxProvider(
         }
     }
 
-    // The session is gone on Dropbox's side (expired, closed, or not this account's): resuming into it can only fail again,
-    // so the next attempt starts a new one. The append answers `not_found` or `closed`, the finish `lookup_failed/...`.
+    // Gone on Dropbox's side (expired, closed, not this account's): the append answers `not_found` or `closed`, the finish `lookup_failed/...`.
     private fun isDeadSession(e: DropboxApiException): Boolean = e.isA("not_found") || e.isA("closed") || e.isA("lookup_failed/")
 
-    /** The `correct_offset` Dropbox reports inside an `incorrect_offset` answer, or null. */
     private fun correctOffsetOf(e: DropboxApiException): Long? =
         runCatching {
             val reason = e.error?.get("reason")?.jsonObject
@@ -517,9 +474,8 @@ class DropboxProvider(
         remotePath: String,
     ) = remove(if (remoteId.startsWith("id:")) remoteId else apiPath(remotePath), null)
 
-    // archive#1178: rm --permanent. `files/permanently_delete` is plan-gated on Dropbox's side (a Basic account
-    // answers an error): that is a runtime failure the CLI reports as a failed delete, not a missing
-    // capability here. Already-gone is tolerated, as remove() does.
+    // `files/permanently_delete` is plan-gated on Dropbox's side (a Basic account answers an error): a runtime failure
+    // reported as a failed delete, not a missing capability. Already-gone is tolerated, as in remove().
     override suspend fun deletePermanently(remotePath: String) = purge(apiPath(remotePath))
 
     override suspend fun deletePermanentlyById(
@@ -557,7 +513,6 @@ class DropboxProvider(
         }
     }
 
-    // [currentRev] for a delete: null when the file is gone already, which is what a delete wants.
     private suspend fun revUnlessGone(
         target: String,
         expectedHash: String,
@@ -575,7 +530,7 @@ class DropboxProvider(
         return try {
             items.toCloudItem(api.rpc("files/create_folder_v2", obj("path" to target, "autorename" to false))["metadata"]!!.jsonObject)
         } catch (e: DropboxApiException) {
-            // A folder that is there already is the folder asked for (a retry after a lost answer).
+            // A retry after a lost answer finds the folder there.
             if (e.isA("path/conflict/folder")) return getMetadata(path)
             throw e
         }
@@ -611,8 +566,7 @@ class DropboxProvider(
                     try {
                         moveOnce(parked, fromPath)
                     } catch (rollback: Exception) {
-                        // The parking path embeds the parent folder's path and the rollback's message names it again;
-                        // the clear text and the Throwable stay on the DEBUG twin, the kind goes to the WARN.
+                        // The message names the parent folder's path: the clear text goes to DEBUG, only the kind to WARN.
                         log.warn("Dropbox case rename failed and the item could not be put back; it is left at '{}' ({})", LogPath.of(parked), rollback.javaClass.simpleName)
                         log.debug("Dropbox case rename failed and the item could not be put back; it is left at '{}'", parked, rollback)
                     }
@@ -632,7 +586,6 @@ class DropboxProvider(
                 api.rpc("files/move_v2", obj("from_path" to from, "to_path" to to, "autorename" to false))["metadata"]!!.jsonObject,
             )
         } catch (e: DropboxApiException) {
-            // move_v2 answers 409 with a typed reason: the source is gone, or the target name is taken.
             throw when {
                 e.isA("from_lookup/not_found") -> RemoteItemNotFoundException("Item not found: $from", e, e.requestId)
                 e.isA("to/conflict") -> RemoteConflictException("'$to' already exists on Dropbox", e, e.requestId)
@@ -650,9 +603,9 @@ class DropboxProvider(
             pageProgress = 0
             items.beginWalk()
         }
-        // A cursor handed out in the middle of a full listing (one that began without a cursor) carries FULL_LISTING_PREFIX:
-        // the flag lives in the cursor string, so a page fetched twice or resumed after a restart is still classified a
-        // listing. Its pages list what exists; a deleted entry there is history from before the walk, never a deletion to act on.
+        // A cursor handed out mid-way through a full listing (one begun without a cursor) carries FULL_LISTING_PREFIX, so
+        // a page fetched twice or resumed after a restart is still a listing. A deleted entry there is history from
+        // before the walk, never a deletion to act on.
         val fullListing = cursor == null || cursor.startsWith(FULL_LISTING_PREFIX)
         val dropboxCursor = cursor?.removePrefix(FULL_LISTING_PREFIX)
         val page =
@@ -689,8 +642,8 @@ class DropboxProvider(
         return CapabilityResult.Success(DeltaPage(emptyList(), cursor, hasMore = false))
     }
 
-    // Deletions are always asked for: the cursor keeps the arguments it was made with, and a cursor without them
-    // would never report a deletion. Files that cannot be downloaded (Paper docs, cloud-only Google files) are left out.
+    // Deletions are always asked for: the cursor keeps the arguments it was made with and would never report one
+    // otherwise. Files that cannot be downloaded (Paper docs, cloud-only Google files) are left out.
     private fun listArgs(
         path: String,
         recursive: Boolean,
@@ -707,16 +660,14 @@ class DropboxProvider(
         this["cursor"]?.jsonPrimitive?.contentOrNull ?: throw ProviderException("Dropbox answered a listing without a cursor")
 
     /**
-     * Long-polls the cursor of the last finished delta walk and calls [callback] when something under it changed. After a
-     * hint the cursor stays the same until the engine walks the delta, so the next poll waits for a new cursor first
-     * (or [HINT_REPEAT_MS], in case the engine did not walk).
+     * Long-polls the last finished walk's cursor and calls [callback] when something under it changed. The cursor stays
+     * the same until the engine walks the delta, so the next poll waits for a new cursor first (or [HINT_REPEAT_MS]).
      */
     override suspend fun onRemoteChangeHint(callback: () -> Unit) {
         hintCallback = callback
         synchronized(this) {
             if (hintJob != null) return
-            // gkrost/unidrive-cli#225: the long-poll runs in the provider's own scope; MDCContext() takes the caller's MDC (a
-            // daemon's profile and build) along, so its lines and the RequestId lines of its polls name the daemon.
+            // MDCContext() carries the caller's MDC so the poll's log lines name the daemon.
             hintJob = hintScope.launch(MDCContext()) { longPollLoop() }
         }
     }
@@ -741,7 +692,6 @@ class DropboxProvider(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: DropboxApiException) {
-                // A reset cursor: the next delta walk sees it too and starts over; wait for its new cursor.
                 if (e.isA("reset")) awaitNewCursor(cursor) else delay(failureWaitMs(++failures))
             } catch (e: Exception) {
                 log.debug("Dropbox long-poll failed ({}); retrying", e.javaClass.simpleName)
@@ -758,10 +708,8 @@ class DropboxProvider(
     private fun failureWaitMs(failures: Int): Long = (IDLE_POLL_MS shl failures.coerceAtMost(6)).coerceAtMost(MAX_FAILURE_WAIT_MS)
 
     /**
-     * gkrost/unidrive-cli#508: the largest file Dropbox takes, 2 TB = 2,199,019,061,248 bytes, as the help center states it
-     * for every upload and recommends the API for large files ("What is the Dropbox file size limit?",
-     * https://help.dropbox.com/sync/upload-limitations, updated 2026-06-17). Older API pages and staff posts give 350 GB
-     * or 375 GB per upload session; the help center's current figure is the one taken here.
+     * 2 TB, the help center's figure for every upload (https://help.dropbox.com/sync/upload-limitations); older API pages
+     * and staff posts say 350 or 375 GB per upload session.
      */
     override fun maxFileSizeBytes(): Long = 2_199_019_061_248L
 
@@ -772,8 +720,7 @@ class DropboxProvider(
         return QuotaInfo(total = total, used = used, remaining = (total - used).coerceAtLeast(0))
     }
 
-    // The account id of the token the provider runs with (a refresh answer carries none): one call, for a profile
-    // signed in before ids were kept (AccountOwner).
+    // The account id of the token the provider runs with (a refresh answer carries none), for a profile signed in before ids were kept.
     override suspend fun currentAccountId(): String? = api.rpc("users/get_current_account")["account_id"]?.jsonPrimitive?.contentOrNull
 
     override suspend fun verifyItemExists(remoteId: String): CapabilityResult<Boolean> {
@@ -819,8 +766,7 @@ class DropboxProvider(
     override suspend fun listShares(path: String): CapabilityResult<List<ShareInfo>> =
         CapabilityResult.Success(sharedLinksOf(obj("path" to apiPath(path), "direct_only" to true)))
 
-    // gkrost/unidrive-cli#1207: `share --list` without a path asks for every link of the account; Dropbox's
-    // listing answers exactly that when the request omits the path.
+    // Dropbox lists every link of the account when the request omits the path.
     override suspend fun listAllShares(): CapabilityResult<List<ShareInfo>> =
         CapabilityResult.Success(sharedLinksOf(obj("direct_only" to true)))
 
