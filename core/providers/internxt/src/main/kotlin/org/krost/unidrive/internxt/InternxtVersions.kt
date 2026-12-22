@@ -52,7 +52,7 @@ internal class InternxtVersions(
         return VersionRestoreOutcome.Restored(remotePath)
     }
 
-    @Suppress("TooGenericExceptionCaught") // a failed trash leaves as a VersionPruneException naming what was done
+    @Suppress("TooGenericExceptionCaught")
     suspend fun prune(
         remotePath: String,
         versions: List<RemoteVersion>,
