@@ -246,6 +246,10 @@ and the supervisor starts the daemon again.
 `info` too, with one warning line at start.
 - **Default:** `info`. A DEBUG session (a capture harness, the Windows client's
   `EngineHost`, a repro run) sets `UNIDRIVE_LOG_LEVEL=debug`.
+- A running daemon keeps this value as its configured level. The `daemon
+  log-level` command (the `daemon.log_level` verb) changes the level of one logger
+  group until a reset or the daemon stops; a level finer than `info` returns to
+  the configured one after at most an hour (10 minutes by default).
 - The per-request lines (`org.krost.unidrive.http.RequestId`, one for each
   request and each response) are written only at `debug`, and only to
   `requests.<yyyy-MM-dd>.log` in the log folder (2 days, 20 MB in all), not to

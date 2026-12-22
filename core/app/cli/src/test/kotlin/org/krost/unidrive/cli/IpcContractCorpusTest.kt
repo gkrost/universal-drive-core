@@ -129,6 +129,9 @@ class IpcContractCorpusTest {
             "history.list", "history.subscribe", "history.retry", "history.report", "ignore.explain", "share.create", "trash.restore", "trash.list", "trash.empty", "trash.purge",
             // #1319: the corpus daemon reports no account quota, so quota.refresh answers what daemon.status gives it: no `quota`.
             "quota.refresh",
+            // #1324: the log level per group (reset to the configured level at the end) and the diagnostics: a recording runs
+            // until the daemon.shutdown below stops it; the test JVM runs without native memory tracking.
+            "daemon.log_level", "daemon.diag",
             // auth.logout deletes the corpus daemon's (absent) credential files and is idempotent; it must
             // run before daemon.shutdown, which stops the daemon the other verbs are replayed against.
             "auth.logout",
@@ -2999,7 +3002,7 @@ private fun assertVolatileShape(expected: JsonElement, actual: JsonElement, at: 
 // either not measured yet (null) or already measured (0 for the empty corpus daemon); the corpus
 // pins that it is a number-or-null literal, not which of the two a fresh daemon shows.
 // profile_dir (auth, unidrive-cli#387) is the profile folder of the machine that runs the daemon.
-private val VOLATILE_FIELDS = setOf("timestamp", "cache_path", "uptime_ms", "clients_connected", "job_id", "engine_version", "engine_build_time_ms", "bytes", "since_ms", "as_of_ms", "profile_dir")
+private val VOLATILE_FIELDS = setOf("timestamp", "cache_path", "uptime_ms", "clients_connected", "job_id", "engine_version", "engine_build_time_ms", "bytes", "since_ms", "as_of_ms", "profile_dir", "revert_at_ms", "jfr_path", "stops_at_ms")
 
 // The passphrase the scripted vault attempts of the corpus daemons accept (issue#796); the wrong one
 // answers vault_bad_passphrase.
