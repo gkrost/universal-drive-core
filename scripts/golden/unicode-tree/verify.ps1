@@ -3,12 +3,12 @@
     Compares a directory with the golden manifest and reports every difference.
 
 .DESCRIPTION
-    Walks -Root (the folder that holds the golden tree itself, e.g. <mount>\_INBOX\golden-unicode-v2) and compares it with
+    Walks -Root (the folder that holds the golden tree itself, e.g. <mount>\_INBOX\golden-unicode-v3) and compares it with
     manifest.tsv: names (exact code points), sizes, SHA-256 of the contents and modification times.
 
     Findings, one line each:
       MISSING       in the manifest, not found (not even under another normalisation form)
-      EXTRA         found, not in the manifest (desktop.ini and Thumbs.db are ignored)
+      EXTRA         found, not in the manifest (desktop.ini and Thumbs.db are ignored unless the manifest lists them)
       FORM          found, but its name has another Unicode normalisation form than the manifest (NFC <-> NFD)
       CASE          found, but only the letter case of the name differs
       SIZE / HASH   content differs
@@ -56,7 +56,7 @@ $actual = [System.Collections.Generic.Dictionary[string,object]]::new([StringCom
 foreach ($p in [IO.Directory]::EnumerateFileSystemEntries($Root, '*', [IO.SearchOption]::AllDirectories)) {
     $rel = $p.Substring($Root.Length + 1).Replace('\', '/')
     $leaf = $rel.Substring($rel.LastIndexOf('/') + 1)
-    if ($leaf -in 'desktop.ini', 'Thumbs.db') { continue }
+    if (($leaf -in 'desktop.ini', 'Thumbs.db') -and -not $expected.ContainsKey($rel)) { continue }   # the shell makes these; the manifest's own desktop.ini is a golden file
     $actual[$rel] = [IO.Directory]::Exists($p)
 }
 

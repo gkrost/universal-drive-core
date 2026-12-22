@@ -33,7 +33,7 @@
 .PARAMETER SkipRoundTrip  do not run the fresh-mount step
 .PARAMETER KeepRunning  leave the daemon and the last mount running
 .EXAMPLE
-    pwsh run-localfs.ps1 -Expected expected\golden-unicode-v2@localfs@67a4236+b564eda.tsv
+    pwsh run-localfs.ps1 -Expected expected\golden-unicode-v3@localfs@67a4236+b564eda.tsv
 #>
 [CmdletBinding()]
 param(
@@ -193,7 +193,7 @@ try {
     # ---- the tree ------------------------------------------------------------------------------------------------------------------
     Step 'staging tree'
     & $pwsh -NoProfile -File (Join-Path $here 'generate.ps1') -Out $staging | Out-Host
-    $golden = Join-Path $staging 'golden-unicode-v2'
+    $golden = Join-Path $staging 'golden-unicode-v3'
     $stagingOut = Run-Verify 'staging' $golden @()
 
     # ---- start ---------------------------------------------------------------------------------------------------------------------
@@ -205,7 +205,7 @@ try {
     Step 'copy the tree into the mount'
     $t0 = Get-Date
     $errs = @()
-    Copy-Item -LiteralPath $golden -Destination (Join-Path $mount '_INBOX\golden-unicode-v2') -Recurse -ErrorAction Continue -ErrorVariable errs
+    Copy-Item -LiteralPath $golden -Destination (Join-Path $mount '_INBOX\golden-unicode-v3') -Recurse -ErrorAction Continue -ErrorVariable errs
     Write-Host ("  copy returned after {0:n1} s, {1} error(s)" -f ((Get-Date) - $t0).TotalSeconds, $errs.Count)
     $errs | ForEach-Object { Write-Host "  ERR $($_.TargetObject): $($_.Exception.Message)" }
 
@@ -223,7 +223,7 @@ try {
 
     # ---- the surfaces --------------------------------------------------------------------------------------------------------------
     Step 'the mount after the upload'
-    $pc = Placeholder-Counts (Join-Path $mount '_INBOX\golden-unicode-v2')
+    $pc = Placeholder-Counts (Join-Path $mount '_INBOX\golden-unicode-v3')
     $mountState = "files: $($pc.FilesPlaceholder) placeholders, $($pc.FilesPlain) plain ($($pc.PlainNfc) of them with an NFC name and no clash, $($pc.PlainClash) in a name clash); folders: $($pc.DirsPlaceholder) placeholders, $($pc.DirsPlain) plain"
     Write-Host "  $mountState"
     if ($pc.PlainNfc -gt 0) {
@@ -233,9 +233,9 @@ try {
     }
     Step 'verify the surfaces against the manifest'
     $files = [ordered]@{}
-    $files['provider'] = @('verify', (Run-Verify 'provider' (Join-Path $remote '_INBOX\golden-unicode-v2') @()))
-    $files['mirror'] = @('verify:mirror', (Run-Verify 'mirror' (Join-Path $mirror '_INBOX\golden-unicode-v2') @()))
-    $files['mount'] = @('verify', (Run-Verify 'mount' (Join-Path $mount '_INBOX\golden-unicode-v2') @()))
+    $files['provider'] = @('verify', (Run-Verify 'provider' (Join-Path $remote '_INBOX\golden-unicode-v3') @()))
+    $files['mirror'] = @('verify:mirror', (Run-Verify 'mirror' (Join-Path $mirror '_INBOX\golden-unicode-v3') @()))
+    $files['mount'] = @('verify', (Run-Verify 'mount' (Join-Path $mount '_INBOX\golden-unicode-v3') @()))
     $dv = Join-Path $out 'daemon.out'
     & $pwsh -NoProfile -File (Join-Path $here 'daemon-view.ps1') -Profile $runProfile -MaxLines 100000 *> $dv
     Write-Host ("  {0,-8} {1}" -f 'daemon', (Get-Content -LiteralPath $dv -Encoding UTF8 | Select-Object -Last 1))
@@ -248,7 +248,7 @@ try {
         $mount2 = Join-Path $Work 'mount2'
         $code = Mount-Script @('start', '-Root', $mount2, '-PollInterval', '60', '-TimeoutSec', '120')
         if ($code -ne 0) { throw 'the fresh mount did not start (see out/mount-script.log)' }
-        $files['fresh'] = @('verify', (Run-Verify 'fresh' (Join-Path $mount2 '_INBOX\golden-unicode-v2') @()))
+        $files['fresh'] = @('verify', (Run-Verify 'fresh' (Join-Path $mount2 '_INBOX\golden-unicode-v3') @()))
     }
 
     # ---- sort the findings -----------------------------------------------------------------------------------------------------------
@@ -272,7 +272,7 @@ finally {
 
 # ---- summary -----------------------------------------------------------------------------------------------------------------------
 $lines = [System.Collections.Generic.List[string]]::new()
-$lines.Add("golden-unicode-v2 on an isolated localfs profile, run $runId")
+$lines.Add("golden-unicode-v3 on an isolated localfs profile, run $runId")
 $lines.Add("engine : $(if ($EngineJar) { $EngineJar + '  sha256 ' + (Get-FileHash -LiteralPath $EngineJar -Algorithm SHA256).Hash.Substring(0, 16) } else { 'installed, ' + $installedLauncher })")
 $lines.Add("client : $clientExe  sha256 $((Get-FileHash -LiteralPath $clientExe -Algorithm SHA256).Hash.Substring(0, 16))")
 $lines.Add("upload : $(if ($settled) { 'settled' } else { 'NOT SETTLED' }); counts $prev")

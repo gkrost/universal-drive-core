@@ -154,7 +154,7 @@ class LocalfsGoldenRoundTripTest {
         assertTrue(twins.isNotEmpty(), "the golden tree holds NFC twin pairs")
         val files =
             tree.files
-                .filterKeys { it !in twins }
+                .filterKeys { it !in twins && !it.endsWith("/desktop.ini") } // DefaultExcludePatterns skips it
                 .mapKeys { (path, _) -> nfc(path) }
         val dirs = tree.dirs.map { nfc(it) }.toSet()
         return Expected(files.toSortedMap(), dirs.toSortedSet())
@@ -392,8 +392,11 @@ class LocalfsGoldenRoundTripTest {
                 val name = applyForm(expandTokens(f.string("name")!!), f.string("nf"))
                 val rel = (dirParts + name).joinToString("/")
                 val bytes = f["bytes"]?.jsonPrimitive?.longOrNull
+                val hex = f.string("hex")
                 files[rel] =
-                    if (bytes != null) {
+                    if (hex != null) {
+                        HexFormat.of().parseHex(hex.filterNot { it.isWhitespace() })
+                    } else if (bytes != null) {
                         pseudoRandomBytes(bytes.toInt(), f.string("seed") ?: "$id|$rel", f.flag("zeros"))
                     } else {
                         encodeText(f, id, rel)

@@ -9,14 +9,14 @@
     Needs PowerShell 7.
 
 .PARAMETER Profile   engine profile whose daemon to ask
-.PARAMETER Prefix    where the golden folder lives in the cloud view, default /_INBOX/golden-unicode-v2
+.PARAMETER Prefix    where the golden folder lives in the cloud view, default /_INBOX/golden-unicode-v3
 .PARAMETER Watch     repeat every 10 s until nothing is pending (or -TimeoutSec runs out)
 .PARAMETER ConfigDir the engine's config folder (default: resolved like the engine does)
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Profile,
-    [string]$Prefix = '/_INBOX/golden-unicode-v2',
+    [string]$Prefix = '/_INBOX/golden-unicode-v3',
     [string]$Manifest = (Join-Path $PSScriptRoot 'manifest.tsv'),
     [switch]$Watch,
     [int]$TimeoutSec = 600,

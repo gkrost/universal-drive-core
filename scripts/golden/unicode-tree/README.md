@@ -1,7 +1,7 @@
 # Golden unicode tree
 
 A fixed, deterministic test tree for the whole unidrive chain (Windows client, daemon, Internxt or any other provider): names in every
-major script, symbols, cat emoji, and a catalogue of name hazards. It is meant as a reference ("golden") suite: the same tree goes in,
+major script, symbols, cat emoji, a catalogue of name hazards, and one small file of every common Windows file type. It is meant as a reference ("golden") suite: the same tree goes in,
 the same tree has to come out, and every difference is a finding.
 
 | file | what it is |
@@ -28,16 +28,17 @@ PowerShell 7 (`pwsh`) is needed. The scripts are ASCII only.
 ## Pin
 
 ```
-layout:   291 directories, 253 files, 4,228,448 bytes
-manifest: 88ba07f15f58f6ca6390ea6ecd634364e7d5dca66f9d6a71a2d56bdff1179e86   (sha256 of manifest.tsv)
+layout:   301 directories, 345 files, 4,233,534 bytes
+manifest: 8b81bb059be341330f5c1eb0dd8dd9a8a1a784ca0b78a43b5509870fe0e635ea   (sha256 of manifest.tsv)
 rules:    no path has more than 7 segments below the golden root (directories plus file name)
+          no relative path is longer than 160 UTF-16 code units, except below the two marked long-path hazards
           no file is larger than 1,000,000 bytes
           every file has the modification time 2026-01-01T12:00:00Z unless the layout says otherwise (hazards/timestamps)
           text files end with their own relative path, binary files are SHA-256 counter-mode streams: the same bytes on every machine
 ```
 
 `pwsh generate.ps1 -Check` fails when `layout.json` and the committed manifest drift apart. Change the layout only deliberately, and
-bump the `id` (`golden-unicode-v2`) when you do: the id is part of every file's content.
+bump the `id` (`golden-unicode-v3`) when you do: the id is part of every file's content.
 
 ## What is in it
 
@@ -56,9 +57,39 @@ Top-level groups, each with native language directories two to five levels deep,
 | `southeast-asia` | Thai, Lao, Khmer, Burmese, Javanese, Baybayin, Indonesian and Tagalog |
 | `historic-and-exotic` | runes, Ogham, Braille, hieroglyphs, Linear B, cuneiform, Gothic, Phoenician, Glagolitic, Coptic, Shavian, Deseret, mathematical alphanumerics, musical symbols, Mahjong, cards, chess, IPA |
 | `symbols` | stars, check marks, arrows, maths, currencies, music, key caps, enclosed alphanumerics, box drawing, warning signs, fractions, quotation marks, weather |
+| `types` | one small file per common Windows file type, in eight groups, and the content-versus-extension cases; see below |
 | `cats` | six directory levels of cat emoji, cat names with `&`, `#`, quotes, brackets, ZWJ sequences, cat words in nine scripts |
 | `hazards` | see below |
 | `binary` | file sizes at every boundary from 0 to 1,000,000 bytes; one 1 MB file below a path of five scripts |
+
+### Types (`types/...`)
+
+Providers and clients derive a content type from the extension or from the bytes (MIME sniffing, content-type checks, preview,
+conversion, blocking of executables); `golden-unicode-v2` had no `.html` file, and a OneDrive check on `text/html` went unnoticed
+(gkrost/universal-drive-core#1550). The list is pinned in `layout.json`, not read from a registry, so the tree stays deterministic.
+Every file is named `sample.<extension>` and is small (at most 200 bytes). Text types hold a few valid lines; binary types hold only
+the magic numbers of their type (`hex` in the layout), so they sniff as that type but none is a working file. Executables carry
+pseudo-random bytes, never code.
+
+| directory | extensions |
+|---|---|
+| `web-and-data` | `.html .htm .xhtml .mht .mhtml .svg .xml .json .css .js .md .csv .tsv` |
+| `shell` | `.lnk .url .library-ms .search-ms .searchConnector-ms .theme .ini`, and a `desktop.ini` (the verifiers ignore a `desktop.ini` the manifest does not list; the engine's default excludes skip it, so a sync run does not carry it) |
+| `executables-and-scripts` | `.exe .dll .com .scr .cpl .msi .msix .appx .bat .cmd .ps1 .psm1 .vbs .wsf .reg .jar` |
+| `documents` | `.txt .rtf .pdf .doc .docx .xls .xlsx .ppt .pptx .odt .ods .one` |
+| `archives-and-disk-images` | `.zip .7z .rar .cab .tar .gz .iso .vhd .vhdx` |
+| `media` | `.jpg .jpeg .png .gif .webp .heic .bmp .ico .tif .mp3 .wav .m4a .flac .mp4 .mov .mkv .avi` |
+| `mail-and-calendar` | `.eml .msg .ics .vcf` |
+| `development` | `.sln .csproj .kt .py .sh`, `.gitignore`, and `noextension`, a name with no extension |
+| `content-vs-extension` | `agrees.html` (a real HTML page in `.html`), `html-text.txt` (the same HTML text in a `.txt`), `binary-bytes.html` (binary bytes in a `.html`), `empty.html` (zero bytes), `upper.HTML` and `mixed.Html` (the real page, in capitals and in mixed case) |
+
+### Path budget
+
+Every relative path is at most **160 UTF-16 code units** (what Windows counts), so the tree stays under the 260 of Windows when
+it sits below a mount root of up to 100 characters; a copy of the whole tree into a deep folder is not itself a hazard. Only two
+directories test long paths on purpose and are exempt: `hazards/deep-and-long-path` and `hazards/long-names` (`longPathHazards`
+in the layout, repeated in the second line of the manifest). `generate.ps1` and `golden.py generate` refuse a layout with any
+other path over the budget.
 
 ### Hazards (`hazards/...`)
 
@@ -79,7 +110,7 @@ Top-level groups, each with native language directories two to five levels deep,
 
 ### Not covered, on purpose
 
-In the upload tree: paths of 260 characters or more, control characters, unpaired surrogates (not valid UTF-8), and an actual
+In the upload tree: paths over the 160 code unit budget (apart from the two marked hazards), paths of 260 characters or more, control characters, unpaired surrogates (not valid UTF-8), and an actual
 case-only twin in one directory (NTFS merges them; the cloud-side copy of that hazard lives in the download-direction suite).
 The names Windows cannot create through the normal API — reserved device names, a trailing dot or space, the case-only twin
 pair — moved into the **download-direction suite** (`download.json` + `seed-download.ps1`), which seeds them on the provider
@@ -120,9 +151,9 @@ Stdout is line-buffered by the script itself. Tests with a fake daemon view: `py
 `run` refuses to overwrite an existing target folder, so a live run needs a fresh `--prefix`. A name the mount refuses
 (`File exists`, the NFC/NFD twins) is reported and the copy goes on.
 
-The committed `expected/` files are for `golden-unicode-v1`; the layout is `golden-unicode-v2`, so a run against it has no matching
+The committed `expected/` files are for `golden-unicode-v1`; the layout is `golden-unicode-v3`, so a run against it has no matching
 file until one is committed. Without `--expected`, `run` prints the findings but does not classify them.
-**No `expected/` file yet for v2: run with `--expected` only for v1.** A v2 file needs a classified live run first.
+**No `expected/` file yet for v2 or v3: run with `--expected` only for v1.** A v3 file needs a classified live run per provider first.
 
 Cleaning up a live run: a recursive delete through the mount (`rm -rf`) is slow on Internxt (about 1.3 entries/s) and can end with
 `Directory not empty` on folders that no longer hold anything (gkrost/unidrive-cli#634, #635). Remove the run's folder with
@@ -133,15 +164,15 @@ Cleaning up a live run: a recursive delete through the mount (`rm -rf`) is slow 
 The quick way, no cloud account needed (stop any other unidrive mount first; about 5 minutes):
 
 ```powershell
-pwsh scripts/golden/unicode-tree/run-localfs.ps1   # (add -Expected once a v2 file exists)
+pwsh scripts/golden/unicode-tree/run-localfs.ps1   # (add -Expected once a v3 file exists)
 # private builds instead of the installed ones:
 pwsh scripts/golden/unicode-tree/run-localfs.ps1 -EngineJar <unidrive.jar> -ClientDir <folder with unidrive-win.exe> -Expected <file>
 ```
 
-The committed files under `expected/` are from the `golden-unicode-v1` suite and predate the `v2` layout bump, so a first
-`v2` run has no committed expectation to compare against: run without `-Expected`, and if the run shows deviations worth
+The committed files under `expected/` are from the `golden-unicode-v1` suite and predate the `v2` and `v3` layout bumps, so a first
+`v3` run has no committed expectation to compare against: run without `-Expected`, and if the run shows deviations worth
 accepting, write them up as rules in a new
-`expected/golden-unicode-v2@localfs@<engine>+<client>.tsv` — one accepted deviation per line, `tool`, `class`, `path`,
+`expected/golden-unicode-v3@localfs@<engine>+<client>.tsv` — one accepted deviation per line, `tool`, `class`, `path`,
 `issue` and `note` tab-separated (the format `compare-expected.ps1` documents in its header; `note` is free text, and an
 accepted deviation needs its issue named).
 
@@ -150,10 +181,10 @@ The steps by hand:
 ```powershell
 # build the tree somewhere outside the mount
 pwsh scripts/golden/unicode-tree/generate.ps1 -Out C:\Users\me\unidrive-golden
-pwsh scripts/golden/unicode-tree/verify.ps1 -Root C:\Users\me\unidrive-golden\golden-unicode-v2        # 0 findings expected
+pwsh scripts/golden/unicode-tree/verify.ps1 -Root C:\Users\me\unidrive-golden\golden-unicode-v3        # 0 findings expected
 
 # put it through the chain: copy it into the mount (this is what a person does in Explorer)
-Copy-Item C:\Users\me\unidrive-golden\golden-unicode-v2 <mount>\_INBOX\golden-unicode-v2 -Recurse
+Copy-Item C:\Users\me\unidrive-golden\golden-unicode-v3 <mount>\_INBOX\golden-unicode-v3 -Recurse
 
 # cloud side, as the daemon sees it (waits for the uploads)
 pwsh scripts/golden/unicode-tree/daemon-view.ps1 -Profile <profile> -Watch
@@ -163,7 +194,7 @@ pwsh scripts/golden/unicode-tree/remote-live.ps1 -Profile <profile> -Subtree haz
 
 # local side after the round trip: names, sizes, hashes (reading hydrates every placeholder)
 # -StrictMtime makes a changed modification time a finding (the golden files carry fixed times on purpose)
-pwsh scripts/golden/unicode-tree/verify.ps1 -Root <mount>\_INBOX\golden-unicode-v2 -StrictMtime
+pwsh scripts/golden/unicode-tree/verify.ps1 -Root <mount>\_INBOX\golden-unicode-v3 -StrictMtime
 ```
 
 Findings of verify.ps1 and daemon-view.ps1 use `{U+XXXX}` for every non-ASCII character, so they survive terminals and loggers that mangle

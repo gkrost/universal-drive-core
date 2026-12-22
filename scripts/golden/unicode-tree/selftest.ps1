@@ -92,9 +92,9 @@ $verifyOut = @(
 )
 $daemonOut = @(
     '09:31:35  entries 138/534, pending 2, error 2, no remote id 2, leaked 1',
-    'LEAK     /_INBOX/golden-unicode-v2/african/{U+1E900}/{U+1E901}/f.txt  listed under  /_INBOX/golden-unicode-v2/african/{U+1E900}',
-    'NFCMERGE /_INBOX/golden-unicode-v2/hazards/nfc-nfd-twins/cafe{U+0301}.txt  ->  one row with  /_INBOX/golden-unicode-v2/hazards/nfc-nfd-twins/caf{U+00E9}.txt',
-    'MISSING  /_INBOX/golden-unicode-v2/cats/{U+1F431}',
+    'LEAK     /_INBOX/golden-unicode-v3/african/{U+1E900}/{U+1E901}/f.txt  listed under  /_INBOX/golden-unicode-v3/african/{U+1E900}',
+    'NFCMERGE /_INBOX/golden-unicode-v3/hazards/nfc-nfd-twins/cafe{U+0301}.txt  ->  one row with  /_INBOX/golden-unicode-v3/hazards/nfc-nfd-twins/caf{U+00E9}.txt',
+    'MISSING  /_INBOX/golden-unicode-v3/cats/{U+1F431}',
     'findings: 3'
 )
 $compareCases = [ordered]@{

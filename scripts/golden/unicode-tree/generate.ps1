@@ -45,6 +45,8 @@ $utf8 = [System.Text.UTF8Encoding]::new($false)
 $spec = Get-Content -LiteralPath $Layout -Raw -Encoding UTF8 | ConvertFrom-Json
 $id = $spec.id
 $maxSegments = [int]$spec.maxSegments
+$budget = [int]$spec.maxPathUnits
+$longOk = [string[]]@($spec.longPathHazards)
 $defaultMtime = [DateTime]::Parse('2026-01-01T12:00:00Z', [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AdjustToUniversal)
 
 function Expand-Tokens([string]$s) {
@@ -133,6 +135,10 @@ foreach ($p in @($dirs) + @($files | ForEach-Object { $_.Rel })) {
     $segs = ($p -split '/').Count
     if ($segs -gt $maxSegments) { throw "Path has $segs segments (max $maxSegments): $(To-Ascii $p)" }
 }
+# the path budget counts UTF-16 code units (.Length of a .NET string), what Windows counts; only the marked hazards may exceed it
+foreach ($p in @($dirs) + @($files | ForEach-Object { $_.Rel })) {
+    if ($p.Length -gt $budget -and -not ($longOk | Where-Object { $p -ceq $_ -or $p.StartsWith($_ + '/', [StringComparison]::Ordinal) })) { throw "Path has $($p.Length) UTF-16 code units (budget $budget): $(To-Ascii $p)" }
+}
 # names that fold together are deliberate hazards (hazards/case-fold); the real merge test is the Exists check when writing
 $seen = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 foreach ($p in (@($dirs) + @($files | ForEach-Object { $_.Rel }))) {
@@ -150,7 +156,9 @@ foreach ($d in $dirs) {
 }
 foreach ($x in $files) {
     $f = $x.Spec
-    if ($null -ne $f.bytes) {
+    if ($null -ne $f.hex) {
+        $data = [Convert]::FromHexString((([string]$f.hex) -replace '\s', ''))
+    } elseif ($null -ne $f.bytes) {
         $seed = if ($f.seed) { [string]$f.seed } else { "$id|$($x.Rel)" }
         $data = New-Bytes ([long]$f.bytes) $seed ([bool]$f.zeros)
     } else {
@@ -165,6 +173,7 @@ $sorted = [System.Collections.Generic.List[object]]::new($rows)
 $sorted.Sort([Comparison[object]]{ param($a, $b) [string]::CompareOrdinal($a.Path, $b.Path) })   # UTF-16 code unit order
 $sb = [System.Text.StringBuilder]::new()
 [void]$sb.Append("#$id manifest: kind, size, sha256, mtime_utc, form, path_ascii, path (UTF-8, LF)`n")
+[void]$sb.Append("#path budget: $budget UTF-16 code units; long-path hazards (exempt): $($longOk -join ' ')`n")
 foreach ($r in $sorted) {
     [void]$sb.Append(("{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`n" -f $r.Kind, $r.Size, $r.Hash, $r.Mtime, (Get-Form $r.Path), (To-Ascii $r.Path), $r.Path))
 }
