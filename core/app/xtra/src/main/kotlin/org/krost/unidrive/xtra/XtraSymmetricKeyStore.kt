@@ -41,7 +41,6 @@ class XtraSymmetricKeyStore(
 ) {
     private var masterKey: ByteArray? = null
 
-    /** The key file's bytes the master key came from: a change re-seals it only over the same file. */
     private var loadedFile: ByteArray? = null
 
     val path: Path

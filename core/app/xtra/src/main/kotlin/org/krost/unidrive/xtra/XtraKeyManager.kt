@@ -35,7 +35,6 @@ class XtraKeyManager(private val keyPath: Path) {
     private var privateKey: java.security.PrivateKey? = null
     private var publicKey: java.security.PublicKey? = null
 
-    /** The key file's bytes the loaded key came from: a change re-wraps the key only over the same file. */
     private var loadedFile: ByteArray? = null
 
     val isLoaded: Boolean
