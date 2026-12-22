@@ -661,9 +661,11 @@ class OneDriveProvider(
                 getMetadata(remotePath).id
             } catch (e: GraphApiException) {
                 if (e.statusCode != 404) throw e
-                throw RemoteItemNotFoundException("no file at the path to list or restore versions of", e)
+                null
             }
-        if (remoteId != null && remoteId != atPath) throw RemoteItemNotFoundException("the file at the path is no longer the one with that id")
+        if (atPath == null || (remoteId != null && remoteId != atPath)) {
+            throw RemoteItemNotFoundException("no file with that id at the path to list or restore versions of")
+        }
         return atPath
     }
 
