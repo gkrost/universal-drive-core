@@ -144,6 +144,24 @@ class ReadOnlyTrashProvider(
         return inner.deletePermanentlyById(remoteId, remotePath)
     }
 
+    override suspend fun restoreVersion(
+        remotePath: String,
+        versionId: String,
+        remoteId: String?,
+    ): CapabilityResult<org.krost.unidrive.VersionRestoreOutcome> {
+        refuse(remotePath, remoteId)
+        return inner.restoreVersion(remotePath, versionId, remoteId)
+    }
+
+    override suspend fun pruneVersions(
+        remotePath: String,
+        versions: List<org.krost.unidrive.RemoteVersion>,
+        remoteId: String?,
+    ): CapabilityResult<org.krost.unidrive.VersionPruneOutcome> {
+        refuse(remotePath, remoteId)
+        return inner.pruneVersions(remotePath, versions, remoteId)
+    }
+
     // gkrost/universal-drive-core#1385: the abandon of an upload can delete the item it reserved; `by inner` would hand it past the guard.
     override suspend fun abandonNewUpload(remotePath: String) {
         refuse(remotePath)

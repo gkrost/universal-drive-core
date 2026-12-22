@@ -249,8 +249,7 @@ interface CloudProvider {
      * Deletes the item at [remotePath] FOR GOOD, bypassing the provider's trash where it has one (Internxt,
      * OneDrive, Dropbox). Never the default of any code path: only `rm --permanent` reaches it, behind its own
      * confirmation. Providers that declare [Capability.PermanentDelete] override this; the default answers
-     * [CapabilityResult.Unsupported] without a request, so an unsupported provider is a typed refusal, not a silent
-     * trash-delete (#1519: it threw before).
+     * [CapabilityResult.Unsupported] without a request, not a silent trash-delete.
      */
     suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> =
         CapabilityResult.Unsupported(Capability.PermanentDelete, "Provider cannot delete for good")
@@ -258,8 +257,7 @@ interface CloudProvider {
     /**
      * [deletePermanently] by the row's cloud id, as [deleteById] is to [delete]: a delete for good must not reach
      * the wrong one of two same-named siblings. The default falls back to the path, and refuses on a provider that
-     * [allowsDuplicateNames], as [deleteById] does. An undeclared [Capability.PermanentDelete] answers
-     * [CapabilityResult.Unsupported] as [deletePermanently] does.
+     * [allowsDuplicateNames], as [deleteById] does.
      */
     suspend fun deletePermanentlyById(
         remoteId: String,
@@ -319,12 +317,31 @@ interface CloudProvider {
      */
     suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = TrashRestoreOutcome.Unsupported
 
+    /** Newest first, the current content first; [remoteId] decides between same-named files. No file: [RemoteItemNotFoundException]. */
+    suspend fun listVersions(
+        remotePath: String,
+        remoteId: String? = null,
+    ): CapabilityResult<List<RemoteVersion>> = CapabilityResult.Unsupported(Capability.RemoteVersions, "Provider keeps no versions")
+
+    /** Makes old bytes current with no upload: a destructive-class write, behind the presence policy. */
+    suspend fun restoreVersion(
+        remotePath: String,
+        versionId: String,
+        remoteId: String? = null,
+    ): CapabilityResult<VersionRestoreOutcome> = CapabilityResult.Unsupported(Capability.RemoteVersions, "Provider keeps no versions")
+
+    /** To the provider's trash, never for good; a version a fresh listing no longer names is skipped. */
+    suspend fun pruneVersions(
+        remotePath: String,
+        versions: List<RemoteVersion>,
+        remoteId: String? = null,
+    ): CapabilityResult<VersionPruneOutcome> = CapabilityResult.Unsupported(Capability.RemoteVersionsPrune, "Provider cannot prune versions")
+
     suspend fun createFolder(path: String): CloudItem
 
     /**
      * The folder item of [path] with no request, for a folder that is going to hold an item (the engine's end-of-pass
-     * check writes the folder itself when it does not). Providers that declare [Capability.ImplicitFolders] override this;
-     * the default answers [CapabilityResult.Unsupported].
+     * check writes the folder itself when it does not). Providers that declare [Capability.ImplicitFolders] override this.
      */
     fun implicitFolder(path: String): CapabilityResult<CloudItem> =
         CapabilityResult.Unsupported(Capability.ImplicitFolders, "Folders of this provider are not implicit")

@@ -238,9 +238,7 @@ class InternxtProvider(
     @Volatile
     private var fileLimitsResolved: Boolean = false
 
-    // UD-007: authService is the source of truth — see OneDriveProvider for
-    // the rationale. Setter is a no-op; the override of `logout()` below
-    // flips state via `authService.logout()`.
+    // authService is the state: the default logout()'s write to the no-op setter is harmless.
     override var isAuthenticated: Boolean
         get() = authService.isAuthenticated
         set(_) { /* delegated to authService; setter is a no-op */ }
@@ -255,6 +253,8 @@ class InternxtProvider(
             Capability.BatchDelete,
             Capability.RemoteTrash,
             Capability.RemoteTrashRestore,
+            Capability.RemoteVersions,
+            Capability.RemoteVersionsPrune,
             Capability.Backups,
             Capability.View(ViewKind.RECENTS),
             Capability.View(ViewKind.FAVORITES),
@@ -1219,7 +1219,6 @@ class InternxtProvider(
         return false
     }
 
-    // UD-304: multipart constants available in InternxtConfig.MULTIPART_*; not yet consumed (pending UD-307 multipart endpoint impl).
     // archive#464: compares the caller's write token with the item's current metadata. No token (a new file, or a caller that has none)
     // means no check. A different token means the cloud copy changed after the caller listed it.
     private suspend fun checkWriteToken(
@@ -2846,6 +2845,17 @@ class InternxtProvider(
             offset += page.result.size
         }
     }
+
+    internal var versionsClock: () -> java.time.Instant = java.time.Instant::now
+    private val versions = InternxtVersions(this) { versionsClock() }
+
+    override suspend fun listVersions(remotePath: String, remoteId: String?) = CapabilityResult.Success(versions.list(remotePath, remoteId))
+
+    override suspend fun restoreVersion(remotePath: String, versionId: String, remoteId: String?) =
+        CapabilityResult.Success(versions.restore(remotePath, versionId, remoteId))
+
+    override suspend fun pruneVersions(remotePath: String, versions: List<org.krost.unidrive.RemoteVersion>, remoteId: String?) =
+        CapabilityResult.Success(this.versions.prune(remotePath, versions, remoteId))
 
     // #664: a restore is a move out of the trash (InternxtTrashRestore.kt).
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreInternxtTrashItem(api, item) { authService.getValidCredentials().rootFolderId }

@@ -280,7 +280,10 @@ class IpcContractLevelTest {
                 setOf(
                     "verb:hydration.set_times", "capability:hydration.set_times",
                     "verb:daemon.log_level", "capability:daemon.log_level:v1", "verb:daemon.diag", "capability:daemon.diag:v1",
-                ),
+                ) +
+                    // #850 at level 39 too (owner decision 2026-12-20): `versions.list {path, id}` (read class) and `versions.restore
+                    // {path, version_id, id}` (admin, presence-destructive), listed where the provider keeps versions of its own.
+                    setOf("verb:versions.list", "capability:versions.list", "verb:versions.restore", "capability:versions.restore"),
             )
     }
 }

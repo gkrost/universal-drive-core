@@ -60,10 +60,7 @@ class OneDriveProvider(
             tokenManager.getValidToken(forceRefresh, rejectedToken).accessToken
         }
 
-    // UD-007: tokenManager is the source of truth — the setter is a no-op so
-    // the default CloudProvider.logout()'s `isAuthenticated = false` becomes
-    // harmless; this provider's own `logout()` override flips state via
-    // `tokenManager.logout()` which the getter then reflects.
+    // tokenManager is the state: the default logout()'s write to the no-op setter is harmless.
     override var isAuthenticated: Boolean
         get() = tokenManager.isAuthenticated
         set(_) { /* delegated to tokenManager; setter is a no-op */ }
@@ -81,6 +78,7 @@ class OneDriveProvider(
             Capability.PermanentDelete,
             Capability.RemoteTrashRestore,
             Capability.SetModifiedTime,
+            Capability.RemoteVersions,
         )
 
     // #267: the stored token only; the browser sign-in is signIn's.
@@ -649,6 +647,28 @@ class OneDriveProvider(
     ): CapabilityResult<Unit> = CapabilityResult.Success(graphApi.permanentDeleteItem(remoteId))
 
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreOneDriveTrashItem(graphApi, item.id)
+
+    override suspend fun listVersions(remotePath: String, remoteId: String?) =
+        CapabilityResult.Success(listOneDriveVersions(graphApi, versionsItemId(remotePath, remoteId)))
+
+    override suspend fun restoreVersion(remotePath: String, versionId: String, remoteId: String?) =
+        CapabilityResult.Success(restoreOneDriveVersion(graphApi, versionsItemId(remotePath, remoteId), versionId, remotePath))
+
+    // A supplied id must still be the file at the path, so the reply never names a path whose file was not the one changed.
+    private suspend fun versionsItemId(remotePath: String, remoteId: String?): String {
+        val atPath =
+            try {
+                getMetadata(remotePath).id
+            } catch (e: GraphApiException) {
+                if (e.statusCode != 404) throw e
+                null
+            }
+        if (atPath == null || (remoteId != null && remoteId != atPath)) {
+            throw RemoteItemNotFoundException("no file with that id at the path to list or restore versions of")
+        }
+        return atPath
+    }
+
     override suspend fun createFolder(path: String): CloudItem {
         rejectUnsupportedName(path)
         val cleanPath = path.removePrefix("/")

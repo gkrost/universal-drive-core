@@ -106,6 +106,21 @@ class IpcReadBudgetTest {
         assertEquals(null, connection.check("trash.list", trashList))
     }
 
+    // #850: versions.list asks the provider per request; it has a window of its own, beside trash.list's.
+    @Test
+    fun a_read_scope_client_past_the_versions_list_budget_is_refused() {
+        val connection = connection()
+        val versionsList = """{"verb":"versions.list","path":"/a.txt"}"""
+        repeat(IpcReadBudget.VERSIONS_LIST_PER_MINUTE) {
+            assertTrue(connection.passes("versions.list", versionsList))
+        }
+        val wait = connection.check("versions.list", versionsList)
+        assertTrue(wait != null && wait in 1L..IpcReadBudget.WINDOW_MS, "past the budget the next versions.list waits, got $wait")
+        assertEquals(null, connection.check("trash.list", trashList), "trash.list keeps its own window")
+        advanceMs(IpcReadBudget.WINDOW_MS + 1)
+        assertEquals(null, connection.check("versions.list", versionsList))
+    }
+
     // Invariant: the refusal says when the budget takes the verb again — the remainder of the spent window, so waiting
     // the named milliseconds is enough.
     @Test

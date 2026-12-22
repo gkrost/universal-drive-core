@@ -65,6 +65,10 @@ sealed class Capability {
      */
     object SetModifiedTime : Capability()
 
+    object RemoteVersions : Capability()
+
+    object RemoteVersionsPrune : Capability()
+
     /** The provider can list the view [kind] ([CloudProvider.listView]); one entry per kind it has. */
     data class View(
         val kind: ViewKind,

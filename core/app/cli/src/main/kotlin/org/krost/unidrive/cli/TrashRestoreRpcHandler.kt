@@ -72,7 +72,7 @@ class TrashRestoreRpcHandler(
 private val log = LoggerFactory.getLogger("org.krost.unidrive.cli.TrashRestoreRpcHandler")
 
 /**
- * Registers `trash.restore`, `trash.list`, `trash.empty` and `trash.purge` on [server] for every provider (one without the
+ * Registers `trash.restore`, `trash.list`, `trash.empty`, `trash.purge` and the `versions.*` verbs (#850) on [server] for every provider (one without the
  * capability answers `unsupported`) and answers the capabilities `daemon.status` lists: `trash.restore` where the provider
  * declares [Capability.RemoteTrashRestore], `trash.list`, `trash.empty` and `trash.purge` where it declares
  * [Capability.RemoteTrash]. After a completed `trash.empty` or a `trash.purge` the daemon runs [afterTrashDeleted] off the
@@ -96,8 +96,13 @@ internal fun registerTrashRestoreVerb(
     server.registerHandler(TrashEmptyRpcHandler.VERB) { _, json -> emptier.handle(json) }
     val purger = TrashPurgeRpcHandler(provider, afterPurge = afterTrashDeleted, launcher = serveScope)
     server.registerHandler(TrashPurgeRpcHandler.VERB) { _, json -> purger.handle(json) }
+    val versions = VersionsRpcHandler(provider, afterRestore = trashRestoreFollowUp(publish, enumerate), launcher = serveScope)
+    server.registerHandler(VersionsRpcHandler.LIST) { _, json -> versions.list(json) }
+    server.registerHandler(VersionsRpcHandler.RESTORE) { _, json -> versions.restore(json) }
     val capabilities = provider.capabilities()
     return listOfNotNull(
+        VersionsRpcHandler.LIST.takeIf { Capability.RemoteVersions in capabilities },
+        VersionsRpcHandler.RESTORE.takeIf { Capability.RemoteVersions in capabilities },
         TrashRestoreRpcHandler.VERB.takeIf { Capability.RemoteTrashRestore in capabilities },
         TrashListRpcHandler.VERB.takeIf { Capability.RemoteTrash in capabilities },
         TrashEmptyRpcHandler.VERB.takeIf { Capability.RemoteTrash in capabilities },

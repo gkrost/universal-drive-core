@@ -203,6 +203,8 @@ enum class IpcErrorTokens(
     MissingIds("missing_ids", false),
     InvalidIds("invalid_ids", false),
 
+    NotAVersion("not_a_version", false),
+    AlreadyCurrent("already_current", false),
     MissingGroup("missing_group", false),
     UnknownGroup("unknown_group", false),
     MissingLevel("missing_level", false),

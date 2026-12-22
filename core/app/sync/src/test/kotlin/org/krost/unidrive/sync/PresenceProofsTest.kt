@@ -156,7 +156,7 @@ class PresenceProofsTest {
             IpcAuth.PRESENCE_DESTRUCTIVE_VERBS,
             IpcAuth.VERB_CLASSES.keys.filter { PresencePolicy.DESTRUCTIVE.guards(it) }.toSet(),
         )
-        assertEquals(setOf("auth.logout", "deletes.sweep_begin", "trash.empty", "trash.purge"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
+        assertEquals(setOf("auth.logout", "deletes.sweep_begin", "trash.empty", "trash.purge", "versions.restore"), IpcAuth.PRESENCE_DESTRUCTIVE_VERBS)
     }
 
     @Test

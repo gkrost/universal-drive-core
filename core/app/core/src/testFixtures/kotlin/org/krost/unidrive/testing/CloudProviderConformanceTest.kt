@@ -158,6 +158,14 @@ abstract class CloudProviderConformanceTest {
                     assertUnsupported(provider.purgeTrash(listOf(org.krost.unidrive.TrashItem("conformance-trash", false, "gone.txt"))), Capability.RemoteTrash)
                 }
                 if (Capability.ImplicitFolders !in caps) assertUnsupported(provider.implicitFolder("/conformance-folder"), Capability.ImplicitFolders)
+                // #850: the provider's own versions; an undeclared capability answers without a request.
+                if (Capability.RemoteVersions !in caps) {
+                    assertUnsupported(provider.listVersions("/conformance.txt"), Capability.RemoteVersions)
+                    assertUnsupported(provider.restoreVersion("/conformance.txt", "v1"), Capability.RemoteVersions)
+                }
+                if (Capability.RemoteVersionsPrune !in caps) {
+                    assertUnsupported(provider.pruneVersions("/conformance.txt", emptyList()), Capability.RemoteVersionsPrune)
+                }
             } finally {
                 provider.close()
             }

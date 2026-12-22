@@ -62,6 +62,12 @@ class XtraPlaintextListings(
     ): CloudItem = inner.moveById(remoteId, fromPath, toPath).plaintextSized(strategy)
 
     override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = inner.listTrash().map { items -> items.map { it.plaintextSizedTrash(strategy) } }
+
+    override suspend fun listVersions(
+        remotePath: String,
+        remoteId: String?,
+    ): CapabilityResult<List<org.krost.unidrive.RemoteVersion>> =
+        inner.listVersions(remotePath, remoteId).map { versions -> versions.map { v -> v.copy(size = v.size?.let { strategy.plaintextSizeOf(it) ?: it }) } }
 }
 
 // The plaintext size (see the class KDoc); a folder and a size no well-formed file could have go through unchanged.

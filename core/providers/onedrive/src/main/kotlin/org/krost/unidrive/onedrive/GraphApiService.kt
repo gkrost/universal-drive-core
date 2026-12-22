@@ -185,7 +185,7 @@ class GraphApiService(
 
     // The URL of the item [id]: in the caller's own drive, or, for a shared-with-me item (see [SharedItemId]),
     // in the drive that holds it.
-    private fun itemUrl(id: String): String {
+    internal fun itemUrl(id: String): String {
         val shared = SharedItemId.parse(id) ?: return "$driveBase/items/$id"
         return "$baseUrl/drives/${shared.driveId.encodeURLPathPart()}/items/${shared.itemId.encodeURLPathPart()}"
     }
