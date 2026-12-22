@@ -125,6 +125,62 @@ class LocalMovesTest {
         assertFalse(moves.keptBack("/old"))
     }
 
+    // gkrost/universal-drive-core#1599: a path-keyed move gives the row a new key; a listing older than the move still names the old.
+    @Test
+    fun `a key a move retired since the listing began names the row that holds its successor, through a second move`() {
+        moves.listingBegan(began)
+        row("/c", "/c", folder = true, by = "local", at = Instant.now())
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/b", "/c")
+
+        assertEquals(setOf("/a", "/c"), moves.withRekeyed(mutableSetOf("/a")))
+        assertTrue(moves.keepsBackRetired("/a", "/a"))
+    }
+
+    @Test
+    fun `a round trip a to b to a still names the live a for a listing that saw b`() {
+        moves.listingBegan(began)
+        row("/a", "/a", folder = true, by = "local", at = Instant.now())
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/b", "/a")
+
+        assertEquals(setOf("/b", "/a"), moves.withRekeyed(mutableSetOf("/b")))
+        assertTrue(moves.keepsBackRetired("/b", "/b"))
+    }
+
+    @Test
+    fun `a round trip names nothing new for a listing that saw a before both moves`() {
+        moves.listingBegan(began)
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/b", "/a")
+
+        assertEquals(setOf("/a"), moves.withRekeyed(mutableSetOf("/a")))
+    }
+
+    @Test
+    fun `a second item reusing a retired key keeps the first item's successor`() {
+        moves.listingBegan(began)
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/c", "/a")
+        moves.rekeyed("/a", "/d")
+
+        assertEquals(setOf("/a", "/b", "/d"), moves.withRekeyed(mutableSetOf("/a")))
+        assertEquals(setOf("/c", "/d"), moves.withRekeyed(mutableSetOf("/c")))
+    }
+
+    @Test
+    fun `a key retired before the listing began names nothing, and the next listing forgets it`() {
+        moves.rekeyed("/a", "/b")
+        row("/b", "/b", folder = true, by = "local", at = Instant.now())
+        moves.listingBegan(Instant.now().plusSeconds(60))
+
+        assertEquals(setOf("/a"), moves.withRekeyed(mutableSetOf("/a")))
+        assertFalse(moves.keepsBackRetired("/a", "/a"))
+        moves.listingBegan(Instant.now().plusSeconds(120))
+        moves.listingBegan(Instant.now().minusSeconds(3600))
+        assertFalse(moves.keepsBackRetired("/a", "/a"), "pruned once a second listing began after the move")
+    }
+
     // The mirror's merge (no keepPendingUploads) plans its own moves from the listing: the rule is the mount's only.
     @Test
     fun `the mirror's merge still moves a row the engine changed after the listing began`() {

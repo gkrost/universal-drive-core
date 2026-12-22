@@ -154,6 +154,7 @@ class StaleListingAfterMountRenameTest {
         // The log lines of the stale listing alone, and the tree's alive paths as it left them (before the next listing).
         val staleLog: List<String>,
         val aliveAfterStale: Set<String>,
+        val idsAfterStale: Map<String, String?>,
     )
 
     /**
@@ -188,8 +189,10 @@ class StaleListingAfterMountRenameTest {
         val staleLog = appender.list.map { it.formattedMessage }
         val aliveAfterStale = (listOf("/tree-old", "/tree-new").flatMap { root -> listOf(root) + children.map { root + it } } + "/keep.txt").filter { alive(it) != null }.toSet()
 
+        val idsAfterStale = aliveAfterStale.associateWith { alive(it)?.remoteId }
+
         val next = host.mount.enumerateRemoteIntoState(reset = false)
-        return Run(stale, next, changed.toSet(), staleLog, aliveAfterStale)
+        return Run(stale, next, changed.toSet(), staleLog, aliveAfterStale, idsAfterStale)
     }
 
     private fun alive(path: String): SyncEntry? = db.getEntry(path)?.takeIf { it.status.name == "EXISTS" }
@@ -238,6 +241,18 @@ class StaleListingAfterMountRenameTest {
             assertEquals(0, run.next.reaped, "the listing after it reaped rows")
             assertEquals(true, alive("/tree-new/a.txt")?.isPinned, "the row is the same row, not one deleted and re-created")
             for (rel in children) assertNotNull(alive("/tree-new$rel"), "/tree-new$rel is alive after the next listing")
+        }
+
+    // gkrost/universal-drive-core#1599: the mount's move gave the rows the keys of their new paths; the stale listing, which still
+    // names the old keys, neither moves them back nor reaps them.
+    @Test
+    fun `a listing begun before a folder rename through the mount on a path-keyed drive leaves the rows their new keys`() =
+        runTest {
+            val run = replay(idsArePaths = true)
+
+            assertEquals("/tree-new", run.idsAfterStale["/tree-new"])
+            for (rel in children) assertEquals("/tree-new$rel", run.idsAfterStale["/tree-new$rel"], "/tree-new$rel")
+            assertEquals(0, run.stale.reaped + run.next.reaped)
         }
 
     @Test
