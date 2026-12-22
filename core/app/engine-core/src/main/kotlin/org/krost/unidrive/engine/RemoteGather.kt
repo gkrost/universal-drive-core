@@ -1220,7 +1220,7 @@ class RemoteGather(
         gatherStartedAt: Instant,
         unreachableIds: Set<String> = emptySet(),
     ) {
-        val seenRemoteIds = remoteChanges.values.mapTo(mutableSetOf()) { it.id }
+        val seenRemoteIds = localMoves.withRekeyed(remoteChanges.values.mapTo(mutableSetOf()) { it.id })
         // archive#401: a twin suppressed by the gather collision winner-rule keeps its DB row
         // alive but holds no key in remoteChanges; without this it would look absent
         // and the sweep would synthesize a path-addressed DeleteRemote for it — the
@@ -1255,10 +1255,7 @@ class RemoteGather(
                 log.debug("Full sync: DB entry {} (remoteId={}) not in delta but unreachable rows hang below it; keeping it", entry.path, entry.remoteId)
                 continue
             }
-            // archive#115: the delta and the recently-uploaded marks live in the REMOTE
-            // namespace, so test against the row's effective remote path
-            // (`remotePath ?: path`). For a non-aliased row this is just
-            // entry.path — byte-identical to pre-archive#115 behaviour.
+            // archive#115: the delta and the recently-uploaded marks live in the REMOTE namespace: the row's effective remote path.
             val effectiveRemote = PathNormalizer.nfc(entry.remotePath ?: entry.path)
             if (!guard.isTracked(effectiveRemote)) continue
             // archive#403: a twin's row shares its remote path with the item that holds the name; its key is the decorated one.
@@ -1752,7 +1749,7 @@ class RemoteGather(
             val byId = db.getEntryByRemoteId(item.id) ?: return null to null
             return byId to byId.path.takeIf { it != realLocalPath }
         }
-        val byId = db.getEntryByRemoteId(item.id)
+        val byId = db.getEntryByRemoteId(item.id) ?: if (displacement.keepPendingUploads && localMoves.keepsBackRetired(item.id, path)) return null to null else null
         if (byId != null && DuplicateNames.keyOf(byId.path, byId.remotePath) == null) {
             if ((byId.remotePath ?: byId.path) == PathNormalizer.nfc(path)) return byId to null // A re-delivery never re-keys the row; only a rename does.
             if (displacement.keepPendingUploads && localMoves.keepsBack(byId, path)) return null to null // #1597: the listing predates the engine's own move

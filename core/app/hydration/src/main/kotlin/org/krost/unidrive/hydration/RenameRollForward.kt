@@ -16,11 +16,8 @@ import java.util.concurrent.ConcurrentHashMap
  * are both at the new path. Once the cloud moved, the rename stands: when the cache copy cannot follow at once (a sharing
  * violation, something in its way), the cloud and the row keep the new name and the record says that the copy still has to
  * move. When the daemon stopped between the cloud move and the row's, the record names the item to look for at the new path.
- * #452: a rename of a never-uploaded item is recorded the same way, before its cache copy moves — its only copy is the cache
- * copy, so a stop between that move and the row's repath must not strand it; its settle asks no cloud ([RenameIntent.local])
- * while the row is still pending. The review of #452: when the row's upload landed in between, the row carries a cloud id and
- * the settle moves the item by it instead — the rename is then an uploaded item's.
- *
+ * #452: a never-uploaded item's rename is recorded the same way before its cache copy (its only copy) moves; its settle asks no
+ * cloud ([RenameIntent.local]) while the row is pending, and moves the item by its id once the upload landed.
  * [settleAll] finishes what the records still owe at the daemon's start, before the replay looks for cache copies; [blocks]
  * does it for the records that name a path (at either end, or a folder above or below one) before a verb on that path, which
  * answers busy while one of them stays. In between nothing writes to either path: a file created at the old name would truncate
@@ -108,13 +105,9 @@ internal class RenameRollForward(
                     if (rowStayed(intent)) {
                         stateDb.renamePrefix(intent.oldPath, intent.newPath)
                     } else {
-                        // The review of #452: the row's upload can land while the rename runs (the worker is on another
-                        // dispatcher), so the row that stayed at the old path can carry a cloud id the record does not
-                        // know — the pending-to-uploaded transition of the rename's own row. The rename is then no longer
-                        // cloud-free: the item the id names sits at the old cloud path, and it moves like any uploaded
-                        // item's — by its id ([MountEngine.renameRemote]) — and the row follows. A row already at the new
-                        // path means the repath happened and only the copy owes. Anything else is not the rename's own to
-                        // move: the record stays instead of being forgotten, so both names keep answering busy.
+                        // The review of #452: the row's upload can land while the rename runs, so the row at the old path
+                        // can carry a cloud id the record does not know; that item then moves by its id and the row follows.
+                        // A row already at the new path only owes the copy. Anything else: the record stays, both names busy.
                         val oldRow = stateDb.getEntry(intent.oldPath)
                         val newRow = stateDb.getEntry(intent.newPath)
                         val landedId = oldRow?.remoteId
@@ -172,8 +165,16 @@ internal class RenameRollForward(
         return true
     }
 
-    private suspend fun movedItemOrNull(intent: RenameIntent): CloudItem? =
-        mount.remoteItemOrNull(intent.newPath)?.takeIf { intent.remoteId != null && it.id == intent.remoteId }
+    // #1599: on a path-keyed provider the moved item has its new path's key, so the id alone proves nothing; the old path is empty.
+    private suspend fun movedItemOrNull(intent: RenameIntent): CloudItem? {
+        val id = intent.remoteId ?: return null
+        val item = mount.remoteItemOrNull(intent.newPath) ?: return null
+        if (item.id == id) return item
+        val row = stateDb.getEntry(intent.oldPath)
+        val key = PathKeys.moved(id, mount.remotePathOf(intent.oldPath, row), mount.remotePathOf(intent.newPath, entry = null))
+        if (key != item.id || (row != null && row.isFolder != item.isFolder)) return null
+        return item.takeIf { mount.remoteItemOrNull(intent.oldPath) == null }
+    }
 
     // A ghost's row takes the moved item's id where it does not have it yet (the daemon stopped before it did).
     private suspend fun adoptGhostItem(intent: RenameIntent) {
