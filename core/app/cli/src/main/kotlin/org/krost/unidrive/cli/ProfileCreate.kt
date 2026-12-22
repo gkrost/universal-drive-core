@@ -105,7 +105,7 @@ internal object ProfileCreator {
             when (mode) {
                 ProfileMode.MOUNT -> {
                     if (req.syncRoot != null) {
-                        throw LifecycleError("sync_root_not_allowed", "a mount profile has no sync root; it works on the mount root")
+                        throw LifecycleError("sync_root_not_allowed", "a mount profile has no sync root; give its mount point to 'unidrive mount <mount point>'")
                     }
                     configDir.resolve(name).resolve("sync-root").toString()
                 }
@@ -157,9 +157,8 @@ internal object ProfileCreator {
             put("type", type)
             put("mode", mode.wireName)
             put("label", label)
-            put("sync_root", syncRoot)
-            // #65 P9: the same folder under its mount name; sync_root stays for one contract version, then goes for mount.
-            if (mode == ProfileMode.MOUNT) put("mount_root", syncRoot)
+            // #1413 (contract level 39): a mount profile answers its root as mount_root only; the TOML key stays sync_root.
+            put(if (mode == ProfileMode.MOUNT) "mount_root" else "sync_root", syncRoot)
             put("default_profile", defaultProfile?.takeIf { it.isNotBlank() })
             put("warnings", JsonArray(warnings.map(::JsonPrimitive)))
             put(

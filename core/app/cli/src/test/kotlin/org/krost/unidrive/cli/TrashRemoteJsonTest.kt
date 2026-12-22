@@ -105,9 +105,12 @@ class TrashRemoteJsonTest {
             authFailure?.let { throw it }
         }
 
-        override suspend fun listTrash(): List<TrashItem> {
+        /** The capability declared, the verbs left at the SPI's default answer (Unsupported; #1519). */
+        var spiDefault = false
+
+        override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> {
             listFailure?.let { throw it }
-            return items
+            return if (spiDefault) super.listTrash() else org.krost.unidrive.CapabilityResult.Success(items)
         }
 
         /** The ids still in the trash when the purge looks again; null: every listed item still is. */
@@ -116,16 +119,16 @@ class TrashRemoteJsonTest {
 
         var purgeFailure: Exception? = null
 
-        override suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome {
+        override suspend fun purgeTrash(items: List<TrashItem>): org.krost.unidrive.CapabilityResult<TrashPurgeOutcome> {
             purgeCalls += items
             purgeFailure?.let { throw it }
             val (present, gone) = items.partition { stillTrashed?.contains(it.id) ?: true }
-            return TrashPurgeOutcome(present, gone)
+            return org.krost.unidrive.CapabilityResult.Success(TrashPurgeOutcome(present, gone))
         }
 
-        override suspend fun emptyTrash(): TrashEmptyOutcome {
+        override suspend fun emptyTrash(): org.krost.unidrive.CapabilityResult<TrashEmptyOutcome> {
             emptied++
-            return outcome
+            return org.krost.unidrive.CapabilityResult.Success(outcome)
         }
 
         override suspend fun quota(): QuotaInfo = error("not used")
@@ -324,6 +327,19 @@ class TrashRemoteJsonTest {
     @Test
     fun `purge --remote --all --yes --json on a fake without the capability is remote_trash_unsupported and empties nothing`() {
         val provider = TrashProvider(sample, remoteTrash = false)
+        assertEquals(1, run(provider, "purge", "--remote", "--all", "--yes", "--json"))
+        assertEquals("remote_trash_unsupported", reply().str("error"))
+        assertEquals(0, provider.emptied)
+    }
+
+    // #1519: the SPI's Unsupported answer (a provider that declares the capability and leaves the verb at its default) is
+    // the refusal the capability check gives: the same token, the same exit code, and nothing is emptied.
+    @Test
+    fun `trash empty on a provider without trash refuses with the same token and exit code as before`() {
+        assertEquals(1, run(null, "purge", "--remote", "--all", "--yes", "--json"), "localfs: no RemoteTrash")
+        assertEquals("remote_trash_unsupported", reply().str("error"))
+        out.reset()
+        val provider = TrashProvider(sample).apply { spiDefault = true }
         assertEquals(1, run(provider, "purge", "--remote", "--all", "--yes", "--json"))
         assertEquals("remote_trash_unsupported", reply().str("error"))
         assertEquals(0, provider.emptied)

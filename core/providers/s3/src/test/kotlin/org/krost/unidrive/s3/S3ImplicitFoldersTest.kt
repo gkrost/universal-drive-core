@@ -9,6 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.krost.unidrive.testing.served
 
 /**
  * gkrost/unidrive-cli#575: S3 folders are key prefixes, so a folder that holds an object needs no marker object. The engine
@@ -29,7 +30,7 @@ class S3ImplicitFoldersTest {
         val s3 = provider()
         assertTrue(Capability.ImplicitFolders in s3.capabilities())
 
-        val item = s3.implicitFolder("/a/b")
+        val item = s3.implicitFolder("/a/b").served()
 
         assertEquals("a/b/", item.id)
         assertTrue(item.isFolder)

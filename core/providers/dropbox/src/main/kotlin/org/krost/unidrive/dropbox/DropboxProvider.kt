@@ -476,12 +476,12 @@ class DropboxProvider(
 
     // `files/permanently_delete` is plan-gated on Dropbox's side (a Basic account answers an error): a runtime failure
     // reported as a failed delete, not a missing capability. Already-gone is tolerated, as in remove().
-    override suspend fun deletePermanently(remotePath: String) = purge(apiPath(remotePath))
+    override suspend fun deletePermanently(remotePath: String) = CapabilityResult.Success(purge(apiPath(remotePath)))
 
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ) = purge(if (remoteId.startsWith("id:")) remoteId else apiPath(remotePath))
+    ) = CapabilityResult.Success(purge(if (remoteId.startsWith("id:")) remoteId else apiPath(remotePath)))
 
     private suspend fun purge(target: String) {
         if (target.isEmpty()) throw ProviderException("Refusing to delete the Dropbox root")

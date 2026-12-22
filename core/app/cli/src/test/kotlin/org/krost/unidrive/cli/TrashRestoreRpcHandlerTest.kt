@@ -43,7 +43,7 @@ class TrashRestoreRpcHandlerTest {
         override fun capabilities(): Set<Capability> =
             setOf(Capability.RemoteTrash) + (if (restorable) setOf(Capability.RemoteTrashRestore) else emptySet())
 
-        override suspend fun listTrash(): List<TrashItem> = failure?.let { throw it } ?: items
+        override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> = org.krost.unidrive.CapabilityResult.Success(failure?.let { throw it } ?: items)
 
         override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = answer.also { restored += item.id }
 

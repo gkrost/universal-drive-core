@@ -3,6 +3,7 @@ package org.krost.unidrive.cli
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.Capability
+import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
@@ -10,7 +11,6 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.TrashEmptyOutcome
 import org.krost.unidrive.TrashItem
-import org.krost.unidrive.UnsupportedCapabilityException
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.PresencePolicy
 import java.nio.file.Path
@@ -30,6 +30,8 @@ class TrashEmptyRpcHandlerTest {
         val answer: TrashEmptyOutcome = TrashEmptyOutcome.Completed,
         val hasTrash: Boolean = true,
         val failure: Exception? = null,
+        // The capability declared, the verbs left at the SPI's default answer (Unsupported).
+        val spiDefault: Boolean = false,
     ) : CloudProvider {
         override val id = "fake"
         override val displayName = "Fake"
@@ -39,18 +41,20 @@ class TrashEmptyRpcHandlerTest {
 
         override fun capabilities(): Set<Capability> = if (hasTrash) setOf(Capability.RemoteTrash) else emptySet()
 
-        override suspend fun listTrash(): List<TrashItem> {
+        override suspend fun listTrash(): CapabilityResult<List<TrashItem>> {
             listed++
-            return items
+            return if (spiDefault) super.listTrash() else CapabilityResult.Success(items)
         }
 
-        override suspend fun emptyTrash(): TrashEmptyOutcome {
+        override suspend fun emptyTrash(): CapabilityResult<TrashEmptyOutcome> {
             failure?.let { throw it }
+            if (spiDefault) return super.emptyTrash()
             emptied++
-            return answer
+            return CapabilityResult.Success(answer)
         }
 
-        override suspend fun purgeTrash(items: List<TrashItem>): org.krost.unidrive.TrashPurgeOutcome = error("trash.empty never purges selected items")
+        override suspend fun purgeTrash(items: List<TrashItem>): CapabilityResult<org.krost.unidrive.TrashPurgeOutcome> =
+            error("trash.empty never purges selected items")
 
         override suspend fun authenticate() {}
         override suspend fun quota(): org.krost.unidrive.QuotaInfo = error("not used")
@@ -164,8 +168,22 @@ class TrashEmptyRpcHandlerTest {
     @Test
     fun `trash_empty_maps_the_spi_default_refusal_to_unsupported`() =
         runTest {
-            val provider = Provider(two, failure = UnsupportedCapabilityException(Capability.RemoteTrash, "Provider cannot empty its trash"))
+            val provider = Provider(two, spiDefault = true)
             assertEquals("""{"ok":false,"error":"unsupported"}""", handler(provider).handle("""{"verb":"trash.empty"}"""))
+            assertEquals(0, provider.emptied)
+            assertEquals(0, followUps)
+        }
+
+    // #1519: the SPI answers Unsupported instead of throwing; the wire keeps the token it had (`unsupported`).
+    @Test
+    fun `trash empty on a provider without trash refuses with the same token and exit code as before`() =
+        runTest {
+            for (provider in listOf(Provider(two, hasTrash = false), Provider(two, spiDefault = true))) {
+                for (request in listOf("""{"verb":"trash.empty"}""", """{"verb":"trash.empty","expected_count":2}""")) {
+                    assertEquals("""{"ok":false,"error":"unsupported"}""", handler(provider).handle(request), request)
+                }
+                assertEquals(0, provider.emptied, "nothing was emptied")
+            }
             assertEquals(0, followUps)
         }
 

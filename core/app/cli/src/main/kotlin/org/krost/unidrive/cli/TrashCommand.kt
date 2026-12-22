@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.Capability
+import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteItemNotFoundException
@@ -72,7 +73,7 @@ class TrashListCommand : Callable<Int> {
 
     override fun call(): Int {
         if (json && !remote) throw ParameterException(spec.commandLine(), "--json answers the provider's trash; pass --remote")
-        if (json) return jsonReply { remoteTrashListJson(withRemoteTrashProvider(parent.parent, resolveFirst = true) { it.listTrash() }) }
+        if (json) return jsonReply { remoteTrashListJson(withRemoteTrashProvider(parent.parent, resolveFirst = true) { it.listTrash().orRemoteTrashRefusal() }) }
         if (!remote) {
             val config = parent.parent.loadSyncConfig()
             val manager = TrashManager(config.syncRoot)
@@ -89,7 +90,7 @@ class TrashListCommand : Callable<Int> {
             println("\n${items.size} item(s), ${formatSize(items.sumOf { it.sizeBytes })} total")
             return 0
         }
-        val items = withRemoteTrashProvider(parent.parent) { it.listTrash() }
+        val items = withRemoteTrashProvider(parent.parent) { it.listTrash().orRemoteTrashRefusal() }
         if (items.isEmpty()) {
             println("Remote trash is empty.")
             return 0
@@ -183,7 +184,7 @@ class TrashRestoreCommand : Callable<Int> {
             // A provider with no listing of its trash (OneDrive) restores by the id alone: the id is the argument, nothing to look up.
             val listed = Capability.RemoteTrash in provider.capabilities()
             if (!listed && path.startsWith("/")) throw LifecycleError("remote_trash_unsupported", "the provider of this profile lists no trash to find '$path' in; name the item by its id")
-            val item = if (!listed) TrashItem(id = path, isFolder = false, name = path) else if (path.startsWith("/")) byOriginalPath(provider, provider.listTrash()) else byId(provider.listTrash())
+            val item = if (!listed) TrashItem(id = path, isFolder = false, name = path) else if (path.startsWith("/")) byOriginalPath(provider, provider.listTrash().orRemoteTrashRefusal()) else byId(provider.listTrash().orRemoteTrashRefusal())
             requireConsent("Restore the ${if (item.isFolder) "folder" else "file"} '${item.name}' from the provider's trash to the folder it was trashed from?")
             when (val outcome = restoreTrashItem(provider, item.id)) {
                 is TrashRestoreOutcome.Restored -> outcome
@@ -330,19 +331,19 @@ class TrashPurgeCommand : Callable<Int> {
     /** Purges what the options name from the provider's trash, behind the consent; every refusal is a [LifecycleError]. */
     private fun purgeRemote(): RemotePurgeResult =
         withRemoteTrashProvider(parent.parent, resolveFirst = json) { provider ->
-            val items = provider.listTrash()
+            val items = provider.listTrash().orRemoteTrashRefusal()
             val main = parent.parent
             if (purgeAll) {
                 requireConsent("Empty the provider's whole remote trash (${items.size} item(s)) FOR GOOD? This cannot be undone.")
                 CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.empty", buildJsonObject { put("expected_count", items.size) })
-                RemotePurgeResult.Emptied(items.size, provider.emptyTrash())
+                RemotePurgeResult.Emptied(items.size, provider.emptyTrash().orRemoteTrashRefusal())
             } else {
                 val selected = select(items)
                 requireConsent("Purge ${selected.size} item(s) FOR GOOD from the provider's remote trash? This cannot be undone.")
                 // The selective purge is as destructive as the empty: under `require_presence` it needs the proof too, bound to the ids.
                 val ids = buildJsonObject { putJsonArray("ids") { selected.forEach { add(JsonPrimitive(it.id)) } } }
                 CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.purge", ids)
-                val outcome = provider.purgeTrash(selected)
+                val outcome = provider.purgeTrash(selected).orRemoteTrashRefusal()
                 RemotePurgeResult.Purged(outcome.purged.size, outcome.skipped.size)
             }
         }
@@ -433,14 +434,21 @@ private fun <T> withRemoteTrashProvider(
 
 /** The typed refusal for a provider that does not expose its trash; a wire error is never the answer here. */
 private fun requireRemoteTrash(provider: CloudProvider) {
-    if (provider.capabilities().none { it is Capability.RemoteTrash }) {
-        throw LifecycleError(
-            "remote_trash_unsupported",
-            "the provider of this profile does not expose its trash to Universal Drive (no remote-trash capability); " +
-                "empty it in the provider's own app",
-        )
-    }
+    if (provider.capabilities().none { it is Capability.RemoteTrash }) throw remoteTrashUnsupported()
 }
+
+private fun remoteTrashUnsupported() =
+    LifecycleError(
+        "remote_trash_unsupported",
+        "the provider of this profile does not expose its trash to Universal Drive (no remote-trash capability); " +
+            "empty it in the provider's own app",
+    )
+
+private fun <T> CapabilityResult<T>.orRemoteTrashRefusal(): T =
+    when (this) {
+        is CapabilityResult.Success -> value
+        is CapabilityResult.Unsupported -> throw remoteTrashUnsupported()
+    }
 
 /**
  * The JSON reply of a `trash --remote --json` verb: [block]'s object and exit 0, or a refusal in the lifecycle shape

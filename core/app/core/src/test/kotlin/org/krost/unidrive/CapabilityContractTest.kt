@@ -143,9 +143,9 @@ class CapabilityContractTest {
     }
 
     @Test
-    fun `UnsupportedCapabilityException carries capability`() {
-        val e = UnsupportedCapabilityException(Capability.Share, "boom")
-        assertEquals(Capability.Share, e.capability)
-        assertEquals("boom", e.message)
+    fun `map transforms a Success and keeps an Unsupported as it is`() {
+        assertEquals(CapabilityResult.Success(2), CapabilityResult.Success(1).map { it + 1 })
+        val unsupported = CapabilityResult.Unsupported(Capability.RemoteTrash, "no")
+        assertSame(unsupported, unsupported.map { error("never called") })
     }
 }

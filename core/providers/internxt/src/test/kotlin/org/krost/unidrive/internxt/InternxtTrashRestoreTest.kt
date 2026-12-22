@@ -21,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.krost.unidrive.testing.served
 
 /**
  * #664: a restore from the Internxt trash is a move out of it to the folder the item was trashed from, with the answers the
@@ -124,7 +125,7 @@ class InternxtTrashRestoreTest {
             assertEquals(listOf("folder projects -> docs"), patches, "one move, to the folder it was trashed from")
             assertEquals("EXISTS" to "docs", rows.getValue("projects").let { it.status to it.parent })
             assertTrue(rows.filterKeys { it in setOf("plan", "sub") }.values.all { it.status == "EXISTS" && it.parent?.let(rows::get)?.status == "EXISTS" }, "the content is live under it again")
-            assertTrue(provider.listTrash().none { it.id == "projects" }, "the folder left the trash")
+            assertTrue(provider.listTrash().served().none { it.id == "projects" }, "the folder left the trash")
         }
 
     @Test
@@ -211,7 +212,7 @@ class InternxtTrashRestoreTest {
         runTest {
             seedTrashedFolderWithContent()
             val provider = provider()
-            val item = provider.listTrash().single { it.id == "projects" }
+            val item = provider.listTrash().served().single { it.id == "projects" }
             val outcome = restoreInternxtTrashItem(provider.api, item) { error("root lookup failed") }
             assertEquals(TrashRestoreOutcome.Restored(null), outcome)
             assertEquals(listOf("folder projects -> docs"), patches)
@@ -222,7 +223,7 @@ class InternxtTrashRestoreTest {
         runTest {
             seedTrashedFolderWithContent()
             val provider = provider()
-            val item = provider.listTrash().single { it.id == "projects" }
+            val item = provider.listTrash().served().single { it.id == "projects" }
             assertFailsWith<CancellationException> { restoreInternxtTrashItem(provider.api, item) { throw CancellationException("cancelled") } }
         }
 
@@ -239,11 +240,11 @@ class InternxtTrashRestoreTest {
             add("note", "note", false, "docs", status = "TRASHED")
             val provider = provider()
 
-            val resolved = provider.resolveTrashPaths(provider.listTrash()).associate { it.id to it.originalPath }
+            val resolved = provider.resolveTrashPaths(provider.listTrash().served()).associate { it.id to it.originalPath }
 
             assertEquals("/Docs/Projects" to "/Docs/note.txt", resolved["projects"] to resolved["note"])
             assertEquals("/top.txt", resolved["top"], "an item of the drive's top is at the root")
-            assertTrue(provider.listTrash().all { it.originalPath == null }, "the plain listing stays without paths")
+            assertTrue(provider.listTrash().served().all { it.originalPath == null }, "the plain listing stays without paths")
         }
 
     @Test
@@ -251,7 +252,7 @@ class InternxtTrashRestoreTest {
         runTest {
             add("note", "note", false, "ghost", status = "TRASHED")
             val provider = provider()
-            val item = provider.listTrash().single()
+            val item = provider.listTrash().served().single()
 
             val resolved = resolveInternxtTrashPaths(provider.api, listOf(item)) { "root" }
 
@@ -265,7 +266,7 @@ class InternxtTrashRestoreTest {
             failingMeta += "ghost"
             repeat(5) { add("note$it", "note$it", false, "ghost", status = "TRASHED") }
             val provider = provider()
-            val items = provider.listTrash()
+            val items = provider.listTrash().served()
 
             val resolved = resolveInternxtTrashPaths(provider.api, items) { "root" }
 

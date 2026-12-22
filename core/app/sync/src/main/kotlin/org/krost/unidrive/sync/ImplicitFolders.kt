@@ -67,7 +67,7 @@ class ImplicitFolders {
                 pathChecks++
                 val item =
                     if (remote in holding) {
-                        provider.implicitFolder(remote)
+                        provider.implicitFolder(remote).valueOrNull() ?: provider.createFolder(remote)
                     } else {
                         provider.createFolder(remote).also { holding += ancestors(remote) }
                     }

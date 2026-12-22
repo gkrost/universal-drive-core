@@ -2781,15 +2781,15 @@ class InternxtProvider(
 
     // archive#1178: the permanent primitives behind rm --permanent (DELETE /files/{uuid} / DELETE /folders/{uuid}), the
     // explicit purge the trash flow of delete/deleteById deliberately leaves to the operator.
-    override suspend fun deletePermanently(remotePath: String) = purge(getMetadata(remotePath), remotePath)
+    override suspend fun deletePermanently(remotePath: String) = CapabilityResult.Success(purge(getMetadata(remotePath), remotePath))
 
     // By uuid, like deleteById: same-name siblings cannot redirect a purge to the wrong twin.
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ) {
+    ): CapabilityResult<Unit> {
         refuseBackupDevice(remoteId, remotePath)
-        purge(metadataById(remoteId, parentPathOf(remotePath), remotePath), remotePath)
+        return CapabilityResult.Success(purge(metadataById(remoteId, parentPathOf(remotePath), remotePath), remotePath))
     }
 
     // A backup device's own folder, addressed by its id, is refused before any request (see [backupDevices]).
@@ -2816,7 +2816,9 @@ class InternxtProvider(
     // page at 50, so the listing walks both types by short page. There is no row cap: the SPI promises the whole
     // listing (the CLI decides on it, `--path` needs it complete to refuse an ambiguous name), so a walk stops
     // only at a short page; a server that stops making progress is an error, not a partial answer.
-    override suspend fun listTrash(): List<TrashItem> {
+    override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = CapabilityResult.Success(trashListing())
+
+    private suspend fun trashListing(): List<TrashItem> {
         val rows = ArrayList<TrashItem>()
         for (type in listOf("files", "folders")) {
             walkTrashType(type, rows)
@@ -2850,8 +2852,8 @@ class InternxtProvider(
 
     override suspend fun resolveTrashPaths(items: List<TrashItem>): List<TrashItem> = resolveInternxtTrashPaths(api, items) { authService.getValidCredentials().rootFolderId }
 
-    override suspend fun emptyTrash(): TrashEmptyOutcome =
-        if (api.emptyTrash() == "processing") TrashEmptyOutcome.Queued else TrashEmptyOutcome.Completed
+    override suspend fun emptyTrash(): CapabilityResult<TrashEmptyOutcome> =
+        CapabilityResult.Success(if (api.emptyTrash() == "processing") TrashEmptyOutcome.Queued else TrashEmptyOutcome.Completed)
 
     // The drive API's trash purge deletes by uuid with no TRASHED-status condition (drive-server-wip
     // `file.repository.deleteFilesByUser` updates by user and uuid alone), so an item restored after the caller's listing
@@ -2862,7 +2864,8 @@ class InternxtProvider(
     // round trip; milliseconds only on a small, quiet trash. Owner decision 2026-12-07 (partly reversing the #506 review's
     // fail-closed refusal) accepts it: Internxt's web app deletes single trash items, the bench must purge only its own.
     // `emptyTrash` stays as it is: its server-side batch (deleteUserTrashedFilesBatch) selects TRASHED rows only.
-    override suspend fun purgeTrash(items: List<TrashItem>): TrashPurgeOutcome = purgeInternxtTrashItems(api, items, ::listTrash)
+    override suspend fun purgeTrash(items: List<TrashItem>): CapabilityResult<TrashPurgeOutcome> =
+        CapabilityResult.Success(purgeInternxtTrashItems(api, items, ::trashListing))
 
     // archive#402: all but the leaf segment of [path] — the parent the by-id probes build
     // item paths against (error-message/path cosmetics only; the uuid is what selects).

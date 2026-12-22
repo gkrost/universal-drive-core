@@ -50,10 +50,11 @@ class DaemonTrashQuotaRefreshTest {
 
         override fun capabilities(): Set<Capability> = setOf(Capability.RemoteTrash)
 
-        override suspend fun listTrash(): List<TrashItem> = listOf(TrashItem("t1", false, "a.txt"), TrashItem("t2", true, "Old"))
+        override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> =
+            org.krost.unidrive.CapabilityResult.Success(listOf(TrashItem("t1", false, "a.txt"), TrashItem("t2", true, "Old")))
 
-        override suspend fun emptyTrash(): TrashEmptyOutcome =
-            answers[empties.getAndIncrement()].also { if (it == TrashEmptyOutcome.Completed) completed.incrementAndGet() }
+        override suspend fun emptyTrash(): org.krost.unidrive.CapabilityResult<TrashEmptyOutcome> =
+            org.krost.unidrive.CapabilityResult.Success(answers[empties.getAndIncrement()].also { if (it == TrashEmptyOutcome.Completed) completed.incrementAndGet() })
 
         override suspend fun checkCredentials(): CredentialProof = CredentialProof("Stub")
 

@@ -39,7 +39,7 @@ class TrashListRpcHandlerTest {
         override fun capabilities(): Set<Capability> = if (listed) setOf(Capability.RemoteTrash) else emptySet()
 
         // The listing carries no paths; resolveTrashPaths fills them in from a table, as a provider does by a lookup per folder.
-        override suspend fun listTrash(): List<TrashItem> = failure?.let { throw it } ?: items.map { it.copy(originalPath = null) }
+        override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> = org.krost.unidrive.CapabilityResult.Success(failure?.let { throw it } ?: items.map { it.copy(originalPath = null) })
 
         override suspend fun resolveTrashPaths(items: List<TrashItem>): List<TrashItem> {
             pathLookups++

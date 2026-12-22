@@ -42,7 +42,8 @@ suspend fun restoreTrashItem(
     val capabilities = provider.capabilities()
     if (Capability.RemoteTrashRestore !in capabilities) return TrashRestoreOutcome.Unsupported
     if (Capability.RemoteTrash !in capabilities) return provider.restoreTrash(TrashItem(id = id, isFolder = false, name = ""))
-    val item = provider.listTrash().singleOrNull { it.id == id } ?: return TrashRestoreOutcome.NotInTrash
+    val listed = provider.listTrash() as? CapabilityResult.Success ?: return TrashRestoreOutcome.Unsupported
+    val item = listed.value.singleOrNull { it.id == id } ?: return TrashRestoreOutcome.NotInTrash
     if (item.originalParentLive == false) return TrashRestoreOutcome.ParentGone
     return provider.restoreTrash(item)
 }

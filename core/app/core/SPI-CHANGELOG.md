@@ -1,0 +1,41 @@
+# `CloudProvider` SPI changelog
+
+Source changes to the provider SPI in `:app:core` (`CloudProvider`, `Capability`, `CapabilityResult` and the types they
+name) that a module compiling against `:app:core` must follow: the providers in this repository, the engine modules, and
+the clients built outside it (the Android build compiles against `:app:core`). Newest first. A change of the IPC wire is
+not listed here; that is the contract level in [`docs/dev/specs/unidrive-daemon-design.md`](../../../docs/dev/specs/unidrive-daemon-design.md).
+
+## Unreleased
+
+### The destructive verbs answer `CapabilityResult` (#1519)
+
+The capability ADR's last open part ([`docs/adr/capability-contract.md`](../../../docs/adr/capability-contract.md),
+decision 2): every optional verb answers `CapabilityResult.Unsupported` for an undeclared capability, and nothing throws.
+
+| Member | Before | Now |
+|---|---|---|
+| `deletePermanently(remotePath)` | `Unit`, throws when undeclared | `CapabilityResult<Unit>` |
+| `deletePermanentlyById(remoteId, remotePath)` | `Unit` | `CapabilityResult<Unit>` |
+| `listTrash()` | `List<TrashItem>`, throws when undeclared | `CapabilityResult<List<TrashItem>>` |
+| `emptyTrash()` | `TrashEmptyOutcome`, throws when undeclared | `CapabilityResult<TrashEmptyOutcome>` |
+| `purgeTrash(items)` | `TrashPurgeOutcome`, throws when undeclared | `CapabilityResult<TrashPurgeOutcome>` |
+| `implicitFolder(path)` | `CloudItem`, throws when undeclared | `CapabilityResult<CloudItem>` |
+| `UnsupportedCapabilityException` | public class | removed |
+| `CapabilityResult<T>.map { }` | none | new extension: maps a `Success`, keeps an `Unsupported` |
+
+Migration:
+
+- **A provider that implements a verb** wraps its answer: `CapabilityResult.Success(...)`. Failures still throw as
+  before (`ProviderException` and its kin); only the "not this provider" answer moved into the result.
+- **A provider that does not** removes nothing: the default answers `Unsupported` without a request.
+- **A caller** matches the result instead of catching `UnsupportedCapabilityException`. A caller that checked
+  `capabilities()` first keeps that check; the `Unsupported` arm then covers a provider that declares the capability
+  and leaves the verb at its default.
+- **A decorator** (`CloudProvider by inner`) that overrides one of these verbs returns the inner provider's result.
+- **Tests** that expect a served verb can call `served()` from the `:app:core` testFixtures
+  (`org.krost.unidrive.testing.served`): the value, or a failed assertion naming the capability.
+
+No wire change and no exit-code change: the CLI keeps `remote_trash_unsupported` and `permanent_delete_unsupported`
+with the exit codes they had, the daemon's `trash.empty` and `trash.purge` keep `unsupported`, and the mount's `rm --permanent` keeps its
+`PermanentUnsupported` refusal. `trash.list` now answers `unsupported` (not `provider_error`) for a provider that
+declares the capability and leaves `listTrash` at its default; no provider in this repository does that.

@@ -493,9 +493,7 @@ class LocalFsProvider(
     }
 
     // localfs has no trash; delete already deletes for good.
-    override suspend fun deletePermanently(remotePath: String) {
-        delete(remotePath, null)
-    }
+    override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> = CapabilityResult.Success(delete(remotePath, null))
 
     private fun deleteRecursivelyNoFollow(path: Path) {
         // Never follows links, so a symlink inside a deleted directory cannot redirect the delete outside the root;

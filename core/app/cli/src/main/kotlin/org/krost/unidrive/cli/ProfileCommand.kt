@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import org.krost.unidrive.AccountName
 import org.krost.unidrive.ProviderMetadata
 import org.krost.unidrive.sync.ProfileInfo
+import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.generateProfileToml
 import org.krost.unidrive.sync.isProfileAuthenticated
@@ -432,7 +433,7 @@ class ProfileListCommand : Callable<Int> {
         names = ["--json"],
         description = [
             "Print the profiles as one JSON object: {\"default_profile\":...,\"profiles\":[{name, type, mode, label, " +
-                "sync_root, sync_path, hydration_cache_max_bytes, daemon_poll_seconds, honor_gitignore, ignore_rules, " +
+                "sync_root (mount_root instead for a mount profile), sync_path, hydration_cache_max_bytes, daemon_poll_seconds, honor_gitignore, ignore_rules, " +
                 "trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, authority_url, application_id, xtra_algorithm_stored, xtra_name_encryption, " +
                 "xtra_name_encryption_acknowledged, xtra_name_encryption_available, xtra_name_disclaimer_version, " +
                 "require_presence (the profile's own value), require_presence_effective (own, else [general], else off), auth}]}. " +
@@ -469,12 +470,12 @@ class ProfileListCommand : Callable<Int> {
             return 0
         }
 
-        println("%-20s %-10s %-30s %s".format("PROFILE", "TYPE", "SYNC ROOT", "AUTH"))
-        println(GlyphRenderer.boxHorizontal().repeat(75))
+        println("%-20s %-10s %-7s %-30s %s".format("PROFILE", "TYPE", "MODE", "ROOT", "AUTH"))
+        println(GlyphRenderer.boxHorizontal().repeat(83))
         val dash = GlyphRenderer.dash()
         for ((name, rp) in raw.providers.toSortedMap()) {
             val type = rp.type ?: name
-            val syncRoot = rp.sync_root ?: SyncConfig.defaultSyncRoot(type).toString()
+            val syncRoot = listedRoot(name, raw, rp, type)
             val authLabel =
                 when (authState(main, name, rp)) {
                     "ok" -> AnsiHelper.green(GlyphRenderer.tick())
@@ -483,7 +484,7 @@ class ProfileListCommand : Callable<Int> {
                     "none" -> AnsiHelper.yellow("${GlyphRenderer.warn()} no credentials in ${main.configBaseDir().resolve(name)}")
                     else -> AnsiHelper.dim(dash)
                 }
-            println("%-20s %-10s %-30s %s".format(name, type, syncRoot, authLabel))
+            println("%-20s %-10s %-7s %-30s %s".format(name, type, rp.mode ?: dash, syncRoot, authLabel))
         }
         return 0
     }
@@ -509,6 +510,17 @@ class ProfileListCommand : Callable<Int> {
         return if (credentialNeedsReauth(health)) "expired" else "ok"
     }
 
+    private fun listedMode(rp: org.krost.unidrive.sync.RawProvider): ProfileMode? = runCatching { ProfileMode.fromConfig(rp.mode) }.getOrNull()
+
+    private fun listedRoot(
+        name: String,
+        raw: org.krost.unidrive.sync.RawSyncConfig,
+        rp: org.krost.unidrive.sync.RawProvider,
+        type: String,
+    ): String =
+        runCatching { SyncConfig.resolveProfile(name, raw).syncRoot.toString() }
+            .getOrElse { rp.sync_root ?: raw.general.sync_root ?: SyncConfig.defaultSyncRoot(type).toString() }
+
     private fun profilesJson(
         main: Main,
         raw: org.krost.unidrive.sync.RawSyncConfig,
@@ -525,10 +537,9 @@ class ProfileListCommand : Callable<Int> {
                             put("type", type)
                             // Absent stays absent: a modeless profile is reported as such, never defaulted.
                             put("mode", rp.mode)
-                            val root = rp.sync_root ?: SyncConfig.defaultSyncRoot(type).toString()
-                            put("sync_root", root)
-                            // #65 P9: a mount profile's root under its mount name; sync_root stays for one contract version.
-                            if (rp.mode == "mount") put("mount_root", root)
+                            val root = listedRoot(name, raw, rp, type)
+                            // #1413 (contract level 39): a mount profile's root under its mount name only; the TOML key stays sync_root.
+                            put(if (listedMode(rp) == ProfileMode.MOUNT) "mount_root" else "sync_root", root)
                             for (spec in ProfileSettings.SPECS) put(spec.key, spec.read(rp))
                             // #1553: the policy the profile's daemon runs with (its own value, else [general]'s); null when
                             // either value is not one of the three, never a made-up one.

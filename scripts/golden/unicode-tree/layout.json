@@ -1,9 +1,13 @@
 {
-  "id": "golden-unicode-v2",
+  "id": "golden-unicode-v3",
   "maxSegments": 7,
+  "maxPathUnits": 160,
+  "longPathHazards": ["hazards/deep-and-long-path", "hazards/long-names"],
   "notes": [
     "Names are literal UTF-8 unless they use a token: {U+XXXX} is one code point, {rep:X:N} repeats X N times, \"nf\": \"NFD\" or \"NFC\" on a file or dir name normalises that name.",
     "Every path below the golden root has at most maxSegments segments (directories plus the file name).",
+    "Every relative path is at most maxPathUnits UTF-16 code units long, so a root of up to 100 characters stays under the 260 of Windows; only the directories listed in longPathHazards test longer paths on purpose and are exempt.",
+    "A file takes its content from hex (bytes as hex digits), else bytes (pseudo-random), else text. Text files with plain true are exactly the text (plus a line end unless raw); binary stubs carry only the magic numbers of their type, no type is a working file.",
     "text files end with their own relative path unless plain is true; bytes files are deterministic pseudo-random; no file is larger than 1,000,000 bytes."
   ],
   "nodes": [
@@ -396,6 +400,143 @@
       "emptyDirs": ["empty-dir", "空のフォルダ", "📭", "{rep:ж:50}"]
     },
 
+    {
+      "dir": ["types", "web-and-data"],
+      "files": [
+        { "name": "sample.html", "text": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true },
+        { "name": "sample.htm", "text": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true },
+        { "name": "sample.xhtml", "text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!DOCTYPE html>\n<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true },
+        { "name": "sample.mht", "text": "MIME-Version: 1.0\nContent-Type: multipart/related; boundary=\"golden\"\n\n--golden\nContent-Type: text/html; charset=utf-8\n\n<html><body>golden-unicode-v3</body></html>\n--golden--", "plain": true },
+        { "name": "sample.mhtml", "text": "MIME-Version: 1.0\nContent-Type: multipart/related; boundary=\"golden\"\n\n--golden\nContent-Type: text/html; charset=utf-8\n\n<html><body>golden-unicode-v3</body></html>\n--golden--", "plain": true },
+        { "name": "sample.svg", "text": "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\" fill=\"#808080\"/></svg>", "plain": true },
+        { "name": "sample.xml", "text": "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<golden id=\"golden-unicode-v3\"/>", "plain": true },
+        { "name": "sample.json", "text": "{\"golden\": \"golden-unicode-v3\"}", "plain": true },
+        { "name": "sample.css", "text": "body { margin: 0; }", "plain": true },
+        { "name": "sample.js", "text": "console.log(\"golden-unicode-v3\");", "plain": true },
+        { "name": "sample.md", "text": "# golden-unicode-v3", "plain": true },
+        { "name": "sample.csv", "text": "a,b\n1,2", "plain": true },
+        { "name": "sample.tsv", "text": "a\tb\n1\t2", "plain": true }
+      ]
+    },
+    {
+      "dir": ["types", "shell"],
+      "files": [
+        { "name": "sample.lnk", "bytes": 64 },
+        { "name": "sample.url", "text": "[InternetShortcut]\nURL=https://example.invalid/golden", "plain": true },
+        { "name": "sample.library-ms", "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<libraryDescription xmlns=\"http://schemas.microsoft.com/windows/2009/library\"><name>golden</name></libraryDescription>", "plain": true },
+        { "name": "sample.search-ms", "text": "<?xml version=\"1.0\"?>\n<persistedQuery version=\"1.0\"><query><kind>golden</kind></query></persistedQuery>", "plain": true },
+        { "name": "sample.searchConnector-ms", "text": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<searchConnectorDescription xmlns=\"http://schemas.microsoft.com/windows/2009/searchConnector\"><description>golden</description></searchConnectorDescription>", "plain": true },
+        { "name": "sample.theme", "text": "[Theme]\nDisplayName=golden", "plain": true },
+        { "name": "sample.ini", "text": "[golden]\nid=golden-unicode-v3", "plain": true },
+        { "name": "desktop.ini", "text": "[.ShellClassInfo]\nInfoTip=golden-unicode-v3", "plain": true }
+      ]
+    },
+    {
+      "dir": ["types", "executables-and-scripts"],
+      "files": [
+        { "name": "sample.exe", "bytes": 64 },
+        { "name": "sample.dll", "bytes": 64 },
+        { "name": "sample.com", "bytes": 64 },
+        { "name": "sample.scr", "bytes": 64 },
+        { "name": "sample.cpl", "bytes": 64 },
+        { "name": "sample.msi", "hex": "d0cf11e0a1b11ae1000000000000000000000000000000000000000000000000" },
+        { "name": "sample.msix", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.appx", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.bat", "text": "@echo off\necho golden-unicode-v3", "plain": true, "eol": "crlf" },
+        { "name": "sample.cmd", "text": "@echo off\necho golden-unicode-v3", "plain": true, "eol": "crlf" },
+        { "name": "sample.ps1", "text": "Write-Output \"golden-unicode-v3\"", "plain": true },
+        { "name": "sample.psm1", "text": "function Get-Golden { \"golden-unicode-v3\" }", "plain": true },
+        { "name": "sample.vbs", "text": "WScript.Echo \"golden-unicode-v3\"", "plain": true, "eol": "crlf" },
+        { "name": "sample.wsf", "text": "<job><script language=\"VBScript\">WScript.Echo \"golden-unicode-v3\"</script></job>", "plain": true },
+        { "name": "sample.reg", "text": "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\GoldenUnicodeV3]", "plain": true, "eol": "crlf" },
+        { "name": "sample.jar", "hex": "504b0506000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "dir": ["types", "documents"],
+      "files": [
+        { "name": "sample.txt", "text": "golden-unicode-v3 text file" },
+        { "name": "sample.rtf", "text": "{\\rtf1\\ansi golden-unicode-v3}", "plain": true },
+        { "name": "sample.pdf", "text": "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF", "plain": true },
+        { "name": "sample.doc", "hex": "d0cf11e0a1b11ae1000000000000000000000000000000000000000000000000" },
+        { "name": "sample.docx", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.xls", "hex": "d0cf11e0a1b11ae1000000000000000000000000000000000000000000000000" },
+        { "name": "sample.xlsx", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.ppt", "hex": "d0cf11e0a1b11ae1000000000000000000000000000000000000000000000000" },
+        { "name": "sample.pptx", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.odt", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.ods", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.one", "bytes": 64 }
+      ]
+    },
+    {
+      "dir": ["types", "archives-and-disk-images"],
+      "files": [
+        { "name": "sample.zip", "hex": "504b0506000000000000000000000000000000000000" },
+        { "name": "sample.7z", "hex": "377abcaf271c0004000000000000000000000000000000000000000000000000" },
+        { "name": "sample.rar", "hex": "526172211a07000000000000000000" },
+        { "name": "sample.cab", "hex": "4d5343460000000000000000000000000000000000000000000000000000000000000000" },
+        { "name": "sample.tar", "bytes": 64 },
+        { "name": "sample.gz", "hex": "1f8b08000000000000ff0300000000000000000000" },
+        { "name": "sample.iso", "bytes": 64 },
+        { "name": "sample.vhd", "bytes": 64 },
+        { "name": "sample.vhdx", "hex": "7668647866696c65000000000000000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "dir": ["types", "media"],
+      "files": [
+        { "name": "sample.jpg", "hex": "ffd8ffe000104a46494600010100000100010000ffd9" },
+        { "name": "sample.jpeg", "hex": "ffd8ffe000104a46494600010100000100010000ffd9" },
+        { "name": "sample.png", "hex": "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c636868680000030401814bd3d2100000000049454e44ae426082" },
+        { "name": "sample.gif", "hex": "47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b" },
+        { "name": "sample.webp", "hex": "524946460c000000574542505650382000000000" },
+        { "name": "sample.heic", "hex": "00000018667479706865696300000000686569636d696631" },
+        { "name": "sample.bmp", "hex": "424d1e000000000000001a0000000c0000000100010001001800ffffff00" },
+        { "name": "sample.ico", "hex": "00000100010001010000010018000000000016000000" },
+        { "name": "sample.tif", "hex": "49492a00080000000000000000000000" },
+        { "name": "sample.mp3", "hex": "494433030000000000fffb90000000000000000000" },
+        { "name": "sample.wav", "hex": "524946462400000057415645666d7420100000000100010044ac000088580100020010006461746100000000" },
+        { "name": "sample.m4a", "hex": "00000018667479704d344120000000004d34412069736f6d" },
+        { "name": "sample.flac", "hex": "664c61438000002200000000000000000000000000000000000000000000000000000000000000000000" },
+        { "name": "sample.mp4", "hex": "000000186674797069736f6d0000020069736f6d6d703431" },
+        { "name": "sample.mov", "hex": "0000001466747970717420200000000071742020" },
+        { "name": "sample.mkv", "hex": "1a45dfa300000000000000000000000000000000000000000000000000000000" },
+        { "name": "sample.avi", "hex": "524946460400000041564920" }
+      ]
+    },
+    {
+      "dir": ["types", "mail-and-calendar"],
+      "files": [
+        { "name": "sample.eml", "text": "From: a@example.invalid\nTo: b@example.invalid\nSubject: golden\n\ngolden-unicode-v3", "plain": true, "eol": "crlf" },
+        { "name": "sample.msg", "hex": "d0cf11e0a1b11ae1000000000000000000000000000000000000000000000000" },
+        { "name": "sample.ics", "text": "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//golden//EN\nEND:VCALENDAR", "plain": true, "eol": "crlf" },
+        { "name": "sample.vcf", "text": "BEGIN:VCARD\nVERSION:3.0\nFN:Golden\nEND:VCARD", "plain": true, "eol": "crlf" }
+      ]
+    },
+    {
+      "dir": ["types", "development"],
+      "files": [
+        { "name": "sample.sln", "text": "Microsoft Visual Studio Solution File, Format Version 12.00", "plain": true },
+        { "name": "sample.csproj", "text": "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>", "plain": true },
+        { "name": "sample.kt", "text": "fun main() = println(\"golden-unicode-v3\")", "plain": true },
+        { "name": "sample.py", "text": "print(\"golden-unicode-v3\")", "plain": true },
+        { "name": "sample.sh", "text": "#!/bin/sh\necho golden-unicode-v3", "plain": true },
+        { "name": ".gitignore", "text": "*.tmp", "plain": true },
+        { "name": "noextension", "text": "a name with no extension" }
+      ]
+    },
+    {
+      "dir": ["types", "content-vs-extension"],
+      "files": [
+        { "name": "agrees.html", "text": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true },
+        { "name": "html-text.txt", "text": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true },
+        { "name": "binary-bytes.html", "bytes": 64 },
+        { "name": "empty.html", "bytes": 0 },
+        { "name": "upper.HTML", "text": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true },
+        { "name": "mixed.Html", "text": "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><title>golden</title></head><body><p>golden-unicode-v3</p></body></html>", "plain": true }
+      ]
+    },
     {
       "dir": ["binary", "sizes"],
       "files": [
