@@ -26,15 +26,15 @@
     Needs PowerShell 7; ASCII only.
 
 .EXAMPLE
-    pwsh verify.ps1 -Root <mount>\_INBOX\golden-unicode-v2 -StrictMtime -MaxLines 100000 > verify.out
-    pwsh compare-expected.ps1 -Expected expected\golden-unicode-v2@67a4236+b564eda.tsv -Tool verify -Findings verify.out
+    pwsh verify.ps1 -Root <mount>\_INBOX\golden-unicode-v3 -StrictMtime -MaxLines 100000 > verify.out
+    pwsh compare-expected.ps1 -Expected expected\golden-unicode-v3@67a4236+b564eda.tsv -Tool verify -Findings verify.out
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Expected,
     [Parameter(Mandatory)][ValidatePattern('^(verify|daemon-view|remote-live)(:[a-z0-9-]+)?$')][string]$Tool,
     [Parameter(Mandatory)][string]$Findings,
-    [string]$Root = 'golden-unicode-v2',
+    [string]$Root = 'golden-unicode-v3',
     [switch]$FailOnStale,
     [int]$MaxLines = 80
 )

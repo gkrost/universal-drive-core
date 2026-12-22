@@ -81,6 +81,7 @@ def load_manifest(path):
 def build_plan(layout):
     spec = json.loads(Path(layout).read_text(encoding='utf-8'))
     sid, max_seg = spec['id'], int(spec['maxSegments'])
+    budget, long_ok = int(spec['maxPathUnits']), list(spec.get('longPathHazards') or [])
     default_mtime = parse_utc('2026-01-01T12:00:00Z')
     dirs, files = set(), []
 
@@ -101,6 +102,11 @@ def build_plan(layout):
     for p in list(dirs) + [r for _, r in files]:
         if len(p.split('/')) > max_seg:
             raise SystemExit(f'Path has more than {max_seg} segments: {to_ascii(p)}')
+    # the path budget counts UTF-16 code units (what Windows counts); only the marked hazards may exceed it
+    for p in list(dirs) + [r for _, r in files]:
+        units = len(p.encode('utf-16-le')) // 2
+        if units > budget and not any(p == h or p.startswith(h + '/') for h in long_ok):
+            raise SystemExit(f'Path has {units} UTF-16 code units (budget {budget}): {to_ascii(p)}')
     seen = {}
     for p in list(dirs) + [r for _, r in files]:
         k = upper_invariant(p)
@@ -141,7 +147,9 @@ def build_plan(layout):
 
     rows = [{'kind': 'D', 'size': '-', 'hash': '-', 'mtime': '-', 'path': d, 'data': None, 'mt': None} for d in dirs]
     for f, rel in files:
-        if f.get('bytes') is not None:
+        if f.get('hex') is not None:
+            data = bytes.fromhex(''.join(str(f['hex']).split()))
+        elif f.get('bytes') is not None:
             data = new_bytes(int(f['bytes']), str(f['seed']) if f.get('seed') else f'{sid}|{rel}', bool(f.get('zeros')))
         else:
             data = encode_text(f, rel)
@@ -151,6 +159,7 @@ def build_plan(layout):
         rows.append({'kind': 'F', 'size': len(data), 'hash': hashlib.sha256(data).hexdigest(), 'mtime': utc(mt), 'path': rel, 'data': data, 'mt': mt})
     rows.sort(key=lambda r: utf16_key(r['path']))
     manifest = f'#{sid} manifest: kind, size, sha256, mtime_utc, form, path_ascii, path (UTF-8, LF)\n'
+    manifest += f"#path budget: {budget} UTF-16 code units; long-path hazards (exempt): {' '.join(long_ok)}\n"
     for r in rows:
         manifest += f"{r['kind']}\t{r['size']}\t{r['hash']}\t{r['mtime']}\t{get_form(r['path'])}\t{to_ascii(r['path'])}\t{r['path']}\n"
     return sid, rows, manifest.encode('utf-8')
@@ -203,9 +212,9 @@ def verify_tree(root, manifest, size_only=False, strict_mtime=False):
     actual = {}
     for d, dn, fn in os.walk(root):
         for n in dn + fn:
-            if n in ('desktop.ini', 'Thumbs.db'):
-                continue
             p = os.path.join(d, n)
+            if n in ('desktop.ini', 'Thumbs.db') and os.path.relpath(p, root).replace(os.sep, '/') not in expected:
+                continue  # the shell makes these; the manifest's own desktop.ini is a golden file
             actual[os.path.relpath(p, root)] = os.path.isdir(p) and not os.path.islink(p)
     counts = dict.fromkeys(['MISSING', 'EXTRA', 'FORM', 'CASE', 'SIZE', 'HASH', 'MTIME', 'KIND', 'OK'], 0)
     findings = []
@@ -300,7 +309,7 @@ def cmd_verify(a):
 
 
 # ---- compare -----------------------------------------------------------------------------------------------------------------------
-def compare_findings(expected_file, tool, lines, root='golden-unicode-v2', fail_on_stale=False, max_lines=80):
+def compare_findings(expected_file, tool, lines, root='golden-unicode-v3', fail_on_stale=False, max_lines=80):
     """Returns (exit_code, output_lines)."""
     if not TOOL_RE.match(tool):
         raise SystemExit(f'unknown tool {tool}')
@@ -685,7 +694,7 @@ def cmd_selftest(a):
                     f'daemon-view{T}ERROR{T}binary/sizes/b0000000.bin{T}gkrost/unidrive#485', f'verify:mirror{T}MISSING{T}empty/*{T}gkrost/unidrive#500{T}only on the mirror']
         vo = ['MTIME  binary/sizes/b0000000.bin: expected 2026-01-01T12:00:00Z, found 2026-10-03T06:46:35Z', 'MTIME  african/a.txt: expected 2026-01-01T12:00:00Z, found 2026-10-03T06:34:36Z',
               'SIZE  cats/x [final].txt: expected 10, found 9', 'expected 539, found 539: ok 536, missing 0, extra 0, form 0, case 0, size 1, hash 0, kind 0, mtime 2']
-        pre = '/_INBOX/golden-unicode-v2/'
+        pre = '/_INBOX/golden-unicode-v3/'
         do_ = ['09:31:35  entries 138/534, pending 2, error 2, no remote id 2, leaked 1', f'LEAK     {pre}african/{{U+1E900}}/{{U+1E901}}/f.txt  listed under  {pre}african/{{U+1E900}}',
                f'NFCMERGE {pre}hazards/nfc-nfd-twins/cafe{{U+0301}}.txt  ->  one row with  {pre}hazards/nfc-nfd-twins/caf{{U+00E9}}.txt', f'MISSING  {pre}cats/{{U+1F431}}', 'findings: 3']
         cc = [
@@ -861,11 +870,11 @@ def main():
     v = sp.add_parser('verify'); v.add_argument('root'); v.add_argument('--manifest', default=man); v.add_argument('--size-only', action='store_true')
     v.add_argument('--strict-mtime', action='store_true'); v.add_argument('--max-lines', type=int, default=80); v.set_defaults(f=cmd_verify)
     c = sp.add_parser('compare'); c.add_argument('--expected', required=True); c.add_argument('--tool', required=True); c.add_argument('--findings', required=True)
-    c.add_argument('--root', default='golden-unicode-v2'); c.add_argument('--fail-on-stale', action='store_true'); c.add_argument('--max-lines', type=int, default=80); c.set_defaults(f=cmd_compare)
-    d = sp.add_parser('daemon-view'); d.add_argument('--profile', required=True); d.add_argument('--prefix', default='/_INBOX/golden-unicode-v2'); d.add_argument('--manifest', default=man)
+    c.add_argument('--root', default='golden-unicode-v3'); c.add_argument('--fail-on-stale', action='store_true'); c.add_argument('--max-lines', type=int, default=80); c.set_defaults(f=cmd_compare)
+    d = sp.add_parser('daemon-view'); d.add_argument('--profile', required=True); d.add_argument('--prefix', default='/_INBOX/golden-unicode-v3'); d.add_argument('--manifest', default=man)
     d.add_argument('--watch', action='store_true'); d.add_argument('--timeout', type=int, default=600); d.add_argument('--max-lines', type=int, default=60)
     d.add_argument('--config-dir'); d.add_argument('--socket'); d.set_defaults(f=cmd_daemon_view)
-    r = sp.add_parser('remote-live'); r.add_argument('--profile', required=True); r.add_argument('--prefix', default='/_INBOX/golden-unicode-v2'); r.add_argument('--subtree')
+    r = sp.add_parser('remote-live'); r.add_argument('--profile', required=True); r.add_argument('--prefix', default='/_INBOX/golden-unicode-v3'); r.add_argument('--subtree')
     r.add_argument('--manifest', default=man); r.add_argument('--launcher'); r.add_argument('--max-lines', type=int, default=80); r.set_defaults(f=cmd_remote_live)
     s = sp.add_parser('selftest'); s.add_argument('--work'); s.add_argument('--only', choices=['all', 'verify', 'compare'], default='all'); s.add_argument('--keep', action='store_true'); s.set_defaults(f=cmd_selftest)
     u = sp.add_parser('run'); u.add_argument('--localfs', action='store_true', help='isolated localfs profile, own daemon and mount')

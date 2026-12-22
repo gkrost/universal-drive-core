@@ -15,14 +15,14 @@
     ASCII-only path are still checked, which covers the top-level groups and all of hazards/*. daemon-view.ps1 covers the rest.
 
 .PARAMETER Profile  engine profile
-.PARAMETER Prefix   where the golden folder lives in the cloud, default /_INBOX/golden-unicode-v2
+.PARAMETER Prefix   where the golden folder lives in the cloud, default /_INBOX/golden-unicode-v3
 .PARAMETER Subtree  walk only this top-level group of the golden tree
 .PARAMETER Launcher the engine launcher, default %LOCALAPPDATA%\unidrive\unidrive.ps1
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$Profile,
-    [string]$Prefix = '/_INBOX/golden-unicode-v2',
+    [string]$Prefix = '/_INBOX/golden-unicode-v3',
     [string]$Subtree,
     [string]$Manifest = (Join-Path $PSScriptRoot 'manifest.tsv'),
     [string]$Launcher = (Join-Path $env:LOCALAPPDATA 'unidrive\unidrive.ps1'),
