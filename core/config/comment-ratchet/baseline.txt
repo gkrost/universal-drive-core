@@ -4,7 +4,7 @@
 # say less in the code instead (policy: docs/audits/comment-density.md).
 app/cli 7355
 app/cli-spi 51
-app/core 3078
+app/core 3077
 app/engine-core 6255
 app/hydration 5015
 app/ipc-model 292
