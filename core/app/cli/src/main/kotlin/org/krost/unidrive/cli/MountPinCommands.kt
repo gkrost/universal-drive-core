@@ -5,7 +5,9 @@ import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.clearAllPinned
+import java.io.IOException
 import java.nio.file.Files
+import java.sql.SQLException
 
 /**
  * gkrost/universal-drive-core#1450 B2: `pin` and `unpin` on a mount profile. `pin` asks the profile's daemon
@@ -49,13 +51,21 @@ internal fun Main.mountPinListing(): Int {
             } finally {
                 db.close()
             }
-        } catch (e: Exception) {
-            System.err.println("pin: cannot read the stored pin rules: ${e.message ?: e::class.simpleName}")
-            return 1
+        } catch (e: SQLException) {
+            return pinRulesUnreadable(e)
+        } catch (e: IllegalStateException) {
+            return pinRulesUnreadable(e)
+        } catch (e: IOException) {
+            return pinRulesUnreadable(e)
         }
     if (rules.isEmpty()) return 0.also { println("No pin rules stored for this profile.") }
     for ((pattern, pinned) in rules) println(if (pinned) pattern else "!$pattern")
     return 0
+}
+
+private fun pinRulesUnreadable(e: Exception): Int {
+    System.err.println("pin: cannot read the stored pin rules: ${e.message ?: e::class.simpleName}")
+    return 1
 }
 
 internal fun mountUnpin(

@@ -10,7 +10,7 @@ app/hydration 5015
 app/ipc-model 292
 app/sync 5751
 app/sync-tracking 302
-app/xtra 463
+app/xtra 461
 providers/dropbox 170
 providers/internxt 4010
 providers/localfs 119
