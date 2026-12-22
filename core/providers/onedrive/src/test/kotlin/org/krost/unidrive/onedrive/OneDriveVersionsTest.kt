@@ -46,10 +46,16 @@ class OneDriveVersionsTest {
         return OneDriveProvider(config, graphApi = api) to engine
     }
 
+    private fun item(id: String, name: String) = """{"id":"$id","name":"$name","parentReference":{"path":"/drive/root:"}}"""
+
     private fun graph(restoreStatus: HttpStatusCode = HttpStatusCode.NoContent): suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData =
         { request ->
             val path = request.url.encodedPath
             when {
+                request.method == HttpMethod.Get && path.endsWith("root:/doc.txt") -> respond(item("FILE1", "doc.txt"), HttpStatusCode.OK, json)
+                request.method == HttpMethod.Get && path.endsWith("root:/gone.txt") -> respond("""{"error":{"code":"itemNotFound"}}""", HttpStatusCode.NotFound, json)
+                request.method == HttpMethod.Get && path.endsWith("root:/moved.txt") -> respond(item("FILE1", "moved.txt"), HttpStatusCode.OK, json)
+                request.method == HttpMethod.Get && path.endsWith("root:/a.txt") -> respond(item("OTHER", "a.txt"), HttpStatusCode.OK, json)
                 request.method == HttpMethod.Get && path.endsWith("/items/FILE1/versions") && "skiptoken" in request.url.toString() -> respond(page2, HttpStatusCode.OK, json)
                 request.method == HttpMethod.Get && path.endsWith("/items/FILE1/versions") -> respond(page1, HttpStatusCode.OK, json)
                 request.method == HttpMethod.Get && path.endsWith("/items/GONE/versions") -> respond("""{"error":{"code":"itemNotFound"}}""", HttpStatusCode.NotFound, json)
@@ -120,6 +126,44 @@ class OneDriveVersionsTest {
             val (provider, _) = provider(graph())
             try {
                 assertFailsWith<RemoteItemNotFoundException> { provider.listVersions("/gone.txt", remoteId = "GONE") }
+            } finally {
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `a restore whose id is no longer the file at the path sends no restore and refreshes nothing`() =
+        runBlocking<Unit> {
+            val (provider, engine) = provider(graph())
+            try {
+                assertFailsWith<RemoteItemNotFoundException> { provider.restoreVersion("/a.txt", "2.0", remoteId = "FILE1") }
+                assertTrue(engine.requestHistory.none { r -> r.method == HttpMethod.Post }, "no restore was sent")
+                assertTrue(engine.requestHistory.none { r -> "/versions" in r.url.encodedPath }, "no version call reached either file")
+            } finally {
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `a list whose id is no longer the file at the path reads no versions`() =
+        runBlocking<Unit> {
+            val (provider, engine) = provider(graph())
+            try {
+                assertFailsWith<RemoteItemNotFoundException> { provider.listVersions("/a.txt", remoteId = "FILE1") }
+                assertTrue(engine.requestHistory.none { r -> "/versions" in r.url.encodedPath })
+            } finally {
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `a file moved after listing is refused at its old path and still restorable at its new one`() =
+        runBlocking<Unit> {
+            val (provider, engine) = provider(graph())
+            try {
+                assertFailsWith<RemoteItemNotFoundException> { provider.restoreVersion("/a.txt", "2.0", remoteId = "FILE1") }
+                assertEquals(VersionRestoreOutcome.Restored("/moved.txt"), provider.restoreVersion("/moved.txt", "2.0", remoteId = "FILE1").served())
+                assertEquals(1, engine.requestHistory.count { r -> r.method == HttpMethod.Post })
             } finally {
                 provider.close()
             }

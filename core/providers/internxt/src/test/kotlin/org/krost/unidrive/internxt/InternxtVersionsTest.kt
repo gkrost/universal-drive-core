@@ -3,11 +3,13 @@ package org.krost.unidrive.internxt
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
 import org.krost.unidrive.RemoteVersion
+import org.krost.unidrive.VersionPruneException
 import org.krost.unidrive.VersionRestoreOutcome
 import org.krost.unidrive.testing.served
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -106,6 +108,20 @@ class InternxtVersionsTest {
             assertEquals(listOf("u1"), outcome.skipped.map { it.id })
             assertEquals(setOf("v1", "v2"), drive.trashed.toSet())
             assertTrue(drive.items.containsKey("u1"), "the user's file stays")
+        }
+
+    @Test
+    fun `a prune that fails on the second trash reports the first as done and the third as not attempted`() =
+        runBlocking<Unit> {
+            val drive = drive()
+            val provider = provider(drive)
+            val asked = provider.listVersions("/report.docx").served().filter { it.id in setOf("v2b", "v2", "v1") }
+            drive.failNext["trash v2"] = 400
+            val failure = assertFailsWith<VersionPruneException> { provider.pruneVersions("/report.docx", asked) }
+            assertEquals(listOf("v2b"), failure.completed.map { it.id })
+            assertEquals("v2", failure.failed.id)
+            assertEquals(listOf("v1"), failure.unattempted.map { it.id })
+            assertEquals(listOf("v2b"), drive.trashed.toList(), "only the first reached the trash")
         }
 
     private val at = Instant.parse("2026-12-01T10:00:00Z")

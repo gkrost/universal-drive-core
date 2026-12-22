@@ -597,6 +597,10 @@ internal class FakeMoveDrive(
                 }
                 request.method == HttpMethod.Post && path.removePrefix("/drive/") == "storage/trash/add" -> {
                     val uuids = Json.parseToJsonElement(body!!).jsonObject["items"]!!.jsonArray.map { it.jsonObject["uuid"]!!.jsonPrimitive.content }
+                    uuids.firstOrNull { failNext.containsKey("trash $it") }?.let { uuid ->
+                        val status = failNext.remove("trash $uuid")!!
+                        return@MockEngine respond("{\"statusCode\":$status,\"message\":\"injected\"}", HttpStatusCode.fromValue(status), fakeJsonHeaders)
+                    }
                     uuids.forEach { items.remove(it) }
                     trashed += uuids
                     respond("{}", HttpStatusCode.OK, fakeJsonHeaders)

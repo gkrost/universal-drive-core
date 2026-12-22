@@ -649,10 +649,24 @@ class OneDriveProvider(
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreOneDriveTrashItem(graphApi, item.id)
 
     override suspend fun listVersions(remotePath: String, remoteId: String?) =
-        CapabilityResult.Success(listOneDriveVersions(graphApi, remoteId ?: getMetadata(remotePath).id))
+        CapabilityResult.Success(listOneDriveVersions(graphApi, versionsItemId(remotePath, remoteId)))
 
     override suspend fun restoreVersion(remotePath: String, versionId: String, remoteId: String?) =
-        CapabilityResult.Success(restoreOneDriveVersion(graphApi, remoteId ?: getMetadata(remotePath).id, versionId, remotePath))
+        CapabilityResult.Success(restoreOneDriveVersion(graphApi, versionsItemId(remotePath, remoteId), versionId, remotePath))
+
+    // A supplied id must still be the file at the path, so the reply never names a path whose file was not the one changed.
+    private suspend fun versionsItemId(remotePath: String, remoteId: String?): String {
+        val atPath =
+            try {
+                getMetadata(remotePath).id
+            } catch (e: GraphApiException) {
+                if (e.statusCode != 404) throw e
+                throw RemoteItemNotFoundException("no file at the path to list or restore versions of", e)
+            }
+        if (remoteId != null && remoteId != atPath) throw RemoteItemNotFoundException("the file at the path is no longer the one with that id")
+        return atPath
+    }
+
     override suspend fun createFolder(path: String): CloudItem {
         rejectUnsupportedName(path)
         val cleanPath = path.removePrefix("/")

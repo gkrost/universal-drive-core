@@ -27,6 +27,15 @@ data class VersionPruneOutcome(
     val skipped: List<RemoteVersion>,
 )
 
+// A prune that failed part-way: [completed] are already in the trash, [failed] is the one that threw, [unattempted] were never tried.
+class VersionPruneException(
+    val completed: List<RemoteVersion>,
+    val failed: RemoteVersion,
+    val unattempted: List<RemoteVersion>,
+    val skipped: List<RemoteVersion>,
+    cause: Throwable,
+) : ProviderException("Prune stopped at version ${failed.id}: ${cause.message}", cause)
+
 fun versionsToPrune(
     versions: List<RemoteVersion>,
     keep: Int?,

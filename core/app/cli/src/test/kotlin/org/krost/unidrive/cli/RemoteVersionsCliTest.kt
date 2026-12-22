@@ -74,6 +74,7 @@ class RemoteVersionsCliTest {
         override var isAuthenticated = true
         val pruned = mutableListOf<List<String>>()
         val restored = mutableListOf<String>()
+        var failPruneOf: String? = null
 
         override fun capabilities(): Set<Capability> = setOf(Capability.RemoteVersions, Capability.RemoteVersionsPrune)
 
@@ -91,6 +92,11 @@ class RemoteVersionsCliTest {
         }
 
         override suspend fun pruneVersions(remotePath: String, versions: List<RemoteVersion>, remoteId: String?): CapabilityResult<VersionPruneOutcome> {
+            failPruneOf?.let { bad ->
+                val at = versions.indexOfFirst { it.id == bad }
+                pruned += versions.take(at).map { it.id }
+                throw org.krost.unidrive.VersionPruneException(versions.take(at), versions[at], versions.drop(at + 1), emptyList(), RuntimeException("boom"))
+            }
             pruned += versions.map { it.id }
             return CapabilityResult.Success(VersionPruneOutcome(versions, emptyList()))
         }
@@ -166,6 +172,26 @@ class RemoteVersionsCliTest {
         assertEquals(0, run(provider, "prune", "/a.txt", "--older-than", "30", "--apply", "--yes"))
         assertEquals(listOf(listOf("v50")), provider.pruned)
         assertTrue("Moved 1 version(s) to the provider's trash." in stdout(), stdout())
+    }
+
+    @Test
+    fun `prune --apply lists the selection as selected, and as pruned only after the provider did it`() {
+        val provider = Versions(sample)
+        assertEquals(0, run(provider, "prune", "/a.txt", "--keep", "1", "--apply", "--yes"))
+        val text = stdout()
+        assertTrue(Regex("""(?m)^selected\s.*\sv50$""").containsMatchIn(text), text)
+        assertTrue(Regex("""(?m)^pruned\s+v50$""").containsMatchIn(text), text)
+    }
+
+    @Test
+    fun `a prune failing on the second of three reports one pruned, one failed and one not attempted`() {
+        val three = sample + RemoteVersion("v9", now.minus(Duration.ofDays(900)), 1L, archived = now.minus(Duration.ofDays(900)))
+        val provider = Versions(three).also { it.failPruneOf = "v50" }
+        assertNotEquals(0, run(provider, "prune", "/a.txt", "--keep", "1", "--apply", "--yes"))
+        val text = stdout()
+        val done = Regex("""(?m)^(pruned|FAILED|not attempted)\s+(\S+)$""").findAll(text).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        assertEquals(listOf("pruned" to "v5", "FAILED" to "v50", "not attempted" to "v9"), done, text)
+        assertTrue("then v50 failed" in stderr() && "1 were not attempted" in stderr(), stderr())
     }
 
     @Test

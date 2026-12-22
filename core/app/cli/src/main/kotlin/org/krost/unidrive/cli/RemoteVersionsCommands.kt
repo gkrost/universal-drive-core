@@ -9,6 +9,7 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.RemoteItemNotFoundException
+import org.krost.unidrive.VersionPruneException
 import org.krost.unidrive.VersionRestoreOutcome
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.io.formatSize
@@ -99,13 +100,26 @@ class VersionsPruneCommand : Callable<Int> {
             withRemoteVersionsProvider(main, prune = true) { provider ->
                 val versions = provider.listVersions(path).orVersionsRefusal()
                 val selected = versionsToPrune(versions, keep, olderThanDays?.let(Duration::ofDays), Instant.now())
-                for (v in selected) println("${if (apply) "prune" else "would prune"}  ${v.archived?.let(::stamp) ?: v.modified?.let(::stamp) ?: "?"}  ${v.id}")
+                for (v in selected) println("${if (apply) "selected" else "would prune"}  ${v.archived?.let(::stamp) ?: v.modified?.let(::stamp) ?: "?"}  ${v.id}")
                 if (!apply || selected.isEmpty()) return@withRemoteVersionsProvider "${selected.size} of ${versions.size - 1} older version(s) selected; dry run, nothing moved (pass --apply)."
                 if (!yes) {
                     val confirm = console() ?: throw LifecycleError("confirmation_required", "pruning versions needs a confirmation: run this on a console, or pass --yes")
                     if (!confirm("Move ${selected.size} version(s) of '$path' to the provider's trash?")) throw LifecycleError("cancelled", "nothing was pruned")
                 }
-                val outcome = provider.pruneVersions(path, selected).orVersionsRefusal(Capability.RemoteVersionsPrune)
+                val outcome =
+                    try {
+                        provider.pruneVersions(path, selected).orVersionsRefusal(Capability.RemoteVersionsPrune)
+                    } catch (e: VersionPruneException) {
+                        for (v in e.completed) println("pruned  ${v.id}")
+                        println("FAILED  ${e.failed.id}")
+                        for (v in e.unattempted) println("not attempted  ${v.id}")
+                        throw LifecycleError(
+                            "prune_incomplete",
+                            "${e.completed.size} version(s) were moved to the provider's trash, then ${e.failed.id} failed (${e.cause?.message}); ${e.unattempted.size} were not attempted",
+                            e,
+                        )
+                    }
+                for (v in outcome.trashed) println("pruned  ${v.id}")
                 "Moved ${outcome.trashed.size} version(s) to the provider's trash" + (if (outcome.skipped.isEmpty()) "." else "; ${outcome.skipped.size} were no longer versions of the file and were left alone.")
             }
         println(line)

@@ -1,5 +1,6 @@
 package org.krost.unidrive.internxt
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.krost.unidrive.CloudItem
@@ -7,6 +8,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.RemoteItemNotFoundException
 import org.krost.unidrive.RemoteVersion
+import org.krost.unidrive.VersionPruneException
 import org.krost.unidrive.VersionPruneOutcome
 import org.krost.unidrive.VersionRestoreOutcome
 import java.time.Instant
@@ -50,6 +52,7 @@ internal class InternxtVersions(
         return VersionRestoreOutcome.Restored(remotePath)
     }
 
+    @Suppress("TooGenericExceptionCaught") // a failed trash leaves as a VersionPruneException naming what was done
     suspend fun prune(
         remotePath: String,
         versions: List<RemoteVersion>,
@@ -57,11 +60,19 @@ internal class InternxtVersions(
     ): VersionPruneOutcome {
         val archives = snapshot(remotePath, remoteId).archives.associateBy { it.item.id }
         val (present, gone) = versions.partition { it.id in archives }
-        for (version in present) {
+        val done = ArrayList<RemoteVersion>()
+        for ((index, version) in present.withIndex()) {
             val item = archives.getValue(version.id).item
-            provider.deleteById(item.id, sibling(remotePath, item.name))
+            try {
+                provider.deleteById(item.id, sibling(remotePath, item.name))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw VersionPruneException(done, version, present.drop(index + 1), gone, e)
+            }
+            done += version
         }
-        return VersionPruneOutcome(trashed = present, skipped = gone)
+        return VersionPruneOutcome(trashed = done, skipped = gone)
     }
 
     private class Archive(
