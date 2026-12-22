@@ -356,7 +356,7 @@ engine retries. See [the event format and measurement limits](docs/logging.md#su
 
 ## Project state
 
-What is open is in the [issue tracker](https://github.com/gkrost/universal-drive-core/issues): priority labels `P1`–`P3`, kind labels `bug`, `enhancement`, `security`, `documentation` and `epic`, and `ready for development` / `post-MVP` for the state. Releases are on the [releases page](https://github.com/gkrost/universal-drive-core/releases) (the latest is v0.0.9, a preview).
+What is open is in the [issue tracker](https://github.com/gkrost/universal-drive-core/issues): priority labels `P1`–`P3`, kind labels `bug`, `enhancement`, `security`, `documentation` and `epic`, and `ready for development` / `post-MVP` for the state. Releases are on the [releases page](https://github.com/gkrost/universal-drive-core/releases) (the latest is v0.0.10, a preview).
 
 ## Issue references
 
