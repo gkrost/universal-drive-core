@@ -94,7 +94,7 @@ val restrictedToMirroredGroups: MavenArtifactRepository.() -> Unit = {
 allprojects {
     group = "org.krost.unidrive"
     // The release workflow publishes the artifacts when the matching tag is pushed.
-    version = "0.0.9"
+    version = "0.0.10"
 
     repositories {
         // Mirrors before mavenCentral — see the long comment in settings.gradle.kts.
