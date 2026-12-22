@@ -6,6 +6,7 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** #1597: holds back a delivery that would move a row the engine changed locally since [listingBegan]; mount merge only. */
 class LocalMoves(
@@ -17,27 +18,30 @@ class LocalMoves(
 
     private val keptBack: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    private val retired = ConcurrentHashMap<String, Pair<String, Long>>()
+    private class Move(val from: String, val to: String, val at: Long)
+
+    private val retired = CopyOnWriteArrayList<Move>()
 
     fun listingBegan(at: Instant) {
         val oldest = minOf(listedSince?.toEpochMilli() ?: Long.MIN_VALUE, at.toEpochMilli())
-        retired.values.removeIf { it.second < oldest }
+        retired.removeIf { it.at < oldest }
         listedSince = at
         keptBack.clear()
     }
 
     /** #1599: a path-keyed move of the engine's gave the item of [fromId] the key [toId]; an older listing still names [fromId]. */
+    @Synchronized
     fun rekeyed(
         fromId: String,
         toId: String,
     ) {
-        retired[fromId] = toId to System.currentTimeMillis()
+        retired += Move(fromId, toId, System.currentTimeMillis())
     }
 
     /** [seen] with the key that now holds each item of it whose key a move retired since the listing began. */
     fun withRekeyed(seen: MutableSet<String>): MutableSet<String> {
         if (retired.isEmpty()) return seen
-        for (from in retired.keys) if (from in seen) successor(from)?.let { seen += it }
+        for (from in retired.map { it.from }.toSet()) if (from in seen) seen += successors(from)
         return seen
     }
 
@@ -46,17 +50,20 @@ class LocalMoves(
         id: String,
         deliveredAt: String,
     ): Boolean {
-        val row = successor(id)?.let(db::getEntryByRemoteId) ?: return false
-        return keepsBack(row, deliveredAt)
+        return successors(id).mapNotNull(db::getEntryByRemoteId).any { keepsBack(it, deliveredAt) }
     }
 
-    private fun successor(id: String): String? {
-        val since = listedSince?.toEpochMilli() ?: return null
-        var key = id
-        repeat(retired.size) {
-            key = retired[key]?.takeIf { it.second >= since }?.first ?: return key.takeIf { it != id }
-        }
-        return key.takeIf { it != id }
+    private fun successors(id: String): Set<String> {
+        val since = listedSince?.toEpochMilli() ?: return emptySet()
+        val moves = retired.filter { it.at >= since }
+        return moves.indices
+            .filter { moves[it].from == id }
+            .mapNotNull { start ->
+                var at = start
+                var key = moves[at].to
+                while (true) key = moves.drop(at + 1).firstOrNull { it.from == key }?.also { at = moves.indexOf(it) }?.to ?: break
+                key.takeIf { it != id }
+            }.toSet()
     }
 
     fun keepsBack(

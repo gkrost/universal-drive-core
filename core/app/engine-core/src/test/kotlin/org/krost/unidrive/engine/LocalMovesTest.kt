@@ -138,6 +138,37 @@ class LocalMovesTest {
     }
 
     @Test
+    fun `a round trip a to b to a still names the live a for a listing that saw b`() {
+        moves.listingBegan(began)
+        row("/a", "/a", folder = true, by = "local", at = Instant.now())
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/b", "/a")
+
+        assertEquals(setOf("/b", "/a"), moves.withRekeyed(mutableSetOf("/b")))
+        assertTrue(moves.keepsBackRetired("/b", "/b"))
+    }
+
+    @Test
+    fun `a round trip names nothing new for a listing that saw a before both moves`() {
+        moves.listingBegan(began)
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/b", "/a")
+
+        assertEquals(setOf("/a"), moves.withRekeyed(mutableSetOf("/a")))
+    }
+
+    @Test
+    fun `a second item reusing a retired key keeps the first item's successor`() {
+        moves.listingBegan(began)
+        moves.rekeyed("/a", "/b")
+        moves.rekeyed("/c", "/a")
+        moves.rekeyed("/a", "/d")
+
+        assertEquals(setOf("/a", "/b", "/d"), moves.withRekeyed(mutableSetOf("/a")))
+        assertEquals(setOf("/c", "/d"), moves.withRekeyed(mutableSetOf("/c")))
+    }
+
+    @Test
     fun `a key retired before the listing began names nothing, and the next listing forgets it`() {
         moves.rekeyed("/a", "/b")
         row("/b", "/b", folder = true, by = "local", at = Instant.now())
