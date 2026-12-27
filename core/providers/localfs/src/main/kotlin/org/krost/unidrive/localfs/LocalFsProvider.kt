@@ -40,9 +40,8 @@ import org.krost.unidrive.io.withLocalIoRetry
 /** The [ContentProof.method] of a localfs answer: both files were read and compared byte for byte. */
 internal const val METHOD_BYTE_COMPARE = "byte_compare"
 
-// A staging file older than this has no writer: it is the orphan of an engine killed mid-upload. Safe because every
-// write of a live copy refreshes the staging file's mtime and nothing else sets it (the source's mtime goes onto the
-// placed file only after the placement).
+// A staging file without a record (StagingRecords) that is older than this has no writer: every write of a live copy
+// refreshes its mtime and nothing else sets it (the source's mtime goes onto the placed file).
 private const val STALE_STAGING_MAX_AGE_MS = 60L * 60 * 1000
 
 /**
@@ -57,6 +56,7 @@ class LocalFsProvider(
 ) : CloudProvider {
     private val log = LoggerFactory.getLogger(LocalFsProvider::class.java)
     private val rootNorm: Path = root.toAbsolutePath().normalize()
+    private val stagingRecords = StagingRecords(rootSeenMarker?.resolveSibling(StagingRecords.DIR_NAME), rootNorm)
 
     override val id: String = "localfs"
     override val displayName: String = "Local Filesystem"
@@ -75,7 +75,6 @@ class LocalFsProvider(
             if (token != null) {
                 throw ProviderException("localfs $token: $rootNorm is not usable as a sync root")
             }
-            // Before any upload of this process stages a file of its own.
             sweepStaleStagingUnderRoot()
         }
         rootSeenMarker?.let { rememberRoot(it) }
@@ -243,9 +242,8 @@ class LocalFsProvider(
         }
     }
 
-    // Removes a staging file no upload in flight owns: a true staging name (a bare `x.unidrive-tmp` is a user file),
-    // a regular file (a link is never followed), untouched for STALE_STAGING_MAX_AGE_MS. Best effort: a file that
-    // cannot be removed (its writer came back, a scanner holds it, another sweep got it first) waits for the next sweep.
+    // A true staging name (a bare `x.unidrive-tmp` is a user file), a regular file (a link is never followed), untouched for
+    // STALE_STAGING_MAX_AGE_MS. Best effort: a file that cannot be removed waits for the next sweep.
     private fun dropIfStaleStaging(
         file: Path,
         attrs: BasicFileAttributes,
@@ -260,9 +258,9 @@ class LocalFsProvider(
         }
     }
 
-    // The start-up sweep: one walk of the whole root, using the walk's own attributes (no call per entry); an
-    // unreadable part of the tree is skipped, as the delta walk skips it.
+    // The start-up sweep: one walk of the whole root, with the walk's own attributes; an unreadable part is skipped.
     private fun sweepStaleStagingUnderRoot() {
+        stagingRecords.sweep()
         try {
             Files.walkFileTree(
                 rootNorm,
@@ -286,10 +284,10 @@ class LocalFsProvider(
         }
     }
 
-    // The upload's sweep: one pass over the destination's folder for stale staging siblings of any name (the `.ud-`
-    // form belongs to a long-named destination). Only a staging-shaped name is stat'ed, so a folder without leftovers
-    // pays one directory read, and the uploads pay it, never the listings.
+    // The upload's sweep: one pass over the destination's folder. Only a staging-shaped name is stat'ed, so a folder without
+    // leftovers pays one directory read, and the uploads pay it, never the listings.
     private fun sweepStaleStagingBeside(dest: Path) {
+        stagingRecords.sweep()
         val dir = dest.parent ?: return
         try {
             Files.newDirectoryStream(dir).use { stream ->
@@ -408,15 +406,13 @@ class LocalFsProvider(
         create: Boolean = false,
     ) =
         writeDurably(to, create, Files.getLastModifiedTime(from)) { staging ->
-            // A stream copy, not Files.copy(Path, Path) and no COPY_ATTRIBUTES: on Windows CopyFileEx stamps the source's
-            // (possibly years old) last-write time onto the staging file whatever the options, and a concurrent sweep
-            // then deletes it as stale.
+            // A stream copy, not Files.copy(Path, Path): on Windows CopyFileEx stamps the source's (possibly years old)
+            // last-write time onto the staging file whatever the options, and a concurrent sweep then deletes it as stale.
             Files.newInputStream(from).use { Files.copy(it, staging, StandardCopyOption.REPLACE_EXISTING) }
         }
 
     // fill writes the staging file; finalMtime is the mtime the placed file carries. The copy is made writable before
     // the flush: a read-only copy can be neither flushed nor replaced by the next copy.
-    @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
     private fun writeDurably(
         to: Path,
         create: Boolean,
@@ -424,13 +420,23 @@ class LocalFsProvider(
         fill: (Path) -> Unit,
     ) {
         val staging = to.resolveSibling(stagingSiblingName(to.fileName.toString(), ".${java.util.UUID.randomUUID().toString().take(8)}${FrozenNames.STAGING_SUFFIX}"))
+        stagingRecords.during(staging) { stageAndPlace(staging, to, create, finalMtime, fill) }
+    }
+
+    @Suppress("TooGenericExceptionCaught") // whatever fails, the staging file goes and the failure is rethrown unchanged
+    private fun stageAndPlace(
+        staging: Path,
+        to: Path,
+        create: Boolean,
+        finalMtime: FileTime,
+        fill: (Path) -> Unit,
+    ) {
         try {
             fill(staging)
             staging.toFile().setWritable(true)
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
             if (create) placeWithoutReplacing(staging, to) else Files.move(staging, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            // After the placement, so the staging file only ever carries write-refreshed mtimes and the sweep cannot
-            // mistake a live one for an orphan.
+            // After the placement, so the staging file only ever carries write-refreshed mtimes.
             Files.setLastModifiedTime(to, finalMtime)
         } catch (e: Exception) {
             val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
