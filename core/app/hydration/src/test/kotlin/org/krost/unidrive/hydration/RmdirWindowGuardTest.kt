@@ -63,6 +63,26 @@ class RmdirWindowGuardTest {
         refuseIndexedAfterWholeListing(env.db.getEntriesByPrefix("/dir/"), folders.lastWholeListing("/dir"))
     }
 
+    // gkrost/universal-drive-core#1666: a coarse clock (about 0.5 ms on Windows) can give a row indexed after the listing the
+    // listing's own stamp. The order is then unknown, so the delete refuses: a child nobody saw is never deleted.
+    @Test
+    fun `a row with the same stamp as the whole listing refuses the folder delete`() = runTest {
+        val env = Env()
+        env.provider.seedFolder("/dir")
+        env.provider.seed("/dir/unseen.txt", "unseen bytes".toByteArray())
+        env.mount.enumerateRemoteIntoState(reset = false)
+        val unseen = assertNotNull(env.db.getEntry("/dir/unseen.txt"))
+        val folders = env.liveFolders(listedAt = unseen.lastSynced)
+        folders.coverage("/dir", env.mount.enumerationStatus())
+        assertEquals(unseen.lastSynced, folders.lastWholeListing("/dir"), "precondition: both stamps are equal")
+
+        val refused =
+            assertFailsWith<UnobservedChildException> {
+                refuseIndexedAfterWholeListing(env.db.getEntriesByPrefix("/dir/"), folders.lastWholeListing("/dir"))
+            }
+        assertEquals("/dir/unseen.txt", refused.childPath)
+    }
+
     // Test drive 3: a file this mount uploaded into the folder after the client's last whole listing, whose cache copy was then
     // evicted, read as a cloud item a delta had indexed: every recursive rmdir of the folder was refused remote_unobserved
     // until a daemon restart. A file this computer wrote (or read) is one the client knows.

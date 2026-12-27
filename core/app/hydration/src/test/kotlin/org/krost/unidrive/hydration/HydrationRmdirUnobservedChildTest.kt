@@ -53,7 +53,9 @@ class HydrationRmdirUnobservedChildTest {
         val indexed = assertNotNull(env.db.getEntry("/R/u2.bin"), "the refusal gave the child its row")
         assertEquals("id-/R/u2.bin", indexed.remoteId)
 
-        // The client lists the folder again and sees the child; the delete it then sends completes.
+        // The client lists the folder again and sees the child; the delete it then sends completes. A row stamped in the
+        // listing's own tick would refuse once more (#1666).
+        clockMovesOn()
         assertEquals(
             listOf("u2.bin"),
             assertIs<ListResult.Ok>(hydration.list("/R")).entries.map { it.path.substringAfterLast('/') },
@@ -124,6 +126,7 @@ class HydrationRmdirUnobservedChildTest {
         assertEquals(UnobservedChildException.UNOBSERVED, refused.reason)
         assertEquals("id-/$DECOMPOSED/u2.bin", assertNotNull(env.db.getEntry("/$COMPOSED/u2.bin"), "the refusal gave the child its row").remoteId)
 
+        clockMovesOn()
         assertIs<ListResult.Ok>(hydration.list("/$COMPOSED"))
         assertEquals(RmdirResult.Ok, hydration.rmdir("/$COMPOSED", recursive = true))
     }

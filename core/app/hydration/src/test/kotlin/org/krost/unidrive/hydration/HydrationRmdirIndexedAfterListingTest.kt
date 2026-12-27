@@ -137,15 +137,6 @@ class HydrationRmdirIndexedAfterListingTest {
         request: String,
     ): String = env.handler.handle("conn1", request).trim()
 
-    // gkrost/unidrive-cli#781: the guard compares a row's lastSynced with the instant of the client's listing, both read from
-    // the wall clock. Two steps the test orders must also be ordered on that clock: this returns once the clock reads later
-    // than when it was called, so whatever is stamped next is stamped strictly after everything stamped before. No timeout:
-    // the clock always moves on.
-    private fun clockMovesOn() {
-        val mark = Instant.now()
-        while (!Instant.now().isAfter(mark)) Thread.onSpinWait()
-    }
-
     @Test
     fun `a recursive rmdir refuses a cloud item indexed after the folder was last listed whole`() = runTest {
         val env = Env()
@@ -198,4 +189,13 @@ class HydrationRmdirIndexedAfterListingTest {
         assertEquals("/dir", env.provider.lastDeletedPath)
         assertTrue(env.provider.files.isEmpty(), "the whole tree is gone in the cloud")
     }
+}
+
+// gkrost/unidrive-cli#781: the guard compares a row's lastSynced with the instant of the client's listing, both read from
+// the wall clock. Two steps the test orders must also be ordered on that clock: this returns once the clock reads later
+// than when it was called, so whatever is stamped next is stamped strictly after everything stamped before. No timeout:
+// the clock always moves on.
+internal fun clockMovesOn() {
+    val mark = Instant.now()
+    while (!Instant.now().isAfter(mark)) Thread.onSpinWait()
 }
