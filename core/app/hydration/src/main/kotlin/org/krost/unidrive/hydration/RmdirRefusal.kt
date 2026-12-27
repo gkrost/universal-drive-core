@@ -95,7 +95,7 @@ internal fun refusedChild(
 // or written here, so the client knows it. Null [listedAt]: no whole listing on record, nothing to compare
 // against, and the delete's own listings still guard.
 // gkrost/unidrive-cli#739: [listedAt] has the clock's full resolution, as `lastSynced` has, and of several such rows the one
-// indexed first is named (then the path): the answer does not hang on the order the database returns the rows in.
+// indexed first is named (then the path), whatever the database's row order. A tie of a coarse clock refuses (#1666).
 // Test drive 3: a row with a local baseline ([SyncEntry.localMtime]) was written or read here, even when its cache copy has
 // since been evicted (not hydrated): the client knows it. Only a row that never had a copy here can be one a delta indexed.
 internal fun refuseIndexedAfterWholeListing(
@@ -104,7 +104,7 @@ internal fun refuseIndexedAfterWholeListing(
 ) {
     if (listedAt == null) return
     rowsBelow
-        .filter { !it.isFolder && !it.isHydrated && it.localMtime == null && it.lastSynced.isAfter(listedAt) }
+        .filter { !it.isFolder && !it.isHydrated && it.localMtime == null && !it.lastSynced.isBefore(listedAt) }
         .minWithOrNull(compareBy<SyncEntry>({ it.lastSynced }, { it.path }))
         ?.let { throw UnobservedChildException(UnobservedChildException.UNOBSERVED, it.path) }
 }
