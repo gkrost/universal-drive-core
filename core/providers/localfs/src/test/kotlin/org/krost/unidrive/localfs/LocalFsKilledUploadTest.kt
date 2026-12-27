@@ -96,17 +96,60 @@ class LocalFsKilledUploadTest {
         runTest {
             val outside = Files.writeString(TestScratch.directory("localfs-killed-outside").resolve("a.bin.0a1b2c3d.unidrive-tmp"), "not ours")
             val userFile = Files.writeString(root.resolve("user.bin"), "mine")
+            val folder = Files.createDirectories(root.resolve("old.bin.0a1b2c3d.unidrive-tmp"))
             Files.createDirectories(records)
             Files.writeString(records.resolve("outside"), outside.toString())
             Files.writeString(records.resolve("user"), userFile.toString())
             Files.writeString(records.resolve("climbs"), root.resolve("..").resolve(outside.parent.fileName).resolve(outside.fileName).toString())
             Files.writeString(records.resolve("empty"), "")
+            Files.writeString(records.resolve("folder"), folder.toString())
 
             provider().authenticate()
 
             assertTrue(Files.exists(outside))
             assertTrue(Files.exists(userFile))
+            assertTrue(Files.isDirectory(folder), "a folder with a staging name is a staging file no more than a user file is")
             assertEquals(emptyList(), names(records), "a dead record that names no staging file is dropped")
+        }
+
+    // The record helps the sweep; it is never a condition of the upload. Where none can be written (here something
+    // else occupies its folder), the upload goes through without one, and its staging file keeps the one-hour rule.
+    @Test
+    fun `an upload goes through when no record can be written`() =
+        runTest {
+            Files.writeString(records, "not a folder")
+            val p = provider()
+            p.authenticate()
+
+            p.upload(source(), "/real.bin", null, null, null)
+
+            assertEquals(listOf("real.bin"), names(root))
+            assertEquals("payload", Files.readString(root.resolve("real.bin")))
+            assertTrue(Files.isRegularFile(records), "what occupies the place is left alone")
+        }
+
+    // The record goes only after its staging file: one that cannot be removed yet (a scanner may hold it on Windows,
+    // here the folder refuses) keeps its record, so that the next sweep tries again rather than leaving the file to the
+    // one-hour rule.
+    @Test
+    fun `a dead record stays until its staging file could be removed`() =
+        runTest {
+            StagedUploadChild(root, profileDir).use { it.kill() }
+            val sweep = StagingRecords(records, root)
+            val restore = denyWrite(root)
+            org.junit.Assume.assumeTrue("this platform cannot deny a removal", restore != null)
+
+            try {
+                sweep.sweep()
+                assertEquals(1, names(root).size, "the leftover is still there: the folder refuses its removal")
+                assertEquals(1, names(records).size, "and so is the record that names it")
+            } finally {
+                restore?.invoke()
+            }
+
+            sweep.sweep()
+            assertEquals(emptyList(), names(root))
+            assertEquals(emptyList(), names(records))
         }
 
     @Test
