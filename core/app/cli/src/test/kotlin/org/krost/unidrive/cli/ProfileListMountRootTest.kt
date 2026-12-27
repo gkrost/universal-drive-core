@@ -65,6 +65,9 @@ class ProfileListMountRootTest {
         return out.toString(Charsets.UTF_8)
     }
 
+    // The list prints the resolved root: on Windows a config's "/tmp/x" is "D:\tmp\x".
+    private fun resolved(root: String): String = Path.of(root).toAbsolutePath().toString()
+
     private fun listed(name: String): JsonObject =
         Json.parseToJsonElement(run("profile", "list", "--json").trim()).jsonObject.getValue("profiles").jsonArray
             .first { it.jsonObject.getValue("name").jsonPrimitive.content == name }
@@ -74,10 +77,10 @@ class ProfileListMountRootTest {
     fun `issue1413 profile list --json prints no sync_root for a mount profile and keeps it for a mirror`() {
         val work = listed("work")
         assertFalse("sync_root" in work, "a mount profile has no sync root on the wire: $work")
-        assertEquals("/tmp/work-root", work.getValue("mount_root").jsonPrimitive.content)
+        assertEquals(resolved("/tmp/work-root"), work.getValue("mount_root").jsonPrimitive.content)
 
         val home = listed("home")
-        assertEquals("/tmp/home-root", home.getValue("sync_root").jsonPrimitive.content)
+        assertEquals(resolved("/tmp/home-root"), home.getValue("sync_root").jsonPrimitive.content)
         assertFalse("mount_root" in home, "a mirror profile has a sync root, not a mount root: $home")
     }
 
@@ -89,9 +92,9 @@ class ProfileListMountRootTest {
         val header = lines.first { it.startsWith("PROFILE") }
         assertTrue(Regex("""^PROFILE\s+TYPE\s+MODE\s+ROOT\s+AUTH""").containsMatchIn(header), header)
         val work = lines.first { it.startsWith("work ") }
-        assertTrue(Regex("""^work\s+localfs\s+mount\s+/tmp/work-root\s""").containsMatchIn(work), work)
+        assertTrue(Regex("""^work\s+localfs\s+mount\s+${Regex.escape(resolved("/tmp/work-root"))}\s""").containsMatchIn(work), work)
         val home = lines.first { it.startsWith("home ") }
-        assertTrue(Regex("""^home\s+localfs\s+mirror\s+/tmp/home-root\s""").containsMatchIn(home), home)
+        assertTrue(Regex("""^home\s+localfs\s+mirror\s+${Regex.escape(resolved("/tmp/home-root"))}\s""").containsMatchIn(home), home)
     }
 
     private fun relist(toml: String) = Files.writeString(dir.resolve("config.toml"), toml.trimIndent() + "\n")
@@ -121,7 +124,7 @@ class ProfileListMountRootTest {
         for (n in listOf("upper", "padded")) {
             val p = listed(n)
             assertFalse("sync_root" in p, "$n: $p")
-            assertEquals("/tmp/$n-root", p.getValue("mount_root").jsonPrimitive.content)
+            assertEquals(resolved("/tmp/$n-root"), p.getValue("mount_root").jsonPrimitive.content)
         }
         val bad = listed("bad")
         assertEquals("/tmp/bad-root", bad.getValue("sync_root").jsonPrimitive.content)
@@ -145,9 +148,9 @@ class ProfileListMountRootTest {
             sync_root = "/tmp/own-root"
             """,
         )
-        assertEquals("/tmp/general-root", listed("inherit").getValue("mount_root").jsonPrimitive.content)
-        assertEquals("/tmp/own-root", listed("own").getValue("sync_root").jsonPrimitive.content)
+        assertEquals(resolved("/tmp/general-root"), listed("inherit").getValue("mount_root").jsonPrimitive.content)
+        assertEquals(resolved("/tmp/own-root"), listed("own").getValue("sync_root").jsonPrimitive.content)
         val line = run("profile", "list").lines().first { it.startsWith("inherit ") }
-        assertTrue("/tmp/general-root" in line, line)
+        assertTrue(resolved("/tmp/general-root") in line, line)
     }
 }

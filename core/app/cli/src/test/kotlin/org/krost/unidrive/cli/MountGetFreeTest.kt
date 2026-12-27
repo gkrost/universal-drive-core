@@ -32,6 +32,17 @@ class MountGetFreeTest {
             }
         }
 
+    // #1600: the CLI hashes a socket name whose default path is too long, as a deep temp dir made it on the Windows runner.
+    @Test
+    fun `free finds the daemon of a profile whose socket name is hashed`() =
+        withMountFixture(name = "mgf" + "x".repeat(87)) { f ->
+            f.withStandIn(mapOf("hydration.stat" to statReplies(mapOf("/d/f.bin" to fileEntry("/d/f.bin"))), "hydration.dehydrate" to okReply)) { asked ->
+                val run = f.run("free", "/d/f.bin")
+                assertEquals(0, run.exit, run.output)
+                assertEquals("/d/f.bin", asked.single { it.verb == "hydration.dehydrate" }.path)
+            }
+        }
+
     @Test
     fun `free on a mount profile reports busy while the file is open and exits 75`() =
         withMountFixture { f ->
