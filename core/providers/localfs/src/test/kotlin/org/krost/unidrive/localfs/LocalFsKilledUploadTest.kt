@@ -1,10 +1,13 @@
 package org.krost.unidrive.localfs
 
+import com.sun.nio.file.ExtendedOpenOption
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.testing.TestScratch
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -128,20 +131,26 @@ class LocalFsKilledUploadTest {
             assertTrue(Files.isRegularFile(records), "what occupies the place is left alone")
         }
 
-    // The record goes only after its staging file: one that cannot be removed yet (a scanner may hold it on Windows,
-    // here the folder refuses) keeps its record, so that the next sweep tries again rather than leaving the file to the
-    // one-hour rule.
+    // The record goes only after its staging file: one that cannot be removed yet (a scanner may hold it on Windows)
+    // keeps its record, so that the next sweep tries again rather than leaving the file to the one-hour rule.
     @Test
     fun `a dead record stays until its staging file could be removed`() =
         runTest {
             StagedUploadChild(root, profileDir).use { it.kill() }
             val sweep = StagingRecords(records, root)
-            val restore = denyWrite(root)
+            // Windows removes a file by the file's own rights, whatever its folder denies: there it is held open without delete sharing.
+            val restore =
+                if (isWindows()) {
+                    val held = FileChannel.open(root.resolve(names(root).single()), StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE)
+                    ({ held.close() })
+                } else {
+                    denyWrite(root)
+                }
             org.junit.Assume.assumeTrue("this platform cannot deny a removal", restore != null)
 
             try {
                 sweep.sweep()
-                assertEquals(1, names(root).size, "the leftover is still there: the folder refuses its removal")
+                assertEquals(1, names(root).size, "the leftover is still there: its removal is refused")
                 assertEquals(1, names(records).size, "and so is the record that names it")
             } finally {
                 restore?.invoke()
