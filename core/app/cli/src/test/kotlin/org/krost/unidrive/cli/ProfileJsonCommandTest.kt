@@ -151,7 +151,7 @@ class ProfileJsonCommandTest {
 
         val work = listed("work")
         assertFalse("sync_root" in work, "#1413: a mount profile lists no sync_root")
-        assertEquals("/tmp/work-root", work.getValue("mount_root").jsonPrimitive.content)
+        assertEquals(Path.of("/tmp/work-root").toAbsolutePath().toString(), work.getValue("mount_root").jsonPrimitive.content)
         assertFalse("mount_root" in listed("old"))
     }
 
@@ -275,7 +275,7 @@ class ProfileJsonCommandTest {
         assertEquals("localfs", work.getValue("type").jsonPrimitive.content)
         assertEquals("mount", work.getValue("mode").jsonPrimitive.content)
         assertEquals("Work drive", work.getValue("label").jsonPrimitive.content)
-        assertEquals("/tmp/work-root", work.getValue("mount_root").jsonPrimitive.content)
+        assertEquals(Path.of("/tmp/work-root").toAbsolutePath().toString(), work.getValue("mount_root").jsonPrimitive.content)
         assertEquals(listOf("/a", "/b"), work.getValue("sync_path").jsonArray.map { it.jsonPrimitive.content })
         assertEquals(1024L, work.getValue("hydration_cache_max_bytes").jsonPrimitive.long)
         assertEquals(30L, work.getValue("daemon_poll_seconds").jsonPrimitive.long)

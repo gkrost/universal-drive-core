@@ -181,7 +181,7 @@ object DaemonAutospawn {
      * passes: the heap cap (UNIDRIVE_XMX, default 2g), the static flags from `jvm-flags.txt` beside
      * the jar (the launchers' single source; a missing file degrades to no static flags, never to a
      * failed spawn), the locale (UNIDRIVE_LOCALE, else the parent's own user.language/user.country),
-     * the Windows trust store pair on Windows ([TrustStorePolicy]), the pinned unix-domain temp dir, the coroutine-debug agent when armed, the per-install
+     * the Windows trust store pair on Windows ([TrustStorePolicy]), the parent's temp dir (the socket name is measured against it, #1667), the coroutine-debug agent when armed, the per-install
      * startup cache beside the jar ([startupCacheFlags]), and the post-mortem
      * diagnostics flags into the diagnostics dir — always daemon work here, so the bounded GC log
      * (the profile's own `gc-<profile>.log`) rides unconditioned.
@@ -207,7 +207,7 @@ object DaemonAutospawn {
             // and Java 25/26 reject the option, so only 27+ gets it.
             if ((props("java.specification.version")?.toIntOrNull() ?: 0) >= JFR_REDACT_MIN_JAVA) add(JFR_REDACT_FLAG)
             addAll(localeArgs(env, props))
-            props("java.io.tmpdir")?.takeIf { it.isNotBlank() }?.let { add("-Djdk.net.unixdomain.tmpdir=$it") }
+            props("java.io.tmpdir")?.takeIf { it.isNotBlank() }?.let { addAll(listOf("-Djava.io.tmpdir=$it", "-Djdk.net.unixdomain.tmpdir=$it")) }
             val agent = if (CoroutineDebug.enabled(env)) CoroutineDebug.agentJarBeside(jar) else null
             agent?.let { add("-javaagent:$it") }
             addAll(startupCacheFlags(jar, agentArmed = agent != null))

@@ -128,6 +128,7 @@ class DaemonAutospawnTest {
         assertTrue(command.contains("-Duser.language=de"))
         assertTrue(command.contains("-Duser.country=LU"))
         assertTrue(command.contains("-Djdk.net.unixdomain.tmpdir=/tmp/x"))
+        assertTrue(command.contains("-Djava.io.tmpdir=/tmp/x"), "#1667: the child measures its socket name against the parent's temp dir")
         assertTrue(command.contains("-XX:ErrorFile=${diagPath}hs_err_pid%p.log"), "fatal-crash logs are pinned into the diagnostics dir")
         assertTrue(command.none { it == "-XX:+HeapDumpOnOutOfMemoryError" || it.startsWith("-XX:HeapDumpPath=") }, "GHSA-2gr6: no heap dump unless asked for")
         assertTrue(command.contains("-Xlog:gc*:file=${diagPath}gc-p.log:time,uptime:filecount=5,filesize=10m"), "the GC log is the profile's own")

@@ -13,6 +13,7 @@ import org.krost.unidrive.sync.IpcAuthClient
 import org.krost.unidrive.sync.IpcEndpoint
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.ProcessLock
+import org.krost.unidrive.sync.ProfileDiskName
 import org.krost.unidrive.testing.TestScratch
 import java.io.File
 import java.nio.ByteBuffer
@@ -32,8 +33,7 @@ internal class MountRun(val exit: Int, val output: String)
 
 internal class MountAsked(val verb: String, val scope: String?, val path: String?)
 
-internal class MountFixture(val scratch: Path) {
-    val name = "mgf${ProcessHandle.current().pid() % 100000}"
+internal class MountFixture(val scratch: Path, val name: String = "mgf${ProcessHandle.current().pid() % 100000}") {
     val configDir: Path = Files.createDirectories(scratch.resolve("config"))
     val profileDir: Path = Files.createDirectories(configDir.resolve(name))
     val remote: Path = Files.createDirectories(scratch.resolve("remote"))
@@ -45,7 +45,12 @@ internal class MountFixture(val scratch: Path) {
         }
     val tmp: Path = Files.createDirectories(scratch.resolve("t"))
     val home: Path = Files.createDirectories(scratch.resolve("home"))
-    val socket: Path = ipcDir.resolve(FrozenNames.IPC_SOCKET_PREFIX + name + FrozenNames.IPC_SOCKET_SUFFIX)
+
+    // The name the CLI looks for: measured against the CLI's own temp dir ([tmp]), hashed when that path is too long (#1600).
+    val socket: Path =
+        ProfileDiskName.legacySocketDirectory(tmp, windows = File.separatorChar == '\\').let { nameDir ->
+            ipcDir.resolve(FrozenNames.IPC_SOCKET_PREFIX + ProfileDiskName.canonicalDiskName(name, nameDir) + FrozenNames.IPC_SOCKET_SUFFIX)
+        }
 
     init {
         Files.writeString(
@@ -113,11 +118,11 @@ internal class MountFixture(val scratch: Path) {
     }
 }
 
-internal fun withMountFixture(body: (MountFixture) -> Unit) {
+internal fun withMountFixture(name: String? = null, body: (MountFixture) -> Unit) {
     // A short base: an AF_UNIX path holds about 100 bytes, and the test JVM's tmpdir is deep.
     val scratch = TestScratch.directory(if (File.separatorChar == '\\') Path.of(System.getProperty("java.io.tmpdir")) else Path.of("/tmp"), "mgf")
     try {
-        body(MountFixture(scratch))
+        body(if (name == null) MountFixture(scratch) else MountFixture(scratch, name))
     } finally {
         runCatching { scratch.toFile().deleteRecursively() }
     }
