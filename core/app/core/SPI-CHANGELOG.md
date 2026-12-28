@@ -33,6 +33,11 @@ guards writes (`ReadOnlyTrashProvider`) overrides `restoreVersion` and `pruneVer
 Migration: no provider in this repository declared it since `include_shared` was retired (#1247). Drop an override or a delegation
 of `deltaWithShared` and call `delta`.
 
+A host that embeds the engine: `includeShared` is also gone from the public constructors of `SyncEngine`, `EngineCoreHost` and
+`RemoteGather.Options` (and from the `copy` of `Options`). Drop the argument (a call that passes it by position no
+longer compiles) and rebuild against the new modules: code compiled against the old constructors does not link, even where it
+relied on the default.
+
 ### The destructive verbs answer `CapabilityResult` (#1519)
 
 The capability ADR's last open part ([`docs/adr/capability-contract.md`](../../../docs/adr/capability-contract.md),
