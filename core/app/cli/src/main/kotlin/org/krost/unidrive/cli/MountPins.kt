@@ -103,7 +103,8 @@ internal class MountPins(
             val rules = db.getPinRules()
             // No rule left (an unpin while the daemon was stopped): no row stays pinned.
             if (rules.isEmpty()) return@withLock emptyList<String>().also { db.clearAllPinned() }
-            LogPath.info(log, "pin rules stored for this profile: {}", LogPath.hashedList(rules.map { (p, pinned) -> if (pinned) p else "!$p" }))
+            log.info("pin rules stored for this profile: {}", rules.joinToString { (p, pinned) -> if (pinned) LogPath.of(p) else "!" + LogPath.of(p) })
+            log.debug("pin rules stored for this profile: {}", rules.joinToString { (p, pinned) -> if (pinned) p else "!$p" })
             applyAll(null).toDownload
         }
 

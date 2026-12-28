@@ -1005,7 +1005,7 @@ class RemoteGather(
         }
         if (change.widened) {
             val msg = "Sync scope widened to ${guard.trackScope.ifEmpty { listOf("whole drive") }}: re-enumerating the drive."
-            LogPath.warn(log, "Sync scope widened to {}: re-enumerating the drive.", LogPath.hashedList(guard.trackScope.ifEmpty { listOf("whole drive") }))
+            LogPath.warn(log, "Sync scope widened to {}: re-enumerating the drive.", if (guard.trackScope.isEmpty()) "[whole drive]" else LogPath.hashedList(guard.trackScope))
             listener.onWarning(msg)
         }
         // The tracked set just reshaped: narrowing untracked rows the mount may

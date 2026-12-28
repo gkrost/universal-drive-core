@@ -174,6 +174,7 @@ class MountPinsTest {
     fun `the daemon logs its stored pin rules at start before it applies them`() =
         withPins { s ->
             s.db.addPinRule("y/*", pinned = true)
+            s.db.addPinRule("y/big/*", pinned = false)
             val logger = org.slf4j.LoggerFactory.getLogger(MountPins::class.java) as ch.qos.logback.classic.Logger
             val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
             logger.addAppender(appender)
@@ -182,7 +183,10 @@ class MountPinsTest {
             } finally {
                 logger.detachAppender(appender)
             }
-            assertTrue(appender.list.any { "pin rules stored for this profile: y/*" in it.formattedMessage }, appender.list.map { it.formattedMessage }.toString())
+            val lines = appender.list.filter { "pin rules stored for this profile" in it.formattedMessage }.associate { it.level.toString() to it.formattedMessage }
+            val hashes = listOf(org.krost.unidrive.io.LogPath.of("y/*"), "!" + org.krost.unidrive.io.LogPath.of("y/big/*"))
+            assertTrue(hashes.all { it in lines.getValue("INFO") } && "y/" !in lines.getValue("INFO"), "INFO names each rule by its hash, an unpin rule by its \"!\": $lines")
+            assertTrue("y/*" in lines.getValue("DEBUG") && "!y/big/*" in lines.getValue("DEBUG"), "$lines")
         }
 
     @Test
