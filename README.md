@@ -352,7 +352,7 @@ engine retries. See [the event format and measurement limits](docs/logging.md#su
 ## Key source files
 
 - `ProviderFactory.kt` — SPI provider registration framework
-- `SyncEngine.kt` — the sync engine behind `sync`
+- `SyncEngine.kt` — the sync engine behind `sync` and a mirror profile's daemon
 - `EngineCoreHost.kt` — the shared core (guard, gather, enumeration, cache layout): `SyncEngine` runs on it, and a mount profile's daemon runs on it without a `SyncEngine`
 - `TrackingEngine.kt` — the frozen tracking-set engine, reachable only as `unidrive ts ...`
 - `HydrationImpl.kt` — physical payload de/reconstruction lifecycle

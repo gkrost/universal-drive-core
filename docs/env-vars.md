@@ -159,7 +159,7 @@ Overrides for what Universal Drive presents to the Internxt gateway; leave them 
 replaces the `internxt-version` header (default: the build's own version) and
 exists only for the case that the gateway rejects that string.
 `INTERNXT_CRYPTO_KEY` replaces the application key used to wrap the login
-password. The client name is fixed to `unidrive`, and no desktop-client header
+password. The client name is fixed to `universal-drive-core`, and no desktop-client header
 is sent; the former `INTERNXT_CLIENT_NAME` and `INTERNXT_DESKTOP_HEADER` are
 removed and ignored.
 - **Code:** `core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt`, `InternxtHeaders.kt`.
