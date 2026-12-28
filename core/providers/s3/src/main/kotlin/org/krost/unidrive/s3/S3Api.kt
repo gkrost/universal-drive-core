@@ -471,10 +471,12 @@ class S3Api(
         sourceKey: String,
         key: String,
         ifMatch: String? = null,
+        ifNoneMatch: Boolean = false,
     ): String? {
         S3Keys.requireAddressable(sourceKey)
         S3Keys.requireAddressable(key)
-        val response = send(HttpMethod.Put, key, emptyList(), copyFrom(sourceKey, ifMatch) + ("x-amz-metadata-directive" to "COPY"))
+        val headers = copyFrom(sourceKey, ifMatch) + conditionHeaders(null, ifNoneMatch) + ("x-amz-metadata-directive" to "COPY")
+        val response = send(HttpMethod.Put, key, emptyList(), headers)
         val root = xml(requireOk(response).bodyAsText())
         if (root.tagName == "Error") throw S3Exception("S3 copy of '$sourceKey' failed: ${root.text("Message")}", 200, root.text("Code") ?: "")
         return root.text("ETag")?.trim('"')
