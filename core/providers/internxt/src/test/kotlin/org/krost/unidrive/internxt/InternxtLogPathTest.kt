@@ -463,6 +463,33 @@ class InternxtLogPathTest {
             }
         }
 
+    // The guard does not flag these two INFO lines, so only a test holds their hash.
+    private fun assertDiscardedAtInfo(
+        marker: String,
+        doctor: (UploadTombstone) -> UploadTombstone,
+    ) = withDrive(tune = asMultipart) { drive, provider, tmp ->
+        val plain = local(tmp, "resume.bin", 3_500_000)
+        val key = plain.toAbsolutePath().toString()
+        seededMultipartTombstone(drive, provider, tmp, plain, "/resume.bin", doctor)
+
+        withProviderLog { appender ->
+            provider.upload(plain, "/resume.bin", existingRemoteId = null, onProgress = null)
+
+            val info = appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }.single { marker in it }
+            assertTrue("tombstone for ${LogPath.of(key)} (" in info, "the INFO line names the resume key by hash: $info")
+            assertFalse(key in info, "and not in clear: $info")
+            assertDebugClear(appender.debugs(), marker, key)
+        }
+    }
+
+    @Test
+    fun `a tombstone of changed content is discarded with the resume key hashed at info and clear at debug`() =
+        assertDiscardedAtInfo("content-fingerprint drift") { it.copy(contentFingerprintHex = "00".repeat(32)) }
+
+    @Test
+    fun `a tombstone with an unverifiable ciphertext is discarded with the resume key hashed at info and clear at debug`() =
+        assertDiscardedAtInfo("with unverifiable .enc") { it.copy(encryptedSize = 1) }
+
     // ---- the multipart session -------------------------------------------------------------------------------------
 
     @Test

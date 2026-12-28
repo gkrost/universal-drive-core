@@ -190,6 +190,8 @@ class InternxtTrashReapTest {
             capturingProviderLog { appender ->
                 val first = p.delta("2026-10-01T10:00:00Z", null, quiet())
                 assertTrue(first.items.single { it.id == "f1" }.deleted, "the row is reaped at all")
+                assertEquals(1, reapLines(appender, Level.INFO).size, "the first report is one INFO line")
+                assertEquals(1, reapLines(appender, Level.DEBUG).count { it.startsWith("row f1 (") }, "and its clear twin at DEBUG")
                 // A poll's rewind window re-delivers the row while the index still lags: the check reaps it again.
                 p.delta("2026-10-01T10:00:00Z", null, quiet())
 
@@ -201,7 +203,7 @@ class InternxtTrashReapTest {
                 assertTrue("its folder does not hold it" in line, "the folder answer: $line")
                 assertTrue("delivered as deleted" in line, "the outcome: $line")
                 assertTrue("changes again" in line && "full gather" in line, "the way back is said: $line")
-                assertEquals(2, reapLines(appender, Level.DEBUG).count { "f1" in it }, "the clear twin of the INFO line, then the re-delivery's line")
+                assertEquals(2, reapLines(appender, Level.DEBUG).count { it.startsWith("row f1 (") }, "the re-delivery adds a DEBUG line only")
             }
         }
 
