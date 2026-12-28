@@ -720,23 +720,25 @@ class S3Provider(
         return folderItem(pathOf(key))
     }
 
-    /** Copy, then delete the source: S3 has no rename. A folder moves key by key; a taken destination key is refused ([RemoteConflictException]) before the first copy. */
+    /** Copy, then delete the source: S3 has no rename. A guarded move ([ifMatchETag]) is a file's, and copies only that version. A folder moves key by key; a taken destination key is refused ([RemoteConflictException]) before the first copy. */
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         val from = keyOf(fromPath)
         val to = keyOf(toPath)
         val source = api.head(from)
         if (source != null) {
             refuseTakenFileDestination(source, to)
-            copyObject(source, to)
+            copyObject(source, to, ifMatchETag)
             api.delete(from)
             return fileItem(api.head(to) ?: throw ProviderException("S3 does not show '$to' right after the copy"))
         }
+        if (ifMatchETag != null) throw nothingAt(fromPath)
         // Only an object above the single-copy limit is HEADed, for the mtime its multipart copy writes again.
         val listed = allObjects("$from/")
-        if (listed.isEmpty()) throw S3Exception("S3 has nothing at '$fromPath'", 404, "NoSuchKey")
+        if (listed.isEmpty()) throw nothingAt(fromPath)
         val keys = listed.map { it.key }
         val sources = listed.map { it.key to it }
         refuseTakenFolderDestination(sources, from, to)
@@ -746,6 +748,8 @@ class S3Provider(
         deleteKeys(keys, "$from/")
         return folderItem(pathOf(to))
     }
+
+    private fun nothingAt(path: String) = S3Exception("S3 has nothing at '$path'", 404, "NoSuchKey")
 
     // A move refuses a key it would write when the key holds other bytes. The check is per key the move writes: a folder move
     // beside foreign keys merges, and a key holding exactly the source's bytes (the ETag a CopyObject leaves behind) is an
@@ -809,9 +813,10 @@ class S3Provider(
     private suspend fun copyObject(
         source: S3Object,
         to: String,
+        ifMatch: String? = null,
     ) {
         if (source.size <= S3Config.MAX_SINGLE_COPY) {
-            api.copy(source.key, to)
+            api.copy(source.key, to, ifMatch)
             return
         }
         val partSize = maxOf(partSizeFor(source.size), COPY_PART_SIZE)
@@ -823,7 +828,7 @@ class S3Provider(
             var number = 1
             while (offset < source.size) {
                 val end = minOf(offset + partSize, source.size) - 1
-                parts += number to api.uploadPartCopy(to, uploadId, number, source.key, offset..end)
+                parts += number to api.uploadPartCopy(to, uploadId, number, source.key, offset..end, ifMatch)
                 offset = end + 1
                 number++
             }

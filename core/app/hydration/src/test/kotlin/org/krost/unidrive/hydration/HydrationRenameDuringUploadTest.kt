@@ -114,6 +114,7 @@ class HydrationRenameDuringUploadTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             val (id, item) = byPath(fromPath) ?: throw ProviderException("Item not found: $fromPath")
             item.path = toPath

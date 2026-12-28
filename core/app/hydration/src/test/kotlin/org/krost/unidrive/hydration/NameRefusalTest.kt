@@ -133,7 +133,7 @@ class NameRefusalTest {
             return place(path, true, ByteArray(0))
         }
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             calls += "move $fromPath $toPath"
             requireParent(toPath)
             val moving = items.keys.filter { it == fromPath || it.startsWith("$fromPath/") }

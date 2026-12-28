@@ -61,6 +61,7 @@ class MountRenameRecordsMoveTest {
             remoteId: String,
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = assertNotNull(moved)
     }
 

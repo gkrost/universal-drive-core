@@ -69,7 +69,7 @@ class ProviderNameRuleRefusalTest {
             return item(path, isFolder = true)
         }
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             calls += "move $fromPath $toPath"
             return item(toPath, isFolder = false)
         }

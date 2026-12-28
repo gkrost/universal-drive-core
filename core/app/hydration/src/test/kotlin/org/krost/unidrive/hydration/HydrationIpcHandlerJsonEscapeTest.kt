@@ -462,7 +462,7 @@ class HydrationIpcHandlerJsonEscapeTest {
         override suspend fun upload(localPath: Path, remotePath: String, existingRemoteId: String?, ifMatchETag: String?, onProgress: ((Long, Long) -> Unit)?): CloudItem = error("not used")
         override suspend fun delete(remotePath: String, ifMatchETag: String?) {}
         override suspend fun createFolder(path: String): CloudItem = error("not used")
-        override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             lastMoveTo = toPath
             return CloudItem(
                 id = "rid-$toPath",

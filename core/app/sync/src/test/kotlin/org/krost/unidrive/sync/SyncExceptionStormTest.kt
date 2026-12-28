@@ -205,6 +205,7 @@ class SyncExceptionStormTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ) = createFolder(toPath)
 
         override suspend fun delta(

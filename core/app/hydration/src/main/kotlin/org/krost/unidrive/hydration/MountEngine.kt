@@ -2040,8 +2040,8 @@ class MountEngine private constructor(
      * trusts its caller and performs the remote move plus the state.db
      * row update unconditionally.
      *
-     * Throws ProviderException on cloud-side failure. state.db is only
-     * updated after the provider call succeeds. For folders, the path
+     * Throws ProviderException on cloud-side failure (RemoteConflictException: the source is no longer the
+     * row's version, #1623). state.db is only updated after the provider call succeeds. For folders, the path
      * rewrite also moves all descendant rows under the new prefix
      * (db.renamePrefix), matching the rename's recursive semantics on
      * both OneDrive and Internxt.
@@ -2055,7 +2055,7 @@ class MountEngine private constructor(
         // archive#402/#403: moved by its cloud id where the row has one (see deleteRemote).
         val remoteId = oldEntry?.remoteId
         val heldBefore = MoveRecord.versionHeldBefore(provider, oldEntry, oldRemote, log)
-        val moved = if (remoteId != null) provider.moveById(remoteId, oldRemote, newRemote) else provider.move(oldRemote, newRemote)
+        val moved = if (remoteId != null) provider.moveById(remoteId, oldRemote, newRemote, oldEntry.moveToken) else provider.move(oldRemote, newRemote)
         followRemoteMove(oldPath, newPath, moved, oldEntry, heldBefore)
     }
 
@@ -2110,7 +2110,7 @@ class MountEngine private constructor(
             } else if (landed.remotePath == newRemote) {
                 landed.item
             } else {
-                provider.moveById(landed.item.id, landed.remotePath, newRemote)
+                provider.moveById(landed.item.id, landed.remotePath, newRemote, landed.item.version)
             }
         recordProviderContact()
         markRecentlyUploaded(newRemote)
@@ -2160,7 +2160,7 @@ class MountEngine private constructor(
         val oldRemote = remotePathOf(oldPath, entry = null)
         val newRemote = remotePathOf(newPath, entry = null)
         if (oldRemote == newRemote) return false
-        val moved = provider.moveById(id, oldRemote, newRemote)
+        val moved = provider.moveById(id, oldRemote, newRemote, row.moveToken)
         recordProviderContact()
         markRecentlyUploaded(newRemote)
         MoveRecord.follow(db, row, newPath, moved, heldBefore = null, moves = gather.localMoves)

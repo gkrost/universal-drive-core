@@ -334,6 +334,7 @@ class WrongTwinGuardTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             movedPaths += fromPath to toPath
             return itemOf("a-dup")
@@ -343,6 +344,7 @@ class WrongTwinGuardTest {
             remoteId: String,
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             moveByIdFailure?.let { throw it }
             movedByIds += Triple(remoteId, fromPath, toPath)

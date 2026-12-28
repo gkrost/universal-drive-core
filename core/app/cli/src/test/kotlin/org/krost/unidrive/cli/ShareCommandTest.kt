@@ -275,6 +275,7 @@ class ShareCommandTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = error("unused")
 
         override suspend fun delta(

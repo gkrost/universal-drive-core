@@ -6,7 +6,7 @@
 #   ~/.local/bin/unidrive
 #   ~/.local/lib/unidrive/               (JARs)
 #   ~/.config/systemd/user/universal-drive.service, universal-drive@.service, universal-drive-mount@.service
-#   ~/.local/share/systemd/user/unidrive.service, unidrive@.service, unidrive-mount@.service (the old names' aliases)
+#   ~/.local/share/systemd/user/unidrive.service, unidrive@.service, unidrive-mount@.service (left by an earlier install)
 #   ~/.config/systemd/user/unidrive.service, unidrive@.service, unidrive-mount@.service (from an install before the rename)
 #   the enablement links of all of them (default.target.wants/ and the like)
 #
@@ -75,7 +75,7 @@ echo "Removed:"
 echo "  ~/.local/bin/unidrive"
 echo "  ~/.local/lib/unidrive/"
 echo "  ~/.config/systemd/user/universal-drive.service, universal-drive@.service, universal-drive-mount@.service"
-echo "  ~/.local/share/systemd/user/unidrive.service, unidrive@.service, unidrive-mount@.service (aliases)"
+echo "  anything an earlier install left under the old unit names (unidrive.service and so on)"
 echo ""
 echo "Kept (remove manually if desired):"
 echo "  ~/.config/unidrive/        (config + tokens)"

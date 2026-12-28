@@ -75,6 +75,7 @@ class TsAuthenticateOrderTest {
             override suspend fun move(
                 fromPath: String,
                 toPath: String,
+                ifMatchETag: String?,
             ): CloudItem = touched("move")
 
             override suspend fun delta(

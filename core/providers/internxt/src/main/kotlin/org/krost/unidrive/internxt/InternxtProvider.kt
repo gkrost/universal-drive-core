@@ -2966,6 +2966,7 @@ class InternxtProvider(
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         refuseIncompatibleName(toPath)
         return moveResolved(getMetadata(fromPath), fromPath, toPath)
@@ -2979,6 +2980,7 @@ class InternxtProvider(
         remoteId: String,
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         refuseIncompatibleName(toPath)
         refuseBackupDevice(remoteId, fromPath)

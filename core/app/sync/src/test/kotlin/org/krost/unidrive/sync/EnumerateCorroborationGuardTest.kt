@@ -190,7 +190,7 @@ class EnumerateCorroborationGuardTest {
 
         override suspend fun createFolder(path: String) = error("no createFolder")
 
-        override suspend fun move(fromPath: String, toPath: String) = error("no move")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?) = error("no move")
 
         override suspend fun quota() = QuotaInfo(total = 1000, used = 100, remaining = 900)
     }

@@ -45,22 +45,24 @@ class BuildAndDistAgreeTest {
     }
 
     @Test
-    fun the_gradle_deploy_and_install_sh_keep_the_same_old_unit_names_as_aliases() {
+    fun the_gradle_deploy_and_install_sh_know_the_same_old_unit_names_and_alias_none() {
         val gradle = text("core/app/cli/build.gradle.kts")
         val install = text("dist/install.sh")
-        val aliases =
+        val renames =
             listOf(
                 "unidrive.service" to "universal-drive.service",
                 "unidrive@.service" to "universal-drive@.service",
                 "unidrive-mount@.service" to "universal-drive-mount@.service",
             )
-        for ((old, current) in aliases) {
-            assertTrue("\"$old\" to \"$current\"" in gradle, "deployLinux aliases $old to $current")
+        for ((old, current) in renames) {
+            assertTrue("\"$old\" to \"$current\"" in gradle, "deployLinux renames $old to $current")
             assertFalse(Files.exists(repoRoot().resolve("dist/$old")), "dist/ ships no unit under the old name $old")
         }
         assertTrue(
-            "for old in ${aliases.joinToString(" ") { it.first }}; do" in install,
-            "install.sh links the same old names",
+            "for old in ${renames.joinToString(" ") { it.first }}; do" in install,
+            "install.sh handles the same old names",
         )
+        assertFalse("createSymbolicLink(alias" in gradle, "deployLinux creates no alias")
+        assertFalse(Regex("""ln -s\S* [^\n]*SYSTEMD_ALIAS_DIR""").containsMatchIn(install), "install.sh creates no alias")
     }
 }

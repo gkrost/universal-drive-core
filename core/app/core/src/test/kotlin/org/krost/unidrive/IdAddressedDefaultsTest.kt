@@ -75,8 +75,9 @@ class IdAddressedDefaultsTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
-            calls += "move $fromPath $toPath"
+            calls += "move $fromPath $toPath${ifMatchETag?.let { " if $it" }.orEmpty()}"
             return getMetadata(toPath)
         }
 
@@ -99,6 +100,17 @@ class IdAddressedDefaultsTest {
             p.moveById("id-3", "/c.txt", "/d.txt")
 
             assertEquals(listOf("delete /a.txt", "deletePermanently /b.txt", "move /c.txt /d.txt"), p.calls)
+        }
+
+    // #1623: S3 has no move by id of its own, so the engine's precondition reaches it only through this default.
+    @Test
+    fun `the default moveById hands its precondition to move`() =
+        runBlocking {
+            val p = PathOnlyProvider(declared = false)
+
+            p.moveById("id-1", "/a.txt", "/b.txt", "etag-1")
+
+            assertEquals(listOf("move /a.txt /b.txt if etag-1"), p.calls)
         }
 
     @Test

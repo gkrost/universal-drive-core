@@ -577,7 +577,9 @@ class FakeCloudProvider : CloudProvider {
         fromPath: String,
         toPath: String,
         carriedId: String?,
+        ifMatchETag: String?,
     ): CloudItem {
+        moveIfMatch += ifMatchETag
         moveThrowByPath[fromPath]?.let { throw it }
         val content = files[fromPath]
         val subtree =
@@ -642,7 +644,8 @@ class FakeCloudProvider : CloudProvider {
     override suspend fun move(
         fromPath: String,
         toPath: String,
-    ): CloudItem = doMove(fromPath, toPath, carriedId = null)
+        ifMatchETag: String?,
+    ): CloudItem = doMove(fromPath, toPath, carriedId = null, ifMatchETag)
 
     // A file the fake holds moves with its bytes and keeps the id the caller tracks; a folder moves its
     // subtree and keeps the id it was created or listed with.
@@ -650,7 +653,11 @@ class FakeCloudProvider : CloudProvider {
         remoteId: String,
         fromPath: String,
         toPath: String,
-    ): CloudItem = doMove(fromPath, toPath, carriedId = remoteId)
+        ifMatchETag: String?,
+    ): CloudItem = doMove(fromPath, toPath, carriedId = remoteId, ifMatchETag)
+
+    // #1623: the ifMatchETag of every move, in order.
+    val moveIfMatch = java.util.concurrent.CopyOnWriteArrayList<String?>()
 
     // gkrost/unidrive-cli#439: per-path throw for a move (by source path), e.g. an Error that stands in for a crash.
     val moveThrowByPath = mutableMapOf<String, Throwable>()

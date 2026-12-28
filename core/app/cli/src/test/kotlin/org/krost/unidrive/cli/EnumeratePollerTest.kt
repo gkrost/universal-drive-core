@@ -937,7 +937,7 @@ class EnumeratePollerTest {
 
         override suspend fun createFolder(path: String): org.krost.unidrive.CloudItem = error("not used")
 
-        override suspend fun move(fromPath: String, toPath: String): org.krost.unidrive.CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): org.krost.unidrive.CloudItem = error("not used")
 
         override suspend fun delta(
             cursor: String?,

@@ -337,6 +337,8 @@ class FakeS3(
         val number = r.query.getValue("partNumber").toInt()
         val copySource = r.headers["x-amz-copy-source"]
         if (copySource != null) {
+            val ifMatch = r.headers["x-amz-copy-source-if-match"]?.trim('"')
+            if (ifMatch != null && objects[copySourceKey(r)]?.etag != ifMatch) return error(412, "PreconditionFailed")
             val range = r.headers.getValue("x-amz-copy-source-range").removePrefix("bytes=").split("-").map { it.toLong() }
             parts[number] = Obj(null, range[1] - range[0] + 1, "copy$number", emptyMap(), tick.get())
             return xml("<CopyPartResult><ETag>\"copy$number\"</ETag></CopyPartResult>")

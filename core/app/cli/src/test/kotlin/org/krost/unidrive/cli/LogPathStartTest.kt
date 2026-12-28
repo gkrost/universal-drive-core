@@ -159,7 +159,7 @@ private class StubProvider : CloudProvider {
 
     override suspend fun createFolder(path: String): CloudItem = error("not used")
 
-    override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+    override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not used")
 
     override suspend fun delta(
         cursor: String?,
