@@ -1472,9 +1472,9 @@ class InternxtProvider(
         val resumeOk = resumeEligible && !contentDrifted
         var tomb: UploadTombstone?
         if (existingTomb != null && !resumeOk) {
-            log.info(
+            LogPath.info(log,
                 "discarding stale upload tombstone for {} ({})",
-                tombKey,
+                LogPath.hashed(tombKey),
                 if (contentDrifted) {
                     "content-fingerprint drift"
                 } else {
@@ -1502,10 +1502,10 @@ class InternxtProvider(
                     withContext(Dispatchers.IO) { Files.exists(tempFile) } &&
                     withContext(Dispatchers.IO) { Files.size(tempFile) } == tomb.encryptedSize
             if (!pinnedCiphertextVerifiable) {
-                log.info(
+                LogPath.info(log,
                     "discarding upload tombstone for {} (re-encrypt required at stage {} with unverifiable .enc — " +
                         "backend may hold prior ciphertext; rotating indexBytes)",
-                    tombKey,
+                    LogPath.hashed(tombKey),
                     tomb.stage,
                 )
                 withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
@@ -1855,9 +1855,9 @@ class InternxtProvider(
                         urls = descriptor.urls,
                         issuedAtMillis = System.currentTimeMillis(),
                     )
-                log.info(
+                LogPath.info(log,
                     "multipart upload of {}: {} part(s) of {} bytes, {} at a time",
-                    remotePath,
+                    LogPath.hashed(remotePath),
                     numParts,
                     chunkBytes,
                     effectiveUploadConcurrency,
@@ -1906,9 +1906,9 @@ class InternxtProvider(
                         null
                     }
                     System.currentTimeMillis() - persisted.issuedAtMillis > InternxtConfig.URL_TTL_MS -> {
-                        log.info(
+                        LogPath.info(log,
                             "discarding expired multipart session for {} ({} of {} part(s) were done; re-putting from the staged ciphertext)",
-                            remotePath,
+                            LogPath.hashed(remotePath),
                             persisted.parts.size,
                             persisted.numParts,
                         )
@@ -2081,9 +2081,9 @@ class InternxtProvider(
                     tombstoneWrittenAtMillis = System.currentTimeMillis(),
                 )
             withContext(Dispatchers.IO) { tombstoneStore.write(pathHashStr, currentTomb) }
-            log.info(
+            LogPath.info(log,
                 "multipart upload of {} finished: {} part(s), {} bytes encrypted",
-                remotePath,
+                LogPath.hashed(remotePath),
                 session.numParts,
                 encryptedSize,
             )
@@ -2177,7 +2177,7 @@ class InternxtProvider(
                     if (!isSameFileIdRefusal(e)) throw e
                     val current = api.getFileMeta(existingRemoteId)
                     if (current.fileId != bucketEntry.id || current.size?.toLongOrNull() != fileSize) throw e
-                    log.info("replace of {} had already landed (fileId={}); adopting", remotePath, bucketEntry.id)
+                    LogPath.info(log, "replace of {} had already landed (fileId={}); adopting", LogPath.hashed(remotePath), bucketEntry.id)
                     current
                 }
             // The server answers 200 to a replace and still may not name the uploaded object (it accepts an older fileId
@@ -2246,9 +2246,9 @@ class InternxtProvider(
                         val remoteSize = remoteFile?.size?.toLongOrNull() ?: -1L
                         // bucketEntry.id is never null, so an equal fileId is a present one.
                         if (remoteFile != null && remoteFile.fileId == bucketEntry.id && remoteSize == fileSize) {
-                            log.info(
+                            LogPath.info(log,
                                 "remote {} already has the uploaded content (fileId={}, size={}); adopting its file row",
-                                remotePath, bucketEntry.id, fileSize,
+                                LogPath.hashed(remotePath), bucketEntry.id, fileSize,
                             )
                             // The row already points at this bucket entry. Replacing it with the same fileId is refused by the API.
                             remoteFile
@@ -2260,10 +2260,10 @@ class InternxtProvider(
                             // A fresh upload always gets a new bucket entry, so a different fileId says nothing about the
                             // content: the bytes decide. Equal: the remote is the file already, adopted as it is (no
                             // replace, no copy); the bucket entry just sent stays unreferenced.
-                            log.info(
+                            LogPath.info(log,
                                 "409 on POST /files for {}: the remote file (uuid={}, size={}) has the same content as the local one; " +
                                     "adopted as the same file, no conflict copy",
-                                remotePath, remoteFile.uuid, fileSize,
+                                LogPath.hashed(remotePath), remoteFile.uuid, fileSize,
                             )
                             remoteFile
                         } else {
@@ -2333,7 +2333,7 @@ class InternxtProvider(
             } catch (e: FolderNotFoundException) {
                 // gkrost/unidrive-cli#134: the first walk may have trusted a cached ancestor or a listing that lags behind the
                 // cloud (archive#132, UD-357). Absence stands only after a second, uncached look at complete listings.
-                log.info("upload of {}: the walk did not find {}; looking again through the complete listings", remotePath, e.missingFolder)
+                LogPath.info(log, "upload of {}: the walk did not find {}; looking again through the complete listings", LogPath.hashed(remotePath), LogPath.hashed(e.missingFolder))
                 resolveFolderAfresh(parentPath)
             }
         } catch (e: FolderNotFoundException) {
@@ -2432,7 +2432,7 @@ class InternxtProvider(
                 if (folderContent.children.any { it.isLive() && sanitizeName(it.plainName ?: it.name ?: "") == segments.last() }) throw e
                 val remote = findFileByName(parentUuid, segments.last()) ?: throw e
                 if ((remote.size?.toLongOrNull() ?: -1L) == 0L) {
-                    log.info("#485: remote {} is already an empty file (uuid={}); adopting", remotePath, remote.uuid)
+                    LogPath.info(log, "#485: remote {} is already an empty file (uuid={}); adopting", LogPath.hashed(remotePath), remote.uuid)
                     remote
                 } else {
                     val today =
@@ -2488,7 +2488,7 @@ class InternxtProvider(
         val landed = listed ?: throw cause
         val landedSize = landed.size?.toLongOrNull() ?: -1L
         if (landed.fileId != entryId || landedSize != fileSize) throw cause
-        log.info("createFile landed server-side despite the failed answer for {} (uuid={}); adopting", remotePath, landed.uuid)
+        LogPath.info(log, "createFile landed server-side despite the failed answer for {} (uuid={}); adopting", LogPath.hashed(remotePath), landed.uuid)
         return landed
     }
 
@@ -2509,7 +2509,7 @@ class InternxtProvider(
     ): InternxtFile? {
         val current = api.getFileMeta(existingRemoteId)
         if (current.fileId == entryId && current.size?.toLongOrNull() == fileSize) {
-            log.info("replace of {} had landed in an earlier attempt (fileId={}); adopting", remotePath, entryId)
+            LogPath.info(log, "replace of {} had landed in an earlier attempt (fileId={}); adopting", LogPath.hashed(remotePath), entryId)
             return current
         }
         try {
@@ -2539,10 +2539,10 @@ class InternxtProvider(
         localSha256Hex: String?,
     ): Boolean {
         if (size > collisionCompareMaxBytes) {
-            log.info(
+            LogPath.info(log,
                 "409 on POST /files for {}: the remote file (uuid={}) has the same size ({} bytes) but is above the {}-byte " +
                     "compare cap; not downloaded to compare, keeping both",
-                remotePath, remote.uuid, size, collisionCompareMaxBytes,
+                LogPath.hashed(remotePath), remote.uuid, size, collisionCompareMaxBytes,
             )
             return false
         }
@@ -5441,7 +5441,7 @@ class InternxtProvider(
             log: org.slf4j.Logger,
         ) {
             if (root !in creatable) throw ProviderException("sync_path '$root' not found on the remote: no folder '$segment'")
-            log.info("sync_path '{}' is not on the remote (no folder '{}'); listing it as empty, the sync creates it", root, segment)
+            LogPath.info(log, "sync_path '{}' is not on the remote (no folder '{}'); listing it as empty, the sync creates it", LogPath.hashed(root), LogPath.hashed(segment))
         }
 
         // Internxt keeps two live folders of one name in one folder (archive#403). The segment of a scope root they share
@@ -6014,10 +6014,10 @@ internal suspend fun commitWithRetry(
         } catch (e: InternxtApiException) {
             if (!isMissingUploadsError(e)) throw e
 
-            finishUploadLog.info(
+            LogPath.info(finishUploadLog,
                 "finishUpload returned 409 MissingUploadsError for {} under folder={}; " +
                     "treating as probable prior commit, reconciling{}",
-                plainName,
+                LogPath.hashed(plainName),
                 folderUuid,
                 e.requestId?.let { " requestId=$it" } ?: "",
             )

@@ -4,6 +4,7 @@ import kotlinx.coroutines.delay
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.internxt.InternxtProvider.Companion.isLive
 import org.krost.unidrive.internxt.model.InternxtFolder
+import org.krost.unidrive.io.LogPath
 
 /**
  * Live finding E3 (test drive 2, 2026-11-18): Internxt keeps listing a folder this client trashed as live for a while
@@ -98,7 +99,7 @@ internal suspend fun createFolderPastTrashLag(
                     e,
                 )
             }
-            log.info("folder create of '{}' refused by a folder this client trashed (trash lag); repeating in {} ms", name, delays[attempt])
+            LogPath.info(log, "folder create of '{}' refused by a folder this client trashed (trash lag); repeating in {} ms", LogPath.hashed(name), delays[attempt])
             delay(delays[attempt++])
         }
     }

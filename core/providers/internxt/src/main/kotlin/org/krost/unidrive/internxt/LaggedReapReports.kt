@@ -1,6 +1,7 @@
 package org.krost.unidrive.internxt
 
 import org.krost.unidrive.internxt.model.FolderContentResponse
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
@@ -52,7 +53,7 @@ internal class LaggedReapReports {
                 "row {} ({}): the sync stream reports it live; {}; delivered as deleted; " +
                     "it returns only when the item changes again or a full gather lists it"
             if (first(uuid)) {
-                log.info(message, uuid, names[uuid] ?: "no name", folderAnswer)
+                LogPath.info(log, message, uuid, names[uuid]?.let { LogPath.hashed(it) } ?: "no name", folderAnswer)
             } else {
                 log.debug(message, uuid, names[uuid] ?: "no name", folderAnswer)
             }
