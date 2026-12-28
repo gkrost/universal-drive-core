@@ -272,6 +272,26 @@ class S3MinioContainerTest {
             }
         }
 
+    // gkrost/universal-drive-core#1623: the server itself refuses a copy onto a taken key, and names the ETag a move records.
+    @Test
+    fun `a copy that asks for a free key is refused on a taken one, and a move answers the copy's version`() =
+        live {
+            val provider = provider()
+            provider.upload(local("ours.txt", "ours".toByteArray()), "/a.txt")
+            api().use { api ->
+                api.put("taken.txt", local("theirs.txt", "the other device's".toByteArray()))
+
+                assertFailsWith<RemoteConflictException> { api.copy("a.txt", "taken.txt", ifNoneMatch = true) }
+
+                assertEquals("the other device's".length.toLong(), api.head("taken.txt")?.size)
+                val copied = assertNotNull(api.copy("a.txt", "free.txt", ifNoneMatch = true))
+                assertEquals(copied, api.head("free.txt")?.etag)
+            }
+            val moved = provider.move("/a.txt", "/b.txt")
+            assertEquals(api().use { it.head("b.txt") }?.etag, moved.version)
+            assertNotNull(moved.hash, "nobody wrote the key since: the item is the one read back")
+        }
+
     // gkrost/universal-drive-core#1623: the server itself answers 412 for a copy whose source is another version, whole or in parts.
     @Test
     fun `a guarded move of an overwritten object is refused, one of the recorded version lands`() =
