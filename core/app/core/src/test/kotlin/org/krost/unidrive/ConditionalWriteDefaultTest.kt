@@ -51,6 +51,7 @@ class ConditionalWriteDefaultTest {
             override suspend fun move(
                 fromPath: String,
                 toPath: String,
+                ifMatchETag: String?,
             ): CloudItem = getMetadata(toPath)
 
             override suspend fun delta(

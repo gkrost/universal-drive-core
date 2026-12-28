@@ -57,6 +57,7 @@ class CapabilityContractTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ) = throw UnsupportedOperationException()
 
         override suspend fun delta(

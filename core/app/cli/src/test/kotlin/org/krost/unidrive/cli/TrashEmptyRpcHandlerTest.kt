@@ -70,7 +70,7 @@ class TrashEmptyRpcHandlerTest {
         ): CloudItem = error("not used")
         override suspend fun delete(remotePath: String, ifMatchETag: String?) = error("not used")
         override suspend fun createFolder(path: String): CloudItem = error("not used")
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not used")
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage = error("not used")
     }
 

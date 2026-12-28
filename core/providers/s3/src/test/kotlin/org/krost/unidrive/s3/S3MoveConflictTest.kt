@@ -39,6 +39,85 @@ class S3MoveConflictTest {
             assertEquals(listOf("a.txt", "b.txt"), fake.objects.keys.toList())
         }
 
+    // gkrost/universal-drive-core#1623: the caller's version decides, not the one the provider's own HEAD finds.
+    @Test
+    fun `a guarded move of an object another device overwrote is refused and keeps the source`() =
+        runTest {
+            val fake = FakeS3()
+            fake.put("a.txt", "ours")
+            val recorded = fake.objects.getValue("a.txt").etag
+            fake.put("a.txt", "the other device's bytes")
+
+            assertFailsWith<RemoteConflictException> { provider(fake).moveById("a.txt", "/a.txt", "/b.txt", recorded) }
+
+            assertEquals("the other device's bytes", fake.text("a.txt"))
+            assertEquals(listOf("a.txt"), fake.objects.keys.toList())
+        }
+
+    @Test
+    fun `a guarded move of the recorded version lands`() =
+        runTest {
+            val fake = FakeS3()
+            fake.put("a.txt", "ours")
+
+            provider(fake).move("/a.txt", "/b.txt", fake.objects.getValue("a.txt").etag)
+
+            assertEquals("ours", fake.text("b.txt"))
+            assertEquals(listOf("b.txt"), fake.objects.keys.toList())
+        }
+
+    @Test
+    fun `a move without a recorded version sends no precondition`() =
+        runTest {
+            val fake = FakeS3()
+            fake.put("a.txt", "ours")
+
+            provider(fake).move("/a.txt", "/b.txt")
+
+            assertEquals(0, fake.count { "x-amz-copy-source-if-match" in it.headers })
+        }
+
+    @Test
+    fun `every part of a guarded copy above the single-copy limit names the version`() =
+        runTest {
+            val fake = FakeS3()
+            fake.putSized("huge.bin", S3Config.MAX_SINGLE_COPY + 1)
+
+            provider(fake).move("/huge.bin", "/moved.bin", "big-1")
+
+            val parts = fake.requests.filter { "x-amz-copy-source-range" in it.headers }
+            assertEquals(setOf<String?>("\"big-1\""), parts.map { it.headers["x-amz-copy-source-if-match"] }.toSet())
+            assertEquals(listOf("moved.bin"), fake.objects.keys.toList())
+        }
+
+    // The object is overwritten while its parts are copied: the upload is aborted and nothing shows at the new key.
+    @Test
+    fun `a guarded copy in parts whose source changes on the way is refused and aborted`() =
+        runTest {
+            val fake = FakeS3()
+            fake.putSized("huge.bin", S3Config.MAX_SINGLE_COPY + 1)
+            fake.onRequest = { if (it.query["partNumber"] == "2") fake.put("huge.bin", "the other device's bytes") }
+
+            assertFailsWith<RemoteConflictException> { provider(fake).move("/huge.bin", "/moved.bin", "big-1") }
+
+            assertEquals("the other device's bytes", fake.text("huge.bin"))
+            assertEquals(listOf("huge.bin"), fake.objects.keys.toList())
+            assertEquals(0, fake.openUploads)
+        }
+
+    // As a guarded delete: the version is a file's, and the keys under a same-named prefix are another tree.
+    @Test
+    fun `a guarded move of an object that is gone does not move a folder of its name`() =
+        runTest {
+            val fake = FakeS3()
+            fake.put("a/inside.txt", "another tree")
+
+            val e = assertFailsWith<S3Exception> { provider(fake).move("/a", "/b", "etag-1") }
+
+            assertEquals(404, e.status)
+            assertEquals(listOf("a/inside.txt"), fake.objects.keys.toList())
+        }
+
     @Test
     fun `a folder move onto a taken key under the destination throws, keeps the destination and keeps the source`() =
         runTest {

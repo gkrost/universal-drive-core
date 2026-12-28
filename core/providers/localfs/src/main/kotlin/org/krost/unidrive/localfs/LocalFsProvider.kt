@@ -518,6 +518,7 @@ class LocalFsProvider(
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem =
         withContext(Dispatchers.IO) {
             val from = toLocal(fromPath)

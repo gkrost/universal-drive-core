@@ -73,6 +73,7 @@ class OneDriveShareManageTest {
                     override suspend fun move(
                         fromPath: String,
                         toPath: String,
+                        ifMatchETag: String?,
                     ) = throw UnsupportedOperationException()
 
                     override suspend fun delta(
@@ -127,6 +128,7 @@ class OneDriveShareManageTest {
                     override suspend fun move(
                         fromPath: String,
                         toPath: String,
+                        ifMatchETag: String?,
                     ) = throw UnsupportedOperationException()
 
                     override suspend fun delta(

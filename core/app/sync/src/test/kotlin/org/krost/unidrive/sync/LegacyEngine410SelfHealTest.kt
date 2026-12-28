@@ -220,7 +220,7 @@ class LegacyEngine410SelfHealTest {
 
         override suspend fun delete(remotePath: String, ifMatchETag: String?) {}
         override suspend fun createFolder(path: String): CloudItem = error("unused in this test")
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("unused in this test")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("unused in this test")
         override suspend fun quota() = QuotaInfo(total = 0, used = 0, remaining = 0)
 
         override suspend fun delta(

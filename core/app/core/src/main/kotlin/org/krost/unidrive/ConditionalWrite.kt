@@ -20,7 +20,7 @@ enum class WriteGuard(
     NONE(checksToken = false, atomic = false),
 }
 
-/** The [WriteGuard] of each write that takes an `ifMatchETag`: [CloudProvider.upload] and [CloudProvider.delete]. */
+/** The [WriteGuard] of [CloudProvider.upload] and [CloudProvider.delete] for their `ifMatchETag`. [CloudProvider.move] takes one too, undeclared. */
 data class ConditionalWrite(
     val upload: WriteGuard,
     val delete: WriteGuard,

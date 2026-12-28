@@ -63,6 +63,12 @@ internal class MemProvider : CloudProvider {
     @Volatile var listFailure: Exception? = null
     @Volatile var listOverride: List<CloudItem>? = null
 
+    // When set, upload() suspends here with the file's bytes read and nothing stored: a transfer a rename can overtake.
+    @Volatile var uploadBytesReadGate: CompletableDeferred<Unit>? = null
+
+    // When set, an upload answers a version of its own beside the hash, as S3 answers the ETag.
+    @Volatile var uploadsNameVersion = false
+
     /** A file that already exists on the remote with a fixed modified time (what an enumeration reports). */
     fun seed(
         path: String,
@@ -177,6 +183,7 @@ internal class MemProvider : CloudProvider {
             throw org.krost.unidrive.ParentGoneException("parent folder not found: $parent", parent)
         }
         val bytes = Files.readAllBytes(localPath)
+        uploadBytesReadGate?.await()
         remote[remotePath] = bytes
         version++
         val at = Instant.parse("2026-03-28T12:00:00Z").plusSeconds(version.toLong())
@@ -190,6 +197,7 @@ internal class MemProvider : CloudProvider {
             created = at,
             hash = "v$version",
             mimeType = null,
+            version = "etag-$version".takeIf { uploadsNameVersion },
         ).also { items[remotePath] = it }
     }
 
@@ -253,8 +261,19 @@ internal class MemProvider : CloudProvider {
     // When set, the daemon stops right after the cloud moved the item: the call never returns.
     @Volatile var stopAfterMove = false
 
-    override suspend fun move(fromPath: String, toPath: String): CloudItem {
+    // The ifMatchETag of every move, in order. A file whose version is another one is not moved, as S3's conditional copy refuses it.
+    val moveIfMatch = java.util.concurrent.CopyOnWriteArrayList<String?>()
+
+    // When set, runs as a move arrives, before it looks at the source: another device's write in that window.
+    @Volatile var beforeMove: ((fromPath: String) -> Unit)? = null
+
+    override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
         moveFailure?.let { throw it }
+        beforeMove?.invoke(fromPath)
+        moveIfMatch += ifMatchETag
+        if (ifMatchETag != null && items[fromPath]?.version != ifMatchETag) {
+            throw org.krost.unidrive.RemoteConflictException("precondition failed: $fromPath moved on")
+        }
         if (items[fromPath]?.isFolder == true) return moveFolder(fromPath, toPath)
         val bytes = remote.remove(fromPath) ?: error("not found: $fromPath")
         val item = items.remove(fromPath) ?: error("not found: $fromPath")

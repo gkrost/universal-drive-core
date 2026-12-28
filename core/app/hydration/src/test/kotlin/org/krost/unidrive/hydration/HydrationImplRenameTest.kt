@@ -58,7 +58,7 @@ class HydrationImplRenameTest {
             callLog += "delete:$remotePath"
         }
         override suspend fun createFolder(path: String): CloudItem = error("not used")
-        override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             lastMoveFrom = fromPath
             lastMoveTo = toPath
             callLog += "move:$fromPath->$toPath"

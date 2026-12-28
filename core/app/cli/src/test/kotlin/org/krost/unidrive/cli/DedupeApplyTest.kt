@@ -445,6 +445,7 @@ class DedupeApplyTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = error("dedupe never moves")
 
         override suspend fun delta(

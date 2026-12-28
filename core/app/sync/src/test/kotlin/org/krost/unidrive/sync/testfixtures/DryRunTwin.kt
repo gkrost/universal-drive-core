@@ -113,6 +113,7 @@ class TwinProvider : CloudProvider {
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         calls += "move $fromPath $toPath"
         files.remove(fromPath)?.let { files[toPath] = it }

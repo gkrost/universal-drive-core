@@ -225,6 +225,7 @@ class TwinTombstoneEngineTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = error("not expected in this test")
 
         override suspend fun delta(

@@ -348,6 +348,7 @@ class NormalisationTwinsTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             moves += fromPath to toPath
             files[toPath] = files.remove(fromPath) ?: throw org.krost.unidrive.ProviderException("Item not found: $fromPath")

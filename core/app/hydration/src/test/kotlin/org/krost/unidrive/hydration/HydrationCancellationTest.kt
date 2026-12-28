@@ -107,7 +107,7 @@ class HydrationCancellationTest {
             )
         }
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not used")
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: org.krost.unidrive.ScanContext?): DeltaPage =
             DeltaPage(items = emptyList(), cursor = "cursor", hasMore = false)
 

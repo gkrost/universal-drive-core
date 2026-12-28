@@ -108,10 +108,10 @@ class HydrationReplaceRenameOrderTest {
 
         override suspend fun createFolder(path: String): CloudItem = error("not used")
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem =
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem =
             moveItem(at(fromPath) ?: throw ProviderException("Item not found: $fromPath"), toPath)
 
-        override suspend fun moveById(remoteId: String, fromPath: String, toPath: String): CloudItem =
+        override suspend fun moveById(remoteId: String, fromPath: String, toPath: String, ifMatchETag: String?): CloudItem =
             moveItem(items[remoteId] ?: throw ProviderException("Item not found: $fromPath"), toPath)
 
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: org.krost.unidrive.ScanContext?): DeltaPage =

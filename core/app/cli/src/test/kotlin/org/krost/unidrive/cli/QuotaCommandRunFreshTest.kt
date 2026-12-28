@@ -56,7 +56,7 @@ class QuotaCommandRunFreshTest {
         ): CloudItem = error("not used")
         override suspend fun download(remotePath: String, destination: Path): Long = error("not used")
         override suspend fun createFolder(path: String): CloudItem = error("not used")
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not used")
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage =
             DeltaPage(items = emptyList(), cursor = "c1", hasMore = false)
     }

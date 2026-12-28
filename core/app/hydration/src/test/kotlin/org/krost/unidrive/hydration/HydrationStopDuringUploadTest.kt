@@ -334,7 +334,7 @@ class HydrationStopDuringUploadTest {
             )
         }
 
-        override suspend fun moveById(remoteId: String, fromPath: String, toPath: String): CloudItem {
+        override suspend fun moveById(remoteId: String, fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             moves.incrementAndGet()
             throw IOException("the move fails once")
         }

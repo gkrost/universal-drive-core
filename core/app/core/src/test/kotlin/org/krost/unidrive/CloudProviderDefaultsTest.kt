@@ -76,6 +76,7 @@ class CloudProviderDefaultsTest {
             override suspend fun move(
                 fromPath: String,
                 toPath: String,
+                ifMatchETag: String?,
             ) = stubItem
 
             override suspend fun delta(

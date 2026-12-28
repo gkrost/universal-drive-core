@@ -471,6 +471,7 @@ class FolderRenameOrderTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             calls += "move $fromPath -> $toPath"
             if (failMoveFrom.remove(fromPath)) throw ProviderException("Simulated transient failure moving $fromPath")
