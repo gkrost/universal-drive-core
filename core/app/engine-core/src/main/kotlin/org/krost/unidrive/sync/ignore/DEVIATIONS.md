@@ -5,13 +5,13 @@ rule file), `IgnoreMatcher` (layers, ancestor rule, `explain`), `GlobPattern` (o
 `IgnoreTree` (discovery of the rule files of a sync root, layering with the defaults, caching; its precedence is in
 `docs/dev/specs/ignore-layering-design.md`). It is a clean-room implementation: written from the published `gitignore`
 documentation and glob(7), with `git check-ignore` used only as a black box (the oracle below). The mount's upload
-path asks it (`UploadIgnore`, see the layering document); the existing `Reconciler.matchesGlob` is untouched and keeps
-serving `exclude_patterns`.
+path and the mirror's scan and plan ask it (`UploadIgnore`, see the layering document); the existing
+`Reconciler.matchesGlob` is untouched and keeps serving `exclude_patterns`.
 
 ## The oracle
 
 `git` itself is the specification. `IgnoreOracleTest` runs the corpus in
-`core/app/sync/src/test/resources/ignore-oracle/*.cases` (rule files plus path lists, format in `IgnoreCorpus.kt`)
+`core/app/engine-core/src/test/resources/ignore-oracle/*.cases` (rule files plus path lists, format in `IgnoreCorpus.kt`)
 through `git check-ignore --stdin -z -v -n --no-index` in a throwaway repository and compares, for every path, the
 winning rule (file, line number, text) with `IgnoreMatcher.explain`. It does this with `core.ignorecase` off and on, and
 once more with the NFC option against git run on NFC-normalised inputs. Every case is also run through `IgnoreTree`
@@ -26,8 +26,10 @@ are themselves ignored, re-includes across files.
 - Locally: any `git` on `PATH` is used and its version is printed. `UNIDRIVE_ORACLE_GIT` selects another binary,
   `UNIDRIVE_ORACLE_GIT_VERSION` fails the run unless it reports exactly that version, `UNIDRIVE_ORACLE_REQUIRED=1`
   turns "no git" from a skip into a failure. With no git the test is skipped and says so on stdout.
-- On CI the oracle runs only in the `ignore-oracle` jobs (pinned git). The other legs skip it, because the runner's
-  own git moves with the runner image.
+- On CI only the `ignore-oracle` jobs (pinned git) are meant to run the oracle; the other legs skip it, because the
+  runner's own git moves with the runner image. Today those jobs do not reach it: they call `:app:sync:test`, and the
+  oracle test is in `:app:engine-core`. They are also off while the repository variable `SECONDARY_CHECKS` is `off`.
+  Until that is corrected, run it locally: `./gradlew :app:engine-core:test --tests '*IgnoreOracleTest'`.
 - Names git cannot be asked about on Windows (backslash and colon in a pathspec, directory names the file system
   cannot spell) are counted in the summary and covered by the Linux job.
 

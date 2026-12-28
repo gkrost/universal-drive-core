@@ -32,7 +32,7 @@ The Universal Drive engine: a multi-platform cloud-sync core. Pure JVM, zero tel
 
 ## Build
 
-JDK 25+ and Linux with `systemd --user` for the packaged daemon. Internxt uses the host's native credential store: Linux requires an unlocked Secret Service and `secret-tool` (`libsecret-tools`), Windows uses user-scoped DPAPI, and macOS uses the user's login Keychain (macOS is not supported or tested in CI yet). Unsupported platforms and unavailable or locked stores fail closed without writing plaintext credentials; that is the Internxt rule. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) and the provider secrets in `config.toml` use the same stores on Windows (DPAPI) and macOS (Keychain), and on Linux the Secret Service where one answers; a token file or secret written earlier is protected the next time it is read with a store. A Linux host where no Secret Service answers (a headless daemon) keeps working: there they stay in owner-only files, not encrypted, the log says so once, and `unidrive doctor` names the protection of each credential. A credential already kept in the Secret Service is never rewritten as plain text: while the store cannot be asked (a locked keyring), its use waits or fails, and a value kept there cannot be read by a process without the user's session bus (see [`SECURITY.md`](SECURITY.md)). With `vault seal-credentials on` these files and the provider secrets in `config.toml` are also sealed under a key kept in the vault (see `vault` below). The Gradle wrapper lives in `core/`.
+JDK 25+ and Linux with `systemd --user` for the packaged daemon. Internxt uses the host's native credential store: Linux requires an unlocked Secret Service and `secret-tool` (`libsecret-tools`), Windows uses user-scoped DPAPI, and macOS uses the user's login Keychain (macOS is not supported or tested in CI yet). Unsupported platforms and unavailable or locked stores fail closed without writing plaintext credentials; that is the Internxt rule (on Linux, `vault seal-credentials on` replaces a missing or locked Secret Service with a file sealed under the vault key). OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) and the provider secrets in `config.toml` use the same stores on Windows (DPAPI) and macOS (Keychain), and on Linux the Secret Service where one answers; a token file or secret written earlier is protected the next time it is read with a store. A Linux host where no Secret Service answers (a headless daemon) keeps working: there they stay in owner-only files, not encrypted, the log says so once, and `unidrive doctor` names the protection of each credential. A credential already kept in the Secret Service is never rewritten as plain text: while the store cannot be asked (a locked keyring), its use waits or fails, and a value kept there cannot be read by a process without the user's session bus (see [`SECURITY.md`](SECURITY.md)). With `vault seal-credentials on` these files and the provider secrets in `config.toml` are also sealed under a key kept in the vault (see `vault` below). The Gradle wrapper lives in `core/`.
 
 ```bash
 cd core && ./gradlew :app:cli:shadowJar    # build fat JAR → core/app/cli/build/libs/unidrive-*.jar
@@ -66,7 +66,8 @@ JDK's release (the `check-runtime-jdk` job, a full Zulu JDK on Linux; on every p
 to `main`, and on a pull request that changes the build; a manual run brings it to any
 branch). The
 `runtime-image` CI job builds the image on Linux and Windows and boots the
-packaged launcher once against it. Launchers honour
+packaged launcher once against it. Both jobs are skipped on every event while the
+repository variable `SECONDARY_CHECKS` is `off`. Launchers honour
 `UNIDRIVE_XMX` (bare size, e.g. `512m`, `2g`; default `2g`) and pin
 `-Djdk.net.unixdomain.tmpdir` to the host's temp directory. The Linux launcher
 picks the runtime itself (`UNIDRIVE_JAVA` overrides; Java 25+ required, below
@@ -88,7 +89,7 @@ cd dist/
 ./install.sh
 ```
 
-The Linux distribution stores Internxt credentials in the Linux Secret Service. Install `libsecret-tools` (Debian/Ubuntu: `sudo apt install libsecret-tools`) and ensure the user keyring is unlocked and reachable from the systemd user session before authenticating or starting Internxt sync. Universal Drive fails closed when the Secret Service is missing or locked; it does not fall back to plaintext. On Windows the supported backend is current-user DPAPI; on macOS it is the user's unlocked login Keychain. Both fail closed if their native protection service cannot be used. Other platforms are unsupported for Internxt credential storage.
+The Linux distribution stores Internxt credentials in the Linux Secret Service. Install `libsecret-tools` (Debian/Ubuntu: `sudo apt install libsecret-tools`) and ensure the user keyring is unlocked and reachable from the systemd user session before authenticating or starting Internxt sync. Universal Drive fails closed when the Secret Service is missing or locked; it does not fall back to plaintext. The one way without a Secret Service (a headless host) is `vault seal-credentials on`, which keeps the credentials in an owner-only file sealed under a key in the vault. On Windows the supported backend is current-user DPAPI; on macOS it is the user's unlocked login Keychain. Both fail closed if their native protection service cannot be used. Other platforms are unsupported for Internxt credential storage.
 
 Without an argument it installs the jar built in `core/app/cli/build/libs/`; `./install.sh <path/to/unidrive-<version>.jar>`
 installs a released one and checks the `.sha256` and `.asc` files next to it (the signature only when
@@ -116,7 +117,7 @@ A daemon that starts without a person gets the vault passphrase from one of thes
 
 1. **A systemd credential** (`LoadCredentialEncrypted=unidrive-vault-pass`, which the shipped units use). The passphrase sits encrypted in `~/.config/credstore.encrypted/`, bound to this machine by systemd's host key or TPM. systemd decrypts it into the unit's own memory-backed credential folder when the service starts. It is never in an environment, so it is not in `/proc/<pid>/environ`, not in a command line and not inherited by child processes. It can be read by the service's own user (through that folder) and by root; processes of other users cannot read it.
 2. **The unlock helper** (`[general] unlock_helper`, [protocol](docs/dev/specs/unlock-helper-protocol.md)). The engine starts the helper at its fixed absolute path and reads the passphrase from its standard output; nothing is stored in the engine's own files or environment. On POSIX the engine refuses a helper that group or others can write. Which other processes can obtain the passphrase is up to the helper (a helper that asks for the user's presence, such as Windows Hello, releases it only to a person); a helper that answers any caller releases it to any process of the same user that can run it.
-3. **The environment variable `UNIDRIVE_VAULT_PASS`** (the weakest, still supported). The passphrase sits in the process environment, so any process of the same user, and root, can read it from `/proc/<pid>/environ`, and wherever the launcher keeps it (a unit's `Environment=` line is readable with `systemctl show`). The engine does not pass it on to the processes it starts. Use it only where nothing above is available.
+3. **The environment variable `UNIDRIVE_VAULT_PASS`** (the weakest, still supported). The passphrase sits in the process environment, so any process of the same user, and root, can read it from `/proc/<pid>/environ`, and wherever the launcher keeps it (a unit's `Environment=` line is readable with `systemctl show`). The engine passes it on to no process it starts except a daemon of its own that a command starts (`mount`, `refresh`, `get`), which needs it. Use it only where nothing above is available.
 
 A person can also unlock a started daemon later (`vault.unlock` over IPC) or type the passphrase at a console; neither is unattended.
 
@@ -154,18 +155,20 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 - `apply` — drain pending transfers left by a `refresh`, without fetching remote changes again
 - `status` — show alignment, transfers, exceptions
 - `pending` — `list` and `drop` the uploads waiting in a profile's queue
-- `rm` — remove a remote path ([spec](docs/dev/specs/cli-rm-command.md))
+- `rm` — remove a remote path of a mount profile; a mirror profile is refused ([spec](docs/dev/specs/cli-rm-command.md))
 - `dedupe` — list the duplicate remote items a profile keeps as `name (dup-xxxxxxxx).ext` and what a keep rule (`--keep newest|largest|id:<id>`) would do with each set; a dry run that changes nothing, and with `--apply` the twins the rule does not keep go to the provider's trash by their ids ([spec](docs/dev/specs/cli-dedupe-command.md))
 - `autostart` — what the installed systemd unit runs: `sync --watch` for a mirror profile, `daemon run` for a mount profile
 - `scope` — show or change the sync scope (`sync_path`) of a profile: `show`, `set <paths...>`, `clear`. `set` and `clear` edit config.toml, apply the scope transition to `state.db` (rows outside the new scope stop being tracked; files stay), replace the scoped history with the new scope, and print what the next run does; after `clear` the next bidirectional sync reconciles the whole drive without `--full-tree`. Refused while a daemon or sync holds the profile; `--json` for front-ends
 - `conflicts` — show recent conflicts; restore or clear conflict backups (`list`, `restore`, `clear`)
 - `verify` — report-only audit of the sync root, `state.db` and a live remote listing (exit 0 converged, 1 divergence, 2 could not audit)
-- `doctor` — read-only diagnostics: drift, staleness, destructive activity, scope, hydration; a `shared_account` INFO line, which never changes the exit code, names the profiles signed in to the checked profile's account, by the account id each sign-in keeps (profile names only, never the account; a pair elsewhere in the config stays silent; a signed-out profile keeps its id until its state is deleted). `profile add` and `auth` print the same note as one `Note:` line on stderr; `profile add --json`, `auth login` and `auth complete` carry it in the reply's `warnings` array. None of them refuses: a mirror and a mount of one account is legitimate
+- `doctor` — read-only diagnostics: drift, staleness, destructive activity, scope, hydration, credential protection (`--full` checks every row and file instead of a sample, `--offline` skips the S3 exposure checks, the only ones that use the network; exit 0 clean, 1 warning, 2 error); a `shared_account` INFO line, which never changes the exit code, names the profiles signed in to the checked profile's account, by the account id each sign-in keeps (profile names only, never the account; a pair elsewhere in the config stays silent; a signed-out profile keeps its id until its state is deleted). `profile add` and `auth` print the same note as one `Note:` line on stderr; `profile add --json`, `auth login` and `auth complete` carry it in the reply's `warnings` array. None of them refuses: a mirror and a mount of one account is legitimate
 - `log` — show recent sync activity
 
 ### Daemon & Mount
-- `daemon` — per-profile daemon: `run` (foreground until SIGTERM), `status`, `stop`. A headless start with a `vault.enc` and no
-  source for its passphrase starts locked when the profile reads fields from the vault (or exits 78 with
+- `daemon` — per-profile daemon: `run` (foreground until SIGTERM), `status`, `stop`, `log-level` (read, set or reset the
+  running daemon's log level per logger group; a level finer than info ends by itself after `--minutes`) and `diag`
+  (`jfr`, `nmt` or `trim` inside the running daemon). A headless start with a `vault.enc` and no
+  source for its passphrase starts locked when the profile reads fields from the vault or credential sealing is on (or exits 78 with
   `[general] require_vault`). A locked daemon waits for `vault.unlock` over IPC, which releases the vault's secrets to
   it (the X-tra passphrase and a stored Internxt password among them). With a stored Internxt password the daemon signs an expired
   Internxt session in again by itself; an account with a two-factor code reports `totp_required` instead.
@@ -173,11 +176,11 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   `profile set <name> require_presence <value>`, wins for that profile, `off` included) makes the daemon ask for a presence proof, a
   signature by the user's platform credential (Windows Hello), before guarded verbs run
   ([spec](docs/dev/specs/ipc-authentication.md), section 4a). The CLI has the unlock helper (`[general] unlock_helper`)
-  sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, the X-tra key
+  sign a proof and attaches it to the guarded requests it sends; `profile remove`, `trash purge --remote`, `versions restore --remote`, the X-tra key
   exports, `relocate --delete-source` and `vault change-passphrase` ask for one under either setting. Without a proof the command is
   refused (`presence_unavailable`, `presence_declined` or `presence_invalid`) and nothing is sent; a profile with no presence
   anchor enrolled is refused `presence_not_enrolled` instead (set one up, or turn `require_presence` off).
-- `mount` — start the Linux FUSE co-daemon for a profile ([`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux)); needs a running `daemon run`
+- `mount` — start the Linux FUSE co-daemon for a profile ([`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux)); starts the profile's daemon first if it is not running
 - `migrate` — one-time conversion of a legacy profile to a fixed mirror or mount mode ([independent-profiles](docs/adr/independent-profiles.md)): `inventory` (read-only dry run), `convert --mode mount|mirror`, and `upload-quarantined` for the files a mount conversion set aside
 
 ### Storage
@@ -192,7 +195,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   by id or path, `purge --all` empties it and `purge --id`/`--path` deletes chosen items for good (`--json` for
   front-ends). The CLI asks the provider directly; a front-end uses the daemon's `trash.list`, `trash.empty` and `trash.purge`
 - `versions` — local version snapshots (`list`, `restore`, `purge`); with `--remote`, `list` and `restore` use the versions the provider keeps of a file (OneDrive, Internxt), and `prune` moves older ones to the provider's trash (Internxt; a dry run unless `--apply`)
-- `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (gkrost/unidrive-cli#1377)
+- `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (#1377)
 - `vault` — credential vault (`init`, `encrypt`, `decrypt`, `change-passphrase`, `forget`, `seal-credentials`,
   `xtra-set`, `xtra-clear`, `internxt-password-set`, `internxt-password-clear`). Every subcommand takes `--json`: it
   prints the result, or the refusal with its error token, as one JSON object and never prompts. Passphrases and
@@ -244,7 +247,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   | `aes-gcm-sym` (default for new keys; `xtra init`) | AES-256-GCM under a random master key the passphrase protects | yes (symmetric only) |
   | `tink-aes-gcm` (`xtra init-tink`) | Tink keyset (AES-GCM-HKDF streaming) | yes (symmetric only) |
   | `aes-gcm` (`xtra init --algorithm aes-gcm`) | RSA-2048-OAEP | no (Shor recovers the RSA key) |
-  | `age-v1` (`xtra init-age`; an offline `age` tool decrypts the files) | X25519 | no (Shor recovers the X25519 key) |
+  | `age-v1` (`xtra init-age`; an offline `age` tool decrypts the age file that follows the 266-byte X-tra header of a stored object) | X25519 | no (Shor recovers the X25519 key) |
 
   **`aes-gcm` and `age-v1` do not authenticate the writer.** A file is encrypted to the public key (the RSA public
   key, the age recipient) alone, so anyone holding that value can write a file of their own that decrypts cleanly and
@@ -300,10 +303,10 @@ over IPC (`daemon.status`).
 
 | Provider | Status | Tests beyond the unit suite |
 |---|---|---|
-| OneDrive | MVP provider (#21) | Nightly `live-onedrive` job; it skips while the repository secret is unset (#189) |
-| Internxt | MVP provider (#21) | Nightly `live-internxt` job; it skips while the repository secret is unset (#189) |
-| S3-compatible | Supported, after the MVP | `S3MinioContainerTest` in CI against MinIO; no run against a real cloud (#874) |
-| Dropbox | Supported, after the MVP | `DropboxLiveIntegrationTest` runs by hand only and is not validated (#49, #189) |
+| OneDrive | MVP provider (#21) | Nightly `live-onedrive` job; it skips its tests while the repository secret is unset (#189) |
+| Internxt | MVP provider (#21) | Nightly `live-internxt` job against a test account (#189) |
+| S3-compatible | Supported, after the MVP | `S3MinioContainerTest` against MinIO (`./gradlew :providers:s3:minioTest`, needs Docker; its CI job is skipped while `SECONDARY_CHECKS` is `off`); no run against a real cloud (#189) |
+| Dropbox | Supported, after the MVP | `DropboxLiveIntegrationTest` runs by hand only and is not validated (#189) |
 | localfs | Development and tests | Unit suite only |
 
 ## Provider behaviour

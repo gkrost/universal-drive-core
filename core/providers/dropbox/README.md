@@ -23,6 +23,7 @@ Universal Drive does not ship a Dropbox app yet, so a profile names one:
 `unidrive -p <profile> auth` opens the browser for the authorization-code grant:
 - **The grant:** PKCE with `token_access_type=offline`. The browser comes back to the loopback callback.
 - **The token:** `token.json` in the profile folder keeps a short-lived access token and the refresh token. A refresh answer carries no new refresh token, so the old one is kept.
+- **Without the callback:** `unidrive -p <profile> auth begin` answers a URL and a handle; Dropbox shows a code there, which `auth complete --handle <handle> --code-stdin` takes within ten minutes.
 - **Device code:** Dropbox has none.
 
 ### Token at rest
@@ -40,13 +41,14 @@ Universal Drive does not ship a Dropbox app yet, so a profile names one:
 | Endpoint | Used by | Notes |
 |---|---|---|
 | `users/get_current_account` | first call, `currentAccountId` | Its `account_id` is also the account id recorded, with one call, for a profile signed in before ids were kept (`docs/dev/specs/cli-account-name.md`). When `root_namespace_id` is not `home_namespace_id` (a team space), every later call sends `Dropbox-API-Path-Root` with the root, so team folders are visible next to the member folder. |
-| `files/list_folder` (+ `/continue`) | `delta`, `listChildren` | Recursive for `delta`. `include_deleted` is always true, because a cursor keeps its arguments and one made without deletions never reports one. `include_non_downloadable_files` is false. Pages of a listing that began without a cursor leave out deleted entries, which are history, not changes. A `reset` answer is `DeltaCursorExpiredException`. |
+| `files/list_folder` (+ `/continue`) | `delta`, `listChildren` | Recursive for `delta`. `include_deleted` is true for `delta`, because a cursor keeps its arguments and one made without deletions never reports one, and false for `listChildren`. `include_non_downloadable_files` is false. Pages of a listing that began without a cursor leave out deleted entries, which are history, not changes. A `reset` answer is `DeltaCursorExpiredException`. |
 | `files/list_folder/get_latest_cursor` | `deltaFromLatest` | The fast bootstrap. |
 | `files/list_folder/longpoll` (notify host, no token) | `onRemoteChangeHint` | Polls the cursor of the last finished walk. After a hint it waits for the next walk's cursor (60 s at most) and honours `backoff`. |
 | `files/get_metadata` | `getMetadata`, `verifyItemExists`, the write guard | |
 | `files/download` | `download`, `downloadById` | `id:` addressing. The bytes go to a staging sibling, moved over the target only when complete. `path/not_found` is `PermanentDownloadFailureException`. |
 | `files/upload`; `upload_session/start`, `append_v2`, `finish` | `upload` | One call up to 128 MiB, above that 16 MiB appends. `client_modified` is the local mtime in whole seconds. |
 | `files/delete_v2` | `delete`, `deleteById` | `path_lookup/not_found` counts as done. |
+| `files/permanently_delete` | `deletePermanently`, `deletePermanentlyById` | `path_lookup/not_found` counts as done. A plan without it answers an error, and the delete fails. |
 | `files/create_folder_v2` | `createFolder` | `path/conflict/folder` answers the existing folder. |
 | `files/move_v2` | `move`, `moveById` | A rename that changes only the case goes through a temporary name. |
 | `users/get_space_usage` | `quota` | |

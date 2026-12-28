@@ -34,7 +34,8 @@ What the code on the default branch does, so that a report can say what it chang
 
 - **Tokens and keys at rest.** Internxt credentials go to the host's native store (Linux Secret Service through
   `secret-tool`, Windows DPAPI for the current user, macOS login Keychain); an unavailable or locked store is a failure,
-  never a plaintext file. OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) are protected the same way
+  never a plaintext file (on Linux with `vault seal-credentials on`, the owner-only file sealed under the vault key takes
+  the store's place). OneDrive's and Dropbox's tokens (Dropbox also its pending sign-in) are protected the same way
   on Windows (DPAPI) and macOS (Keychain) by default, and a `token.json` written earlier is protected the first time it
   is read; a front-end that embeds the engine can pass its own `CredentialProtector`. On Linux they go to the Secret
   Service where one answers (a plaintext `token.json` is moved there the next time it is read).
@@ -54,8 +55,8 @@ What the code on the default branch does, so that a report can say what it chang
   reports the profile as not migrated, `rewrite_failed`, until then), but a sign-in, a new credential, a file sealed
   over a store entry and a `config.toml` field are refused until the keyring is unlocked. A store that answered and
   then refuses a write fails the write; a file kept in the store is never replaced by a plain copy, and a sign-out
-  removes its store entry or fails. No store is asked again after five minutes; asking stores and clears a throwaway
-  entry of its own.
+  removes its store entry or fails. An answer that there is no store holds for five minutes, then the host is asked again; asking stores and
+  clears a throwaway entry of its own.
   A token or field kept in the Secret Service needs the user's session bus and an unlocked keyring to be read: a daemon
   started without them waits for a token (as for Internxt), and refuses a `config.toml` field with a retryable error
   naming the field. The provider secret fields of
@@ -77,14 +78,14 @@ What the code on the default branch does, so that a report can say what it chang
   the X-tra passphrase and, opt-in, an Internxt password for the daemon's own re-sign-in; no command reads the password
   back. The passphrase reaches the engine on standard input or through the unlock helper
   ([spec](docs/dev/specs/unlock-helper-protocol.md)), never as an argument, and child processes the engine starts do not
-  inherit `UNIDRIVE_VAULT_PASS` or `UNIDRIVE_XTRA_PASS`. On Windows, enrolling Windows Hello in the Windows client
+  inherit `UNIDRIVE_VAULT_PASS` or `UNIDRIVE_XTRA_PASS`, except a daemon of its own that a command starts, which needs them. On Windows, enrolling Windows Hello in the Windows client
   turns sealing on, and turning Hello off turns it off; an install without Hello keeps DPAPI. Which processes can read a
   credential under each setting, and what Hello proves and does not: [design note](docs/dev/specs/windows-credential-sealing-design.md).
 - **Unattended vault unlock.** A daemon that starts without a person gets the vault passphrase from one of these, safest first. Where more than one is set, the engine takes the first in its own order (environment variable, systemd credential, unlock helper, console), so an environment variable set by mistake overrides the credential: leave it unset.
 
   1. **A systemd credential** (`LoadCredentialEncrypted=unidrive-vault-pass`, which the shipped units use). The passphrase sits encrypted in `~/.config/credstore.encrypted/`, bound to this machine by systemd's host key or TPM. systemd decrypts it into the unit's own memory-backed credential folder when the service starts. It is never in an environment, so it is not in `/proc/<pid>/environ`, not in a command line and not inherited by child processes. It can be read by the service's own user (through that folder) and by root; processes of other users cannot read it.
   2. **The unlock helper** (`[general] unlock_helper`, [protocol](docs/dev/specs/unlock-helper-protocol.md)). The engine starts the helper at its fixed absolute path and reads the passphrase from its standard output; nothing is stored in the engine's own files or environment. On POSIX the engine refuses a helper that group or others can write. Which other processes can obtain the passphrase is up to the helper (a helper that asks for the user's presence, such as Windows Hello, releases it only to a person); a helper that answers any caller releases it to any process of the same user that can run it.
-  3. **The environment variable `UNIDRIVE_VAULT_PASS`** (the weakest, still supported). The passphrase sits in the process environment, so any process of the same user, and root, can read it from `/proc/<pid>/environ`, and wherever the launcher keeps it (a unit's `Environment=` line is readable with `systemctl show`). The engine does not pass it on to the processes it starts. Use it only where nothing above is available.
+  3. **The environment variable `UNIDRIVE_VAULT_PASS`** (the weakest, still supported). The passphrase sits in the process environment, so any process of the same user, and root, can read it from `/proc/<pid>/environ`, and wherever the launcher keeps it (a unit's `Environment=` line is readable with `systemctl show`). The engine passes it on to no process it starts except a daemon of its own that a command starts (`mount`, `refresh`, `get`), which needs it. Use it only where nothing above is available.
 
   A person can also unlock a started daemon later (`vault.unlock` over IPC) or type the passphrase at a console; neither is unattended.
 - **Local data.** Every store the engine writes, with what it holds and how it is protected on Linux and Windows, is in [`docs/user/local-data.md`](docs/user/local-data.md).
@@ -117,7 +118,7 @@ What the code on the default branch does, so that a report can say what it chang
   enrollment of the signing key needs the vault passphrase, and a key rotation a proof under the current key. The
   default is `off`.
 - **Build and repository.** The release build verifies every dependency checksum strictly; normal builds verify
-  leniently. `main` requires a pull request and the `check` and `windows-security` status checks. The state of the
+  leniently. `main` requires a pull request and the `check`, `windows-security` and `product-name` status checks. The state of the
   repository's GitHub settings is in [`docs/dev/ops/security-posture.md`](docs/dev/ops/security-posture.md).
 
 ## Verifying a release
