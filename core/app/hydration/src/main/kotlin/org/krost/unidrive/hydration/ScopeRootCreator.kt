@@ -126,7 +126,7 @@ internal class ScopeRootCreator(
                 }
             }
             if (created.isNotEmpty()) {
-                log.info("#22: the scope root {} was missing in the cloud and was created (folders: {})", root, created.joinToString())
+                LogPath.info(log, "#22: the scope root {} was missing in the cloud and was created (folders: {})", LogPath.hashed(root), LogPath.hashedList(created))
             }
             Outcome.Created(created)
         } catch (e: CancellationException) {

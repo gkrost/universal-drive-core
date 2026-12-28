@@ -84,6 +84,11 @@ public object LogPath {
     /** A log argument that names a path: its hash on the line of the level, the clear text on the DEBUG line beside it. */
     public fun hashed(path: Any?): Any = LogArgument({ path }) { of(path.toString()) }
 
+    public fun hashed(
+        path: String,
+        shown: String,
+    ): Any = LogArgument({ shown }) { of(path) }
+
     /**
      * The same for a list of paths: each is hashed on the line, the list is joined by commas, [suffix] follows it. Each
      * text is made only for a line that goes out, so a long list costs nothing at a level that is off.

@@ -115,7 +115,7 @@ internal class ContentIdBackfill(
         if (!reportsContentIds) return Outcome.NotNeeded
         if (db.getSyncState(STATE_KEY) == DONE) return Outcome.AlreadyDone
         if (CursorState(db).deltaCursor.isNullOrEmpty()) return Outcome.AwaitingFirstScan
-        log.info("content ids: filling the rows from before the column, after {}", db.getSyncState(AFTER_KEY) ?: "the start")
+        LogPath.info(log, "content ids: filling the rows from before the column, after {}", LogPath.hashed(db.getSyncState(AFTER_KEY) ?: "the start"))
         var listed = 0
         var filled = 0
         while (true) {
@@ -152,7 +152,7 @@ internal class ContentIdBackfill(
                 throw e
             } catch (e: Exception) {
                 if (RemoteErrors.isNotFound(e)) {
-                    log.info("content ids: {} is gone in the cloud; the refresh takes its rows", folder.ifEmpty { "/" })
+                    LogPath.info(log, "content ids: {} is gone in the cloud; the refresh takes its rows", LogPath.hashed(folder.ifEmpty { "/" }))
                     return passOver(dir)
                 }
                 return failed(dir, e)
@@ -190,7 +190,7 @@ internal class ContentIdBackfill(
         val folder = dir.removeSuffix("/").ifEmpty { "/" }
         val reason = e.message ?: e.javaClass.simpleName
         if (e is AuthenticationException || !mount.providerReachable()) {
-            log.info("content ids: listing {} failed while the provider is out of reach ({}); the next pass starts there", folder, reason)
+            LogPath.info(log, "content ids: listing {} failed while the provider is out of reach ({}: {}); the next pass starts there", LogPath.hashed(folder), e.javaClass.simpleName, LogPath.atDebug(reason))
             return FolderResult.Failed
         }
         val recorded = db.getSyncState(STRIKES_KEY).orEmpty()
@@ -201,7 +201,7 @@ internal class ContentIdBackfill(
             return passOver(dir)
         }
         db.setSyncState(STRIKES_KEY, "$strikes $dir")
-        log.info("content ids: listing {} failed ({}); the next pass starts there", folder, reason)
+        LogPath.info(log, "content ids: listing {} failed ({}: {}); the next pass starts there", LogPath.hashed(folder), e.javaClass.simpleName, LogPath.atDebug(reason))
         return FolderResult.Failed
     }
 
