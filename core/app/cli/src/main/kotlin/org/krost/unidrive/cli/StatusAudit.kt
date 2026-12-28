@@ -13,9 +13,8 @@ import java.util.Locale
  *
  * Kept separate from [StatusCommand] so the formatter is trivially unit-testable
  * against synthesised inputs (no DB, no network, no provider factory). All
- * provider-specific nuance is reduced to four optionals in [AuditReport]:
+ * provider-specific nuance is reduced to three optionals in [AuditReport]:
  *   - [quota] — null when the provider does not declare [org.krost.unidrive.Capability.QuotaExact]
- *   - [includeShared] — true / false for OneDrive, null for every other provider
  *   - [pendingCursor] — null means enumeration is complete (no pending page)
  *   - [lastFullScan] — raw ISO-8601 string from `sync_state.last_full_scan`, null if never
  */

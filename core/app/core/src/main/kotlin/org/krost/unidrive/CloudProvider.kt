@@ -445,14 +445,6 @@ interface CloudProvider {
     val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
 
     /**
-     * Delta that includes shared items. Providers that declare
-     * [Capability.DeltaShared] must override. Default returns
-     * [CapabilityResult.Unsupported] so callers fall back to [delta] explicitly.
-     */
-    suspend fun deltaWithShared(cursor: String?): CapabilityResult<DeltaPage> =
-        CapabilityResult.Unsupported(Capability.DeltaShared, "Provider does not support delta-with-shared enumeration")
-
-    /**
      * Fast first-sync bootstrap: returns a cursor for the remote state *now* without enumerating existing items, so
      * later [delta] calls report only future changes. Items that exist before the bootstrap stay invisible until they
      * change; callers should surface that. Providers that declare [Capability.FastBootstrap] must override (OneDrive:

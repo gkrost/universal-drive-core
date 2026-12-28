@@ -7,8 +7,6 @@ package org.krost.unidrive
 sealed class Capability {
     object Delta : Capability()
 
-    object DeltaShared : Capability()
-
     object Share : Capability()
 
     object ListShares : Capability()

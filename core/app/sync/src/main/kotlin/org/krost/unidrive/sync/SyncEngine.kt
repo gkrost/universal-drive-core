@@ -93,7 +93,6 @@ open class SyncEngine(
     private val verifyIntegrity: Boolean = false,
     private val providerId: String = "",
     private val useTrash: Boolean = true,
-    private val includeShared: Boolean = false,
     private val echoSuppress: ((String) -> Unit)? = null,
     private val echoUnsuppress: ((String) -> Unit)? = null,
     private val placeholder: PlaceholderManager = PlaceholderManager(syncRoot),
@@ -336,7 +335,6 @@ open class SyncEngine(
             maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
             bulkReapGuard = bulkReapGuard,
             fastBootstrap = fastBootstrap,
-            includeShared = includeShared,
             mountIgnore = mountIgnore,
             guardIgnore = mirrorUploadIgnore,
             cacheRoot = cacheRoot,
@@ -2250,10 +2248,6 @@ open class SyncEngine(
             }
         }
 
-        val useShared =
-            includeShared &&
-                Capability.DeltaShared in provider.capabilities()
-
         val onPageProgress: (Int) -> Unit = { itemsSoFar ->
             reporter.onScanProgress("remote", itemsSoFar)
         }
@@ -2286,15 +2280,7 @@ open class SyncEngine(
             )
 
         suspend fun nextPage(c: String?): DeltaPage {
-            val page =
-                if (useShared) {
-                    when (val r = provider.deltaWithShared(c)) {
-                        is CapabilityResult.Success -> r.value
-                        is CapabilityResult.Unsupported -> provider.delta(c, onPageProgress, scanContext)
-                    }
-                } else {
-                    provider.delta(c, onPageProgress, scanContext)
-                }
+            val page = provider.delta(c, onPageProgress, scanContext)
             log.debug("Delta (streaming): {} items, hasMore={}", page.items.size, page.hasMore)
             if (!page.complete) {
                 allComplete = false

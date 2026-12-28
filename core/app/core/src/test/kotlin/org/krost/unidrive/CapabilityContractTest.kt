@@ -80,13 +80,11 @@ class CapabilityContractTest {
     @Test
     fun `Capability subclasses are singletons`() {
         assertSame(Capability.Share, Capability.Share)
-        assertSame(Capability.DeltaShared, Capability.DeltaShared)
     }
 
     @Test
     fun `Capability toString returns simple class name`() {
         assertEquals("Share", Capability.Share.toString())
-        assertEquals("DeltaShared", Capability.DeltaShared.toString())
     }
 
     @Test

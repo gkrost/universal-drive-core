@@ -102,19 +102,10 @@ class CloudProviderDefaultsTest {
 
     // ── UD-704 rewrites ──────────────────────────────────────────────────────
     //
-    // The six tests below used to cement the silent-defaults (null / emptyList
+    // The tests below used to cement the silent-defaults (null / emptyList
     // / false / true / delegate-to-delta). Post UD-301 they assert that a
     // provider without the relevant capability returns Unsupported with the
     // correct capability discriminator.
-
-    @Test
-    fun `deltaWithShared returns Unsupported when capability absent`() =
-        runBlocking {
-            val result = stubProvider.deltaWithShared(null)
-            assertIs<CapabilityResult.Unsupported>(result)
-            assertEquals(Capability.DeltaShared, result.capability)
-            assertTrue(Capability.DeltaShared !in stubProvider.capabilities())
-        }
 
     @Test
     fun `verifyItemExists returns Unsupported when capability absent`() =

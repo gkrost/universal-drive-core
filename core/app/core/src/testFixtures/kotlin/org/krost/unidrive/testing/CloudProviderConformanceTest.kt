@@ -129,7 +129,6 @@ abstract class CloudProviderConformanceTest {
                 if (Capability.ListShares !in caps) assertUnsupported(provider.listShares("/conformance.txt"), Capability.ListShares)
                 if (Capability.RevokeShare !in caps) assertUnsupported(provider.revokeShare("/conformance.txt", "share-1"), Capability.RevokeShare)
                 if (Capability.VerifyItem !in caps) assertUnsupported(provider.verifyItemExists("conformance-id"), Capability.VerifyItem)
-                if (Capability.DeltaShared !in caps) assertUnsupported(provider.deltaWithShared(null), Capability.DeltaShared)
                 if (Capability.FastBootstrap !in caps) assertUnsupported(provider.deltaFromLatest(), Capability.FastBootstrap)
                 for (kind in ViewKind.entries) {
                     if (Capability.View(kind) !in caps) assertUnsupported(provider.listView(kind, 10), Capability.View(kind))
