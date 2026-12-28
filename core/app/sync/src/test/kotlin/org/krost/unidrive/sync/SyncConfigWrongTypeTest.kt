@@ -4,6 +4,7 @@ import com.akuleshov7.ktoml.Toml
 import com.akuleshov7.ktoml.TomlInputConfig
 import com.akuleshov7.ktoml.exceptions.TomlDecodingException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.elementNames
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -211,11 +212,23 @@ class SyncConfigWrongTypeTest {
 
     @Test
     fun `a key whose serializer reads a second spelling keeps ktoml's message`() {
-        // The decoder that failed is the serializer's second attempt, not the key's declared type. The values are no
-        // lists: ktoml renders a list by its element objects, whose hash differs from one read to the next.
-        assertKtomlKept("[providers.p]\nallow_drive_root = 1979-05-27\n")
-        assertKtomlKept("[providers.p]\nshow_backups = 1979-05-27\n")
+        // The decoder that failed is the serializer's second attempt, not the key's declared type. The value is no
+        // list: ktoml renders a list by its element objects, whose hash differs from one read to the next.
         assertKtomlKept("[providers.p]\nsync_path = true\n")
+    }
+
+    @Test
+    fun `a date given to a key that also takes a word is refused by the key's own serializer`() {
+        // ktoml 0.8.0 reads a date as text, so the second spelling is tried and refuses it in its own words.
+        val cases =
+            listOf(
+                "allow_drive_root" to "expected true or false, got '1979-05-27'",
+                "show_backups" to "show_backups must be auto, true or false, got '1979-05-27'",
+            )
+        for ((key, message) in cases) {
+            val e = assertFailsWith<SerializationException> { SyncConfig.parseRaw("[providers.p]\n$key = 1979-05-27\n") }
+            assertEquals(message, e.message, key)
+        }
     }
 
     @Test
