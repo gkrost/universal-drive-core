@@ -294,7 +294,7 @@ class LocalFsProvider(
                 for (entry in stream) dropIfStaleStagingSibling(entry)
             }
         } catch (e: IOException) {
-            log.debug("localfs: cannot sweep stale staging beside {}: {}", LogPath.of(dest), e.toString())
+            log.debug("localfs: cannot sweep stale staging beside {}: {}", toRemote(dest), e.toString())
         }
     }
 
@@ -662,7 +662,7 @@ class LocalFsProvider(
         ) {
             hasUnreadable = true
             if (record(path)) {
-                log.warn("localfs: skipping unreadable path {} ({}); this enumeration is incomplete", LogPath.of(path), e.javaClass.simpleName)
+                log.warn("localfs: skipping unreadable path {} ({}); this enumeration is incomplete", LogPath.of(toRemote(path)), e.javaClass.simpleName)
                 log.debug("localfs: skipping unreadable path {} ({}); this enumeration is incomplete", path, e.message)
             }
             if (unreadableSeen.size < skipNamesKept) unreadableSeen.add(path.toString())

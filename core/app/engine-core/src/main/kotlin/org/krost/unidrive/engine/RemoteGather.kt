@@ -980,11 +980,11 @@ class RemoteGather(
         // narrows from "whole drive" to its scope over an empty db, and a
         // "stopped tracking 0 row(s)" line reads as if state were lost (archive#395).
         if (change.untracked > 0) {
-            log.info("Sync scope narrowed to {}: stopped tracking {} row(s); local files left in place", guard.trackScope, change.untracked)
+            LogPath.info(log, "Sync scope narrowed to {}: stopped tracking {} row(s); local files left in place", LogPath.hashedList(guard.trackScope), change.untracked)
         }
         if (change.widened) {
             val msg = "Sync scope widened to ${guard.trackScope.ifEmpty { listOf("whole drive") }}: re-enumerating the drive."
-            log.warn(msg)
+            LogPath.warn(log, "Sync scope widened to {}: re-enumerating the drive.", if (guard.trackScope.isEmpty()) "[whole drive]" else LogPath.hashedList(guard.trackScope))
             listener.onWarning(msg)
         }
         // The tracked set just reshaped: narrowing untracked rows the mount may
@@ -1737,7 +1737,7 @@ class RemoteGather(
             // A pending upload on the new path (the mount, the S2 residual of archive#1040) has no cloud identity to move to: it
             // moves aside under a keep-both name instead of being evicted by the upsert with its unsent bytes.
             displacement.movePendingUploadAside(realLocalPath)?.let { aside ->
-                log.info("remote merge: a renamed item took the path of a pending upload; the upload goes on under {}", aside)
+                LogPath.info(log, "remote merge: a renamed item took the path of a pending upload; the upload goes on under {}", LogPath.hashed(aside))
             }
             val own = db.getEntryByRemoteId(item.id) ?: byId
             return own to own.path.takeIf { it != realLocalPath }

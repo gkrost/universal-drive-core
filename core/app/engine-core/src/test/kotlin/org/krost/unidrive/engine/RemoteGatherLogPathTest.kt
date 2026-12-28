@@ -15,6 +15,7 @@ import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -49,13 +50,13 @@ class RemoteGatherLogPathTest {
         tmp.toFile().deleteRecursively()
     }
 
-    private fun gather() =
+    private fun gather(scope: List<String> = emptyList()) =
         RemoteGather(
             provider = FakeViewProvider(kinds = emptySet()),
             db = db,
             guard =
                 RemoteOperationGuard(
-                    standingScope = emptyList(),
+                    standingScope = scope,
                     syncPaths = emptyList(),
                     excludePatterns = emptyList(),
                     maxConcurrentTransfers = 2,
@@ -72,6 +73,8 @@ class RemoteGatherLogPathTest {
         )
 
     private fun warns(): List<String> = appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+
+    private fun infos(): List<String> = appender.list.filter { it.level == Level.INFO }.map { it.formattedMessage }
 
     private fun debugs(): List<String> = appender.list.filter { it.level == Level.DEBUG }.map { it.formattedMessage }
 
@@ -315,5 +318,53 @@ class RemoteGatherLogPathTest {
         mountMerge(item("m1", "/g.txt"))
 
         assertTrue(debugs().any { "restore suspected" in it && "/g.txt" in it })
+    }
+
+    // ---- the lines LogPathGuardTest cannot flag (their arguments are not named like a path) ----
+
+    @Test
+    fun `a narrowed scope is hashed at info and clear at debug`() {
+        seed("/out.txt", "o", folder = false)
+
+        gather(listOf("/Inbox", "/Work/Projects")).applyScopeTransition()
+
+        val rest = ": stopped tracking 1 row(s); local files left in place"
+        assertEquals("Sync scope narrowed to ${LogPath.of("/Inbox")},${LogPath.of("/Work/Projects")}$rest", infos().single())
+        assertEquals("Sync scope narrowed to /Inbox,/Work/Projects$rest", debugs().single { "Sync scope" in it })
+    }
+
+    @Test
+    fun `a widened scope is hashed at warn, clear at debug and clear on the console`() {
+        db.setSyncState(ScopeTransition.TRACKED_SCOPE_KEY, "/Inbox")
+
+        gather(listOf("/Inbox", "/Work")).applyScopeTransition()
+
+        assertEquals("Sync scope widened to ${LogPath.of("/Inbox")},${LogPath.of("/Work")}: re-enumerating the drive.", warns().single())
+        assertEquals("Sync scope widened to /Inbox,/Work: re-enumerating the drive.", debugs().single { "Sync scope" in it })
+        assertEquals("Sync scope widened to [/Inbox, /Work]: re-enumerating the drive.", consoleWarnings.single())
+    }
+
+    @Test
+    fun `a scope widened to the whole drive says so in words`() {
+        db.setSyncState(ScopeTransition.TRACKED_SCOPE_KEY, "/Inbox")
+
+        gather().applyScopeTransition()
+
+        assertEquals("Sync scope widened to [whole drive]: re-enumerating the drive.", warns().single())
+        assertEquals("Sync scope widened to [whole drive]: re-enumerating the drive.", consoleWarnings.single())
+    }
+
+    @Test
+    fun `the keep-both name of a pending upload is hashed at info and clear at debug`() {
+        seed("/x.txt", "id1", folder = false)
+        val row = db.getEntry("/x.txt")!!
+        db.upsertEntry(row.copy(path = "/n.txt", remoteId = null, remoteHash = null, localMtime = 1_000, localSize = 4, isHydrated = true, cacheBacked = true))
+
+        mountMerge(item("id1", "/n.txt"))
+
+        val aside = db.pendingUploadPaths().single()
+        val line = "remote merge: a renamed item took the path of a pending upload; the upload goes on under "
+        assertEquals(line + LogPath.of(aside), infos().single { line in it })
+        assertEquals(line + aside, debugs().single { line in it })
     }
 }

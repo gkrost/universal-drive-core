@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.engine.RemoteGather.RemoteMerge
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -146,7 +147,8 @@ internal fun logRemoteChanges(
             continue
         }
         val kind = if (rename.folder) "folder" else "file"
-        log.info("rename seen in the cloud: {} {} -> {}", kind, CachePaths.forLog(rename.from), CachePaths.forLog(rename.to))
+        log.info("rename seen in the cloud: {} {} -> {}", kind, LogPath.of(rename.from), LogPath.of(rename.to))
+        log.debug("rename seen in the cloud: {} {} -> {}", kind, CachePaths.forLog(rename.from), CachePaths.forLog(rename.to))
         FileEvents.event(FileEvents.Phase.REMOTE_CHANGE, rename.to, tally = tally, extra = listOf("state" to "renamed", "from" to rename.from, "kind" to kind))
     }
     for (path in changedPaths) {

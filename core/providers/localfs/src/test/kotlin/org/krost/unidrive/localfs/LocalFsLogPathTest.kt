@@ -275,7 +275,7 @@ class LocalFsLogPathTest {
 
                 val warn = line(providerAppender, "WARN", "localfs: skipping unreadable path")
                 assertFalse(warn.contains("locked"), warn)
-                assertTrue(warn.contains(LogPath.of(locked)), warn)
+                assertTrue(warn.contains(LogPath.of("/locked")), warn)
             } finally {
                 restore?.invoke()
                 locked.toFile().deleteRecursively()

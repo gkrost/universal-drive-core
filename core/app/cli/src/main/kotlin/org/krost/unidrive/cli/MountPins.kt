@@ -13,6 +13,7 @@ import kotlinx.serialization.json.put
 import org.krost.unidrive.hydration.HydrateResult
 import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.hydration.PauseGate
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.Reconciler
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -102,7 +103,8 @@ internal class MountPins(
             val rules = db.getPinRules()
             // No rule left (an unpin while the daemon was stopped): no row stays pinned.
             if (rules.isEmpty()) return@withLock emptyList<String>().also { db.clearAllPinned() }
-            log.info("pin rules stored for this profile: {}", rules.joinToString { (p, pinned) -> if (pinned) p else "!$p" })
+            log.info("pin rules stored for this profile: {}", rules.joinToString { (p, pinned) -> if (pinned) LogPath.of(p) else "!" + LogPath.of(p) })
+            log.debug("pin rules stored for this profile: {}", rules.joinToString { (p, pinned) -> if (pinned) p else "!$p" })
             applyAll(null).toDownload
         }
 

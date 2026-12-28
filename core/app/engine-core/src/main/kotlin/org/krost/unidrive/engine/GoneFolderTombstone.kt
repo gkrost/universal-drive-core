@@ -2,6 +2,7 @@ package org.krost.unidrive.engine
 
 import kotlinx.coroutines.delay
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
@@ -42,7 +43,7 @@ class GoneFolderTombstone internal constructor(
         var waitedMs = 0L
         while (!inFlight.compareAndSet(false, true)) {
             if (waitedMs >= maxWaitMs) {
-                log.info("#580: not tombstoning {} now: a remote enumeration is still running", folder.path)
+                LogPath.info(log, "#580: not tombstoning {} now: a remote enumeration is still running", LogPath.hashed(folder.path))
                 return 0
             }
             delay(WAIT_STEP_MS)
@@ -75,7 +76,7 @@ class GoneFolderTombstone internal constructor(
             val row = rowOfTombstone(db, path) ?: continue
             val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
             if (row.path in keep || reapGuards.holdsUnsyncedEdit(row.path, row)) {
-                log.info("#580: keeping {} below the folder gone in the cloud: it may hold the only copy of an unsent edit", row.path)
+                LogPath.info(log, "#580: keeping {} below the folder gone in the cloud: it may hold the only copy of an unsent edit", LogPath.hashed(row.path))
                 continue
             }
             rows += row
@@ -87,7 +88,7 @@ class GoneFolderTombstone internal constructor(
         // As after a reap: a row it tombstoned may have been the trash root's.
         gather.refreshTrash()
         if (changed.isNotEmpty()) gather.invalidateView(changed, false)
-        log.info("#580: tombstoned {} row(s) below {}, confirmed gone in the cloud by its id", changed.size, folder.path)
+        LogPath.info(log, "#580: tombstoned {} row(s) below {}, confirmed gone in the cloud by its id", changed.size, LogPath.hashed(folder.path))
         return changed.size
     }
 

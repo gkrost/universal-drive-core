@@ -198,7 +198,7 @@ class CloudRuleFiles(
             return failed(path, cloud, e)
         }
         failures.remove(path)
-        log.info("ignore rule file {} downloaded from the cloud to read its rules ({} bytes)", path, Files.size(copy))
+        LogPath.info(log, "ignore rule file {} downloaded from the cloud to read its rules ({} bytes)", LogPath.hashed(path), Files.size(copy))
         return present(copy)
     }
 

@@ -11,6 +11,7 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.ScanContext
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -134,7 +135,11 @@ class RemoteEnumerationRenameTrailTest {
 
     private fun renamed() = remoteChanges().filter { " state=renamed " in it }
 
-    private fun infoRenames() = appender.list.filter { it.level == Level.INFO && it.formattedMessage.startsWith("rename seen in the cloud: ") }.map { it.formattedMessage }
+    private fun renameLines(level: Level) = appender.list.filter { it.level == level && it.formattedMessage.startsWith("rename seen in the cloud: ") }.map { it.formattedMessage }
+
+    private fun infoRenames() = renameLines(Level.INFO)
+
+    private fun hashed(path: String) = LogPath.of(path)
 
     @Test
     fun `a file renamed in the cloud is one renamed line with the old path, and neither end is reported as changed`() =
@@ -145,7 +150,7 @@ class RemoteEnumerationRenameTrailTest {
 
             assertEquals(listOf("file_event phase=remote_change path=\"/x/_Dates.7z\" state=renamed from=/x/Dates.7z kind=file"), remoteChanges())
             assertTrue(remoteChanges().none { " state=changed" in it || " state=new" in it }, "no changed or new line for either end")
-            assertEquals(listOf("rename seen in the cloud: file /x/Dates.7z -> /x/_Dates.7z"), infoRenames())
+            assertEquals(listOf("rename seen in the cloud: file ${hashed("/x/Dates.7z")} -> ${hashed("/x/_Dates.7z")}"), infoRenames())
         }
 
     @Test
@@ -157,7 +162,7 @@ class RemoteEnumerationRenameTrailTest {
 
             assertEquals("b", db.getEntry("/B/sub/b.txt")?.remoteId, "the subtree moved")
             assertEquals(listOf("file_event phase=remote_change path=\"/B\" state=renamed from=/A kind=folder"), remoteChanges())
-            assertEquals(listOf("rename seen in the cloud: folder /A -> /B"), infoRenames())
+            assertEquals(listOf("rename seen in the cloud: folder ${hashed("/A")} -> ${hashed("/B")}"), infoRenames())
         }
 
     @Test
@@ -250,7 +255,7 @@ class RemoteEnumerationRenameTrailTest {
             deliver(file("1", "/q/back\\slash.txt"))
 
             assertEquals(listOf("file_event phase=remote_change path=\"/q/back\\\\slash.txt\" state=renamed from=\"/q/say \\\"hi\\\".txt\" kind=file"), remoteChanges())
-            assertEquals(listOf("rename seen in the cloud: file /q/say \"hi\".txt -> /q/back\\slash.txt"), infoRenames())
+            assertEquals(listOf("rename seen in the cloud: file ${hashed("/q/say \"hi\".txt")} -> ${hashed("/q/back\\slash.txt")}"), infoRenames())
         }
 
     // The gather refuses a cloud path with a control character before the merge, so no enumeration carries one this far; the
@@ -262,7 +267,8 @@ class RemoteEnumerationRenameTrailTest {
         logRemoteChanges(setOf("/old\nname.txt", "/new\nname.txt"), emptySet(), renames, enumerationLogger)
 
         assertEquals(listOf("file_event phase=remote_change path=\"/new\\nname.txt\" state=renamed from=\"/old\\nname.txt\" kind=file"), remoteChanges())
-        assertEquals(listOf("rename seen in the cloud: file /old?name.txt -> /new?name.txt"), infoRenames())
+        assertEquals(listOf("rename seen in the cloud: file ${hashed("/old\nname.txt")} -> ${hashed("/new\nname.txt")}"), infoRenames())
+        assertEquals(listOf("rename seen in the cloud: file /old?name.txt -> /new?name.txt"), renameLines(Level.DEBUG))
         assertTrue(messages().none { '\n' in it }, "no log line is split")
     }
 
@@ -275,7 +281,7 @@ class RemoteEnumerationRenameTrailTest {
             deliver(file("1", "/b.txt"))
 
             assertEquals(emptyList(), remoteChanges(), "the events themselves are DEBUG")
-            assertEquals(listOf("rename seen in the cloud: file /a.txt -> /b.txt"), infoRenames())
+            assertEquals(listOf("rename seen in the cloud: file ${hashed("/a.txt")} -> ${hashed("/b.txt")}"), infoRenames())
             assertTrue(messages().any { it.startsWith("file_summary scan=mount-enumeration remote_changes=1 ") }, messages().joinToString("\n"))
         }
 

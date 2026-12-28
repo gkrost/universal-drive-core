@@ -1,6 +1,7 @@
 package org.krost.unidrive.cli
 
 import org.krost.unidrive.engine.CachePaths
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
@@ -92,11 +93,11 @@ internal object PendingGate {
                 return
             }
         if (dropped.isEmpty()) return
-        log.info(
+        LogPath.info(log,
             "profile '{}': dropped {} pending upload row(s) whose file is gone, e.g. {}",
             name,
             dropped.size,
-            dropped.take(PendingUploads.DETAIL_PATHS_CAP).joinToString { CachePaths.forLog(it.path) },
+            LogPath.hashedList(dropped.take(PendingUploads.DETAIL_PATHS_CAP).map { it.path }),
         )
     }
 
