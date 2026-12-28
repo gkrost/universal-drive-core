@@ -193,6 +193,48 @@ class SyncConfigWrongTypeTest {
     }
 
     @Test
+    fun `a whole number with a leading zero fails naming file line key and the number to write`() {
+        // ktoml 0.7.1 read 060 as 60; 0.8.0 refuses it, as TOML does, in words about missing quotes.
+        val cases =
+            listOf(
+                Triple("poll_interval", "060", "60"),
+                Triple("poll_interval", "060 # seconds", "60"),
+                Triple("min_poll_interval", "00", "0"),
+                Triple("max_delete_absolute", "-007", "-7"),
+                Triple("max_versions", "0_1_000", "1_000"),
+            )
+        for ((key, given, fixed) in cases) {
+            val e = assertFailsWith<IllegalArgumentException>(given) { SyncConfig.parseRaw("[general]\n$key = $given\n") }
+            assertEquals(leadingZero(2, key, given.substringBefore(' '), fixed), e.message)
+            assertIs<TomlDecodingException>(e.cause, "ktoml's failure stays the cause")
+        }
+        val long = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("hydration_cache_max_bytes = 01073741824")) }
+        assertEquals(leadingZero(3, "hydration_cache_max_bytes", "01073741824", "1073741824"), long.message)
+    }
+
+    private fun leadingZero(
+        line: Int,
+        key: String,
+        given: String,
+        fixed: String,
+    ): String = "config.toml line $line: the key '$key' has a number with a leading zero, $given, which TOML does not allow. Write $key = $fixed"
+
+    @Test
+    fun `a leading zero in a text key keeps ktoml's message, which asks for the quotes it needs`() {
+        val content = "[providers.p]\nlabel = 060\n"
+        val own = assertFailsWith<TomlDecodingException> { ktoml.decodeFromString(RawSyncConfig.serializer(), content) }
+        assertTrue("should be wrapped" in own.message.orEmpty(), own.message.toString())
+        val e = assertFailsWith<TomlDecodingException> { SyncConfig.parseRaw(content) }
+        assertEquals(own.message, e.message)
+    }
+
+    @Test
+    fun `a zero and a negative number without a leading zero still parse`() {
+        val general = SyncConfig.parseRaw("[general]\nmin_poll_interval = 0\nmax_delete_absolute = -7\npoll_interval = 60\n").general
+        assertEquals(listOf(0, -7, 60), listOf(general.min_poll_interval, general.max_delete_absolute, general.poll_interval))
+    }
+
+    @Test
     fun `a bare word given to a boolean key keeps ktoml's message`() {
         // The issue's second slip, `yes` without quotes, is not a value TOML knows: ktoml stops before any type is read.
         val content = "[providers.p]\nwebhook = yes\n"

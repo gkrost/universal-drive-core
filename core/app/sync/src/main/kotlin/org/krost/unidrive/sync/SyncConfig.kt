@@ -30,7 +30,7 @@ private val configLog = LoggerFactory.getLogger("org.krost.unidrive.sync.SyncCon
  * [source] names the file in error messages. When ktoml rejects the content and the content holds an
  * invalid escape in a double-quoted string, the failure is rethrown as an [IllegalArgumentException]
  * that names the file, line and key and says how to write the value (see [findInvalidTomlEscape]);
- * a value of the wrong type for its key gets the same treatment (see [wrongTypeMessage]).
+ * a wrong type for the key and a leading zero get the same treatment ([wrongTypeMessage], [leadingZeroMessage]).
  */
 internal fun decodeRawSyncConfig(
     content: String,
@@ -39,7 +39,11 @@ internal fun decodeRawSyncConfig(
     try {
         ktoml.decodeFromString(RawSyncConfig.serializer(), content).also { require(findInvalidTomlEscape(content)?.sequence !in setOf("\\e", "\\x")) }
     } catch (e: Exception) {
-        val bad = findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) } ?: wrongTypeMessage(source, content, configKeyTypes, e) ?: throw e
+        val bad =
+            findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) }
+                ?: wrongTypeMessage(source, content, configKeyTypes, e)
+                ?: leadingZeroMessage(source, content, e)
+                ?: throw e
         throw IllegalArgumentException(bad, e)
     }
 

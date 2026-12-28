@@ -57,3 +57,21 @@ internal fun wrongTypeMessage(
     return "$source line $line: the key '$key' must be $wanted (e.g. $key = $example); " +
         "the file gives $given, which does not fit. docs/config-schema/config.schema.json lists every key with the type it takes."
 }
+
+private val failedLine = Regex("""^Line (\d+): """)
+private val leadingZeroLine = Regex("""\s*([\w-]+)\s*=\s*([+-]?0([0-9_]+))\s*(?:#.*)?""")
+
+internal fun leadingZeroMessage(
+    source: String,
+    content: String,
+    e: Exception,
+): String? {
+    if (e !is TomlDecodingException) return null
+    val line = failedLine.find(e.message.orEmpty())?.groupValues?.get(1)?.toInt() ?: return null
+    val written = content.lines().getOrNull(line - 1) ?: return null
+    val (key, given, rest) = leadingZeroLine.matchEntire(written)?.destructured ?: return null
+    if (configKeyTypes[key] != "kotlin.Int" && configKeyTypes[key] != "kotlin.Long") return null
+    val digits = rest.trimStart('0', '_')
+    val fixed = if (digits.isEmpty()) "0" else given.substringBefore('0') + digits
+    return "$source line $line: the key '$key' has a number with a leading zero, $given, which TOML does not allow. Write $key = $fixed"
+}
