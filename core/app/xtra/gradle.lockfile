@@ -3,12 +3,14 @@
 # This file is expected to be part of source control.
 # To regenerate this file, run: ./gradlew :app:xtra:dependencies --write-locks
 at.favre.lib:hkdf:2.0.0=runtimeClasspath,testRuntimeClasspath
-com.akuleshov7:ktoml-core-jvm:0.7.1=testRuntimeClasspath
-com.akuleshov7:ktoml-core:0.7.1=testRuntimeClasspath
-com.akuleshov7:ktoml-file-jvm:0.7.1=testRuntimeClasspath
-com.akuleshov7:ktoml-file:0.7.1=testRuntimeClasspath
-com.akuleshov7:ktoml-source-jvm:0.7.1=testRuntimeClasspath
-com.akuleshov7:ktoml-source:0.7.1=testRuntimeClasspath
+com.akuleshov7:ktoml-core-jvm:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-core:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-file-jvm:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-file:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-okio-jvm:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-okio:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-source-jvm:0.8.0=testRuntimeClasspath
+com.akuleshov7:ktoml-source:0.8.0=testRuntimeClasspath
 com.github.android-password-store:kage:0.8.0=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 com.google.code.findbugs:jsr305:3.0.2=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 com.google.code.gson:gson:2.13.2=compileClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
@@ -138,8 +140,6 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0=compileClasspath,runtimeCla
 org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:1.11.0=runtimeClasspath,testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-coroutines-test-jvm:1.11.0=testCompileClasspath,testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0=testCompileClasspath,testRuntimeClasspath
-org.jetbrains.kotlinx:kotlinx-datetime-jvm:0.7.1-0.6.x-compat=testRuntimeClasspath
-org.jetbrains.kotlinx:kotlinx-datetime:0.7.1-0.6.x-compat=testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-html-jvm:0.8.1=detekt
 org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm:0.9.3=runtimeClasspath,testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-io-bytestring:0.9.3=runtimeClasspath,testRuntimeClasspath

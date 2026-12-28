@@ -2,12 +2,14 @@
 # Manual edits can break the build and are not advised.
 # This file is expected to be part of source control.
 # To regenerate this file, run: ./gradlew :app:cli-spi:dependencies --write-locks
-com.akuleshov7:ktoml-core-jvm:0.7.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-com.akuleshov7:ktoml-core:0.7.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-com.akuleshov7:ktoml-file-jvm:0.7.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-com.akuleshov7:ktoml-file:0.7.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-com.akuleshov7:ktoml-source-jvm:0.7.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-com.akuleshov7:ktoml-source:0.7.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-core-jvm:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-core:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-file-jvm:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-file:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-okio-jvm:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-okio:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-source-jvm:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
+com.akuleshov7:ktoml-source:0.8.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 com.squareup.okhttp3:okhttp-jvm:5.5.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 com.squareup.okhttp3:okhttp:5.5.1=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 com.squareup.okio:okio-jvm:3.18.2=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
@@ -127,8 +129,6 @@ org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.6.4=detekt
 org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.8.0=kotlinAbiValidationCompatClasspath,kotlinBuildToolsApiClasspath,kotlinCompilerClasspath,kotlinKlibCommonizerClasspath
 org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0=compileClasspath,consumerCompileClasspath,consumerRuntimeClasspath,runtimeClasspath,testCompileClasspath,testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:1.11.0=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-org.jetbrains.kotlinx:kotlinx-datetime-jvm:0.7.1-0.6.x-compat=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
-org.jetbrains.kotlinx:kotlinx-datetime:0.7.1-0.6.x-compat=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-html-jvm:0.8.1=detekt
 org.jetbrains.kotlinx:kotlinx-io-bytestring-jvm:0.9.3=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
 org.jetbrains.kotlinx:kotlinx-io-bytestring:0.9.3=consumerRuntimeClasspath,runtimeClasspath,testRuntimeClasspath
