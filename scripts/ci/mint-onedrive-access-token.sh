@@ -14,7 +14,7 @@ status="$(curl --silent --show-error --output "$response" --write-out '%{http_co
     --data-urlencode "client_id=${client_id}" \
     --data-urlencode "grant_type=refresh_token" \
     --data-urlencode "refresh_token=${ONEDRIVE_REFRESH_TOKEN:?ONEDRIVE_REFRESH_TOKEN is not set}" \
-    --data-urlencode "scope=openid offline_access https://graph.microsoft.com/Files.ReadWrite.All" \
+    --data-urlencode "scope=openid offline_access https://graph.microsoft.com/Files.ReadWrite" \
     "$endpoint")" || status="000"
 
 if [[ "$status" == "200" ]]; then

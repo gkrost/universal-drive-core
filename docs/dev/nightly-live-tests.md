@@ -29,10 +29,23 @@ A job whose secret is absent skips with a notice (and a job-summary line); it do
 
 There is no write-back of a rotated token (a workflow cannot rewrite its own secret without a secret-writing PAT). When
 the refresh token lapses the job fails with the error annotation "Re-seed the OneDrive token" (`invalid_grant`). Then:
-sign in the test account with `unidrive` locally, copy `refreshToken` from its `token.json`, and replace the
-`UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN` secret. Use the plain token: if `token.json` is not plain JSON (it starts with
-`unidrive-keyed-v1:`, or is DPAPI/Keychain-protected on Windows or macOS), the file is sealed and its content is useless
-as a secret. Sign in on a Linux profile with no seal key configured, where `token.json` stays plain JSON.
+sign in the test account with `unidrive` locally on Linux, with credential sealing off, and replace the
+`UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN` secret with the plain `refreshToken`. Where it is depends on how `token.json` starts:
+
+- `{`: no Secret Service answered, the file is plain JSON. Copy its `refreshToken`.
+- `unidrive-secret-service-v1:`: the file only names an entry of the keyring, which holds the JSON. In the profile folder,
+  with the keyring unlocked (nothing is printed):
+
+  ```bash
+  ref="$(cat token.json)"
+  token="$(secret-tool lookup revision "${ref#unidrive-secret-service-v1:}" | jq -er .refreshToken)" &&
+    printf %s "$token" | gh secret set UNIDRIVE_LIVE_ONEDRIVE_REFRESH_TOKEN --repo gkrost/universal-drive-core
+  ```
+
+- Anything else (`unidrive-keyed-v1:`, or DPAPI/Keychain-protected on Windows or macOS): the content is useless as a secret.
+
+The script asks for the scopes of a default sign-in (`NightlyTokenScopeTest` keeps the two equal). A wider scope can be
+missing from the token's grant, and re-seeding would not help.
 
 Expect to do this periodically: with no write-back the stored token is never rotated, so it lapses whenever Microsoft
 expires it (inactivity of about 90 days, or a password change or revoked consent on the test account). Each nightly
