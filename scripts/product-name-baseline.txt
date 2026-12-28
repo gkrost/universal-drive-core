@@ -36,10 +36,8 @@
 2 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt
 4 core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt
 1 core/app/xtra/src/main/kotlin/org/krost/unidrive/xtra/XtraStaging.kt
-1 core/providers/dropbox/src/main/kotlin/org/krost/unidrive/dropbox/DropboxConfig.kt
-3 core/providers/internxt/README.md
+2 core/providers/internxt/README.md
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt
-1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtConfig.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtHeaders.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtNameRules.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt
@@ -47,7 +45,6 @@
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/ShardHashExpectation.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/ShardHashWire.kt
 1 core/providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/UploadTombstoneStore.kt
-1 core/providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveConfig.kt
 1 dist/README.md
 6 dist/install.sh
 4 dist/launcher/jvm-flags.txt
