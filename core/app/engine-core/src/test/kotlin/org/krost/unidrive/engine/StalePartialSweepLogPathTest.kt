@@ -117,4 +117,23 @@ class StalePartialSweepLogPathTest {
 
         assertTrue(debug().formattedMessage.contains(partial.toString()))
     }
+
+    @Test
+    fun `both warnings of a nested file name the hash of its composed engine key`() {
+        val folder = Files.createDirectories(root.resolve("Projekte").resolve("Entwu\u0308rfe"))
+        val sidecar = folder.resolve("Pla\u0308ne.txt${ResumableStaging.SIDECAR_SUFFIX}")
+        Files.writeString(sidecar, "not a resume record")
+        StalePartialSweep.sweep(root, hasRow = { false })
+        val record = warn().formattedMessage
+
+        Files.delete(sidecar)
+        appender.list.clear()
+        Files.writeString(folder.resolve("Pla\u0308ne.txt${ResumableStaging.PARTIAL_SUFFIX}"), "bytes")
+        StalePartialSweep.sweep(root, hasRow = { false })
+        val partial = warn().formattedMessage
+
+        val key = LogPath.of("/Projekte/Entw\u00fcrfe/Pl\u00e4ne.txt")
+        assertTrue("resume record of $key " in record, record)
+        assertTrue("download partial of $key " in partial, partial)
+    }
 }

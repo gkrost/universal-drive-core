@@ -294,7 +294,7 @@ class LocalFsProvider(
                 for (entry in stream) dropIfStaleStagingSibling(entry)
             }
         } catch (e: IOException) {
-            log.debug("localfs: cannot sweep stale staging beside {}: {}", LogPath.of(toRemote(dest)), e.toString())
+            log.debug("localfs: cannot sweep stale staging beside {}: {}", toRemote(dest), e.toString())
         }
     }
 

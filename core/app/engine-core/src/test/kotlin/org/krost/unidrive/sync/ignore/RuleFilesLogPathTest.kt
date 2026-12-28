@@ -15,6 +15,7 @@ import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -335,6 +336,23 @@ class RuleFilesLogPathTest {
             assertTrue(debug.contains("/work/.unidrive.ignore"), debug)
             assertTrue(debug.contains("access denied"), debug)
             assertTrue(debug.contains("/work "), debug)
+        } finally {
+            uploadLogger.detachAppender(appender)
+        }
+    }
+
+    @Test
+    fun `a rule file that is not followed is one info line with its path hashed, and its reason in clear at debug`() {
+        val src = MemoryIgnoreSource()
+        src.fake("work/.unidrive.ignore", RuleFileProbe.NotFollowed("a symbolic link"))
+        val u = UploadIgnore(src, IgnoreSettings(), revalidateAfterMs = 5_000, warnEveryMs = 60_000, clock = { now })
+        attach(uploadLogger)
+        try {
+            u.isIgnored("/work/a.txt", false)
+
+            val info = appender.list.single { it.level == Level.INFO }.formattedMessage
+            assertEquals("ignore rule file ${LogPath.of("/work/.unidrive.ignore")} is not read (at DEBUG)", info)
+            assertEquals("ignore rule file /work/.unidrive.ignore is not read (a symbolic link)", debug())
         } finally {
             uploadLogger.detachAppender(appender)
         }

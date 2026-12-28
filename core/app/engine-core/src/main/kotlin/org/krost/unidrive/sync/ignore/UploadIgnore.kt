@@ -115,7 +115,7 @@ class UploadIgnore(
                 dir,
             )
         } else {
-            LogPath.info(log, "ignore rule file {} is not read ({})", LogPath.hashed("/" + problem.file), LogPath.atDebug(problem.reason))
+            LogPath.info(log, "ignore rule file {} is not read {}", LogPath.hashed("/" + problem.file), LogPath.atDebug("(" + problem.reason + ")"))
         }
     }
 
