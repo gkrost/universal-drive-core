@@ -54,7 +54,7 @@ A create (a new key, nothing to replace) carries `If-None-Match: *`, so a key th
 
 A rename checks that the new key is free, copies, deletes the source and reads the item back (gkrost/universal-drive-core#1623). Another device can write the new key in between:
 
-- **Before the copy:** the copy carries `If-None-Match: *`, so a key taken since the check answers 412, a conflict, and the source stays. The same holds for each key of a folder move and for the CompleteMultipartUpload above 5 GiB. AWS documents the header for CopyObject. A vendor that refuses it there (a 501, or a 400 that names it) gets the copy without it for the rest of the process, with only the check before; uploads keep their guard. A vendor that ignores the header has only the check, too.
+- **Before the copy:** the copy carries `If-None-Match: *`, so a key taken since the check answers 412, a conflict, and the source stays. The same holds for each key of a folder move and for the CompleteMultipartUpload above 5 GiB. AWS documents the header for CopyObject. A vendor that refuses it there (a 501, or a 400 that names it) gets the copy without it for the rest of the process, with only the check before; uploads keep their guard. MinIO (tested with RELEASE.2026-08-04) ignores the header on a CopyObject and copies over the taken key, so there, and on any other vendor that ignores it, a rename up to 5 GiB has only the check; its CompleteMultipartUpload does refuse.
 - **After the copy:** the item names the ETag S3 gave the copy, not the one found afterwards, and no content hash. The next poll sees the other version and fetches it.
 
 ## Skipping the HEAD after an upload
