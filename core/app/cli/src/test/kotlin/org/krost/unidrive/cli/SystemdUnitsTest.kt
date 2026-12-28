@@ -119,9 +119,7 @@ class SystemdUnitsTest {
 
     @Test
     fun the_units_name_no_old_unit_and_declare_no_alias() {
-        // The old names are alias symlinks install.sh places outside the config directory: an Alias= line would make
-        // `systemctl enable` link them beside the unit, where `disable` deletes them again and `enable` by the old
-        // name is refused.
+        // The old names are gone: a unit file must not bring one back.
         for (name in currentNames) {
             val d = directives(unit(name))
             assertFalse(d.any { it.startsWith("Alias=") }, "$name: $d")
@@ -130,22 +128,54 @@ class SystemdUnitsTest {
     }
 
     @Test
-    fun install_places_the_units_and_the_old_names_as_aliases_and_uninstall_removes_both() {
+    fun install_creates_the_units_and_no_old_name_and_uninstall_removes_them() {
         assumeTrue("install.sh: Linux only", isLinux())
         installFakeSystemctl()
         run("install.sh", fakeJar().toString())
         currentNames.forEach {
             assertTrue(Files.isRegularFile(unitDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it installed")
         }
-        oldToCurrent.forEach { (old, current) ->
-            val alias = aliasDir().resolve(old)
-            assertTrue(Files.isSymbolicLink(alias), "$old is an alias symlink")
-            assertEquals(unitDir().resolve(current), Files.readSymbolicLink(alias), "$old points at $current")
-            assertFalse(Files.exists(unitDir().resolve(old), LinkOption.NOFOLLOW_LINKS), "no $old in the config dir")
+        oldToCurrent.keys.forEach {
+            assertFalse(Files.exists(aliasDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "no $it alias")
+            assertFalse(Files.exists(unitDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "no $it in the config dir")
         }
 
         run("uninstall.sh")
-        (currentNames + oldToCurrent.keys).forEach {
+        currentNames.forEach {
+            assertFalse(Files.exists(unitDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it removed")
+        }
+    }
+
+    @Test
+    fun an_upgrade_removes_the_aliases_an_older_install_left_and_keeps_a_link_of_the_users_own() {
+        assumeTrue("install.sh: Linux only", isLinux())
+        installFakeSystemctl()
+        olderAliases()
+        // Not an alias of an install: the user's own link under an old name, pointing somewhere else.
+        val own = Files.writeString(dir.resolve("own.service"), "[Service]\n")
+        val ownLink = aliasDir().resolve("unidrive.service")
+        Files.delete(ownLink)
+        Files.createSymbolicLink(ownLink, own)
+
+        val out = run("install.sh", fakeJar().toString())
+
+        for (old in oldToCurrent.keys - "unidrive.service") {
+            assertFalse(Files.exists(aliasDir().resolve(old), LinkOption.NOFOLLOW_LINKS), "$old removed")
+            assertTrue("removed the old name ${aliasDir().resolve(old)}" in out, out)
+        }
+        assertEquals(own, Files.readSymbolicLink(ownLink), "the user's own link stays")
+    }
+
+    @Test
+    fun uninstall_removes_the_aliases_and_unit_files_an_older_install_left() {
+        assumeTrue("uninstall.sh: Linux only", isLinux())
+        installFakeSystemctl()
+        olderAliases()
+        for (old in oldToCurrent.keys) Files.writeString(unitDir().resolve(old), "[Service]\n")
+
+        run("uninstall.sh")
+
+        oldToCurrent.keys.forEach {
             assertFalse(Files.exists(unitDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it removed from the config dir")
             assertFalse(Files.exists(aliasDir().resolve(it), LinkOption.NOFOLLOW_LINKS), "$it removed from the alias dir")
         }
@@ -236,6 +266,15 @@ class SystemdUnitsTest {
     private fun unitDir(): Path = home.resolve(".config/systemd/user")
 
     private fun aliasDir(): Path = home.resolve(".local/share/systemd/user")
+
+    /** The alias symlinks an install made between the rename and their removal. */
+    private fun olderAliases() {
+        Files.createDirectories(unitDir())
+        Files.createDirectories(aliasDir())
+        oldToCurrent.forEach { (old, current) ->
+            Files.createSymbolicLink(aliasDir().resolve(old), unitDir().resolve(current))
+        }
+    }
 
     private fun installFakeSystemctl() {
         val fake = Files.createDirectories(dir.resolve("bin")).resolve("systemctl")
