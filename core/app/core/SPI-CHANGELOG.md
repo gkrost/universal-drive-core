@@ -7,6 +7,23 @@ not listed here; that is the contract level in [`docs/dev/specs/unidrive-daemon-
 
 ## Unreleased
 
+### A move can name the version it moves (#1623)
+
+| Member | Before | Now |
+|---|---|---|
+| `move` | `(fromPath, toPath)` | `(fromPath, toPath, ifMatchETag: String? = null)` |
+| `moveById` | `(remoteId, fromPath, toPath)` | `(remoteId, fromPath, toPath, ifMatchETag: String? = null)` |
+
+`ifMatchETag` is the version of the file the caller recorded (`CloudItem.version`); null means no guard, as before. A provider
+with a conditional move refuses another version with `RemoteConflictException` and leaves the source where it is. S3 does: its
+move is a copy and a delete, and the copy carried whatever another device had written meanwhile. The others ignore it.
+
+Migration:
+
+- **A provider** adds the parameter to its overrides and may ignore it. One that leaves `moveById` at its default gets the guard in `move`.
+- **A decorator** (`CloudProvider by inner`) that overrides `move` or `moveById` must hand the parameter on: a dropped guard fails no call, it lets the bug back in.
+- **A caller** needs no change; one that has the recorded version of a file passes it and handles the refusal.
+
 ### The provider's own versions of a file (#850)
 
 Additive: nothing to migrate. A provider that keeps versions overrides the new verbs and declares the capabilities.
@@ -22,6 +39,21 @@ Additive: nothing to migrate. A provider that keeps versions overrides the new v
 
 OneDrive declares `RemoteVersions`. Internxt declares both: its `keep_overwritten` archives are the versions. A decorator that
 guards writes (`ReadOnlyTrashProvider`) overrides `restoreVersion` and `pruneVersions`.
+
+### The shared-items delta is gone (#1626)
+
+| Member | Before | Now |
+|---|---|---|
+| `deltaWithShared(cursor)` | `CapabilityResult<DeltaPage>`, `Unsupported` by default | removed |
+| `Capability.DeltaShared` | declared by a provider that overrides it | removed |
+
+Migration: no provider in this repository declared it since `include_shared` was retired (#1247). Drop an override or a delegation
+of `deltaWithShared` and call `delta`.
+
+A host that embeds the engine: `includeShared` is also gone from the public constructors of `SyncEngine`, `EngineCoreHost` and
+`RemoteGather.Options` (and from the `copy` of `Options`). Drop the argument (a call that passes it by position no
+longer compiles) and rebuild against the new modules: code compiled against the old constructors does not link, even where it
+relied on the default.
 
 ### The destructive verbs answer `CapabilityResult` (#1519)
 

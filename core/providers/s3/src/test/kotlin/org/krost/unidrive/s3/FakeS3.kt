@@ -203,7 +203,7 @@ class FakeS3(
 
     // CopyObject. Like S3: `x-amz-metadata-directive: REPLACE` takes the request's metadata and Content-Type in place of the
     // source's; a copy onto itself that replaces nothing is refused (400 InvalidRequest); `x-amz-copy-source-if-match` naming
-    // another ETag is 412. The copy is encrypted as the request's `x-amz-server-side-encryption` says, else not (a bucket
+    // another ETag is 412, and so is `If-None-Match: *` for a taken destination. The copy is encrypted as the request's `x-amz-server-side-encryption` says, else not (a bucket
     // without default encryption). The answer names the copy's ETag and Last-Modified.
     private fun MockRequestHandleScope.copy(r: Request): HttpResponseData {
         val sourceKey = copySourceKey(r)
@@ -214,6 +214,7 @@ class FakeS3(
                 val source = objects[sourceKey] ?: return error(404, "NoSuchKey")
                 val ifMatch = r.headers["x-amz-copy-source-if-match"]?.trim('"')
                 if (ifMatch != null && source.etag != ifMatch) return error(412, "PreconditionFailed")
+                if (r.headers["if-none-match"] == "*" && objects[r.key!!] != null) return error(412, "PreconditionFailed")
                 Obj(
                     source.bytes, source.size, source.etag,
                     if (replace) meta(r) else source.meta,
@@ -337,6 +338,8 @@ class FakeS3(
         val number = r.query.getValue("partNumber").toInt()
         val copySource = r.headers["x-amz-copy-source"]
         if (copySource != null) {
+            val ifMatch = r.headers["x-amz-copy-source-if-match"]?.trim('"')
+            if (ifMatch != null && objects[copySourceKey(r)]?.etag != ifMatch) return error(412, "PreconditionFailed")
             val range = r.headers.getValue("x-amz-copy-source-range").removePrefix("bytes=").split("-").map { it.toLong() }
             parts[number] = Obj(null, range[1] - range[0] + 1, "copy$number", emptyMap(), tick.get())
             return xml("<CopyPartResult><ETag>\"copy$number\"</ETag></CopyPartResult>")

@@ -272,6 +272,66 @@ class S3MinioContainerTest {
             }
         }
 
+    // gkrost/universal-drive-core#1623: the ETag a copy is answered with is the one a HEAD finds, so a move can tell a later write.
+    @Test
+    fun `a move answers the version the server gave the copy`() =
+        live {
+            val provider = provider()
+            provider.upload(local("ours.txt", "ours".toByteArray()), "/a.txt")
+            api().use { api -> assertEquals(assertNotNull(api.copy("a.txt", "free.txt", ifNoneMatch = true)), api.head("free.txt")?.etag) }
+
+            val moved = provider.move("/a.txt", "/b.txt")
+
+            assertEquals(api().use { it.head("b.txt") }?.etag, moved.version)
+            assertNotNull(moved.hash, "nobody wrote the key since: the item is the one read back")
+        }
+
+    // The limit of the guard: MinIO ignores the condition on a CopyObject. Red here means it learned the header: then this copy
+    // must be refused, and the README's "Renames and another writer" changes. A copy in parts is refused already.
+    @Test
+    fun `a taken key refuses a copy in parts, while MinIO copies over it in one request`() =
+        live {
+            val provider = provider()
+            provider.upload(local("ours.txt", "ours".toByteArray()), "/a.txt")
+            api().use { api ->
+                val theirs = local("theirs.txt", "the other device's".toByteArray())
+                api.put("parts.txt", theirs)
+                api.put("single.txt", theirs)
+                val uploadId = api.createMultipart("parts.txt", emptyMap())
+                val part = 1 to api.uploadPartCopy("parts.txt", uploadId, 1, "a.txt", 0L..3L)
+
+                assertFailsWith<RemoteConflictException> { api.completeMultipart("parts.txt", uploadId, listOf(part), ifNoneMatch = true) }
+                api.copy("a.txt", "single.txt", ifNoneMatch = true)
+
+                assertEquals("the other device's".length.toLong(), api.head("parts.txt")?.size)
+                assertEquals("ours".length.toLong(), api.head("single.txt")?.size)
+            }
+        }
+
+    // gkrost/universal-drive-core#1623: the server itself answers 412 for a copy whose source is another version, whole or in parts.
+    @Test
+    fun `a guarded move of an overwritten object is refused, one of the recorded version lands`() =
+        live {
+            val provider = provider()
+            val recorded = provider.upload(local("ours.txt", "ours".toByteArray()), "/a.txt").version
+            api().use { it.put("a.txt", local("theirs.txt", "the other device's".toByteArray())) }
+
+            assertFailsWith<RemoteConflictException> { provider.move("/a.txt", "/b.txt", recorded) }
+
+            val current = assertNotNull(api().use { it.head("a.txt") }, "the source stays")
+            assertEquals("the other device's".length.toLong(), current.size)
+            assertNull(api().use { it.head("b.txt") })
+            api().use { api ->
+                val uploadId = api.createMultipart("parts.bin", emptyMap())
+                assertFailsWith<RemoteConflictException> { api.uploadPartCopy("parts.bin", uploadId, 1, "a.txt", 0L..3L, recorded) }
+                api.uploadPartCopy("parts.bin", uploadId, 1, "a.txt", 0L..3L, current.etag)
+                api.abortMultipart("parts.bin", uploadId)
+            }
+
+            assertEquals("/b.txt", provider.move("/a.txt", "/b.txt", current.etag).path)
+            assertNull(api().use { it.head("a.txt") })
+        }
+
     @Test
     fun `a folder delete that the server refuses for one key fails and leaves only that key`() =
         live {

@@ -54,10 +54,10 @@ class InternxtHeadersTest {
     }
 
     @Test
-    fun `the client name header is the fixed unidrive name and no desktop header goes out`() =
+    fun `the client name header is the fixed engine name and no desktop header goes out`() =
         runTest {
             val headers = sentHeaders(InternxtConfig(credentialProtector = null, clientVersion = "1.2.3"))
-            assertEquals("unidrive", headers["internxt-client"])
+            assertEquals("universal-drive-core", headers["internxt-client"])
             assertEquals("1.2.3", headers["internxt-version"])
             assertNull(headers["x-internxt-desktop-header"])
         }

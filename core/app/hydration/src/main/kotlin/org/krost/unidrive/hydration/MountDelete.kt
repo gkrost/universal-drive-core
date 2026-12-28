@@ -72,7 +72,7 @@ internal class MountDelete(
             val old = provider.getMetadata(oldRemote)
             if (old.id != previousId || old.isFolder || old.deleted) return false
             provider.delete(oldRemote)
-            log.info("#948: the decomposed object of {} is deleted after its NFC upload landed", path)
+            LogPath.info(log, "#948: the decomposed object of {} is deleted after its NFC upload landed", LogPath.hashed(path))
             true
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e

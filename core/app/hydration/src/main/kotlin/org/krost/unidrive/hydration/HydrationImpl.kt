@@ -1281,7 +1281,7 @@ class HydrationImpl(
                 // gkrost/unidrive-cli#134: a folder the provider's walk missed gets one look before the refusal stands; see
                 // [MountEngine.recoverGoneParent]. The look is not an attempt of the ladder.
                 if (parentLook.putBack(path, e.parent)) {
-                    log.info("upload of {}: the folder {} is back in the cloud, trying once more", path, e.parent)
+                    LogPath.info(log, "upload of {}: the folder {} is back in the cloud, trying once more", LogPath.hashed(path), LogPath.hashed(e.parent))
                     attempt--
                     continue
                 }
@@ -1308,9 +1308,9 @@ class HydrationImpl(
                 stampingEvents.emit(HydrationEvent.Failed(path, HydrationError.Generic(e.message ?: "upload failed"), retryScheduled = retryScheduled))
                 if (retryScheduled) {
                     throwIfStoppingBeforeRetry()
-                    log.info(
-                        "upload attempt {}/{} failed for {}: {}; retrying",
-                        attempt, maxUploadAttempts, path, e.message,
+                    LogPath.info(log,
+                        "upload attempt {}/{} failed for {}: {}: {}; retrying",
+                        attempt, maxUploadAttempts, LogPath.hashed(path), e.javaClass.simpleName, LogPath.atDebug(e.message),
                     )
                     backOff(slot, tx, backoffMs)
                 } else if (gone) {
@@ -1398,7 +1398,7 @@ class HydrationImpl(
         runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
         val err = HydrationError.BlockedByParent(e.parent)
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        log.info("upload of {} not attempted: {}", path, err.message)
+        LogPath.info(log, "upload of {} not attempted: {}: {}", LogPath.hashed(path), BLOCKED_BY_PARENT, LogPath.hashed(e.parent))
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
 
@@ -1640,7 +1640,7 @@ class HydrationImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("retry of the blocked folders failed: {}", e.message)
+            LogPath.warn(log, "retry of the blocked folders failed: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
         }
         // Before the replay walks the rows: the ones whose file is gone leave state.db (#86).
         dropGonePendingRows()
@@ -1834,10 +1834,10 @@ class HydrationImpl(
         if (gone.isEmpty()) return
         val dropped = gone.filter { stateDb.deleteLocalPendingRow(it.path) }
         if (dropped.isEmpty()) return
-        log.info(
+        LogPath.info(log,
             "dropped {} pending upload row(s) whose file is gone, e.g. {}",
             dropped.size,
-            dropped.take(PendingUploads.DETAIL_PATHS_CAP).joinToString { CachePaths.forLog(it.path) },
+            LogPath.hashedList(dropped.take(PendingUploads.DETAIL_PATHS_CAP).map { it.path }),
         )
     }
 
@@ -1894,7 +1894,7 @@ class HydrationImpl(
             }
             return
         }
-        log.info("upload of {} is offered again in {} s (round {} of {})", failedPath, waitMs / 1000, round, exhaustedRetryDelaysMs.size)
+        LogPath.info(log, "upload of {} is offered again in {} s (round {} of {})", LogPath.hashed(failedPath), waitMs / 1000, round, exhaustedRetryDelaysMs.size)
         historyRetries.scheduleRound(failedPath, waitMs, round)
     }
 
@@ -3252,7 +3252,7 @@ class HydrationImpl(
             if (!discardLocal) {
                 unsynced.firstOrNull { !refusedForGood(it) }?.let { return refusedNotEmpty(log, normalised, recursive, "unsynced_bytes", it.path) }
             } else if (unsynced.isNotEmpty()) {
-                log.info("rmdir of {}: discard_local, {} file(s) below with bytes only this computer had", normalised, unsynced.size)
+                LogPath.info(log, "rmdir of {}: discard_local, {} file(s) below with bytes only this computer had", LogPath.hashed(normalised), unsynced.size)
             }
             vetted = rows.mapTo(HashSet()) { it.path }
             vettedClean = vetted - unsynced.mapTo(HashSet()) { it.path }
@@ -3596,7 +3596,7 @@ class HydrationImpl(
                 }
             }
             stateDb.markNameBlocked(normalised, HydrationError.NAME_COLLIDES_TOKEN, sibling)
-            log.info("upload of {} refused by the client: another file of its folder is the same name after NFC", CachePaths.forLog(normalised))
+            LogPath.info(log, "upload of {} refused by the client: another file of its folder is the same name after NFC", LogPath.hashed(normalised, CachePaths.forLog(normalised)))
             RefuseNameResult.Ok
         }
     }
@@ -3853,7 +3853,7 @@ class HydrationImpl(
             try {
                 stateDb.replaceIntents()
             } catch (e: Exception) {
-                log.warn("the recorded replaces could not be read: {}", e.message)
+                LogPath.warn(log, "the recorded replaces could not be read: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
                 return emptyList()
             }
         val unsettled = mutableListOf<ReplaceIntent>()
@@ -3887,7 +3887,7 @@ class HydrationImpl(
         val sourceMoved = atSource == null && atDest != null && (record.sourceRemoteId == null || atDest.remoteId == record.sourceRemoteId)
         return when {
             sourceMoved -> {
-                log.info("replace of {}: the source had moved before the daemon stopped; the old file is deleted", CachePaths.forLog(record.destPath))
+                LogPath.info(log, "replace of {}: the source had moved before the daemon stopped; the old file is deleted", LogPath.hashed(record.destPath, CachePaths.forLog(record.destPath)))
                 dropParked(record.parkingPath)
             }
             atSource != null && atDest == null -> undoReplace(record, atSource, parked)
@@ -3916,9 +3916,9 @@ class HydrationImpl(
         val sourceCopyMovedOn = record.sourceRemoteId == null && atSource.remoteId == null &&
             !cacheCopyPresent(record.sourcePath) && cacheCopyPresent(record.destPath)
         if (sourceCopyMovedOn) {
-            log.info(
+            LogPath.info(log,
                 "replace of {}: the local source's copy had moved onto the name before the daemon stopped; its row follows and the old file is deleted",
-                CachePaths.forLog(record.destPath),
+                LogPath.hashed(record.destPath, CachePaths.forLog(record.destPath)),
             )
             rekeyUploadSlot(record.sourcePath, record.destPath)
             stateDb.renamePrefix(record.sourcePath, record.destPath)
@@ -3933,7 +3933,7 @@ class HydrationImpl(
             log.debug("replace of {}: a copy the record does not explain is at the name; the parked file stays at {} until it is resolved", CachePaths.forLog(record.destPath), CachePaths.forLog(record.parkingPath))
             return false
         }
-        log.info("replace of {}: the source had not moved before the daemon stopped; the old file moves back", CachePaths.forLog(record.destPath))
+        LogPath.info(log, "replace of {}: the source had not moved before the daemon stopped; the old file moves back", LogPath.hashed(record.destPath, CachePaths.forLog(record.destPath)))
         return moveEntry(record.parkingPath, record.destPath, parked) == RenameResult.Ok
     }
 
@@ -4103,7 +4103,7 @@ class HydrationImpl(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.info("rename of {}: the cloud was not asked about {} ({}); its upload goes on", oldFolder, child, e.message)
+                LogPath.info(log, "rename of {}: the cloud was not asked about {} ({}: {}); its upload goes on", LogPath.hashed(oldFolder), LogPath.hashed(child), e.javaClass.simpleName, LogPath.atDebug(e.message))
                 continue
             }
             if (ghost == null || ghost.isFolder) continue
@@ -4119,7 +4119,7 @@ class HydrationImpl(
                         storedObject = ghost.storedObject,
                     ).stampedLocal(), // #849: only a failed attempt leaves a ghost: the row's own upload, adopted now
                 )
-                log.info("rename of {}: {} had landed in the cloud before; its row adopts the item", oldFolder, child)
+                LogPath.info(log, "rename of {}: {} had landed in the cloud before; its row adopts the item", LogPath.hashed(oldFolder), LogPath.hashed(child))
             }
         }
     }
@@ -4246,7 +4246,7 @@ class HydrationImpl(
     ): Pair<String, Path>? {
         val current = renamedTo(slot, path) ?: return null
         if (stateDb.getEntry(current) == null) return null
-        log.info("upload of {} follows its rename to {} (#610)", path, current)
+        LogPath.info(log, "upload of {} follows its rename to {} (#610)", LogPath.hashed(path), LogPath.hashed(current))
         return current to mount.resolveCachePath(current)
     }
 

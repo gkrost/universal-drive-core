@@ -5,7 +5,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.ClientVersion
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
@@ -82,4 +84,52 @@ class GraphUserAgentTest {
 
             assertEquals("ISV|Example|Probe/9.9", ua)
         }
+
+    // The announced version is process-wide: each test sets it itself and holds the lock, so none depends on run order.
+    private fun <T> withAnnounced(
+        version: String?,
+        block: () -> T,
+    ): T =
+        synchronized(ClientVersion) {
+            val before = System.getProperty(ClientVersion.PROPERTY)
+            try {
+                if (version == null) System.clearProperty(ClientVersion.PROPERTY) else ClientVersion.announce(version)
+                block()
+            } finally {
+                if (before == null) System.clearProperty(ClientVersion.PROPERTY) else System.setProperty(ClientVersion.PROPERTY, before)
+            }
+        }
+
+    @Test
+    fun `the default user agent names the engine and the running build's version`() {
+        val ua = withAnnounced("0.0.5+abc") { OneDriveConfig(tokenPath = dir).userAgent }
+        assertEquals("ISV|Universal-Drive|universal-drive-core/0.0.5+abc", ua)
+    }
+
+    @Test
+    fun `without an announced build the default user agent carries the fixed default version`() {
+        val ua = withAnnounced(null) { OneDriveConfig(tokenPath = dir).userAgent }
+        assertEquals("ISV|Universal-Drive|universal-drive-core/0.0.1", ua)
+    }
+
+    @Test
+    fun `a config sends the version announced when it was built, not a later one`() {
+        val earlier = withAnnounced("0.0.5+abc.dirty") { OneDriveConfig(tokenPath = dir) }
+        val sent = mutableListOf<String?>()
+        withAnnounced("0.0.6") {
+            for (config in listOf(earlier, OneDriveConfig(tokenPath = dir))) {
+                val engine = MockEngine { request ->
+                    sent += request.headers[HttpHeaders.UserAgent]
+                    respond("""{"value":[]}""", HttpStatusCode.OK, json)
+                }
+                val svc = service(engine, config)
+                runBlocking { svc.listChildren("/") }
+                svc.close()
+            }
+        }
+        assertEquals(
+            listOf<String?>("ISV|Universal-Drive|universal-drive-core/0.0.5+abc.dirty", "ISV|Universal-Drive|universal-drive-core/0.0.6"),
+            sent,
+        )
+    }
 }

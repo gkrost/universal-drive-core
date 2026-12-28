@@ -11,7 +11,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
-import org.krost.unidrive.Capability
 import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
@@ -19,7 +18,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -76,8 +74,6 @@ class IncludeSharedRetiredTest {
 
             val requests = mutableListOf<String>()
             val provider = recordingProvider(requests)
-            assertFalse(Capability.DeltaShared in provider.capabilities(), "no shared-with-me delta is offered")
-            assertIs<CapabilityResult.Unsupported>(provider.deltaWithShared(null))
             provider.delta(null, null, null)
             assertTrue(requests.isNotEmpty() && requests.none { "sharedWithMe" in it }, "no request goes to sharedWithMe: $requests")
             provider.close()

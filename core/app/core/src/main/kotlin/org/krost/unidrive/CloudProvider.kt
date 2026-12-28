@@ -159,7 +159,6 @@ interface CloudProvider {
      * A non-null [ifMatchETag] is the token the engine saw at plan time. A provider with conditional writes (OneDrive
      * `If-Match`) fails the write (412) on a concurrent remote edit instead of overwriting it; others ignore it, and null
      * means no guard. Providers declare which they are in [conditionalWrite] (`upload`); the conformance suite holds them to it.
-     *
      * Both precede [onProgress] so trailing-lambda call sites keep binding the lambda to it.
      */
     suspend fun upload(
@@ -376,23 +375,28 @@ interface CloudProvider {
      */
     val strictNameMode: Boolean? get() = null
 
+    /**
+     * A non-null [ifMatchETag] is the file version the caller recorded: a provider with a conditional move (S3) refuses another
+     * one with [RemoteConflictException] and leaves the source; the others ignore it. A decorator hands it on, here and in [moveById].
+     */
     suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String? = null,
     ): CloudItem
 
     /**
-     * Moves the item with [remoteId] instead of resolving [fromPath] by name, for the reason given at [deleteById]. The
-     * default falls back to [move] and, like [deleteById], refuses on a provider that [allowsDuplicateNames]. The engine
-     * routes here whenever the source row carries a real cloud id.
+     * Moves the item with [remoteId] instead of resolving [fromPath] by name, for the reason given at [deleteById]; the engine
+     * comes here whenever the row has a cloud id. The default falls back to [move], and refuses where [allowsDuplicateNames].
      */
     suspend fun moveById(
         remoteId: String,
         fromPath: String,
         toPath: String,
+        ifMatchETag: String? = null,
     ): CloudItem {
         refusePathFallbackWithTwins(this, "moveById", fromPath)
-        return move(fromPath, toPath)
+        return move(fromPath, toPath, ifMatchETag)
     }
 
     /**
@@ -439,14 +443,6 @@ interface CloudProvider {
      * overwrite the other. Every provider in this repository declares its own.
      */
     val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
-
-    /**
-     * Delta that includes shared items. Providers that declare
-     * [Capability.DeltaShared] must override. Default returns
-     * [CapabilityResult.Unsupported] so callers fall back to [delta] explicitly.
-     */
-    suspend fun deltaWithShared(cursor: String?): CapabilityResult<DeltaPage> =
-        CapabilityResult.Unsupported(Capability.DeltaShared, "Provider does not support delta-with-shared enumeration")
 
     /**
      * Fast first-sync bootstrap: returns a cursor for the remote state *now* without enumerating existing items, so
@@ -597,9 +593,7 @@ interface CloudProvider {
      */
     fun remoteChangeChannelStatus(): RemoteChangeChannelStatus? = null
 
-    /**
-     * Whether the daemon may stretch its remote poll to a safety interval while [remoteChangeChannelStatus] is connected. Default false: a channel that is only best effort leaves the poll at its interval.
-     */
+    /** Whether the daemon may stretch its remote poll to a safety interval while [remoteChangeChannelStatus] is connected. Default false: a channel that is only best effort leaves the poll at its interval. */
     fun remoteChangeChannelReplacesPoll(): Boolean = false
 
     fun close() {}

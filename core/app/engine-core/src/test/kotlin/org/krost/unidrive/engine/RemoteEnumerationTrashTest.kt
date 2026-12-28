@@ -530,6 +530,7 @@ class RemoteEnumerationTrashTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = fail()
 
         override suspend fun quota(): QuotaInfo = error("not used")

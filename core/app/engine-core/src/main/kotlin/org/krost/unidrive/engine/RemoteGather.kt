@@ -65,8 +65,6 @@ class RemoteGather(
         val providerId: String = "",
         // UD-223: on a first sync, adopt the remote's current cursor without listing.
         val fastBootstrap: Boolean = false,
-        // Ask the provider for shared items too, where it supports that.
-        val includeShared: Boolean = false,
     )
 
     /**
@@ -755,23 +753,12 @@ class RemoteGather(
             }
         }
 
-        // If includeShared is requested but the provider doesn't actually support
-        // delta-with-shared, silently fall back to plain delta — this is the
-        // long-standing behaviour preserved across the UD-301 refactor.
-        val useShared =
-            options.includeShared &&
-                Capability.DeltaShared in provider.capabilities()
-
         // UD-352: forward per-page progress to reporter.onScanProgress("remote", N).
         // The provider's delta() invokes this callback on each accumulated page
         // (where supported); the engine just fans it out to the reporter so the
         // heartbeat fires inside the gather loop instead of only at start/end.
         // Snapshot/all-at-once providers (HiDrive, rclone) leave this unused —
-        // the engine still emits a final tick once gather returns. Note that
-        // [provider.deltaWithShared] does not yet accept the callback (its
-        // pagination path is OneDrive-only and ALREADY emits progress via the
-        // outer loop in this method); only the plain [provider.delta] path
-        // forwards it.
+        // the engine still emits a final tick once gather returns.
         val onPageProgress: (Int) -> Unit = { itemsSoFar ->
             listener.onScanProgress(itemsSoFar)
             progress?.onItems(itemsSoFar)
@@ -862,15 +849,7 @@ class RemoteGather(
         // copies of admit/persist/heartbeat per page that could drift.
         suspend fun pageAll(start: String?, context: org.krost.unidrive.ScanContext, label: String) {
             suspend fun nextPage(c: String?): DeltaPage {
-                val page =
-                    if (useShared) {
-                        when (val r = provider.deltaWithShared(c)) {
-                            is CapabilityResult.Success -> r.value
-                            is CapabilityResult.Unsupported -> provider.delta(c, onPageProgress, context)
-                        }
-                    } else {
-                        provider.delta(c, onPageProgress, context)
-                    }
+                val page = provider.delta(c, onPageProgress, context)
                 // UD-751: single canonical "Delta: N items, hasMore=X" line, lifted out
                 // of the five providers that used to emit the same data per-page.
                 log.debug("Delta{}: {} items, hasMore={}", label, page.items.size, page.hasMore)

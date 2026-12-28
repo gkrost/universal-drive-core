@@ -57,6 +57,7 @@ class CapabilityContractTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ) = throw UnsupportedOperationException()
 
         override suspend fun delta(
@@ -79,13 +80,11 @@ class CapabilityContractTest {
     @Test
     fun `Capability subclasses are singletons`() {
         assertSame(Capability.Share, Capability.Share)
-        assertSame(Capability.DeltaShared, Capability.DeltaShared)
     }
 
     @Test
     fun `Capability toString returns simple class name`() {
         assertEquals("Share", Capability.Share.toString())
-        assertEquals("DeltaShared", Capability.DeltaShared.toString())
     }
 
     @Test

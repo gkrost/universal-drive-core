@@ -141,7 +141,7 @@ class HydrationRenameOvertakesUploadRetryTest {
 
         override suspend fun createFolder(path: String): CloudItem = error("not used")
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem {
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             log += "move:$fromPath->$toPath"
             val moved = (items.remove(fromPath) ?: throw ProviderException("Item not found: $fromPath"))
                 .copy(path = toPath, name = toPath.substringAfterLast('/'))
@@ -159,7 +159,7 @@ class HydrationRenameOvertakesUploadRetryTest {
         }
 
         // Addressed by the item's id, as the real providers do: the item is found wherever it is, not by the name.
-        override suspend fun moveById(remoteId: String, fromPath: String, toPath: String): CloudItem {
+        override suspend fun moveById(remoteId: String, fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
             log += "moveById:$remoteId:$fromPath->$toPath"
             if (failMoveFirst.remove(remoteId)) throw IOException("the move of $remoteId fails once")
             val at = items.entries.firstOrNull { it.value.id == remoteId }?.key ?: throw ProviderException("Item not found: $remoteId")

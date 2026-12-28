@@ -2,6 +2,7 @@ package org.krost.unidrive.hydration
 
 import org.krost.unidrive.engine.CachePaths
 import org.krost.unidrive.engine.FileEvents
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 
@@ -29,11 +30,11 @@ internal suspend fun reportedRename(
     if (result != RenameResult.Ok && !cachePending) return result
     val stage = if (cachePending) "cache_pending" else null
     val kind = if (source.isFolder) "folder" else "file"
-    log.info(
+    LogPath.info(log,
         "rename applied through the mount: {} {} -> {}{}{}",
         kind,
-        CachePaths.forLog(oldNorm),
-        CachePaths.forLog(newNorm),
+        LogPath.hashed(oldNorm, CachePaths.forLog(oldNorm)),
+        LogPath.hashed(newNorm, CachePaths.forLog(newNorm)),
         if (replace) " (replacing the file there)" else "",
         if (stage != null) " (its cache copy follows later)" else "",
     )

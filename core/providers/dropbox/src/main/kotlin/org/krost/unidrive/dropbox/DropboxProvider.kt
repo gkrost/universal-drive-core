@@ -539,12 +539,14 @@ class DropboxProvider(
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem = relocate(apiPath(fromPath), apiPath(toPath))
 
     override suspend fun moveById(
         remoteId: String,
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem = relocate(if (remoteId.startsWith("id:")) remoteId else apiPath(fromPath), apiPath(toPath), apiPath(fromPath))
 
     // Dropbox compares names without case, so a rename that changes only the case goes through a temporary name.

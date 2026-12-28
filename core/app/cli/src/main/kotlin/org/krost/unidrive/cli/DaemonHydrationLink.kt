@@ -6,9 +6,9 @@ import org.krost.unidrive.hydration.HydrationIpcHandler
 
 // Moved out of [DaemonRuntime] unchanged (gkrost/unidrive-cli#534: the size ratchet); it was DaemonHydrationLink.
 /**
- * The one real cycle in the daemon's wiring, made explicit: the [SyncEngine] is built first and the
- * hydration layer over it ([MountEngine.over]), but two of the engine's hooks call into that layer
- * (whether an upload of a path is queued or in flight, and the view.invalidated fan-out). The engine
+ * The one real cycle in the daemon's wiring, made explicit: the [DaemonHost] is built first and the
+ * hydration layer over it ([MountEngine.over]), but two of the host's hooks call into that layer
+ * (whether an upload of a path is queued or in flight, and the view.invalidated fan-out). The host
  * takes them from this link, which is bound once, right after the hydration layer is built.
  *
  * Unbound (before that point, and always on a mirror daemon, which builds no hydration layer): no

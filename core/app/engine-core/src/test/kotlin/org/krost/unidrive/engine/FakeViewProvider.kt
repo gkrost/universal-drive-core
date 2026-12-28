@@ -109,12 +109,14 @@ internal class FakeViewProvider(
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem = item(toPath).also { calls += "move $fromPath $toPath" }
 
     override suspend fun moveById(
         remoteId: String,
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem = item(toPath).also { calls += "moveById $remoteId $fromPath $toPath" }
 
     override suspend fun delta(

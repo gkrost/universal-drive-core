@@ -36,13 +36,6 @@ class XtraPlaintextListings(
             page.copy(items = page.items.map { it.plaintextSized(strategy) })
         }
 
-    override suspend fun deltaWithShared(cursor: String?): CapabilityResult<DeltaPage> =
-        when (val result = inner.deltaWithShared(cursor)) {
-            is CapabilityResult.Success ->
-                CapabilityResult.Success(result.value.copy(items = result.value.items.map { it.plaintextSized(strategy) }))
-            is CapabilityResult.Unsupported -> result
-        }
-
     override suspend fun deltaFromLatest(scanContext: ScanContext?): CapabilityResult<DeltaPage> =
         when (val result = inner.deltaFromLatest(scanContext)) {
             is CapabilityResult.Success ->
@@ -53,13 +46,15 @@ class XtraPlaintextListings(
     override suspend fun move(
         fromPath: String,
         toPath: String,
-    ): CloudItem = inner.move(fromPath, toPath).plaintextSized(strategy)
+        ifMatchETag: String?,
+    ): CloudItem = inner.move(fromPath, toPath, ifMatchETag).plaintextSized(strategy)
 
     override suspend fun moveById(
         remoteId: String,
         fromPath: String,
         toPath: String,
-    ): CloudItem = inner.moveById(remoteId, fromPath, toPath).plaintextSized(strategy)
+        ifMatchETag: String?,
+    ): CloudItem = inner.moveById(remoteId, fromPath, toPath, ifMatchETag).plaintextSized(strategy)
 
     override suspend fun listTrash(): CapabilityResult<List<TrashItem>> = inner.listTrash().map { items -> items.map { it.plaintextSizedTrash(strategy) } }
 

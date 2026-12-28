@@ -53,6 +53,8 @@ Universal Drive does not ship a Dropbox app yet, so a profile names one:
 | `auth/token/revoke` | `revokeToken` (a sign-out) | No arguments; disables the access token the call carries and the refresh token behind it. The stored grant is read first, an expired access token is refreshed once. Only a 2xx answer is `REVOKED`; the local files go either way. |
 | `sharing/create_shared_link_with_settings`, `list_shared_links`, `revoke_shared_link` | shares | Expiry and password need a paid plan. The share id is the link URL. |
 
+Every call sends `User-Agent: universal-drive-core/<engine version>` (`DropboxConfig.DEFAULT_USER_AGENT`), with the version announced when the config is built. An embedding host should leave `userAgent` at its default. `DEFAULT_USER_AGENT` was a compile-time constant until #1664: code compiled against it keeps the old value until it is rebuilt, and Java code reads it through a getter now.
+
 ## Conditional writes
 
 The engine's write token for a file is the content hash it last saw (`remote_hash`). A guarded upload or delete:

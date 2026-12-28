@@ -89,7 +89,7 @@ class HydrationNeverUploadedCostTest {
             onUpload?.invoke(remotePath)
             error("the upload is cut short")
         }
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not used")
         override suspend fun createFolder(path: String): CloudItem = error("not used")
     }
 

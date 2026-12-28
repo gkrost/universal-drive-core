@@ -101,7 +101,7 @@ class HydrationStaleSpellingTest {
 
         override suspend fun createFolder(path: String): CloudItem = folder(path).also { folders += path }
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not expected in this test")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not expected in this test")
 
         override suspend fun delta(cursor: String?, onPageProgress: ((Int) -> Unit)?, scanContext: ScanContext?): DeltaPage =
             DeltaPage(folders.map { folder(it) } + objects.keys.map { item(it) }, "c", hasMore = false, complete = true)

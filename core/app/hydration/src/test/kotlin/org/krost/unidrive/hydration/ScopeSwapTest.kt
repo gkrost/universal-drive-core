@@ -58,18 +58,20 @@ class ScopeSwapTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             beforeMove?.invoke()
-            return inner.move(fromPath, toPath)
+            return inner.move(fromPath, toPath, ifMatchETag)
         }
 
         override suspend fun moveById(
             remoteId: String,
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             beforeMove?.invoke()
-            return inner.moveById(remoteId, fromPath, toPath)
+            return inner.moveById(remoteId, fromPath, toPath, ifMatchETag)
         }
     }
 

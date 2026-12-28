@@ -235,6 +235,7 @@ class HydrationListContentIdTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             val item = items.remove(fromPath) ?: throw ProviderException("Item not found: $fromPath")
             val modified = tick()

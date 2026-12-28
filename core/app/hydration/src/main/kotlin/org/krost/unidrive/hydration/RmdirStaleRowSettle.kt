@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
@@ -87,7 +88,7 @@ internal class RmdirStaleRowSettle(
         if (live == null && entry != null && deferredByLag(folder, listOf(entry))) return Outcome.LIVE
         val reaped = stateDb.markDeletedChunked(rows.map { it.path }, expectedRows = rows.associateBy { it.path }).toHashSet()
         rows.filter { !it.isFolder && it.path in reaped }.forEach { evictFile(it.path) }
-        log.info("#824: rmdir of {}: {} of {} row(s) below were gone in the cloud; reaped", folder, reaped.size, rows.size)
+        LogPath.info(log, "#824: rmdir of {}: {} of {} row(s) below were gone in the cloud; reaped", LogPath.hashed(folder), reaped.size, rows.size)
         return when {
             reaped.size != rows.size -> Outcome.LIVE
             live == null -> Outcome.FOLDER_GONE

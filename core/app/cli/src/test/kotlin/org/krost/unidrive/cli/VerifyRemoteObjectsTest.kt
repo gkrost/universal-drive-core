@@ -107,6 +107,7 @@ class VerifyRemoteObjectsTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = error("an audit must never move")
 
         override suspend fun delta(

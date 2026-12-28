@@ -37,9 +37,9 @@ import java.nio.file.Path
  * The exclude patterns' glob matcher and the accept-or-drop rule for a configured pattern stay in the mirror
  * module (the matcher's compiled-pattern cache is shared with the planner); they are injected. The mirror's
  * own ignore rules are injected as [guardIgnore], so a mirror profile's guard asks them and delegates the
- * built-in defaults to them, exactly as the engine did. The two mirror
- * callbacks of the [gather] (`localTopAliases`, `localFolderExists`) use the engine-core defaults (no aliases,
- * no local folders) unless the mirror passes its own.
+ * built-in defaults to them, exactly as the engine did. The [gather]'s two questions to the local root
+ * (`localTopAliases`, `localFolderExists`) answer "no aliases, no local folders" by default; the mirror engine and a
+ * mount daemon (`mountCoreHost`, #265 E4) both pass the real answers.
  */
 @Suppress("LongParameterList") // the host is the profile's whole shared-core config, one seam per parameter
 class EngineCoreHost(
@@ -66,8 +66,6 @@ class EngineCoreHost(
     // UD-223: on a first sync, adopt the remote's current cursor without listing (the gather's and so the
     // enumeration's first pass too).
     private val fastBootstrap: Boolean = false,
-    // Ask the provider for shared items too, where it supports that.
-    private val includeShared: Boolean = false,
     // archive#660: the ignore rules of the mount's uploads, read from the hydration cache. Null = off.
     private val mountIgnore: IgnoreSettings? = null,
     // The caller's ignore rules where the host builds none of its own: the mirror engine's rules over its
@@ -262,7 +260,6 @@ class EngineCoreHost(
                 RemoteGather.Options(
                     providerId = providerId,
                     fastBootstrap = fastBootstrap,
-                    includeShared = includeShared,
                 ),
             listener =
                 object : RemoteGather.Listener {

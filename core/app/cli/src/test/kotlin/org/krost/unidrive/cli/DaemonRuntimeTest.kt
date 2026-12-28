@@ -2284,7 +2284,7 @@ class DaemonRuntimeTest {
 
         override suspend fun createFolder(path: String): CloudItem = error("not used in T1")
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem =
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem =
             error("not used in T1")
 
         override suspend fun delta(
@@ -2456,7 +2456,7 @@ class DaemonRuntimeTest {
 
         override suspend fun createFolder(path: String): CloudItem = error("not used in T4")
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem =
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem =
             error("not used in T4")
 
         override suspend fun delta(
@@ -2503,7 +2503,7 @@ class DaemonRuntimeTest {
 
         override suspend fun createFolder(path: String): CloudItem = error("not used")
 
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("not used")
+        override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem = error("not used")
 
         override suspend fun delta(
             cursor: String?,

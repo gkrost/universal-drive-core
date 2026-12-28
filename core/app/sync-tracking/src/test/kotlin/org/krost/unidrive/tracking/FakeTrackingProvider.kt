@@ -436,6 +436,7 @@ class FakeTrackingProvider : CloudProvider {
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         val bytes = files.remove(fromPath) ?: throw NoSuchElementException("no remote at $fromPath")
         files[toPath] = bytes
@@ -668,6 +669,7 @@ class HashlessFakeProvider : CloudProvider {
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): org.krost.unidrive.CloudItem {
         val bytes = files.remove(fromPath) ?: throw NoSuchElementException("no remote at $fromPath")
         files[toPath] = bytes

@@ -391,6 +391,7 @@ class S3Api(
         number: Int,
         sourceKey: String,
         range: LongRange,
+        ifMatch: String? = null,
     ): String {
         S3Keys.requireAddressable(key)
         S3Keys.requireAddressable(sourceKey)
@@ -399,7 +400,7 @@ class S3Api(
                 HttpMethod.Put,
                 key,
                 listOf("partNumber" to number.toString(), "uploadId" to uriEncode(uploadId)),
-                mapOf("x-amz-copy-source" to copySource(sourceKey), "x-amz-copy-source-range" to "bytes=${range.first}-${range.last}"),
+                copyFrom(sourceKey, ifMatch) + ("x-amz-copy-source-range" to "bytes=${range.first}-${range.last}"),
             )
         // A copy can fail after the 200 status line; the error is then the body.
         val root = xml(requireOk(response).bodyAsText())
@@ -469,10 +470,13 @@ class S3Api(
     suspend fun copy(
         sourceKey: String,
         key: String,
+        ifMatch: String? = null,
+        ifNoneMatch: Boolean = false,
     ): String? {
         S3Keys.requireAddressable(sourceKey)
         S3Keys.requireAddressable(key)
-        val response = send(HttpMethod.Put, key, emptyList(), mapOf("x-amz-copy-source" to copySource(sourceKey), "x-amz-metadata-directive" to "COPY"))
+        val headers = copyFrom(sourceKey, ifMatch) + conditionHeaders(null, ifNoneMatch) + ("x-amz-metadata-directive" to "COPY")
+        val response = send(HttpMethod.Put, key, emptyList(), headers)
         val root = xml(requireOk(response).bodyAsText())
         if (root.tagName == "Error") throw S3Exception("S3 copy of '$sourceKey' failed: ${root.text("Message")}", 200, root.text("Code") ?: "")
         return root.text("ETag")?.trim('"')
@@ -490,9 +494,7 @@ class S3Api(
         contentType: io.ktor.http.ContentType?,
     ): Pair<String?, Instant?> {
         S3Keys.requireAddressable(key)
-        val copyHeaders =
-            headers + mapOf("x-amz-copy-source" to copySource(key), "x-amz-metadata-directive" to "REPLACE") +
-                listOfNotNull(ifMatch?.let { "x-amz-copy-source-if-match" to "\"$it\"" })
+        val copyHeaders = headers + copyFrom(key, ifMatch) + ("x-amz-metadata-directive" to "REPLACE")
         val body = contentType?.let { type -> { io.ktor.http.content.ByteArrayContent(ByteArray(0), type) } }
         val root = xml(requireOk(send(HttpMethod.Put, key, emptyList(), copyHeaders, body = body), "copy").bodyAsText())
         if (root.tagName == "Error") throw S3Exception("S3 copy of '$key' onto itself failed: ${root.text("Message")}", 200, root.text("Code") ?: "")
@@ -719,6 +721,12 @@ class S3Api(
             throw e
         }
     }
+
+    private fun copyFrom(
+        sourceKey: String,
+        ifMatch: String?,
+    ): Map<String, String> =
+        listOfNotNull("x-amz-copy-source" to copySource(sourceKey), ifMatch?.let { "x-amz-copy-source-if-match" to "\"$it\"" }).toMap()
 
     private fun conditionHeaders(
         ifMatch: String?,

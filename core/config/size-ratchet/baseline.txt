@@ -5,7 +5,7 @@
 # one-time-raise 2026-11-13: the entries below were raised to their current size once (owner decision, gkrost/unidrive-cli#534) because main
 # had grown past the baseline while the ratchet was being introduced (#690); sizeRatchet skips its "baseline only goes down" comparison for a PR that adds this
 # line to a baseline that lacks it, so this exemption cannot be reused: from here on the baseline only goes down again.
-file:app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt 1233
+file:app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt 1216
 file:app/cli/src/main/kotlin/org/krost/unidrive/cli/StatusCommand.kt 1411
 file:app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt 1054
 file:app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteGather.kt 2218
@@ -15,12 +15,12 @@ file:app/hydration/src/main/kotlin/org/krost/unidrive/hydration/MountEngine.kt 2
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt 1095
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/Reconciler.kt 2215
 file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfig.kt 990
-file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5159
+file:app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt 5091
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt 2254
 file:providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt 6158
 file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt 2009
 file:providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveProvider.kt 1311
-fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt::lifecycle#1 806
+fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt::lifecycle#1 742
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/GetCommand.kt::call#1 183
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/LegacyInventory.kt::classify#1 180
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/MigrateConvertCommand.kt::execute#1 312

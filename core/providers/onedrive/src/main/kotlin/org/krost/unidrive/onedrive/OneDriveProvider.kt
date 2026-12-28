@@ -772,6 +772,7 @@ class OneDriveProvider(
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         rejectUnsupportedName(toPath)
         val item = itemAt(fromPath)
@@ -782,6 +783,7 @@ class OneDriveProvider(
         remoteId: String,
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         rejectUnsupportedName(toPath)
         // The id decides (see deleteById). The item is read once for its eTag and for where it is now: if it was moved

@@ -415,9 +415,12 @@ class S3Provider(
         if (current?.etag != etag) throw RemoteConflictException("'$key' changed on S3 since it was last synced")
     }
 
-    // Set once the vendor refused `If-None-Match` and a HEAD (or, opted in, the listing) took its place.
+    // Set once the vendor refused `If-None-Match` and a HEAD (or, opted in, the listing) took its place. Apart for a copy: a vendor may know the header for a PUT only.
     @Volatile
     private var createGuardRefused = false
+
+    @Volatile
+    private var copyGuardRefused = false
 
     /**
      * [write] as a create that a taken [key] refuses: with `If-None-Match: *` (AWS, MinIO, R2 answer 412, a conflict). A vendor
@@ -720,52 +723,54 @@ class S3Provider(
         return folderItem(pathOf(key))
     }
 
-    /** Copy, then delete the source: S3 has no rename. A folder moves key by key; a taken destination key is refused ([RemoteConflictException]) before the first copy. */
+    /** Copy, then delete the source: S3 has no rename. A guarded move ([ifMatchETag]) is a file's, and copies only that version. A folder moves key by key; a taken destination key is refused ([RemoteConflictException]) before the first copy. */
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         val from = keyOf(fromPath)
         val to = keyOf(toPath)
         val source = api.head(from)
         if (source != null) {
-            refuseTakenFileDestination(source, to)
-            copyObject(source, to)
+            val copied = copyObject(source, to, ifMatchETag, free = destinationIsFree(source, to))
             api.delete(from)
-            return fileItem(api.head(to) ?: throw ProviderException("S3 does not show '$to' right after the copy"))
+            val there = api.head(to) ?: throw ProviderException("S3 does not show '$to' right after the copy")
+            // Another device's write since the copy: the item names the copy's version, so the next poll reads theirs.
+            return fileItem(if (copied == null || copied == there.etag) there else source.copy(key = to, etag = copied, encryptionKnown = false))
         }
+        if (ifMatchETag != null) throw nothingAt(fromPath)
         // Only an object above the single-copy limit is HEADed, for the mtime its multipart copy writes again.
         val listed = allObjects("$from/")
-        if (listed.isEmpty()) throw S3Exception("S3 has nothing at '$fromPath'", 404, "NoSuchKey")
+        if (listed.isEmpty()) throw nothingAt(fromPath)
         val keys = listed.map { it.key }
         val sources = listed.map { it.key to it }
-        refuseTakenFolderDestination(sources, from, to)
-        copyAll(sources.map { (key, obj) -> obj to "$to/" + key.removePrefix("$from/") })
-        // The source goes the way a folder delete goes: a key the store refuses to delete, or a vendor without
-        // DeleteObjects, must not leave the source standing beside its copy under a success.
+        val leftovers = refuseTakenFolderDestination(sources, from, to)
+        copyAll(sources.map { (key, obj) -> obj to "$to/" + key.removePrefix("$from/") }, leftovers)
+        // As a folder delete: a key the store refuses, or a vendor without DeleteObjects, must not leave the source beside its copy under a success.
         deleteKeys(keys, "$from/")
         return folderItem(pathOf(to))
     }
 
-    // A move refuses a key it would write when the key holds other bytes. The check is per key the move writes: a folder move
-    // beside foreign keys merges, and a key holding exactly the source's bytes (the ETag a CopyObject leaves behind) is an
-    // interrupted attempt's leftover the copy may go over again. On the retry of a partly failed folder move the deleted source
-    // keys are gone, so only per-key checks converge. ETags that cannot be compared hold other bytes, the safe side.
-    private suspend fun refuseTakenFileDestination(
+    private fun nothingAt(path: String) = S3Exception("S3 has nothing at '$path'", 404, "NoSuchKey")
+
+    // A move refuses a key it would write when the key holds other bytes. The check is per key the move writes: a folder move beside foreign keys merges,
+    // and a key holding exactly the source's bytes (the ETag a CopyObject leaves behind) is an interrupted attempt's leftover the copy may go over again. On
+    // the retry of a partly failed folder move the deleted source keys are gone, so only per-key checks converge. ETags that cannot be compared hold other bytes, the safe side.
+    private suspend fun destinationIsFree(
         source: S3Object,
         to: String,
-    ) {
-        val there = api.head(to)
-        if (there != null && !sameBytes(source.etag, there.etag)) {
-            throw RemoteConflictException("'$to' is on S3 already; the move would replace its bytes")
-        }
+    ): Boolean {
+        val there = api.head(to) ?: return true
+        if (sameBytes(source.etag, there.etag)) return false
+        throw RemoteConflictException("'$to' is on S3 already; the move would replace its bytes")
     }
 
     private suspend fun refuseTakenFolderDestination(
         sources: List<Pair<String, S3Object>>,
         from: String,
         to: String,
-    ) {
+    ): Set<String> {
         val there = keysWithEtags("$to/")
         for ((key, obj) in sources) {
             val target = "$to/" + key.removePrefix("$from/")
@@ -775,6 +780,7 @@ class S3Provider(
                 throw RemoteConflictException("'$target' is on S3 already; the move would replace its bytes")
             }
         }
+        return there.keys
     }
 
     // Equal only when both ETags are known: an unknown one cannot prove a leftover and holds other bytes, the safe side.
@@ -785,7 +791,10 @@ class S3Provider(
 
     // The copies of a folder move, [MOVE_COPY_CONCURRENCY] at a time. A source key gone since the listing is skipped; the
     // first other failure cancels the copies still running and is thrown, with the source untouched.
-    private suspend fun copyAll(copies: List<Pair<S3Object, String>>) {
+    private suspend fun copyAll(
+        copies: List<Pair<S3Object, String>>,
+        leftovers: Set<String>,
+    ) {
         val permits = kotlinx.coroutines.sync.Semaphore(MOVE_COPY_CONCURRENCY)
         kotlinx.coroutines.coroutineScope {
             for ((listed, target) in copies) {
@@ -793,7 +802,7 @@ class S3Provider(
                     permits.withPermit {
                         val source = if (listed.size > S3Config.MAX_SINGLE_COPY) api.head(listed.key) ?: return@withPermit else listed
                         try {
-                            copyObject(source, target)
+                            copyObject(source, target, free = target !in leftovers)
                         } catch (e: S3Exception) {
                             if (e.status != 404 || e.code != "NoSuchKey") throw e
                             log.info("'{}' is gone since the listing; the move copies the rest", listed.key)
@@ -804,15 +813,16 @@ class S3Provider(
         }
     }
 
-    // One CopyObject up to 5 GiB; above, a multipart upload whose parts are copied server-side (every vendor, not only AWS).
+    // One CopyObject up to 5 GiB; above, a multipart upload of server-side part copies (every vendor). Answers the new ETag.
     @Suppress("TooGenericExceptionCaught") // the half-made copy is aborted, then the failure is rethrown unchanged
     private suspend fun copyObject(
         source: S3Object,
         to: String,
-    ) {
+        ifMatch: String? = null,
+        free: Boolean,
+    ): String? {
         if (source.size <= S3Config.MAX_SINGLE_COPY) {
-            api.copy(source.key, to)
-            return
+            return if (free && !copyGuardRefused) copyToFreeKey(source, to, ifMatch) else api.copy(source.key, to, ifMatch)
         }
         val partSize = maxOf(partSizeFor(source.size), COPY_PART_SIZE)
         val meta = source.mtime?.let { mapOf("mtime" to S3Api.epochText(it)) } ?: emptyMap()
@@ -823,16 +833,36 @@ class S3Provider(
             var number = 1
             while (offset < source.size) {
                 val end = minOf(offset + partSize, source.size) - 1
-                parts += number to api.uploadPartCopy(to, uploadId, number, source.key, offset..end)
+                parts += number to api.uploadPartCopy(to, uploadId, number, source.key, offset..end, ifMatch)
                 offset = end + 1
                 number++
             }
-            api.completeMultipart(to, uploadId, parts)
+            if (!free) return api.completeMultipart(to, uploadId, parts)
+            return createGuarded(to) { api.completeMultipart(to, uploadId, parts, ifNoneMatch = it) }
         } catch (e: Exception) {
             abortQuietly(to, uploadId)
             throw e
         }
     }
+
+    // A copy that a key taken since the check refuses (412). The source's own bytes there are this copy, sent twice.
+    private suspend fun copyToFreeKey(
+        source: S3Object,
+        to: String,
+        ifMatch: String?,
+    ): String? =
+        try {
+            api.copy(source.key, to, ifMatch, ifNoneMatch = true)
+        } catch (e: RemoteConflictException) {
+            val there = api.head(to)?.etag
+            if ((ifMatch != null && ifMatch != source.etag) || !sameBytes(source.etag, there)) throw e
+            there
+        } catch (e: S3Exception) {
+            if (!createGuardRefusal(e)) throw e
+            log.info("S3 refused If-None-Match on a copy ({} {}); a move relies on its look at the new key from now on", e.status, e.code)
+            copyGuardRefused = true
+            api.copy(source.key, to, ifMatch)
+        }
 
     // A listing carries the service's Last-Modified, not the writable `x-amz-meta-mtime`; setObjectTime compares that one itself.
     override val listsSettableTime: Boolean get() = false
