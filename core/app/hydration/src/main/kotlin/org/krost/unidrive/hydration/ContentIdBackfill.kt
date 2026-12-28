@@ -115,7 +115,7 @@ internal class ContentIdBackfill(
         if (!reportsContentIds) return Outcome.NotNeeded
         if (db.getSyncState(STATE_KEY) == DONE) return Outcome.AlreadyDone
         if (CursorState(db).deltaCursor.isNullOrEmpty()) return Outcome.AwaitingFirstScan
-        LogPath.info(log, "content ids: filling the rows from before the column, after {}", LogPath.hashed(db.getSyncState(AFTER_KEY) ?: "the start"))
+        LogPath.info(log, "content ids: filling the rows from before the column, after {}", db.getSyncState(AFTER_KEY)?.let { LogPath.hashed(it) } ?: "the start")
         var listed = 0
         var filled = 0
         while (true) {
