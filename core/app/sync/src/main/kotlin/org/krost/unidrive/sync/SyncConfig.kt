@@ -18,7 +18,6 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.util.HexFormat
 
 // ── ktoml-serializable intermediates ─────────────────────────────────────────
 
@@ -42,75 +41,6 @@ internal fun decodeRawSyncConfig(
     } catch (e: Exception) {
         val bad = findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) } ?: wrongTypeMessage(source, content, configKeyTypes, e) ?: throw e
         throw IllegalArgumentException(bad, e)
-    }
-
-/** A backslash escape that TOML does not define, found in a double-quoted string. */
-internal data class InvalidTomlEscape(
-    val lineNumber: Int,
-    val key: String?,
-    val sequence: String,
-)
-
-/**
- * archive#361: first invalid escape in a double-quoted (basic) string of [content], or null. In a TOML basic
- * string a backslash starts an escape, so a Windows path like `C:\Users\me` is invalid (`\U` expects
- * eight hex digits) and ktoml fails with an opaque NumberFormatException. Scans line by line. It explains a refusal,
- * and refuses the TOML 1.1 `\e` and `\x` that ktoml accepts: they turn `D:\exports` into a control character.
- */
-internal fun findInvalidTomlEscape(content: String): InvalidTomlEscape? {
-    val keyRegex = Regex("""^\s*([^\s=#\[][^=]*?)\s*=""")
-    var key: String? = null
-    content.lines().forEachIndexed { index, line ->
-        keyRegex.find(line)?.let { key = it.groupValues[1] }
-        var inBasic = false
-        var inLiteral = false
-        var i = 0
-        while (i < line.length) {
-            val c = line[i]
-            when {
-                inLiteral -> if (c == '\'') inLiteral = false
-                inBasic ->
-                    when (c) {
-                        '"' -> inBasic = false
-                        '\\' -> {
-                            val valid =
-                                when (line.getOrNull(i + 1)) {
-                                    'b', 't', 'n', 'f', 'r', '"', '\\' -> true
-                                    'u' -> hasHexDigits(line, i + 2, 4)
-                                    'U' -> hasHexDigits(line, i + 2, 8)
-                                    else -> false
-                                }
-                            if (!valid) return InvalidTomlEscape(index + 1, key, line.substring(i, minOf(i + 2, line.length)))
-                            i++
-                        }
-                    }
-                c == '"' -> inBasic = true
-                c == '\'' -> inLiteral = true
-                c == '#' -> return@forEachIndexed
-            }
-            i++
-        }
-    }
-    return null
-}
-
-private fun hasHexDigits(
-    line: String,
-    from: Int,
-    count: Int,
-): Boolean = from + count <= line.length && (from until from + count).all { HexFormat.isHexDigit(line[it].code) }
-
-private fun invalidEscapeMessage(
-    source: String,
-    bad: InvalidTomlEscape,
-): String =
-    buildString {
-        append("$source line ${bad.lineNumber}")
-        bad.key?.let { append(", key '$it'") }
-        append(": invalid escape sequence '${bad.sequence}' in a double-quoted string. ")
-        append("In TOML a backslash inside \"...\" starts an escape, so a Windows path must be written with ")
-        append("forward slashes (\"C:/Users/me/Drive\"), doubled backslashes (\"C:\\\\Users\\\\me\\\\Drive\"), ")
-        append("or a single-quoted literal string ('C:\\Users\\me\\Drive').")
     }
 
 /** The Recents view of a profile: its folder name (null = the engine's default), whether it is shown, and how many files it lists. */

@@ -56,6 +56,32 @@ class SyncConfigBackslashTest {
     }
 
     @Test
+    fun `a quoted backslash path inside a multi-line literal string is text, not an escape`() {
+        val path = "${dq}D:${bs}exports$dq"
+        val oneLine = SyncConfig.parseRaw(config("${sq.repeat(3)}it's $path${sq.repeat(3)}"))
+        assertEquals("it's $path", oneLine.providers["my_inxt"]?.sync_root)
+        val twoLines = SyncConfig.parseRaw(config("${sq.repeat(3)}\n$path${sq.repeat(3)}"))
+        assertEquals(path, twoLines.providers["my_inxt"]?.sync_root)
+    }
+
+    @Test
+    fun `a TOML 1_1 escape in a multi-line double-quoted string is refused on its own line`() {
+        val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("${dq.repeat(3)}\nD:${bs}exports${dq.repeat(3)}")) }
+        assertTrue("line 6, key 'sync_root'" in e.message.orEmpty(), "must name the key and line: ${e.message}")
+    }
+
+    @Test
+    fun `a multi-line string does not hide a TOML 1_1 escape below it`() {
+        val literal = "${sq.repeat(3)}\n$dq${bs}q$dq\n${sq.repeat(3)}"
+        val folded = "${dq.repeat(3)}\n${dq}a $bs\n  b\n${dq.repeat(3)}"
+        for (label in listOf(literal, folded)) {
+            val content = config("${dq}D:${bs}exports$dq").replace("type = ", "label = $label\ntype = ")
+            val e = assertFailsWith<IllegalArgumentException>(label) { SyncConfig.parseRaw(content) }
+            assertTrue("key 'sync_root'" in e.message.orEmpty() && "'${bs}e'" in e.message.orEmpty(), "must name the key: ${e.message}")
+        }
+    }
+
+    @Test
     fun `load names the config file by its path`() {
         val dir = TestScratch.directory("unidrive-config-backslash")
         try {
