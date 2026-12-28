@@ -31,6 +31,25 @@ dependencies {
     testImplementation(testFixtures(project(":app:sync")))
 }
 
+// #265 E4: the host the suite's testHost builds: "engine" (a SyncEngine, the default) or "core" (the shared core host a
+// mount daemon runs on). -PunidriveTestHost=core switches `test`; `check` runs the suite on both, until E7 removes the
+// engine from this module's tests.
 tasks.test {
     useJUnit()
+    systemProperty("unidrive.test.host", providers.gradleProperty("unidriveTestHost").getOrElse("engine"))
+}
+
+val testOnCoreHost = tasks.register<Test>("testOnCoreHost") {
+    group = "verification"
+    description = "Runs the hydration tests on the shared core host, as a mount daemon does (#265)."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnit()
+    systemProperty("unidrive.test.host", "core")
+    // Both runs share build/test-home, and the suite is timing-sensitive: one after the other.
+    mustRunAfter(tasks.test)
+}
+
+tasks.check {
+    dependsOn(testOnCoreHost)
 }

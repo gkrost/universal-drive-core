@@ -6,16 +6,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import org.krost.unidrive.CloudItem
-import org.krost.unidrive.CloudProvider
-import org.krost.unidrive.DeltaPage
-import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
-import java.nio.file.Files
-import java.nio.file.Path
 import kotlin.coroutines.coroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -133,7 +127,7 @@ class RefreshRoutingTest {
         logger.addAppender(appender)
         try {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
-            val handler = RefreshRpcHandler(server, RecordingEngine(enumerateResult = EnumerateResult(ok = true)), db, scope, mountClientConnected = { false }, emit = {})
+            val handler = RefreshRpcHandler(server, RecordingEngine(), db, scope, mirror = RecordingEngine().mirror, mountClientConnected = { false }, emit = {})
 
             handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")
             handler.awaitInFlight()
@@ -159,6 +153,7 @@ class RefreshRoutingTest {
                     engine,
                     db,
                     scope,
+                    mirror = engine.mirror,
                     mountClientConnected = { mounted },
                     paused = { paused },
                     emit = {},
@@ -185,6 +180,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
+                mirror = engine.mirror,
                 mountClientConnected = { false },
                 emit = {},
             )
@@ -254,7 +250,7 @@ class RefreshRoutingTest {
     @Test
     fun refresh_failure_messages_carry_no_url_query(): Unit = runBlocking {
         val text = "Request timeout has expired [url=https://x/y?tempauth=SECRET, request_timeout=600000 ms]"
-        for (engine in listOf<SyncEngine>(RecordingEngine(enumerateResult = EnumerateResult(ok = false, error = text)), ThrowingEngine(java.io.IOException(text)))) {
+        for (engine in listOf<EnumerationEntryPoint>(RecordingEngine(enumerateResult = EnumerateResult(ok = false, error = text)), ThrowingEngine(java.io.IOException(text)))) {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
             val emitted = mutableListOf<String>()
             val handler = RefreshRpcHandler(server, engine, db, scope, mountClientConnected = { true }, emit = { emitted.add(it) })
@@ -513,72 +509,9 @@ class RefreshRoutingTest {
     }
 }
 
-/**
- * Engine double whose refresh entry points throw (vs. RecordingEngine, which
- * returns or gates). Used to exercise the provider_error reply path. Subclasses
- * the open SyncEngine with throwaway in-temp deps; no engine internals run.
- */
+/** An entry point whose calls throw (vs. RecordingEngine, which returns or gates): the provider_error reply path. */
 private class ThrowingEngine(
     private val failure: Throwable,
-) : SyncEngine(
-        provider = ThrowingNoopProvider,
-        db = freshDb(),
-        syncRoot = TestScratch.directory("ud-throwing-root"),
-    ) {
+) : EnumerationEntryPoint {
     override suspend fun enumerateRemoteIntoState(reset: Boolean): EnumerateResult = throw failure
-
-    override suspend fun enumerateOrJoin(reset: Boolean): EnumerateResult = throw failure
-
-    override suspend fun syncOnce(
-        dryRun: Boolean,
-        forceDelete: Boolean,
-        reason: org.krost.unidrive.sync.SyncReason,
-        skipTransfers: Boolean,
-        skipRemoteGather: Boolean,
-    ): Unit = throw failure
-
-    companion object {
-        private fun freshDb(): StateDatabase {
-            val dir = TestScratch.directory("ud-throwing-db")
-            return StateDatabase(dir.resolve("state.db")).also { it.initialize() }
-        }
-    }
-
-    private object ThrowingNoopProvider : CloudProvider {
-        override val id = "noop"
-        override val displayName = "Noop"
-        override var isAuthenticated = true
-
-        override fun capabilities() = emptySet<org.krost.unidrive.Capability>()
-
-        override suspend fun authenticate() {}
-
-        override suspend fun listChildren(path: String) = emptyList<CloudItem>()
-
-        override suspend fun getMetadata(path: String): CloudItem = error("noop")
-
-        override suspend fun download(remotePath: String, destination: Path): Long = error("noop")
-
-        override suspend fun upload(
-            localPath: Path,
-            remotePath: String,
-            existingRemoteId: String?,
-            ifMatchETag: String?,
-            onProgress: ((Long, Long) -> Unit)?,
-        ): CloudItem = error("noop")
-
-        override suspend fun delete(remotePath: String, ifMatchETag: String?) = error("noop")
-
-        override suspend fun createFolder(path: String): CloudItem = error("noop")
-
-        override suspend fun move(fromPath: String, toPath: String): CloudItem = error("noop")
-
-        override suspend fun delta(
-            cursor: String?,
-            onPageProgress: ((Int) -> Unit)?,
-            scanContext: org.krost.unidrive.ScanContext?,
-        ): DeltaPage = DeltaPage(emptyList(), "x", false)
-
-        override suspend fun quota() = QuotaInfo(0, 0, 0)
-    }
 }
