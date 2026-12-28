@@ -32,8 +32,8 @@ dependencies {
 }
 
 // #265 E4: the host the suite's testHost builds: "engine" (a SyncEngine, the default) or "core" (the shared core host a
-// mount daemon runs on). -PunidriveTestHost=core switches `test`; `check` runs the suite on both, until E7 removes the
-// engine from this module's tests.
+// mount daemon runs on). `check` runs the suite on both, until E7 removes the engine from this module's tests.
+// -PunidriveTestHost=core switches `test`, for a focused run only: with it `check` runs the core host twice.
 tasks.test {
     useJUnit()
     systemProperty("unidrive.test.host", providers.gradleProperty("unidriveTestHost").getOrElse("engine"))
