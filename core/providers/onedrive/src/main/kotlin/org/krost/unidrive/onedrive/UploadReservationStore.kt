@@ -9,12 +9,11 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * #69: the empty items this profile's own upload sessions reserved, by remote path and item id.
+ * #69: the empty items this profile's own uploads made, by remote path and item id.
  *
- * On OneDrive Personal, `createUploadSession` with `conflictBehavior=fail` creates the target at once as an empty file; the
- * final chunk fills it (same id), a `DELETE` of the session removes it (measured). When the session is lost, the item stays
- * and the next create of the file meets it. Only an empty item this store knows may be completed into: by its recorded id,
- * or, when the session's answer never arrived (#1672), by an [Announcement]. Any other empty file is someone's, and is kept.
+ * A chunked create makes an empty file ([createUploadItem], or its `fail` session) that the final chunk fills. When it is cut
+ * short, the next create meets that item. Only an empty item this store knows may be completed into: by its id, or, when the
+ * answer of its create never arrived (#1672), by an [Announcement]. Any other empty file is someone's, and is kept.
  *
  * An entry outlives its session, as the item can: it goes when an upload to the path completes, or after [MAX_AGE].
  */
@@ -29,9 +28,11 @@ internal class UploadReservationStore(
         // gkrost/universal-drive-core#1385: the server's clock (the `Date` of the session create's answer, whole seconds): an
         // item created before it may predate the session and is never deleted as its placeholder. Null in older entries.
         val sessionServerTime: String? = null,
+        // From the answer of [createUploadItem]: no clock is needed to tell it from someone's.
+        val createdByEngine: Boolean = false,
     )
 
-    // A session create that was sent: when, by the server's clock, and the file times it asked for.
+    // A create of an empty item that was sent: when, by the server's clock, and the file times it asked for.
     @Serializable
     data class Announcement(
         val recordedAt: String,
@@ -65,7 +66,7 @@ internal class UploadReservationStore(
         if (remotePath in map) announcements.replace(map - remotePath)
     }
 
-    // [item] is what an unanswered create made: no older than the request, with exactly the file times it asked for. The clock
+    // [item] is what an unanswered create made: not older, by its whole-second stamp, and with the file times asked for. The clock
     // alone is no proof: the request may never have arrived, and someone else made the item since.
     @Synchronized
     fun announced(
@@ -75,8 +76,8 @@ internal class UploadReservationStore(
         val note = announcements.load()[remotePath]?.takeIf { fresh(it.recordedAt) } ?: return false
         val createdOnServer = instant(item.createdDateTime) ?: return false
         return !createdOnServer.isBefore(Instant.parse(note.serverTime)) &&
-            instant(item.fileSystemInfo?.createdDateTime) == Instant.parse(note.created) &&
-            instant(item.fileSystemInfo?.lastModifiedDateTime) == Instant.parse(note.modified)
+            wholeSecond(item.fileSystemInfo?.createdDateTime) == wholeSecond(note.created) &&
+            wholeSecond(item.fileSystemInfo?.lastModifiedDateTime) == wholeSecond(note.modified)
     }
 
     private fun instant(text: String?): Instant? = text?.let { runCatching { Instant.parse(it) }.getOrNull() }
@@ -89,9 +90,10 @@ internal class UploadReservationStore(
         remotePath: String,
         itemId: String,
         sessionServerTime: Instant? = null,
+        createdByEngine: Boolean = false,
     ) {
         val map = store.load().filterValues { fresh(it.recordedAt) }.toMutableMap()
-        map[remotePath] = Reservation(itemId, now().toString(), sessionServerTime?.toString())
+        map[remotePath] = Reservation(itemId, now().toString(), sessionServerTime?.toString(), createdByEngine)
         store.replace(map)
         withdraw(remotePath)
     }
@@ -129,7 +131,7 @@ internal class UploadReservationStore(
 private val reservationLog = org.slf4j.LoggerFactory.getLogger(UploadReservationStore::class.java)
 
 // A `fail` session was just created for a new name: the item at the path is the empty one it reserved (no other upload can
-// create that name while the session holds it). Its id is recorded. Best effort: a failed lookup leaves the announcement.
+// create that name while the session holds it). Its id is recorded. Best effort.
 internal suspend fun GraphApiService.recordReservedItem(
     remotePath: String,
     sessionServerTime: java.time.Instant?,

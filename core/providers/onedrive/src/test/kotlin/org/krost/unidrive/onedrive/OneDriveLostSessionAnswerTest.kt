@@ -23,24 +23,36 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
- * #1672: `createUploadSession` with `fail` creates an empty item under the real name at once (OneDrive Personal, #69). When its
- * answer never arrives, the engine holds neither the session nor the item's id, and the next create of the file meets the item.
+ * #1672: a chunked create makes its empty item itself, records the id from the answer and opens the session on that id. Before, a
+ * `fail` session made the item, and a session answer that never arrived left the engine with neither the session nor the id.
  *
  * Invariants, one test each:
- * 1. the answer is lost on a dropped connection: the retry leaves one item, with the content, under the real name;
- * 2. the engine is killed before it stored the session: the same after the restart;
- * 3. an empty file somebody else made after a request that never reached the drive is kept, the upload lands beside it;
- * 4. so is an empty file that was there before the request, even one that carries the local file's own times;
- * 5. so is one that appears after a request the drive refused: a refusal reserved nothing.
+ * 1. the answer of the item's create is lost on a dropped connection: the retry leaves one item, with the content, under the real name;
+ * 2. the engine is killed before it recorded the id: the same after the restart;
+ * 3. the answer of the session is lost: the same, by the recorded id;
+ * 4. an empty file somebody else made after a request that never reached the drive is kept, the upload lands beside it;
+ * 5. so is an empty file that was there before the request, even one that carries the local file's own times;
+ * 6. so is one made in the very second of the request, which its whole-second stamp cannot tell from an older one;
+ * 7. so is one that appears after a request the drive refused: a refusal made nothing;
+ * 8. an item somebody wrote into before its session is kept, the upload lands beside it;
+ * 9. an upload without a fault costs one create, one read-back and one session, and leaves no note;
+ * 10. a keep-both upload makes no item of its own and leaves no note;
+ * 11. an upload the drive refuses for good leaves no empty item behind;
+ * 12. a drive that refuses the item's create gets the `fail` session it always got.
  *
- * The fake drive gives the empty item the `fileSystemInfo` of the session's request. That a real drive does so is not measured.
+ * The fake drive does what OneDrive Personal was measured to do on 2026-12-28: a create through `children` keeps the file times it is
+ * asked for, to the second, and shows them, under a new eTag, on a read-back only; a `fail` session gives its item the server's time
+ * and ignores the ones asked for; a creation stamp is in whole seconds, a second ahead of the answer's `Date`.
  */
 class OneDriveLostSessionAnswerTest {
     private val size = 5 * 1024 * 1024
@@ -61,19 +73,23 @@ class OneDriveLostSessionAnswerTest {
         Files.deleteIfExists(local)
     }
 
-    private data class Item(val id: String, val size: Long, val created: Instant, val times: JsonObject?)
+    private data class Item(val id: String, val size: Long, val created: Instant, val times: JsonObject?, val version: Int = 1)
 
-    private enum class SessionCreate { ANSWERED, ANSWER_LOST, NEVER_ARRIVES, REFUSED }
+    private enum class Answer { ANSWERED, LOST, NEVER_ARRIVES, REFUSED }
 
-    // The drive's root folder by name. Its clock runs, two hours ahead of this computer's.
-    private inner class Drive {
+    // The drive's root folder by name. Its clock runs, two hours ahead of this computer's, unless [fixed] stops it.
+    private inner class Drive(private val fixed: Instant? = null) {
         val items = linkedMapOf<String, Item>()
-        var sessionCreate = SessionCreate.ANSWERED
-        var onReserved: () -> Unit = {}
-        private var requestedTimes: JsonObject? = null
+        val requests = mutableListOf<String>()
+        var itemCreate = Answer.ANSWERED
+        var sessionCreate = Answer.ANSWERED
+        var refuseChunks = false
+        var onCreated: () -> Unit = {}
         private var target = "" to ""
 
-        fun now(): Instant = Instant.now().plus(Duration.ofHours(2))
+        fun now(): Instant = fixed ?: Instant.now().plus(Duration.ofHours(2))
+
+        private fun stamp(): Instant = now().plusSeconds(1).truncatedTo(ChronoUnit.SECONDS)
 
         fun sizes(): Map<String, Long> = items.mapValues { it.value.size }
 
@@ -89,52 +105,85 @@ class OneDriveLostSessionAnswerTest {
                 ),
             )
 
+        private fun MockRequestHandleScope.refusal(status: HttpStatusCode, code: String) =
+            json("""{"error":{"code":"$code","message":"no"}}""", status)
+
+        private fun eTag(item: Item) = "etag-${item.id}-${item.version}"
+
         private fun itemJson(name: String, item: Item) =
-            """{"id":"${item.id}","name":"$name","size":${item.size},"eTag":"etag-${item.id}-${item.size}","createdDateTime":"${item.created}",
+            """{"id":"${item.id}","name":"$name","size":${item.size},"eTag":"${eTag(item)}","createdDateTime":"${item.created}",
                "file":{"mimeType":"application/octet-stream"},"fileSystemInfo":${item.times ?: "{}"},"parentReference":{"path":"/drive/root:"}}"""
+
+        private fun bodyOf(request: HttpRequestData) =
+            org.krost.unidrive.UnidriveJson.parseToJsonElement((request.body as TextContent).text).jsonObject
 
         private fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
             val path = request.url.encodedPath.replace("%20", " ")
             val name = path.substringAfter("root:/", "").substringBefore(":/")
+            val byId = items.entries.firstOrNull { it.value.id == path.substringAfter("/items/", "").substringBefore('/') }
+            requests += request.method.value + " " + (if (request.url.host == "upload.example") "upload-url" else path.substringAfter("/drive/"))
             return when {
-                request.method == HttpMethod.Post && path.endsWith("/createUploadSession") -> createSession(request, name)
+                request.method == HttpMethod.Post && path.endsWith("/children") -> createItem(bodyOf(request))
+                request.method == HttpMethod.Post && path.endsWith("/createUploadSession") -> createSession(request, byId?.key ?: name)
                 request.method == HttpMethod.Put && request.url.host == "upload.example" -> {
+                    if (refuseChunks) return refusal(HttpStatusCode.Forbidden, "accessDenied")
                     val (itemName, id) = target
-                    items[itemName] = Item(id, size.toLong(), items[itemName]?.created ?: now(), requestedTimes)
+                    items[itemName] = Item(id, size.toLong(), items[itemName]?.created ?: stamp(), null, version = 9)
                     json(itemJson(itemName, items.getValue(itemName)), HttpStatusCode.Created)
+                }
+                request.method == HttpMethod.Delete && request.url.host == "upload.example" -> respond("", HttpStatusCode.NoContent)
+                request.method == HttpMethod.Delete -> {
+                    if (byId != null && request.headers[HttpHeaders.IfMatch] == eTag(byId.value)) items.remove(byId.key)
+                    respond("", HttpStatusCode.NoContent)
                 }
                 path.endsWith("/children") -> json("""{"value":[${items.entries.joinToString(",") { itemJson(it.key, it.value) }}]}""")
                 path.endsWith("/root") -> json("""{"id":"root-id","name":"root","folder":{},"root":{}}""")
+                byId != null -> json(itemJson(byId.key, byId.value))
                 name in items -> json(itemJson(name, items.getValue(name)))
-                else -> json("""{"error":{"code":"itemNotFound","message":"none"}}""", HttpStatusCode.NotFound)
+                else -> refusal(HttpStatusCode.NotFound, "itemNotFound")
             }
         }
 
+        private fun MockRequestHandleScope.createItem(body: JsonObject): HttpResponseData {
+            if (itemCreate == Answer.NEVER_ARRIVES) throw java.io.IOException("connection refused")
+            if (itemCreate == Answer.REFUSED) return refusal(HttpStatusCode.Forbidden, "accessDenied")
+            assertEquals("fail", body.getValue("@microsoft.graph.conflictBehavior").jsonPrimitive.content, "a create never replaces")
+            val name = body.getValue("name").jsonPrimitive.content
+            if (name in items) return refusal(HttpStatusCode.Conflict, "nameAlreadyExists")
+            val asked = body["fileSystemInfo"]?.jsonObject.orEmpty()
+            val kept = JsonObject(asked.mapValues { JsonPrimitive(Instant.parse(it.value.jsonPrimitive.content).truncatedTo(ChronoUnit.SECONDS).toString()) })
+            val made = Item("own-id", 0, stamp(), null)
+            items[name] = made.copy(times = kept, version = 2)
+            onCreated()
+            if (itemCreate == Answer.LOST) throw java.io.IOException("connection reset")
+            return json(itemJson(name, made), HttpStatusCode.Created)
+        }
+
         private fun MockRequestHandleScope.createSession(request: HttpRequestData, name: String): HttpResponseData {
-            if (sessionCreate == SessionCreate.NEVER_ARRIVES) throw java.io.IOException("connection refused")
-            if (sessionCreate == SessionCreate.REFUSED) return json("""{"error":{"code":"accessDenied","message":"no"}}""", HttpStatusCode.Forbidden)
-            val body = org.krost.unidrive.UnidriveJson.parseToJsonElement((request.body as TextContent).text).jsonObject.getValue("item").jsonObject
+            if (sessionCreate == Answer.NEVER_ARRIVES) throw java.io.IOException("connection refused")
+            if (sessionCreate == Answer.REFUSED) return refusal(HttpStatusCode.Forbidden, "accessDenied")
             val existing = items[name]
-            requestedTimes = body["fileSystemInfo"]?.jsonObject
-            when (body.getValue("@microsoft.graph.conflictBehavior").jsonPrimitive.content) {
+            when (bodyOf(request).getValue("item").jsonObject.getValue("@microsoft.graph.conflictBehavior").jsonPrimitive.content) {
                 "rename" -> target = name.replace(".", " 1.") to "copy-id"
                 "replace" -> {
-                    if (existing == null || request.headers[HttpHeaders.IfMatch] != "etag-${existing.id}-${existing.size}") {
-                        return json("""{"error":{"code":"preconditionFailed","message":"changed"}}""", HttpStatusCode.PreconditionFailed)
-                    }
+                    if (existing == null || request.headers[HttpHeaders.IfMatch] != eTag(existing)) return refusal(HttpStatusCode.PreconditionFailed, "preconditionFailed")
                     target = name to existing.id
                 }
                 else -> {
-                    if (existing != null) return json("""{"error":{"code":"nameAlreadyExists","message":"name exists"}}""", HttpStatusCode.Conflict)
-                    items[name] = Item("reserved-id", 0, now(), requestedTimes)
+                    if (existing != null) return refusal(HttpStatusCode.Conflict, "nameAlreadyExists")
+                    val made = stamp()
+                    items[name] = Item("reserved-id", 0, made, timesOf(made))
                     target = name to "reserved-id"
-                    onReserved()
-                    if (sessionCreate == SessionCreate.ANSWER_LOST) throw java.io.IOException("connection reset")
                 }
             }
+            if (sessionCreate == Answer.LOST) throw java.io.IOException("connection reset")
             return json("""{"uploadUrl":"https://upload.example/s","expirationDateTime":"2099-01-01T00:00:00Z"}""")
         }
     }
+
+    private fun timesOf(time: Instant) = JsonObject(listOf("createdDateTime", "lastModifiedDateTime").associateWith { JsonPrimitive(time.toString()) })
+
+    private fun noteLeft() = "/big.bin" in Files.list(profile).use { files -> files.filter { it.fileName.toString() == UploadReservationStore.ANNOUNCEMENTS_FILE_NAME }.toList() }.joinToString { Files.readString(it) }
 
     // An engine on [folder] that has talked to the drive before, as every running one has.
     private suspend fun engineOn(folder: Path, drive: Drive, block: suspend (OneDriveProvider) -> Unit) {
@@ -153,45 +202,61 @@ class OneDriveLostSessionAnswerTest {
     private fun copyProfile() =
         Files.list(profile).use { files -> files.forEach { Files.copy(it, afterKill.resolve(it.fileName.toString())) } }
 
+    // The local file's times as the drive keeps them.
     private fun localTimes(): JsonObject {
         val source = org.krost.unidrive.PathUploadSource(local)
-        return JsonObject(
-            mapOf(
-                "createdDateTime" to JsonPrimitive(Instant.ofEpochMilli(source.createdMillis ?: source.modifiedMillis).toString()),
-                "lastModifiedDateTime" to JsonPrimitive(Instant.ofEpochMilli(source.modifiedMillis).toString()),
-            ),
-        )
+        val kept = { millis: Long -> JsonPrimitive(Instant.ofEpochMilli(millis).truncatedTo(ChronoUnit.SECONDS).toString()) }
+        return JsonObject(mapOf("createdDateTime" to kept(source.createdMillis ?: source.modifiedMillis), "lastModifiedDateTime" to kept(source.modifiedMillis)))
     }
+
+    private val whole = mapOf("big.bin" to size.toLong())
+    private val keptBoth = mapOf("big.bin" to 0L, "big 1.bin" to size.toLong())
+
+    @Test
+    fun `a create whose answer was lost is completed under the real name by its retry`() =
+        runTest {
+            val drive = Drive()
+            engineOn(profile, drive) { provider ->
+                drive.itemCreate = Answer.LOST
+                assertFailsWith<java.io.IOException> { provider.create() }
+                assertEquals(mapOf("big.bin" to 0L), drive.sizes(), "the drive created the empty item")
+                drive.itemCreate = Answer.ANSWERED
+
+                provider.create()
+            }
+
+            assertEquals(whole, drive.sizes(), "one item, with the content, under the real name")
+        }
+
+    @Test
+    fun `an engine killed before it recorded the item completes the upload under the real name after the restart`() =
+        runTest {
+            val drive = Drive()
+            // The profile folder as the kill leaves it: whatever the first engine still writes does not reach the second.
+            drive.onCreated = { copyProfile() }
+            drive.itemCreate = Answer.LOST
+            engineOn(profile, drive) { assertFailsWith<java.io.IOException> { it.create() } }
+            drive.itemCreate = Answer.ANSWERED
+
+            engineOn(afterKill, drive) { it.create() }
+
+            assertEquals(whole, drive.sizes(), "one item, with the content, under the real name")
+        }
 
     @Test
     fun `a create whose session answer was lost is completed under the real name by its retry`() =
         runTest {
             val drive = Drive()
             engineOn(profile, drive) { provider ->
-                drive.sessionCreate = SessionCreate.ANSWER_LOST
+                drive.sessionCreate = Answer.LOST
                 assertFailsWith<java.io.IOException> { provider.create() }
-                assertEquals(mapOf("big.bin" to 0L), drive.sizes(), "the drive created the empty item")
-                drive.sessionCreate = SessionCreate.ANSWERED
+                assertTrue(UploadReservationStore(profile).holds("/big.bin", "own-id"), "the id is known without the session")
+                drive.sessionCreate = Answer.ANSWERED
 
                 provider.create()
             }
 
-            assertEquals(mapOf("big.bin" to size.toLong()), drive.sizes(), "one item, with the content, under the real name")
-        }
-
-    @Test
-    fun `an engine killed before it stored its session completes the upload under the real name after the restart`() =
-        runTest {
-            val drive = Drive()
-            // The profile folder as the kill leaves it: whatever the first engine still writes does not reach the second.
-            drive.onReserved = { copyProfile() }
-            drive.sessionCreate = SessionCreate.ANSWER_LOST
-            engineOn(profile, drive) { assertFailsWith<java.io.IOException> { it.create() } }
-            drive.sessionCreate = SessionCreate.ANSWERED
-
-            engineOn(afterKill, drive) { it.create() }
-
-            assertEquals(mapOf("big.bin" to size.toLong()), drive.sizes(), "one item, with the content, under the real name")
+            assertEquals(whole, drive.sizes())
         }
 
     @Test
@@ -199,17 +264,16 @@ class OneDriveLostSessionAnswerTest {
         runTest {
             val drive = Drive()
             engineOn(profile, drive) { provider ->
-                drive.sessionCreate = SessionCreate.NEVER_ARRIVES
+                drive.itemCreate = Answer.NEVER_ARRIVES
                 assertFailsWith<java.io.IOException> { provider.create() }
-                val made = drive.now()
-                val times = JsonObject(listOf("createdDateTime", "lastModifiedDateTime").associateWith { JsonPrimitive(made.toString()) })
-                drive.items["big.bin"] = Item("foreign-id", 0, made, times)
-                drive.sessionCreate = SessionCreate.ANSWERED
+                val made = drive.now().plusSeconds(1)
+                drive.items["big.bin"] = Item("foreign-id", 0, made, timesOf(made))
+                drive.itemCreate = Answer.ANSWERED
 
                 provider.create()
             }
 
-            assertEquals(mapOf("big.bin" to 0L, "big 1.bin" to size.toLong()), drive.sizes())
+            assertEquals(keptBoth, drive.sizes())
             assertEquals("foreign-id", drive.items.getValue("big.bin").id)
         }
 
@@ -219,14 +283,31 @@ class OneDriveLostSessionAnswerTest {
             val drive = Drive()
             drive.items["big.bin"] = Item("foreign-id", 0, drive.now().minusSeconds(60), localTimes())
             engineOn(profile, drive) { provider ->
-                drive.sessionCreate = SessionCreate.NEVER_ARRIVES
+                drive.itemCreate = Answer.NEVER_ARRIVES
                 assertFailsWith<java.io.IOException> { provider.create() }
-                drive.sessionCreate = SessionCreate.ANSWERED
+                drive.itemCreate = Answer.ANSWERED
 
                 provider.create()
             }
 
-            assertEquals(mapOf("big.bin" to 0L, "big 1.bin" to size.toLong()), drive.sizes())
+            assertEquals(keptBoth, drive.sizes())
+        }
+
+    @Test
+    fun `an empty file made in the second of a create that never arrived is kept`() =
+        runTest {
+            val second = Instant.parse("2026-12-28T12:00:00Z")
+            val drive = Drive(fixed = second)
+            drive.items["big.bin"] = Item("foreign-id", 0, second, localTimes())
+            engineOn(profile, drive) { provider ->
+                drive.itemCreate = Answer.NEVER_ARRIVES
+                assertFailsWith<java.io.IOException> { provider.create() }
+                drive.itemCreate = Answer.ANSWERED
+
+                provider.create()
+            }
+
+            assertEquals(keptBoth, drive.sizes(), "a whole-second stamp cannot tell it from an older file")
         }
 
     @Test
@@ -234,14 +315,83 @@ class OneDriveLostSessionAnswerTest {
         runTest {
             val drive = Drive()
             engineOn(profile, drive) { provider ->
-                drive.sessionCreate = SessionCreate.REFUSED
+                drive.itemCreate = Answer.REFUSED
+                drive.sessionCreate = Answer.REFUSED
                 assertFailsWith<GraphApiException> { provider.create() }
-                drive.items["big.bin"] = Item("foreign-id", 0, drive.now(), localTimes())
-                drive.sessionCreate = SessionCreate.ANSWERED
+                drive.items["big.bin"] = Item("foreign-id", 0, drive.now().plusSeconds(1), localTimes())
+                drive.itemCreate = Answer.ANSWERED
+                drive.sessionCreate = Answer.ANSWERED
 
                 provider.create()
             }
 
-            assertEquals(mapOf("big.bin" to 0L, "big 1.bin" to size.toLong()), drive.sizes())
+            assertEquals(keptBoth, drive.sizes())
+        }
+
+    @Test
+    fun `an item somebody wrote into before its session is kept and the upload lands beside it`() =
+        runTest {
+            val drive = Drive()
+            drive.onCreated = { drive.items["big.bin"] = drive.items.getValue("big.bin").copy(size = 3, version = 3) }
+
+            engineOn(profile, drive) { assertTrue(it.create().keptBoth) }
+
+            assertEquals(mapOf("big.bin" to 3L, "big 1.bin" to size.toLong()), drive.sizes())
+        }
+
+    @Test
+    fun `an upload without a fault makes one item, reads it back, and leaves no note`() =
+        runTest {
+            val drive = Drive()
+            engineOn(profile, drive) { provider ->
+                drive.requests.clear()
+                provider.create()
+            }
+
+            assertEquals(listOf("POST root/children", "GET items/own-id", "POST items/own-id/createUploadSession", "PUT upload-url"), drive.requests)
+            assertEquals(whole, drive.sizes())
+            assertFalse(noteLeft())
+            assertFalse(UploadReservationStore(profile).holds("/big.bin", "own-id"), "a full item is nobody's reservation")
+        }
+
+    @Test
+    fun `a keep-both upload makes no empty item of its own and leaves no note`() =
+        runTest {
+            val drive = Drive()
+            drive.items["big.bin"] = Item("foreign-id", 5, drive.now().minusSeconds(60), null)
+            engineOn(profile, drive) { provider ->
+                drive.requests.clear()
+                assertEquals("copy-id", provider.create().id)
+            }
+
+            assertEquals(1, drive.requests.count { it == "POST root/children" }, "only the create asks for an item: ${drive.requests}")
+            assertFalse(noteLeft())
+        }
+
+    @Test
+    fun `an upload the drive refuses for good leaves no empty item behind`() =
+        runTest {
+            val drive = Drive()
+            engineOn(profile, drive) { provider ->
+                drive.refuseChunks = true
+                assertFailsWith<GraphApiException> { provider.create() }
+                assertEquals(emptyMap(), drive.sizes(), "refused by its chunks")
+
+                drive.sessionCreate = Answer.REFUSED
+                assertFailsWith<GraphApiException> { provider.create() }
+                assertEquals(emptyMap(), drive.sizes(), "refused by its session")
+            }
+        }
+
+    @Test
+    fun `a drive that refuses the item's create gets the fail session it always got`() =
+        runTest {
+            val drive = Drive()
+            drive.itemCreate = Answer.REFUSED
+
+            engineOn(profile, drive) { assertEquals("reserved-id", it.create().id) }
+
+            assertEquals(whole, drive.sizes())
+            assertTrue("POST root:/big.bin:/createUploadSession" in drive.requests, "${drive.requests}")
         }
 }

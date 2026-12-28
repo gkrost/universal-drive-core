@@ -509,6 +509,8 @@ class OneDriveProvider(
                 log.warn(collisionMessage, LogPath.of(remotePath))
                 log.debug(collisionMessage, remotePath)
                 keepBoth()
+            } else if (e.statusCode == 412) { // the empty item of this upload changed before its session: ours still, or someone's now
+                completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) } ?: keepBothBesideConcurrentEdit()
             } else if (e.isInvalidRequest()) {
                 throw PermanentUploadFailureException(
                     "OneDrive rejected the upload to '$remotePath' as invalidRequest: ${e.message}",
@@ -556,7 +558,7 @@ class OneDriveProvider(
         return existing.toCloudItem()
     }
 
-    // A chunked create collided with an empty file at its name. Only the item an earlier session of this profile reserved (#69),
+    // A chunked create collided with an empty file at its name. Only the item an earlier upload of this profile made (#69, #1672),
     // known to [UploadReservationStore] and still empty, is completed into, under its eTag (a change since the lookup is a 412
     // and keeps both); someone else's empty file at the name is never overwritten. Null otherwise.
     private suspend fun completeIntoEmptyItem(

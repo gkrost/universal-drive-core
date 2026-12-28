@@ -1,10 +1,8 @@
 package org.krost.unidrive.onedrive
 
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 
-// The server's clock from the last Graph answer, carried on by the monotonic time here; never ahead of the server's. In whole
-// seconds, since an item's creation time may be cut to them. Null before the first answer.
+// The server's clock from the last Graph answer, carried on by the monotonic time here; never ahead of it. Null before the first.
 internal class GraphServerClock(
     private val nanos: () -> Long = System::nanoTime,
 ) {
@@ -17,5 +15,5 @@ internal class GraphServerClock(
         seen = Seen(serverTimeOf(dateHeader) ?: return, nanos())
     }
 
-    fun now(): Instant? = seen?.let { it.serverTime.plusNanos(nanos() - it.atNanos).truncatedTo(ChronoUnit.SECONDS) }
+    fun now(): Instant? = seen?.let { it.serverTime.plusNanos(nanos() - it.atNanos) }
 }

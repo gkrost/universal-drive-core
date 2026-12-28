@@ -66,9 +66,10 @@ class UploadReservationStoreTest {
     }
 
     private val times = FileSystemInfo("2026-11-01T08:00:00.123Z", "2026-11-02T09:00:00.456Z")
-    private val sent = Instant.parse("2026-11-22T12:00:10Z")
+    private val sent = Instant.parse("2026-11-22T12:00:10.900Z")
+    private val kept = FileSystemInfo("2026-11-01T08:00:00Z", "2026-11-02T09:00:00Z") // as the drive keeps [times]
 
-    private fun item(created: Instant = sent, itemTimes: FileSystemInfo? = times) =
+    private fun item(created: Instant = Instant.parse("2026-11-22T12:00:11Z"), itemTimes: FileSystemInfo? = kept) =
         DriveItem(id = "id-1", createdDateTime = created.toString(), fileSystemInfo = itemTimes)
 
     // #1672
@@ -78,10 +79,10 @@ class UploadReservationStoreTest {
 
         assertTrue(store().announced("/a.bin", item()))
         assertFalse(store().announced("/b.bin", item()), "another path")
-        assertFalse(store().announced("/a.bin", item(created = sent.minusMillis(1))), "the item was there before the request")
+        assertFalse(store().announced("/a.bin", item(created = Instant.parse("2026-11-22T12:00:10Z"))), "stamped with the second of the request: it may be older")
         assertFalse(store().announced("/a.bin", item(itemTimes = null)), "an item without times proves nothing")
-        assertFalse(store().announced("/a.bin", item(itemTimes = times.copy(createdDateTime = "2026-11-01T08:00:00Z"))))
-        assertFalse(store().announced("/a.bin", item(itemTimes = times.copy(lastModifiedDateTime = "2026-11-02T09:00:00Z"))))
+        assertFalse(store().announced("/a.bin", item(itemTimes = kept.copy(createdDateTime = "2026-11-01T08:00:01Z"))))
+        assertFalse(store().announced("/a.bin", item(itemTimes = kept.copy(lastModifiedDateTime = "2026-11-02T09:00:01Z"))))
     }
 
     @Test

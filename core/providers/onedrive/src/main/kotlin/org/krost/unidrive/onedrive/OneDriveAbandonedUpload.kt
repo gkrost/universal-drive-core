@@ -17,9 +17,8 @@ private val abandonLog = LoggerFactory.getLogger("org.krost.unidrive.onedrive.On
  * is thrown and asked again. The cancel also removes the session's empty item (#69, measured on a test account). An item still
  * there (the cancel failed, the session had expired or was lost) is deleted only when all of this holds:
  * - its id is the one this profile's session reserved ([UploadReservationStore]);
- * - the reservation carries the server's clock at the session create, and the item was created at or after it: an item that
- *   may predate the session (a `fail` create that an account let through over an existing file, or a file another client made
- *   before the lookup that recorded the reservation) is someone's;
+ * - the engine created it itself (#1672), or the item is no older than the server's clock at the session create on record: one that
+ *   may predate the session (an account let the `fail` create through over an existing file, or another client was first) is someone's;
  * - it is still an empty file: one that holds bytes (the upload's own final chunk landed after all, or another client wrote into
  *   it) is a file;
  * - and the delete carries the eTag it was seen with, so one that changed since the lookup (a 412) stays.
@@ -38,7 +37,7 @@ internal suspend fun GraphApiService.abandonNewUpload(remotePath: String) {
             throw e
         }
     val emptyFile = !item.isFolder && item.file != null && item.size == 0L
-    val placeholder = item.id == reservation.itemId && createdWithSession(item, reservation)
+    val placeholder = item.id == reservation.itemId && (reservation.createdByEngine || createdWithSession(item, reservation))
     if (!placeholder || !emptyFile || item.eTag == null) {
         val reason =
             when {

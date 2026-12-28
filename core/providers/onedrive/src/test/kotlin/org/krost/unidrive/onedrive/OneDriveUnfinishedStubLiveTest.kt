@@ -17,13 +17,13 @@ import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
 
 /**
- * #69 finding 1, LIVE on a OneDrive Personal test account: an upload is cut off right after its session reserved the
- * empty item under the real name, and its session record is lost (no cancel reached the server). The next create of
- * the same file meets that item as a name conflict:
+ * #69 finding 1, #1672, LIVE on a OneDrive Personal test account: a whole upload lands in the item the engine made for it. Then an
+ * upload is cut off right after its session was opened on that empty item, and its session record is lost (no cancel reached the
+ * server). The next create of the same file meets that item as a name conflict:
  * - when the reservation is this profile's, the upload completes into the same item id, at full size;
  * - when it is not, the empty item is kept and the upload lands beside it;
- * - when only the announcement of the session create is left (#1672: its answer was lost), the upload completes into the item,
- *   which holds only if the drive gives the empty item the `fileSystemInfo` of the session's request.
+ * - when only the announcement of the item's create is left (#1672: its answer was lost), the upload completes into the item,
+ *   which holds only if the drive keeps the file times of that create, to the second.
  *
  * Gated: UNIDRIVE_INTEGRATION_TESTS=true, UNIDRIVE_LIVE_ONEDRIVE_TOKEN_DIR names a signed-in TEST profile's folder. Works in a
  * `/_bench-MMDD-HHMM-stub` folder that is removed afterwards.
@@ -37,7 +37,7 @@ class OneDriveUnfinishedStubLiveTest {
     private fun enabled(): Boolean =
         System.getenv("UNIDRIVE_INTEGRATION_TESTS")?.toBoolean() == true && tokenPath != null && Files.exists(tokenPath.resolve("token.json"))
 
-    // Starts an upload of [local] to [path] and cancels it once its session reserved the item (or has a stored session).
+    // Starts an upload of [local] to [path] and cancels it once its item is recorded and its session stored.
     private suspend fun cutOffAfterSessionCreate(
         provider: OneDriveProvider,
         local: Path,
@@ -45,8 +45,7 @@ class OneDriveUnfinishedStubLiveTest {
     ) = kotlinx.coroutines.coroutineScope {
         val sessions = UploadSessionStore(tokenPath!!)
         val upload = async { provider.upload(local, path, existingRemoteId = null) }
-        withTimeout(60_000) { while (sessions.getSession(path) == null) delay(20) }
-        delay(1_500) // the reservation lookup follows the session create
+        withTimeout(60_000) { while (sessions.getSession(path) == null || UploadReservationStore(tokenPath).reserved(path) == null) delay(20) }
         upload.cancelAndJoin()
         // The record of the session is lost; the server still holds it and its empty item.
         sessions.delete(path)
@@ -62,6 +61,11 @@ class OneDriveUnfinishedStubLiveTest {
             provider.authenticate()
             try {
                 provider.createFolder(folder)
+
+                // No fault: the engine's own empty item is filled, and carries the local file's times or the commit's.
+                val plain = provider.upload(local, "$folder/plain.bin", existingRemoteId = null)
+                println("LIVE plain: id=${plain.id} size=${plain.size} modified=${plain.modified} local=${Files.getLastModifiedTime(local)}")
+                assertEquals(listOf("plain.bin" to size.toLong()), provider.listChildren(folder).map { it.name to it.size }, "one item, no copy")
 
                 // Own reservation: completed into, same id.
                 val own = "$folder/own.bin"

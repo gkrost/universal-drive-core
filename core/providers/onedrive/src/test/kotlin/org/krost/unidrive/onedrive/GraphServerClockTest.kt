@@ -10,13 +10,13 @@ class GraphServerClockTest {
     private val clock = GraphServerClock { nanos }
 
     @Test
-    fun `the last answer's clock runs on by the time passed here, in whole seconds`() {
+    fun `the last answer's clock runs on by the time passed here`() {
         assertNull(clock.now(), "no answer yet")
 
         clock.saw("Mon, 14 Dec 2026 08:00:00 GMT")
         nanos += 61_900_000_000L
 
-        assertEquals(Instant.parse("2026-12-14T08:01:01Z"), clock.now())
+        assertEquals(Instant.parse("2026-12-14T08:01:01.900Z"), clock.now())
     }
 
     @Test
