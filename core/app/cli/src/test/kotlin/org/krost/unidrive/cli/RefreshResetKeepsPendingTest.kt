@@ -97,6 +97,7 @@ class RefreshResetKeepsPendingTest {
                 engine,
                 db,
                 CoroutineScope(coroutineContext + SupervisorJob()),
+                mirror = engine.mirror,
                 mountClientConnected = { mounted },
                 uploadInFlight = uploadInFlight,
                 emit = { events += it },
@@ -298,7 +299,7 @@ class RefreshResetKeepsPendingTest {
     fun `a refused refresh holds no in-flight slot`() =
         runBlocking {
             val handler =
-                RefreshRpcHandler(server, engine, db, CoroutineScope(coroutineContext + SupervisorJob()), emit = { events += it })
+                RefreshRpcHandler(server, engine, db, CoroutineScope(coroutineContext + SupervisorJob()), mirror = engine.mirror, emit = { events += it })
             assertEquals("""{"ok":false,"error":"invalid_reset"}""", handler.handle("conn-1", """{"verb":"refresh.run","reset":"true"}"""))
             assertFalse(handler.isInFlight(), "the refusal reserved nothing")
             val next = handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")

@@ -24,7 +24,6 @@ import org.krost.unidrive.TypedDeleteProvider
 import org.krost.unidrive.UnsupportedRemoteObjectDownloadException
 import org.krost.unidrive.currentTransferMeter
 import org.krost.unidrive.http.Priority
-import org.krost.unidrive.engine.AuditSink
 import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.engine.EngineCoreHost
 import org.krost.unidrive.engine.EnumerationEntryPoint
@@ -47,9 +46,7 @@ import org.krost.unidrive.engine.Transfers
 import org.krost.unidrive.sync.model.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
-import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
@@ -317,10 +314,11 @@ open class SyncEngine(
             )
         }
 
+    private val localRoot = xdgUserDirsOverridesForTest?.let { LocalRootQuestions(syncRoot, it) } ?: LocalRootQuestions(syncRoot)
+
     // #265 E2: the profile's shared core — the guard, the gather, the enumeration, the cache layout and the
-    // mount's ignore rules — is the EngineCoreHost this engine runs on; the members below delegate to it, and
-    // `mountWiring` hands the mount front-end the host's instances. The host's init refreshes the trash and
-    // backups namespaces from state.db; the two mirror-only lines above stay here.
+    // mount's ignore rules — is the EngineCoreHost this engine runs on; the members below delegate to it. The
+    // host's init refreshes the trash and backups namespaces from state.db; the two mirror-only lines above stay here.
     private val coreHost =
         EngineCoreHost(
             provider = provider,
@@ -347,30 +345,17 @@ open class SyncEngine(
             enumerationTracker = enumerationTracker,
             viewInvalidationSink = viewInvalidationSink,
             uploadInFlight = uploadInFlight,
-            auditLog = auditLog?.let(::auditSink),
+            auditLog = auditLog?.asSink(),
             onTransferProgress = { path, transferred, total -> reporter.onTransferProgress(path, transferred, total) },
             onScanProgress = { count -> reporter.onScanProgress("remote", count) },
             onWarning = { message -> reporter.onWarning(message) },
             onSkippedOp = { label, path, reason, dryRun -> logSkippedOp(label, path, reason, dryRun) },
-            localTopAliases = { buildCanonicalToLocalTopMap(it) },
-            localFolderExists = ::isLocalFolderAt,
+            localTopAliases = localRoot::canonicalToLocalTop,
+            localFolderExists = localRoot::holdsFolder,
             matchesGlob = Reconciler::matchesGlob,
             acceptExcludePatterns = ExcludePatterns::accepted,
             log = log,
         )
-
-    // The engine's audit log as the shared core host's [AuditSink].
-    private fun auditSink(audit: org.krost.unidrive.sync.audit.AuditLog): AuditSink =
-        object : AuditSink {
-            override fun emit(
-                action: String,
-                path: String,
-                result: String,
-                size: Long?,
-                oldHash: String?,
-                newHash: String?,
-            ) = audit.emit(action = action, path = path, result = result, size = size, oldHash = oldHash, newHash = newHash)
-        }
 
     /**
      * archive#660: the ignore rules of the profile, or null when both [mountIgnore] and [mirrorIgnore] are off. The
@@ -456,17 +441,6 @@ open class SyncEngine(
     private val perProviderConcurrency: Int get() = guard.maxConcurrentTransfers
     private val transferBudget: kotlinx.coroutines.sync.Semaphore get() = guard.transferBudget
 
-    // archive#115: read once at construction — a locale change requires a daemon
-    // restart. Shared by the reconciler (alias detection) and updateRemoteEntries
-    // (canonical→real-local reverse map for newly-arrived aliased rows).
-    private val xdgUserDirsOverrides: Map<String, String> =
-        xdgUserDirsOverridesForTest ?: parseUserDirsFile(
-            Paths.get(
-                System.getenv("HOME") ?: System.getProperty("user.home"),
-                ".config", "user-dirs.dirs",
-            ),
-        )
-
     // archive#309: the profile's case policy: names that differ only in case are one name where the provider or the sync
     // root's file system folds case. The shared core host computes it once; the planner and the remote gather decide by it.
     internal val caseFolds: Boolean get() = coreHost.caseFolds
@@ -475,7 +449,7 @@ open class SyncEngine(
         db, syncRoot, conflictPolicy, conflictOverrides, planExcludePatterns,
         // archive#115: wire real user-dirs.dirs content so the reconciler can map locale-
         // aliased local folder names to their cloud-canonical equivalents.
-        xdgUserDirsOverrides = xdgUserDirsOverrides,
+        xdgUserDirsOverrides = localRoot.xdgUserDirsOverrides,
         // archive#532: identical edits on both sides are convergence, not a conflict — compare the
         // local file against the remote item with the provider's own content hash. Strict
         // (compare, not verify): a provider without a hash answers "cannot tell" (null), never "same".
@@ -4589,33 +4563,6 @@ open class SyncEngine(
                 extra = listOf("via" to if (fromProvider) "provider" else "file"),
             )
         }
-
-    // #22: whether the sync root holds a folder at [remotePath], spelled exactly so: a file system that folds case answers
-    // for any spelling, and a scope root spelled otherwise than the local folder is the typo case, not a folder to create.
-    private fun isLocalFolderAt(remotePath: String): Boolean {
-        val local = safeResolveLocalOrNull(syncRoot, remotePath) ?: return false
-        if (!Files.isDirectory(local, LinkOption.NOFOLLOW_LINKS)) return false
-        val real = runCatching { local.toRealPath(LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: return false
-        return PathNormalizer.nfc(real.toString().replace(real.fileSystem.separator, "/")).endsWith(PathNormalizer.nfc(remotePath))
-    }
-
-    private fun buildCanonicalToLocalTopMap(remoteChanges: Map<String, CloudItem>): Map<String, String> {
-        val topLevelNames = remoteChanges.keys
-            .filter { it.count { c -> c == '/' } == 1 && !remoteChanges[it]!!.deleted }
-            .map { it.removePrefix("/") }
-            .toSet()
-        val aliases = XdgLocaleDirAliases.build(
-            remoteTopLevelNames = topLevelNames,
-            userDirsOverrides = xdgUserDirsOverrides,
-        )
-        if (aliases.isEmpty) return emptyMap()
-        val rev = HashMap<String, String>()
-        for ((localTop, canonical) in aliases.localToCanonicalMap()) {
-            if (canonical in rev.values) continue
-            if (Files.isDirectory(syncRoot.resolve(localTop))) rev[canonical] = localTop
-        }
-        return rev
-    }
 
     private fun updateRemoteEntries(remoteChanges: Map<String, CloudItem>) = remoteGather.updateRemoteEntries(remoteChanges)
 

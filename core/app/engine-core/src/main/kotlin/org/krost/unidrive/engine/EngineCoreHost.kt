@@ -37,9 +37,9 @@ import java.nio.file.Path
  * The exclude patterns' glob matcher and the accept-or-drop rule for a configured pattern stay in the mirror
  * module (the matcher's compiled-pattern cache is shared with the planner); they are injected. The mirror's
  * own ignore rules are injected as [guardIgnore], so a mirror profile's guard asks them and delegates the
- * built-in defaults to them, exactly as the engine did. The two mirror
- * callbacks of the [gather] (`localTopAliases`, `localFolderExists`) use the engine-core defaults (no aliases,
- * no local folders) unless the mirror passes its own.
+ * built-in defaults to them, exactly as the engine did. The [gather]'s two questions to the local root
+ * (`localTopAliases`, `localFolderExists`) answer "no aliases, no local folders" by default; the mirror engine and a
+ * mount daemon (`mountCoreHost`, #265 E4) both pass the real answers.
  */
 @Suppress("LongParameterList") // the host is the profile's whole shared-core config, one seam per parameter
 class EngineCoreHost(

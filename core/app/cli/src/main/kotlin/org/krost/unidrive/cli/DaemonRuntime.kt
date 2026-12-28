@@ -15,6 +15,7 @@ import org.krost.unidrive.CredentialHealth
 import org.krost.unidrive.authenticateAndLog
 import org.krost.unidrive.engine.BackupsNamespace
 import org.krost.unidrive.engine.ReadOnlyTrashProvider
+import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.engine.StrictNameBlocks
 import org.krost.unidrive.engine.TrashNamespace
 import org.krost.unidrive.engine.ViewCache
@@ -48,6 +49,7 @@ import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.deadLiveGaugeOrNull
 import org.krost.unidrive.sync.purgeTombstonesEvery
 import org.krost.unidrive.sync.maintainAtStart
+import org.krost.unidrive.sync.mountCoreHost
 import org.krost.unidrive.telemetry.TransferHistory
 import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.ignore.UploadIgnore
@@ -235,6 +237,7 @@ class DaemonRuntime(
 
     internal var lock: ProcessLock? = null
     internal var db: StateDatabase? = null
+    @Volatile internal var daemonHost: DaemonHost? = null // what the lifecycle built its mount on; read by tests
 
     /** gkrost/unidrive-cli#581: set when a mount-mode start found state.db corrupt and moved it aside; reported by daemon.status. */
     @Volatile private var stateRecovery: StateDbRecovery? = null
@@ -388,55 +391,12 @@ class DaemonRuntime(
             // call logs one line, the daemon serves either way and the next start tries again.
             AccountOwner.recordInBackground(serveScope, ipcTokenDir, cloud)
             try {
-                // cacheKey = profileName keeps the daemon's hydration cache
-                // subtree per-account and consistent with MountCommand's
-                // co-daemon --cache root (also profile.name), so the FUSE
-                // backing store, eviction, and crash-recovery scanner all
-                // address the same files.
-                // The engine is built first and the hydration layer over it (MountEngine.over(engine)), so
-                // the engine's hooks into that layer go through hydrationLink, bound right after the layer
-                // is built. archive#301: the enumerate-reap asks whether an upload of a path is queued or in flight
-                // before it evicts that path's cache file. viewInvalidationSink fans the event to all
-                // subscribers without going through the HydrationImpl flow, which is intentional: the
-                // invalidation event originates outside the per-path hydration lifecycle.
-                val engine = SyncEngine(
-                    provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, maxDeleteMajority = deleteGuards.maxDeleteMajority, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
-                    // gkrost/unidrive-cli#392: the provider TYPE the engine looks its audited limits up by (transfer cap,
-                    // download budget). Left blank before, every daemon ran at the fallback of 4 whatever the provider.
-                    providerId = cloud.id,
-                    verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts,
-                    maxBandwidthKbps = maxBandwidthKib,
-                    maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
-                    maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
-                    standingScope = syncPaths, excludePatterns = excludePatterns, trashNamespace = trash, viewNamespaces = viewNamespaces,
-                    backupsNamespace = backups,
-                    mountIgnore = ignoreSettings.takeIf { profileMode == ProfileMode.MOUNT },
-                    mirrorIgnore = ignoreSettings.takeIf { profileMode != ProfileMode.MOUNT },
-                    uploadInFlight = hydrationLink::hasUploadSlot,
-                    conflictLog = daemonConflictLog(profileName, ipcTokenDir), // #768: a conflict loser is always backed up
-                    viewInvalidationSink = { changedPaths, full, moved ->
-                        // A pass changed rows: the top level may hold a folder with the name of a view's root now.
-                        viewNamespaces.invalidate()
-                        val cap = HydrationEvent.VIEW_INVALIDATED_PATH_CAP
-                        val event = if (full || changedPaths.size > cap) {
-                            HydrationEvent.ViewInvalidated(paths = emptyList(), full = true)
-                        } else {
-                            // archive#595: the renames ride along as an additive hint; a consumer
-                            // that ignores them still sees both ends in `paths`.
-                            HydrationEvent.ViewInvalidated(
-                                paths = changedPaths.toList(),
-                                moved = moved.map { HydrationEvent.ViewInvalidated.Moved(it.from, it.to) },
-                            )
-                        }
-                        hydrationLink.dispatchEvent(event)
-                    },
-                    afterRemoteDeletes = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }, // #1319: the pass's remote deletes refresh the quota (facility on)
-                )
-                // archive#560 U3: the mount operations (hydration, uploads, remote folder/delete/rename and
-                // the enumeration) run on MountEngine, over this engine's shared core (guard, gather,
-                // enumeration: one of each per daemon). The engine itself stays for the refresh.run
-                // fallback (RefreshRpcHandler, U4). See MountEngine for who owns what.
-                val mount = MountEngine.over(engine)
+                // The host's hooks into the hydration layer, which is built over it, go through hydrationLink (bound below).
+                val host = buildMountHost(provider, cloud.id, trash, viewNamespaces, backups, hydrationLink).also { daemonHost = it }
+                // archive#560 U3: the mount operations (hydration, uploads, remote folder/delete/rename and the
+                // enumeration) run on MountEngine, over the host's shared core (guard, gather, enumeration: one of each
+                // per daemon). See MountEngine for who owns what.
+                val mount = MountEngine.over(host.mountHost)
                 // The references of the views, refreshed on the serve scope; a change goes to the subscribers as a
                 // view.invalidated for the view's root. Held so the poller can keep them fresh (afterTick below) and the
                 // start fill below can fetch them once without a caller (gkrost/unidrive-cli#631).
@@ -527,9 +487,10 @@ class DaemonRuntime(
                 val refreshHandler =
                     RefreshRpcHandler(
                         server,
-                        engine,
+                        host.enumeration,
                         db!!,
                         serveScope,
+                        mirror = host.mirror,
                         mountClientConnected = { profileMode == ProfileMode.MOUNT },
                         // A reset keeps the rows of uploads still under way (same hook the enumeration's reap uses).
                         uploadInFlight = { path -> hydration?.hasUploadSlot(path) ?: false },
@@ -545,7 +506,7 @@ class DaemonRuntime(
                             enumerateHandler, pollIntervalMs, serveScope,
                             onNextAttempt = mount.enumerationTracker::nextAttemptAt,
                             consecutiveFailuresAtStart =
-                                db!!.getSyncState(SyncEngine.ENUMERATE_FAILURE_STREAK_KEY)?.toIntOrNull() ?: 0,
+                                db!!.getSyncState(RemoteEnumeration.FAILURE_STREAK_KEY)?.toIntOrNull() ?: 0,
                             isBusy = { refreshHandler.isInFlight() },
                             pushHealthy = provider::pushReplacesPoll,
                             awaitResumed = { pause.awaitResumed() },
@@ -773,12 +734,12 @@ class DaemonRuntime(
                 // hosting contract before it sends a verb the profile refuses (additive, read-only). Fixed for the run, so
                 // rendered once here, not at every status request (gkrost/unidrive-cli#442).
                 // gkrost/unidrive-cli#860: scope.get / scope.set; a mount daemon swaps its scope live, a mirror's stays as started.
-                val scopeRpc = registerScopeVerbs(server, engine.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
+                val scopeRpc = registerScopeVerbs(server, host.mountHost.mountWiring.takeIf { mountMode }, scopeWriteGate, syncPaths, scopeConfig, cloud, { trash.contains(it) || backups.contains(it) || viewNamespaces.contains(it) }, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, serveScope, if (mountMode) ({ enumerateHandler.runGuarded(reset = false) }) else null)
                 val trashVerbs = registerTrashRestoreVerb(server, provider, serveScope, { event -> try { server.emit(serialiseHydrationEvent(event)) } catch (_: Exception) { /* subscriber gone; the in-process dispatch below still runs (an Error must propagate: the encode-site gate, gkrost/unidrive-cli#1332) */ } ; hydrationIpc?.dispatchEvent(event) }, if (mountMode) ({ enumerateHandler.runGuarded(reset = false)?.let { it.ok && !it.skipped } == true }) else null, afterTrashDeleted = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }) // #664; trash.empty/trash.purge refresh the quota (facility on)
                 val quotaVerbs = registerQuotaRefreshVerb(server, quotaMonitor, providerHasQuota, quotaRefreshMs > 0, serveScope) + registerSetTimesVerb(server, hydration?.let { org.krost.unidrive.hydration.MountSetTimes(it, provider, hydrationLink::dispatchEvent) }, scopeWriteGate) + registerDiagnosticsVerbs(server, lockFile.parent, serveScope) // #1319: quota.refresh; #968: hydration.set_times; #1324: daemon.log_level, daemon.diag
                 // The history verbs' capabilities (gkrost/unidrive-cli#848) serve only where a history is open.
                 val capabilities =
-                    daemonCapabilities(profileMode, hydration != null, engine.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs, quotaVerbs = quotaVerbs)
+                    daemonCapabilities(profileMode, hydration != null, host.uploadIgnore != null, viewNamespaces, shareCapable, historyOpen = transferHistory != null, vaultUnlockable = vault != null, scopeSettable = scopeRpc.isSettable, internxtPassword = vault?.internxtProfile != null, trashVerbs = trashVerbs, quotaVerbs = quotaVerbs)
 
                 // daemon.status verb (spec §4.3). protocol_version is the
                 // additive cross-repo handshake field (IPC_PROTOCOL_VERSION):
@@ -882,7 +843,7 @@ class DaemonRuntime(
                         notifications = notificationsStatusJson(provider.remoteChangeChannelStatus()),
                         // ignore (archive#660): present where the ignore rules apply; held_back counts the folders
                         // whose uploads wait for a rule file that cannot be read.
-                        ignore = engine.uploadIgnore?.let { ignoreHealthJson(it.heldBack()) },
+                        ignore = host.uploadIgnore?.let { ignoreHealthJson(it.heldBack()) },
                         // trash: present only while something is in the provider's trash. The read-only folder that shows it,
                         // by the path it has now, the name it has on disk (suffixed when a live top-level item holds the
                         // configured name) and the name the profile asks for (trash_folder_name).
@@ -929,7 +890,7 @@ class DaemonRuntime(
 
                 // ignore.explain (archive#660): a read verb; the daemon's own rules answer it, so it says what the upload path
                 // decides (the mount's, or the mirror's scan and plan).
-                val ignoreHandler = engine.uploadIgnore?.let { IgnoreRpcHandler(it, mount::matchingExcludePattern) }
+                val ignoreHandler = host.uploadIgnore?.let { IgnoreRpcHandler(it, mount::matchingExcludePattern) }
                 server.registerHandler("ignore.explain") { _, json -> ignoreHandler?.explain(json) ?: wrongModeReply }
 
                 // daemon.pause / daemon.resume (archive#778): the daemon holds its pause in memory only. A pause stops every
@@ -1077,6 +1038,34 @@ class DaemonRuntime(
             cleanup()
             cleanupDone.countDown()
         }
+    }
+
+    // #265 E4: a mount profile gets the shared core host and no SyncEngine. The cache key is the profile name, as for
+    // MountCommand's co-daemon: both address the same cache files. The audited limits are looked up by providerType (#392).
+    @Suppress("LongParameterList") // the instances the lifecycle shares with the read-only provider and the hydration layer
+    private fun buildMountHost(
+        provider: CloudProvider, providerType: String, trash: TrashNamespace, viewNamespaces: ViewNamespaces, backups: BackupsNamespace, hydrationLink: DaemonHydrationLink,
+    ): DaemonHost {
+        val viewSink = viewInvalidationSink(viewNamespaces, hydrationLink)
+        if (profileMode == ProfileMode.MOUNT) {
+            val core = mountCoreHost(
+                provider, db!!, syncRoot = syncRoot, providerId = providerType, cacheKey = profileName, syncPaths = syncPaths, standingScope = syncPaths, excludePatterns = excludePatterns,
+                mountIgnore = ignoreSettings, verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts, maxBandwidthKbps = maxBandwidthKib,
+                maxConcurrentTransfersOverride = maxConcurrentTransfersOverride, maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride, bulkReapGuard = deleteGuards.bulkReapGuard,
+                trashNamespace = trash, viewNamespaces = viewNamespaces, backupsNamespace = backups, viewInvalidationSink = viewSink, uploadInFlight = hydrationLink::hasUploadSlot,
+            )
+            return DaemonHost(core, core, core.uploadIgnore, mirror = null)
+        }
+        val engine = SyncEngine(
+            provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, maxDeleteMajority = deleteGuards.maxDeleteMajority, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
+            providerId = providerType, verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts, maxBandwidthKbps = maxBandwidthKib,
+            maxConcurrentTransfersOverride = maxConcurrentTransfersOverride, maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
+            standingScope = syncPaths, excludePatterns = excludePatterns, trashNamespace = trash, viewNamespaces = viewNamespaces, backupsNamespace = backups,
+            mirrorIgnore = ignoreSettings, uploadInFlight = hydrationLink::hasUploadSlot, viewInvalidationSink = viewSink,
+            conflictLog = daemonConflictLog(profileName, ipcTokenDir), // #768: a conflict loser is always backed up
+            afterRemoteDeletes = { if (providerHasQuota && quotaRefreshMs > 0) quotaMonitor.refreshForQuotaHold(servingProvider) }, // #1319: the pass's remote deletes refresh the quota (facility on)
+        )
+        return DaemonHost(engine, engine, engine.uploadIgnore, engine.mirrorRefresh())
     }
 
     fun close() {

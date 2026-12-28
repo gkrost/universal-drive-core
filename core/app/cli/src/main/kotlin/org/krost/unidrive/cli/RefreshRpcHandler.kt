@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.io.isTrue
@@ -18,7 +19,6 @@ import org.krost.unidrive.ipc.RefreshDoneEvent
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.purgeTombstones
 import org.krost.unidrive.sync.resetKeepingPendingReporting
 import org.slf4j.LoggerFactory
@@ -45,11 +45,14 @@ import org.slf4j.LoggerFactory
  * `unidrive refresh` CLI) treat socket EOF as equivalent to a
  * `refresh.done error=shutdown` event.
  */
+@Suppress("LongParameterList") // one seam per parameter, as on DaemonRuntime
 class RefreshRpcHandler(
     private val ipcServer: IpcServer,
-    private val engine: SyncEngine,
+    private val engine: EnumerationEntryPoint,
     private val db: StateDatabase,
     private val scope: CoroutineScope,
+    // The reconcile of a mirror profile; null on a mount profile, which has no mirror engine (#265 E4).
+    private val mirror: MirrorRefresh? = null,
     // When this returns true a mount client is serving the profile's view from
     // state.db, so refresh must take the one-way enumerate path (no sync_root
     // scan, no deletion guards) instead of the legacy bidirectional reconcile.
@@ -68,10 +71,6 @@ class RefreshRpcHandler(
     private val afterRun: suspend () -> Unit = {},
 ) {
     private val log = LoggerFactory.getLogger(RefreshRpcHandler::class.java)
-
-    // The enumeration's own rule for "this row's local copy holds an edit the cloud has not seen".
-    private val keepGuards =
-        RemoteEnumeration.ReapGuards(uploadInFlight = uploadInFlight, cachePathOf = { engine.resolveCachePath(it) })
 
     private val inFlight = AtomicReference<RefreshJob?>(null)
 
@@ -111,10 +110,14 @@ class RefreshRpcHandler(
                         } else {
                             // Blocking JDBC and a sync_root scan: off the caller's dispatcher.
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                // Before the reset: nothing is cleared where no reconcile can rebuild it.
+                                val reconcile = checkNotNull(mirror) { "this profile has no mirror engine to reconcile with" }
                                 if (reset) {
                                     // Rows that still await upload, and rows whose local copy holds an edit the cloud has
                                     // not seen, are not part of what a reset rebuilds from the cloud: keep them. A write
                                     // can precede open_write and its upload/error bookkeeping, even on a never-read row.
+                                    // The enumeration's own rule for "this row's local copy holds an edit the cloud has not seen".
+                                    val keepGuards = RemoteEnumeration.ReapGuards(uploadInFlight, reconcile.cachePathOf)
                                     val report =
                                         db.resetKeepingPendingReporting(rewrite = false) { row ->
                                             keepGuards.holdsUnsyncedEdit(row.path, row)
@@ -126,7 +129,7 @@ class RefreshRpcHandler(
                                         jobId,
                                     )
                                 }
-                                engine.syncOnce(skipTransfers = true, skipRemoteGather = false)
+                                reconcile.syncOnce(true, false)
                             }
                             RefreshDoneEvent(jobId = jobId, ok = true).encode()
                         }

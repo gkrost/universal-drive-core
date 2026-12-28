@@ -10,15 +10,15 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.ignore.IgnoreSettings
+import org.krost.unidrive.sync.mountCoreHost
 import java.nio.file.Path
 
 // #265 E3: the only two construction sites of this suite (TestHostsGuardTest keeps it that way).
 //
 // testHost is for a test that exercises the mount only. It answers a MountHost, so the compiler refuses a
-// SyncEngine member in such a test. It builds a SyncEngine today and does not read a host-selection property yet:
-// E4 runs the suite on EngineCoreHost as well, E6 flips the default, and only this function's body changes.
-// EngineCoreHost has two constructor parameters without a default, matchesGlob and acceptExcludePatterns; E4 must
-// pass the glob matcher SyncEngine uses, so both hosts apply the same exclude rules in this suite.
+// SyncEngine member in such a test. It builds a SyncEngine, or, with the property unidrive.test.host=core, the host a
+// mount daemon runs on (mountCoreHost, #265 E4). The build runs the suite on both (hydration/build.gradle.kts); E6
+// flips the default.
 //
 // testSyncEngine is for a test that drives mirror behaviour through the mount (syncOnce,
 // enumerateRemoteIntoState) or compares the SyncEngine's own layout with the mount's. Its callers are E6's
@@ -50,23 +50,43 @@ internal fun testHost(
     mountIgnore: IgnoreSettings? = null,
     viewNamespaces: ViewNamespaces = ViewNamespaces.NONE,
 ): MountHost =
-    testSyncEngine(
-        provider = provider,
-        db = db,
-        syncRoot = syncRoot,
-        cacheRoot = cacheRoot,
-        cacheKey = cacheKey,
-        standingScope = standingScope,
-        syncPaths = syncPaths,
-        excludePatterns = excludePatterns,
-        viewInvalidationSink = viewInvalidationSink,
-        auditLog = auditLog,
-        trashNamespace = trashNamespace,
-        verifyIntegrity = verifyIntegrity,
-        backupsNamespace = backupsNamespace,
-        mountIgnore = mountIgnore,
-        viewNamespaces = viewNamespaces,
-    )
+    if (System.getProperty("unidrive.test.host") == "core") {
+        mountCoreHost(
+            provider = provider,
+            db = db,
+            syncRoot = syncRoot,
+            cacheRoot = cacheRoot,
+            cacheKey = cacheKey,
+            standingScope = standingScope,
+            syncPaths = syncPaths,
+            excludePatterns = excludePatterns,
+            viewInvalidationSink = viewInvalidationSink,
+            auditLog = auditLog,
+            trashNamespace = trashNamespace,
+            verifyIntegrity = verifyIntegrity,
+            backupsNamespace = backupsNamespace,
+            mountIgnore = mountIgnore,
+            viewNamespaces = viewNamespaces,
+        )
+    } else {
+        testSyncEngine(
+            provider = provider,
+            db = db,
+            syncRoot = syncRoot,
+            cacheRoot = cacheRoot,
+            cacheKey = cacheKey,
+            standingScope = standingScope,
+            syncPaths = syncPaths,
+            excludePatterns = excludePatterns,
+            viewInvalidationSink = viewInvalidationSink,
+            auditLog = auditLog,
+            trashNamespace = trashNamespace,
+            verifyIntegrity = verifyIntegrity,
+            backupsNamespace = backupsNamespace,
+            mountIgnore = mountIgnore,
+            viewNamespaces = viewNamespaces,
+        )
+    }
 
 @Suppress("LongParameterList")
 internal fun testSyncEngine(
