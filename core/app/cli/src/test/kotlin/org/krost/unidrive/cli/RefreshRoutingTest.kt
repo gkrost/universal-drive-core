@@ -192,6 +192,23 @@ class RefreshRoutingTest {
         assertFalse(engine.enumerateCalled, "enumerate must NOT run when no mount client is connected")
     }
 
+    // #265 E4: a mount's handler has no reconcile. Were it ever asked for one, the reset must not have cleared state.db first.
+    @Test
+    fun a_handler_without_a_mirror_reconciles_nothing_and_clears_nothing(): Unit = runBlocking {
+        db.setSyncState("delta_cursor", "cursor-before")
+        val engine = RecordingEngine()
+        val emitted = mutableListOf<String>()
+        val handler =
+            RefreshRpcHandler(server, engine, db, CoroutineScope(coroutineContext + SupervisorJob()), mountClientConnected = { false }, emit = { emitted.add(it) })
+
+        handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")
+        handler.awaitInFlight()
+
+        assertTrue(emitted.single().contains("\"error\":\"engine_guard\""), emitted.single())
+        assertEquals("cursor-before", db.getSyncState("delta_cursor"))
+        assertFalse(engine.enumerateCalled || engine.syncOnceCalled)
+    }
+
     @Test
     fun refresh_surfaces_force_delete_ignored_on_the_enumerate_branch(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
