@@ -116,6 +116,33 @@ class RemoteGatherSweepTest {
         assertEquals("aliased", tombstones.getValue("/R/aliased.txt").id)
     }
 
+    // #1670: a coarse clock can give an upload the very stamp the listing began with, and which came first is unknown.
+    @Test
+    fun `a row stamped in the tick the listing began is deferred, not tombstoned`() {
+        val gatherStartedAt = Instant.parse("2026-06-01T00:00:00Z")
+        db.upsertEntry(row("/tie.txt", "tie", lastSynced = gatherStartedAt))
+        db.upsertEntry(row("/before.txt", "before", lastSynced = gatherStartedAt.minusNanos(1)))
+        val changes = linkedMapOf<String, CloudItem>()
+
+        gather().detectMissingAfterFullSync(changes, gatherStartedAt = gatherStartedAt)
+
+        assertEquals(setOf("/before.txt"), changes.filterValues { it.deleted }.keys, "the next full gather judges the tie; the older row is gone")
+    }
+
+    @Test
+    fun `a row stamped in the tick the listing began is not counted as dropped`() {
+        val gatherStartedAt = Instant.parse("2026-06-01T00:00:00Z")
+        db.upsertEntry(row("/tie.txt", "tie", lastSynced = gatherStartedAt))
+        db.upsertEntry(row("/before.txt", "before", lastSynced = gatherStartedAt.minusNanos(1)))
+        val gather = gather()
+        gather.cursorState.setLastGatherFull(true)
+        gather.cursorState.setPendingComplete(false)
+
+        gather.boundIncompleteRecovery(emptyMap(), gatherStartedAt)
+
+        assertEquals("1", db.getSyncState(RemoteGather.DROPPED_ITEMS_KEY), "only the row older than the listing")
+    }
+
     // #1247: a page that could not read a listing authoritatively holds its rows by id prefix (DeltaPage.heldIdPrefixes),
     // so a process that never saw those items delivered still keeps them; the other rows the listing missed still go.
     @Test

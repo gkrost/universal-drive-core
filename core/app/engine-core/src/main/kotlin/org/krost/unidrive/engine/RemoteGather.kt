@@ -1064,7 +1064,7 @@ class RemoteGather(
      * stays in `daemon.status` as `dropped_items` until a complete full listing; a reset lists the drive again.
      *
      * Call it after the cursor was promoted and [settleRecoveryLatch] ran, with the live items of the gather.
-     * [gatherStartedAt]: a row written after it (an upload through the mount) is not judged, the listing predates it.
+     * [gatherStartedAt]: a row written since (an upload through the mount; a tie counts) is not judged, the listing predates it.
      * A complete full listing forgets the figures; an incremental pass leaves them alone. Returns whether the dropped
      * set was accepted by this call.
      */
@@ -1084,7 +1084,7 @@ class RemoteGather(
             if (id in seen) return@scanAliveRows
             val row = alive.entry()
             if (!guard.isTracked(row.remotePath ?: row.path)) return@scanAliveRows
-            if (row.lastSynced.isAfter(gatherStartedAt)) return@scanAliveRows
+            if (!row.lastSynced.isBefore(gatherStartedAt)) return@scanAliveRows
             dropped.add(id)
         }
         if (db.getSyncState(DROPPED_ITEMS_KEY) != dropped.size.toString()) db.setSyncState(DROPPED_ITEMS_KEY, dropped.size.toString())
@@ -1267,12 +1267,12 @@ class RemoteGather(
             // restart lost — has its completion recorded on the row itself. The listing
             // pages predate that write, so their silence about the path proves nothing
             // yet: defer the verdict to the next full gather that starts after the row's
-            // write. Unlike the wall-clock grace below, this survives restarts and does
+            // write (a tie of a coarse clock defers too, #1670). Unlike the wall-clock grace below, this survives restarts and does
             // not expire under a long gather. A stamp in the future is clock noise, not a
             // mid-gather write (production never writes one); that row stays with the
             // archive#301 watermark guard, which compares the stamp against the cache file.
             val lastSynced = entry.lastSynced
-            if (!lastSynced.isAfter(sweptAt) && lastSynced.isAfter(gatherStartedAt)) {
+            if (!lastSynced.isAfter(sweptAt) && !lastSynced.isBefore(gatherStartedAt)) {
                 log.debug(
                     "Full sync: DB entry {} (remoteId={}) not in delta but its row was written after the gather started; deferring the deletion verdict",
                     entry.path,
