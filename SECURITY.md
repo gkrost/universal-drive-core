@@ -138,7 +138,7 @@ cloud accounts with a build you cannot verify.
 ## Supported versions
 
 The Universal Drive engine has published preview releases only (0.0.x; the latest is
-[v0.0.6](https://github.com/gkrost/universal-drive-core/releases/tag/v0.0.6)). Security fixes are applied to the
+on the [releases page](https://github.com/gkrost/universal-drive-core/releases)). Security fixes are applied to the
 default branch and ship with the next release; there are no separately maintained release branches to
 backport to. Once a stable release is out, this section will record which versions are supported.
 

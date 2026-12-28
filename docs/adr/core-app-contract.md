@@ -1,6 +1,6 @@
 # Core / client contract
 
-> **Status: accepted; a target, not a sweep.** The engine boundary exists as modules (`:app:core`, `:app:engine-core`, `:app:sync`, `:app:ipc-model`; the typed IPC model, #266, closed 2026-12-10). The mixing named under Consequences is still there (`AdaptiveInterval.kt` and `Vault.kt` sit in `core/app/sync/`). The split of the mount daemon's own host from `SyncEngine` is #265 (open; slices E1, PR #1223, and E2, PR #1397, merged).
+> **Status: accepted; a target, not a sweep.** The engine boundary exists as modules (`:app:core`, `:app:engine-core`, `:app:sync`, `:app:ipc-model`; the typed IPC model, #266, closed 2026-12-10). The mixing named under Consequences is still there (`AdaptiveInterval.kt` and `Vault.kt` sit in `core/app/sync/`). The split of the mount daemon's own host from `SyncEngine` is done since slice E4 of #265 (PR #1684): a mount daemon builds the core host alone. #265 stays open for moving the daemon's infrastructure out of `:app:sync`.
 
 ## Context
 

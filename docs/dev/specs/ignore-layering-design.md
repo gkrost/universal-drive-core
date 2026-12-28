@@ -1,6 +1,6 @@
 # Ignore files: discovery, layering and caching
 
-**Status:** implemented for the mirror and the mount (`IgnoreTree` in `:app:engine-core`; `docs/user/ignore.md` is the user page). Open: IG-5 (more IPC verbs beyond `ignore.explain`) and IG-6 (`unidrive ignore check`), both under the epic #36 (open); neither has an issue of its own.
+**Status:** implemented for the mirror and the mount (`IgnoreTree` in `:app:engine-core`; `docs/user/ignore.md` is the user page). The epic #36 is closed: IG-6 (`unidrive ignore check`) is built (#1585, #1611), IG-5 (more IPC verbs beyond `ignore.explain`) was dropped.
 
 `org.krost.unidrive.sync.ignore.IgnoreTree` puts together the ignore rules of one sync root. The pattern matcher
 underneath (`IgnoreMatcher`) and its conformance with git are described in

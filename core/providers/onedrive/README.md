@@ -125,8 +125,8 @@ Names ([restrictions](https://support.microsoft.com/en-us/office/restrictions-an
 ## Personal Vault (and packages)
 
 OneDrive's Personal Vault (German "Persönlicher Tresor") is not synced: the drive exposes it in `GET /me/drive/root/children` as a facet-less,
-zero-size stub, and the provider filters that stub out of every listing surface (`listChildren`, the delta walk, the shared-delta walk;
-`OneDriveProvider.noteAndSkipVault`, `DriveItem.isPersonalVault` — a deletion tombstone short-circuits the check, so a vault deleted in the
+zero-size stub, and the provider filters that stub out of every listing surface (`listChildren` and the delta walk;
+`OneDriveListing.visibleItem`, `DriveItem.isPersonalVault` — a deletion tombstone short-circuits the check, so a vault deleted in the
 cloud still propagates its delete). Content access is not available through Graph at all, so there is nothing to sync even without the filter.
 A full delta walk did **not** carry the vault on the drive measured for gkrost/unidrive-cli#405 (one personal account, complete walk,
 no decode failures): the stub appeared in `root/children` but never in delta. That exclusion is an observation on one drive, not a

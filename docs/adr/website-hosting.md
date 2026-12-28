@@ -1,6 +1,6 @@
 # Website hosting
 
-> **Status: implemented** (PR #360, 2026-11-03). `.github/workflows/pages.yml` builds pull requests and deploys `main`. The cutover was verified from outside on 2026-12-01 (custom domain, HTTPS, key and `security.txt` answer 200); the owner's remaining clean-up (the old site container, a clean-machine apt and dnf check) is #26, open. The package channels the install page mentions are not published yet.
+> **Status: implemented** (PR #360, 2026-11-03). `.github/workflows/pages.yml` builds pull requests and deploys `main`. The cutover was verified from outside on 2026-12-01 (custom domain, HTTPS, key and `security.txt` answer 200); the owner's remaining clean-up (the old site container, a clean-machine apt and dnf check) moved from #26, closed, to #1461. The package channels the install page mentions are not published yet.
 
 ## Decision
 

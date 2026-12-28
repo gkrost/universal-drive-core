@@ -191,7 +191,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 - `trash` — trash emulation (`list`, `restore`, `purge`); with `--remote` the provider's own trash: `list`, `restore`
   by id or path, `purge --all` empties it and `purge --id`/`--path` deletes chosen items for good (`--json` for
   front-ends). The CLI asks the provider directly; a front-end uses the daemon's `trash.list`, `trash.empty` and `trash.purge`
-- `versions` — versioned files (`list`, `restore`, `purge`)
+- `versions` — local version snapshots (`list`, `restore`, `purge`); with `--remote`, `list` and `restore` use the versions the provider keeps of a file (OneDrive, Internxt), and `prune` moves older ones to the provider's trash (Internxt; a dry run unless `--apply`)
 - `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (gkrost/unidrive-cli#1377)
 - `vault` — credential vault (`init`, `encrypt`, `decrypt`, `change-passphrase`, `forget`, `seal-credentials`,
   `xtra-set`, `xtra-clear`, `internxt-password-set`, `internxt-password-clear`). Every subcommand takes `--json`: it
@@ -349,7 +349,8 @@ engine retries. See [the event format and measurement limits](docs/logging.md#su
 ## Key source files
 
 - `ProviderFactory.kt` — SPI provider registration framework
-- `SyncEngine.kt` — the sync engine behind `sync` and the daemon
+- `SyncEngine.kt` — the sync engine behind `sync`
+- `EngineCoreHost.kt` — the shared core (guard, gather, enumeration, cache layout): `SyncEngine` runs on it, and a mount profile's daemon runs on it without a `SyncEngine`
 - `TrackingEngine.kt` — the frozen tracking-set engine, reachable only as `unidrive ts ...`
 - `HydrationImpl.kt` — physical payload de/reconstruction lifecycle
 - `MountEngine.kt` — mount operations (cache, hydration verbs, mirror hand-off) since the engine split

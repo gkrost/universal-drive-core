@@ -1,6 +1,6 @@
 # Dev plan: typed IPC model (#266) and the engine split (#265)
 
-> **Status (2026-12-11): lane I is done, lane E is partly done.** Lane I (#266, closed 2026-12-10): I1 #1224, I2 #1267, I3 #1246, I4 #1316, I5 #1307, I6a #1266, I6b #1313, I7 #1318, all merged. Lane E (#265, open): E1 #1223 and E2 #1397 merged; E3 to E8 not started (no `:app:daemon` module on `main`, a mount daemon still builds a `SyncEngine`). The text below is the plan as written on 2026-12-01.
+> **Status (2026-12-28): lane I is done, lane E is partly done.** Lane I (#266, closed 2026-12-10): I1 #1224, I2 #1267, I3 #1246, I4 #1316, I5 #1307, I6a #1266, I6b #1313, I7 #1318, all merged. Lane E (#265, open): E1 #1223, E2 #1397, E3 #1492 and E4 #1684 merged: a mount daemon builds no `SyncEngine`, and `check` runs the hydration tests on both hosts (`:app:hydration:testOnCoreHost`). E5 to E8 not started (no `:app:daemon` module on `main`). The text below is the plan as written on 2026-12-01.
 >
 > Plan of 2026-12-01, for review. Measured at `origin/main` `c8a20563` (2026-12-01); `main` has since taken #1215 and #1217 (the mount's mkdir retry and the provider's rename retry, both in `HydrationImpl.kt`, +73 lines; its size baseline 4245 → 4316), so line numbers in that one file may be a few off. Nothing in the code has been changed for this plan.
 

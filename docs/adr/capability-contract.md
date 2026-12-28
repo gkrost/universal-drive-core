@@ -1,6 +1,6 @@
 # Provider capability contract
 
-> **Status: accepted and implemented** (amended 2026-11-27, #268, closed 2026-12-01). On `main`: `Capability` and `CapabilityResult`, the tier-2 descriptors, `deleteMany` (#972, PR #1191, 2026-12-01) and `CloudProviderConformanceTest` in `:app:core` testFixtures. Since #1519 the destructive verbs answer `CapabilityResult` too, and `UnsupportedCapabilityException` is gone (SPI change, [`core/app/core/SPI-CHANGELOG.md`](../../core/app/core/SPI-CHANGELOG.md)).
+> **Status: accepted and implemented** (amended 2026-11-27, #268, closed 2026-12-01). On `main`: `Capability` and `CapabilityResult`, the tier-2 descriptors, `deleteMany` (#972, PR #1191, 2026-12-01) and `CloudProviderConformanceTest` in `:app:core` testFixtures. Since #1519 the destructive verbs answer `CapabilityResult` too, and `UnsupportedCapabilityException` is gone (SPI change, [`core/app/core/SPI-CHANGELOG.md`](../../core/app/core/SPI-CHANGELOG.md)). Since #1626 there is no `deltaWithShared` either: shared items arrive in the plain delta, as shortcuts. The Context below names the SPI as it was.
 
 ## Context
 
@@ -17,7 +17,7 @@ Without a contract, upstream code cannot tell "feature not supported" from "feat
 Formalize a capability contract on `CloudProvider` in two tiers (amended 2026-11-27, gkrost/unidrive-cli#268):
 
 **Tier 1: `Capability`, the optional verbs.** A verb the adapter may not offer at all (share, list views, permanent
-delete, the remote trash, delta with shared items, ...).
+delete, the remote trash and its restore, the provider's own versions, ...).
 
 1. `CloudProvider.capabilities(): Set<Capability>` is mandatory and enumerates what the adapter actually supports.
 2. An optional method whose capability is not declared answers `CapabilityResult.Unsupported(<capability>, <reason>)`
@@ -40,7 +40,8 @@ answers or qualifies a verb rather than naming one.
    `ifMatchETag` it is handed: `ATOMIC` (the server checks it in the write), `EMULATED` (the provider reads the current
    token, then writes; a concurrent write in between is not caught) or `NONE` (ignored). Declared today: OneDrive and
    Dropbox atomic for both; S3 upload atomic on AWS, emulated elsewhere, delete emulated; Internxt upload emulated,
-   delete none (it trashes); localfs none.
+   delete none (it trashes); localfs none. A move is not part of the descriptor: `move` and `moveById` take an `ifMatchETag`
+   too (#1623), S3 checks it when it copies the source, and the other providers ignore it.
 
    *OneDrive chunked uploads.* The guarded upload opens its Graph session with `If-Match`. In the
    [concurrent-write experiment](https://github.com/gkrost/universal-drive-core/issues/1069), another client changed the file
