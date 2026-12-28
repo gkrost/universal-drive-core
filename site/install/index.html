@@ -45,7 +45,7 @@
     <div class="note warn"><p><strong>Package channels are not ready.</strong> Apt, dnf, AUR and tarball downloads are not yet published. Do not configure these channels until release instructions are available here. The signed Java jar of <a href="https://github.com/gkrost/universal-drive-core/releases/tag/v{{version}}">v{{version}}</a> is available now (below).</p></div>
 
     <h2 id="jar">Signed Java jar (v{{version}})</h2>
-    <p>Requires Java 25 or newer. Import the release key, then check the fingerprint before you trust it. Every step runs only if the one before it succeeded, so a bad signature or checksum stops the install.</p>
+    <p>Requires Java 25 or newer. Import the release key, then check the fingerprint before you trust it. In the last command, every step runs only if the one before it succeeded, so a bad signature or checksum stops the install.</p>
 <pre><code>ver={{version}}
 base=https://github.com/gkrost/universal-drive-core/releases/download/v${ver}
 for f in unidrive-${ver}.jar unidrive-${ver}.jar.asc unidrive-${ver}.jar.sha256 unidrive-${ver}.jar.sha256.asc; do curl -fsSLO ${base}/${f} || break; done
