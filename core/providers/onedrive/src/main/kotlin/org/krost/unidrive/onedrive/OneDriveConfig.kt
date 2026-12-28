@@ -1,5 +1,6 @@
 package org.krost.unidrive.onedrive
 
+import org.krost.unidrive.ClientVersion
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.http.SlowStreamPolicy
 import org.krost.unidrive.io.defaultTokenPath
@@ -65,7 +66,10 @@ data class OneDriveConfig(
         }
 
         const val DEFAULT_APP_ID = "aa961a73-f4ac-41d9-8150-0a18f330ff6c"
-        const val DEFAULT_USER_AGENT = "ISV|unidrive|Kotlin/1.0"
+        const val DEFAULT_CLIENT_VERSION = "0.0.1"
+
+        val DEFAULT_USER_AGENT: String
+            get() = "ISV|Universal-Drive|universal-drive-core/${ClientVersion.current() ?: DEFAULT_CLIENT_VERSION}"
         const val DEFAULT_OAUTH_CALLBACK_PORT = 8080
 
         /** Profile key that picks the host of the redirect URI: `127.0.0.1` (default, RFC 8252 section 7.3) or `localhost`. */

@@ -85,7 +85,7 @@ data class InternxtConfig(
         const val API_BASE_URL = "https://gateway.internxt.com/drive"
         const val BRIDGE_BASE_URL = "https://api.internxt.com"
         private val LOOPBACK_HOSTS = setOf("127.0.0.1", "localhost", "::1")
-        const val CLIENT_NAME = "unidrive"
+        const val CLIENT_NAME = "universal-drive-core"
         const val CLIENT_VERSION = "0.0.1"
         const val NOTIFICATIONS_URL = "https://notifications.internxt.com"
 

@@ -1,5 +1,6 @@
 package org.krost.unidrive.dropbox
 
+import org.krost.unidrive.ClientVersion
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.io.defaultTokenPath
 import java.nio.file.Path
@@ -29,7 +30,10 @@ data class DropboxConfig(
         const val NOTIFY_BASE = "https://notify.dropboxapi.com/2"
         const val AUTHORIZE_URL = "https://www.dropbox.com/oauth2/authorize"
         const val TOKEN_URL = "https://api.dropboxapi.com/oauth2/token"
-        const val DEFAULT_USER_AGENT = "unidrive/1.0"
+        const val DEFAULT_CLIENT_VERSION = "0.0.1"
+
+        val DEFAULT_USER_AGENT: String
+            get() = "universal-drive-core/${ClientVersion.current() ?: DEFAULT_CLIENT_VERSION}"
 
         // Dropbox takes at most 150 MiB in one files/upload call.
         const val SIMPLE_UPLOAD_MAX_BYTES: Long = 128L * 1024 * 1024
