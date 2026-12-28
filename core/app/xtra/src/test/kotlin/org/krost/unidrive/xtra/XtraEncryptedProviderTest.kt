@@ -606,6 +606,20 @@ class XtraEncryptedProviderTest {
         assertTrue(!reached)
     }
 
+    // gkrost/universal-drive-core#1623: a precondition dropped here would let a rename carry another device's bytes.
+    @Test
+    fun `a move hands its precondition to the inner provider`() {
+        val fake = FakeCloudProvider().apply { files["/a.txt"] = byteArrayOf(1) }
+        val xtra = provider(fake, keys(TestScratch.directory("xtra-provider-test")))
+
+        kotlinx.coroutines.runBlocking {
+            xtra.move("/a.txt", "/b.txt", "etag-1")
+            xtra.moveById("id", "/b.txt", "/c.txt", "etag-2")
+        }
+
+        assertEquals(listOf<String?>("etag-1", "etag-2"), fake.moveIfMatch)
+    }
+
     // ── The age-v1 algorithm (xtra_algorithm = "age-v1", AgeV1Strategy) through the same decorator ──
 
     // An age-v1 profile owns no RSA material at all: no key file is generated here, none may be demanded —
@@ -1349,6 +1363,7 @@ private class InMemoryProvider(private val storage: MutableMap<String, ByteArray
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem = item(toPath, 0)
 
     override suspend fun delta(

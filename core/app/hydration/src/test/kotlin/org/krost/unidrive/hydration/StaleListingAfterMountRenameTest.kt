@@ -103,6 +103,7 @@ class StaleListingAfterMountRenameTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             items = items.map { if (it.path == fromPath || it.path.startsWith("$fromPath/")) relocated(it, toPath + it.path.removePrefix(fromPath)) else it }
             return items.first { it.path == toPath }
@@ -112,7 +113,8 @@ class StaleListingAfterMountRenameTest {
             remoteId: String,
             fromPath: String,
             toPath: String,
-        ): CloudItem = move(fromPath, toPath)
+            ifMatchETag: String?,
+        ): CloudItem = move(fromPath, toPath, ifMatchETag)
 
         private fun relocated(
             item: CloudItem,

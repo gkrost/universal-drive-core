@@ -127,6 +127,7 @@ class HydrationRenameRollForwardTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             if (stopBeforeMove) throw CancellationException("the daemon stopped before the cloud moved $fromPath")
             val moved = (items.remove(fromPath) ?: throw ProviderException("Item not found: $fromPath"))

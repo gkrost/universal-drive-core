@@ -478,6 +478,7 @@ class EnumerationStatusTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = error("not used")
 
         override suspend fun quota() = QuotaInfo(total = 1000, used = 100, remaining = 900)

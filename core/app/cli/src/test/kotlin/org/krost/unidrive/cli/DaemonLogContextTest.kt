@@ -247,6 +247,7 @@ class DaemonLogContextTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem = error("not used")
 
         override suspend fun delta(

@@ -157,6 +157,10 @@ data class SyncEntry(
     val writeToken: String?
         get() = remoteVersion ?: remoteHash
 
+    /** The `ifMatchETag` of a cloud move of this row's file: its [remoteVersion], never its [remoteHash]; a folder has none. */
+    val moveToken: String?
+        get() = remoteVersion.takeUnless { isFolder }
+
     /**
      * True when a write based on [base] starts from the version this row records: [base] is the row's [writeToken],
      * or (for a row that has a [remoteVersion]) its [remoteHash], the token handed out before the row had a version.

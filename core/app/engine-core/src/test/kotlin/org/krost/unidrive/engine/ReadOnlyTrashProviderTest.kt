@@ -139,6 +139,18 @@ class ReadOnlyTrashProviderTest {
             assertTrue(answers[1] is TrashReadOnlyException)
         }
 
+    // #1623: a guard dropped here would let a rename carry another device's bytes without a word.
+    @Test
+    fun `a move hands its precondition on`() =
+        runTest {
+            enterTrash()
+
+            provider.move("/Live.txt", "/Moved.txt", "etag-1")
+            provider.moveById("live", "/Live.txt", "/Moved.txt", "etag-2")
+
+            assertEquals(listOf("move /Live.txt /Moved.txt if etag-1", "moveById live /Live.txt /Moved.txt if etag-2"), inner.calls)
+        }
+
     @Test
     fun `writes outside the namespace pass through untouched`() =
         runTest {
@@ -334,13 +346,15 @@ class ReadOnlyTrashProviderTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
-        ): CloudItem = folder(toPath).also { calls += "move $fromPath $toPath" }
+            ifMatchETag: String?,
+        ): CloudItem = folder(toPath).also { calls += "move $fromPath $toPath${ifMatchETag?.let { " if $it" }.orEmpty()}" }
 
         override suspend fun moveById(
             remoteId: String,
             fromPath: String,
             toPath: String,
-        ): CloudItem = folder(toPath).also { calls += "moveById $remoteId $fromPath $toPath" }
+            ifMatchETag: String?,
+        ): CloudItem = folder(toPath).also { calls += "moveById $remoteId $fromPath $toPath${ifMatchETag?.let { " if $it" }.orEmpty()}" }
 
         override suspend fun delta(
             cursor: String?,

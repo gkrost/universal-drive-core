@@ -192,20 +192,22 @@ class ReadOnlyTrashProvider(
     override suspend fun move(
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         refuse(fromPath)
         refuse(toPath)
-        return inner.move(fromPath, toPath)
+        return inner.move(fromPath, toPath, ifMatchETag)
     }
 
     override suspend fun moveById(
         remoteId: String,
         fromPath: String,
         toPath: String,
+        ifMatchETag: String?,
     ): CloudItem {
         refuse(fromPath)
         refuse(toPath)
         refuse(fromPath, remoteId)
-        return inner.moveById(remoteId, fromPath, toPath)
+        return inner.moveById(remoteId, fromPath, toPath, ifMatchETag)
     }
 }

@@ -545,7 +545,7 @@ internal class MinimalFakeProvider(
         )
     }
 
-    override suspend fun move(fromPath: String, toPath: String): CloudItem {
+    override suspend fun move(fromPath: String, toPath: String, ifMatchETag: String?): CloudItem {
         movedPairs.add(fromPath to toPath)
         val bytes = remoteFiles.remove(fromPath) ?: ByteArray(0)
         remoteFiles[toPath] = bytes

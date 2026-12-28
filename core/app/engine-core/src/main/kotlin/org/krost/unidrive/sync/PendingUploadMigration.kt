@@ -105,9 +105,7 @@ internal fun rekeyWarning(
             "a tracked cloud item was re-keyed to a different remote id at the same path"
     }
 
-/**
- * gkrost/unidrive-cli#1000: a pending copy upserted after its upload completed. The write is refused and the completed row stays.
- */
+/** gkrost/unidrive-cli#1000: a pending copy upserted after its upload completed. The write is refused and the completed row stays. */
 internal fun org.slf4j.Logger.warnStalePendingCopy(path: String) {
     warn("#1000: refused the upsert of a pending row at path ${LogPath.of(path)}: a cloud row with the same local bytes is already there (a copy read before its upload completed)")
     debug("#1000: refused the upsert of a pending row at path $path: a cloud row with the same local bytes is already there (a copy read before its upload completed)")

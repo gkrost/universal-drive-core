@@ -3451,7 +3451,7 @@ open class SyncEngine(
                 // archive#402: aim the move at the twin the row tracks, not at whichever
                 // same-named sibling getMetadata's path lookup finds first. [action.remoteId] is a cloud id: a
                 // pending row has none and is never planned for a remote move (gkrost/unidrive-cli#845).
-                provider.moveById(action.remoteId, remoteFrom, remoteTo)
+                provider.moveById(action.remoteId, remoteFrom, remoteTo, oldEntry?.moveToken)
             } catch (e: Exception) {
                 (e as? org.krost.unidrive.NameRefusedException)?.let { db.markNameBlocked(action.fromPath, it.reason, it.sibling) }
                 auditLog?.emit(action = "Move", path = action.path, fromPath = action.fromPath, result = "failed:${e.javaClass.simpleName}: ${e.message}")

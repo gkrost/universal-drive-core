@@ -272,6 +272,30 @@ class S3MinioContainerTest {
             }
         }
 
+    // gkrost/universal-drive-core#1623: the server itself answers 412 for a copy whose source is another version, whole or in parts.
+    @Test
+    fun `a guarded move of an overwritten object is refused, one of the recorded version lands`() =
+        live {
+            val provider = provider()
+            val recorded = provider.upload(local("ours.txt", "ours".toByteArray()), "/a.txt").version
+            api().use { it.put("a.txt", local("theirs.txt", "the other device's".toByteArray())) }
+
+            assertFailsWith<RemoteConflictException> { provider.move("/a.txt", "/b.txt", recorded) }
+
+            val current = assertNotNull(api().use { it.head("a.txt") }, "the source stays")
+            assertEquals("the other device's".length.toLong(), current.size)
+            assertNull(api().use { it.head("b.txt") })
+            api().use { api ->
+                val uploadId = api.createMultipart("parts.bin", emptyMap())
+                assertFailsWith<RemoteConflictException> { api.uploadPartCopy("parts.bin", uploadId, 1, "a.txt", 0L..3L, recorded) }
+                api.uploadPartCopy("parts.bin", uploadId, 1, "a.txt", 0L..3L, current.etag)
+                api.abortMultipart("parts.bin", uploadId)
+            }
+
+            assertEquals("/b.txt", provider.move("/a.txt", "/b.txt", current.etag).path)
+            assertNull(api().use { it.head("a.txt") })
+        }
+
     @Test
     fun `a folder delete that the server refuses for one key fails and leaves only that key`() =
         live {

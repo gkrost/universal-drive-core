@@ -73,6 +73,7 @@ class MigrateUploadQuarantinedConflictTest {
         override suspend fun move(
             fromPath: String,
             toPath: String,
+            ifMatchETag: String?,
         ): CloudItem {
             val content = cloud.remove(fromPath) ?: throw ProviderException("Item not found: $fromPath")
             cloud[toPath] = content

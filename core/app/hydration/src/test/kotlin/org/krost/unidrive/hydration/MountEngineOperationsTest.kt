@@ -923,6 +923,7 @@ class MountEngineOperationsTest {
                     override suspend fun move(
                         fromPath: String,
                         toPath: String,
+                        ifMatchETag: String?,
                     ): CloudItem = getMetadata(toPath)
 
                     override suspend fun delta(
@@ -1145,6 +1146,7 @@ class MountEngineOperationsTest {
                         remoteId: String,
                         fromPath: String,
                         toPath: String,
+                        ifMatchETag: String?,
                     ): CloudItem {
                         byId += "move $remoteId $fromPath $toPath"
                         return cloudItem(toPath).copy(id = remoteId)
