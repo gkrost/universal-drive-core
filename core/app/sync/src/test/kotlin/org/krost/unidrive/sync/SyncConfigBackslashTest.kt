@@ -46,6 +46,16 @@ class SyncConfigBackslashTest {
     }
 
     @Test
+    fun `an escape only TOML 1_1 defines is refused too, so a path never turns into a control character`() {
+        for (path in listOf("D:${bs}exports", "D:${bs}x41")) {
+            val e = assertFailsWith<IllegalArgumentException> { SyncConfig.parseRaw(config("$dq$path$dq")) }
+            val msg = e.message.orEmpty()
+            assertTrue("sync_root" in msg && "line 5" in msg, "must name the key and line: $msg")
+            assertTrue("forward slashes" in msg, "must offer the forward-slash fix: $msg")
+        }
+    }
+
+    @Test
     fun `load names the config file by its path`() {
         val dir = TestScratch.directory("unidrive-config-backslash")
         try {

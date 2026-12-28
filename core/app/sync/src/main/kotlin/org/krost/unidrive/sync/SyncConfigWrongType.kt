@@ -3,7 +3,7 @@ package org.krost.unidrive.sync
 import com.akuleshov7.ktoml.exceptions.TomlDecodingException
 import kotlinx.serialization.descriptors.elementNames
 
-// The whole text of the IllegalTypeException ktoml 0.7.1 raises for a value of the wrong type for its key. The class is
+// The whole text of the IllegalTypeException ktoml 0.8.0 raises for a value of the wrong type for its key. The class is
 // internal and carries no fields: line, key, value and type exist in the text only. matchEntire keeps every other
 // decode failure out. The value is greedy under a fixed tail, so the type read is always the last one named, the
 // decoder's own, whatever the value says. A value can hold a line break, so `.` crosses one.

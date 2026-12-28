@@ -38,7 +38,7 @@ internal fun decodeRawSyncConfig(
     source: String = "config.toml",
 ): RawSyncConfig =
     try {
-        ktoml.decodeFromString(RawSyncConfig.serializer(), content)
+        ktoml.decodeFromString(RawSyncConfig.serializer(), content).also { require(findInvalidTomlEscape(content)?.sequence !in setOf("\\e", "\\x")) }
     } catch (e: Exception) {
         val bad = findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) } ?: wrongTypeMessage(source, content, configKeyTypes, e) ?: throw e
         throw IllegalArgumentException(bad, e)
@@ -54,8 +54,8 @@ internal data class InvalidTomlEscape(
 /**
  * archive#361: first invalid escape in a double-quoted (basic) string of [content], or null. In a TOML basic
  * string a backslash starts an escape, so a Windows path like `C:\Users\me` is invalid (`\U` expects
- * eight hex digits) and ktoml fails with an opaque NumberFormatException. Scans line by line and is
- * only a diagnostic: it runs after ktoml has already failed, so a valid config is never affected.
+ * eight hex digits) and ktoml fails with an opaque NumberFormatException. Scans line by line. It explains a refusal,
+ * and refuses the TOML 1.1 `\e` and `\x` that ktoml accepts: they turn `D:\exports` into a control character.
  */
 internal fun findInvalidTomlEscape(content: String): InvalidTomlEscape? {
     val keyRegex = Regex("""^\s*([^\s=#\[][^=]*?)\s*=""")
