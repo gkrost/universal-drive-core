@@ -9,6 +9,7 @@ import org.krost.unidrive.engine.CursorState
 import org.krost.unidrive.engine.RemoteErrors
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.engine.RemoteOperationGuard
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
@@ -175,7 +176,7 @@ internal class LiveFolderList(
             } catch (e: Exception) {
                 if (!RemoteErrors.isNotFound(e)) throw e
                 // The row outlived the folder (deleted in the cloud since): the scan reaps it, state.db answers meanwhile.
-                log.info("live list: {} is gone in the cloud; answering from state", path)
+                LogPath.info(log, "live list: {} is gone in the cloud; answering from state", LogPath.hashed(path))
                 return null
             }
         val listedAtMs = nowMs()
@@ -192,7 +193,7 @@ internal class LiveFolderList(
         // Only after the merge, and only when every admissible entry was written: a failed merge or withheld twins leave the
         // reply not complete (gkrost/unidrive-cli#445).
         if (!withheld) noteListed(path, listedAtMs)
-        log.info("live list: {} item(s) of {} read from the cloud ahead of the first scan", changes.size, path.ifEmpty { "/" })
+        LogPath.info(log, "live list: {} item(s) of {} read from the cloud ahead of the first scan", changes.size, LogPath.hashed(path.ifEmpty { "/" }))
         return db.listDirectChildren(path)
     }
 

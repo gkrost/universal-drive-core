@@ -430,7 +430,7 @@ class MountEngine private constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    contentIdLog.warn("content ids: a pass failed; trying again later", e)
+                    LogPath.warn(contentIdLog, "content ids: a pass failed ({}); trying again later", e.javaClass.simpleName, LogPath.atDebug(e))
                     null
                 }
             if (outcome != null && outcome !is ContentIdBackfill.Outcome.AwaitingFirstScan && outcome !is ContentIdBackfill.Outcome.Stopped) return
@@ -459,11 +459,11 @@ class MountEngine private constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.info("#580: the state of {} by its id is unknown ({}); its rows stay", folderPath, e.message ?: e.javaClass.simpleName)
+                LogPath.info(log, "#580: the state of {} by its id is unknown ({}: {}); its rows stay", LogPath.hashed(folderPath), e.javaClass.simpleName, LogPath.atDebug(e.message))
                 return 0
             }
         if (state != FolderState.TRASHED && state != FolderState.NOT_FOUND) {
-            log.info("#580: the provider reports {} as {} by its id; its rows stay", folderPath, state)
+            LogPath.info(log, "#580: the provider reports {} as {} by its id; its rows stay", LogPath.hashed(folderPath), state)
             return 0
         }
         return wiring.enumeration.goneFolders.tombstone(folder, keep)
@@ -502,7 +502,7 @@ class MountEngine private constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.info("#134: the folder {} for the upload of {} was not put back: {}", goneFolder, path, e.message ?: e.javaClass.simpleName)
+            LogPath.info(log, "#134: the folder {} for the upload of {} was not put back: {}: {}", LogPath.hashed(goneFolder), LogPath.hashed(path), e.javaClass.simpleName, LogPath.atDebug(e.message))
             false
         }
     }
@@ -521,7 +521,7 @@ class MountEngine private constructor(
             val item = provider.createFolder(level.remotePath)
             recordProviderContact()
             if (item.nameOverridden || item.deleted) {
-                log.info("#134: the folder {} did not come back under the requested name", level.remotePath)
+                LogPath.info(log, "#134: the folder {} did not come back under the requested name", LogPath.hashed(level.remotePath))
                 return false
             }
             if (!item.isFolder || item.id.isEmpty()) return false
@@ -539,7 +539,7 @@ class MountEngine private constructor(
                 row
             } ?: return false
             expected[index] = ParentLevel(level.remotePath, updated)
-            log.info("#134: the folder {} was {} in the cloud and was created again for the upload of {}", level.remotePath, was, path)
+            LogPath.info(log, "#134: the folder {} was {} in the cloud and was created again for the upload of {}", LogPath.hashed(level.remotePath), was, LogPath.hashed(path))
         }
         return true
     }
@@ -552,7 +552,7 @@ class MountEngine private constructor(
         val live = watchingCredentials { provider.getMetadata(level.remotePath) }.also { recordProviderContact() }
         if (!live.isFolder || live.deleted || live.id != level.row.remoteId) return false
         if (!db.batch { folderStillTracked(level) }) return false
-        log.info("#134: the folder {} is live in the cloud; the upload of {} is tried again", level.remotePath, path)
+        LogPath.info(log, "#134: the folder {} is live in the cloud; the upload of {} is tried again", LogPath.hashed(level.remotePath), LogPath.hashed(path))
         return true
     }
 
@@ -882,7 +882,7 @@ class MountEngine private constructor(
                     withCacheSwapLock(path) {
                         val rowNow = requireRowUnchanged(path, entry)
                         if (rowNow.editBase != null && entry.editBase == null) {
-                            log.info("integrity failure of {} leaves the cache copy: an edit began while the download ran", path)
+                            LogPath.info(log, "integrity failure of {} leaves the cache copy: an edit began while the download ran", LogPath.hashed(path))
                         } else {
                             Files.deleteIfExists(cachePath)
                         }
@@ -912,7 +912,7 @@ class MountEngine private constructor(
                 // the bytes came down. Its truncated copy is the start of that edit, the only copy of it: the finished download
                 // is dropped (the staging file goes in the finally below), the mark stays, and the copy is what is read.
                 if (rowNow.editBase != null && entry.editBase == null) {
-                    log.info("download of {} dropped: an edit began while it ran; the cache copy is kept", path)
+                    LogPath.info(log, "download of {} dropped: an edit began while it ran; the cache copy is kept", LogPath.hashed(path))
                     return HydratedCache(cachePath, fetched = true)
                 }
                 try {
@@ -1334,7 +1334,7 @@ class MountEngine private constructor(
         path: String,
         cachePath: Path,
     ): UploadOutcome {
-        log.info("Skipping upload of excluded path (keep-local): {}", path)
+        LogPath.info(log, "Skipping upload of excluded path (keep-local): {}", LogPath.hashed(path))
         val inCloud = db.getEntry(path)
         if (inCloud?.remoteId != null) {
             // archive#660: the cloud holds an earlier version. The row keeps that version as its baseline, so the
@@ -1457,7 +1457,7 @@ class MountEngine private constructor(
         // nothing to send. The copy is adopted below exactly as an upload would rebaseline the row.
         val unchanged = unchangedCloudVersionOrNull(existingEntry, remotePath, cachePath, sizeForLog)
         if (unchanged != null) {
-            log.info("uploadFromCache: {} has the bytes the cloud already holds ({} bytes); upload skipped", path, sizeForLog)
+            LogPath.info(log, "uploadFromCache: {} has the bytes the cloud already holds ({} bytes); upload skipped", LogPath.hashed(path), sizeForLog)
             FileEvents.event(FileEvents.Phase.UPLOAD_SKIPPED, path, bytes = sizeForLog, tally = tally)
         }
         val uploadStarted = System.nanoTime()
@@ -1623,7 +1623,7 @@ class MountEngine private constructor(
     ): CloudItem {
         val landed = if (create) identicalItemAtOrNull(path, cachePath) else null
         if (landed == null) failUpload(e, path, size, startedNanos, prevHash, tally)
-        log.info("uploadFromCache: {} was refused as taken, by an item that holds these bytes ({} bytes); adopted, nothing sent", path, size)
+        LogPath.info(log, "uploadFromCache: {} was refused as taken, by an item that holds these bytes ({} bytes); adopted, nothing sent", LogPath.hashed(path), size)
         FileEvents.event(FileEvents.Phase.UPLOAD_SKIPPED, path, bytes = size, tally = tally)
         return landed
     }
@@ -2138,7 +2138,7 @@ class MountEngine private constructor(
             editBase = if (changedSince) (moved.version ?: moved.hash).orEmpty() else null,
         ).stampedLocal() // #849: the landed upload and the move by its id are the engine's own change
         db.upsertEntry(withSentHash(adopted, cachePath, landed.sent))
-        log.info("upload of {} landed at {} while a rename moved it; moved the item to {} by its id", newPath, landed.remotePath, newRemote)
+        LogPath.info(log, "upload of {} landed at {} while a rename moved it; moved the item to {} by its id", LogPath.hashed(newPath), LogPath.hashed(landed.remotePath), LogPath.hashed(newRemote))
         return true
     }
 
@@ -2164,7 +2164,7 @@ class MountEngine private constructor(
         recordProviderContact()
         markRecentlyUploaded(newRemote)
         MoveRecord.follow(db, row, newPath, moved, heldBefore = null, moves = gather.localMoves)
-        log.info("rename of {} to {} met the upload that landed it; moved the item to {} by its id", oldPath, newPath, newRemote)
+        LogPath.info(log, "rename of {} to {} met the upload that landed it; moved the item to {} by its id", LogPath.hashed(oldPath), LogPath.hashed(newPath), LogPath.hashed(newRemote))
         return true
     }
 
@@ -2235,7 +2235,7 @@ class MountEngine private constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.info("the item at {} could not be probed after the create was refused with 409: {}", path, e.message ?: e.javaClass.simpleName)
+                LogPath.info(log, "the item at {} could not be probed after the create was refused with 409: {}: {}", LogPath.hashed(path), e.javaClass.simpleName, LogPath.atDebug(e.message))
                 return ExistingFolder.Unknown
             } ?: return ExistingFolder.Unknown
         if (item.deleted) return ExistingFolder.Unknown
@@ -2259,7 +2259,7 @@ class MountEngine private constructor(
             )
             if (landed != path) db.assignRemotePaths(path, landed)
         }
-        log.info("the folder {} the create was refused for is already in the cloud; its row takes the item", path)
+        LogPath.info(log, "the folder {} the create was refused for is already in the cloud; its row takes the item", LogPath.hashed(path))
         return ExistingFolder.Adopted(item)
     }
 
@@ -2276,7 +2276,7 @@ class MountEngine private constructor(
     suspend fun ghostItemOrNull(path: String): CloudItem? {
         val item = remoteItemOrNull(path) ?: return null
         if (item.isFolder || GhostMatch.holdsCacheBytes(provider, item, resolveCachePath(path), remotePathOf(path), log)) return item
-        log.info("an item at {} is not the upload of its never-uploaded row (other size or content): kept as another file", path)
+        LogPath.info(log, "an item at {} is not the upload of its never-uploaded row (other size or content): kept as another file", LogPath.hashed(path))
         return null
     }
 

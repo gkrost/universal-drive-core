@@ -1,6 +1,7 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.launch
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.RefusedRow
 import org.krost.unidrive.sync.forgetParentGoneAcknowledgement
 import org.krost.unidrive.sync.refusedParentGone
@@ -58,7 +59,7 @@ internal class ParentBackOffers(
         if (!impl.stateDb.clearUploadRefusal(path, ifStamp = row.stamp)) return // another event offered it first, or a newer refusal replaced this one
         // Seen alive again: a folder the user kept local is a live one again (#1104).
         row.stamp.substringAfter("|parent_gone: ", "").ifEmpty { null }?.let(impl.stateDb::forgetParentGoneAcknowledgement)
-        log.info("upload of {}: its folder exists in the cloud again, offered once", path)
+        LogPath.info(log, "upload of {}: its folder exists in the cloud again, offered once", LogPath.hashed(path))
         val cachePath = impl.mount.resolveCachePath(path)
         val handleId = "engine-parent-back-$n"
         if (entry.remoteId == null) {

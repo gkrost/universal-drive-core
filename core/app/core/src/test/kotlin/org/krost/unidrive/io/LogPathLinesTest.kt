@@ -55,6 +55,14 @@ class LogPathLinesTest {
     }
 
     @Test
+    fun `a path with a shown text is hashed as itself and shown as that text at debug`() {
+        LogPath.info(logger, "Done {}", LogPath.hashed("/a\nb.txt", "/a?b.txt"))
+
+        assertEquals("Done ${LogPath.of("/a\nb.txt")}", lines(Level.INFO).single().formattedMessage)
+        assertEquals("Done /a?b.txt", lines(Level.DEBUG).single().formattedMessage)
+    }
+
+    @Test
     fun `a detail stays off the warn, and an exception passed as detail has its message and trace at debug only`() {
         val e = IllegalStateException("no such file /Docs/report.pdf")
 

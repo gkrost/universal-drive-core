@@ -156,12 +156,12 @@ internal class RenameRollForward(
     private suspend fun rollRowForward(intent: RenameIntent): Boolean {
         val moved = movedItemOrNull(intent)
         if (moved == null) {
-            log.info("rename of {} to {}: the cloud never moved the item; the file stays where it was", intent.oldPath, intent.newPath)
+            LogPath.info(log, "rename of {} to {}: the cloud never moved the item; the file stays where it was", LogPath.hashed(intent.oldPath), LogPath.hashed(intent.newPath))
             forget(intent)
             return false
         }
         mount.followRemoteMove(intent.oldPath, intent.newPath, moved)
-        log.info("rename of {} to {}: the cloud had moved the item before the daemon stopped; its row followed", intent.oldPath, intent.newPath)
+        LogPath.info(log, "rename of {} to {}: the cloud had moved the item before the daemon stopped; its row followed", LogPath.hashed(intent.oldPath), LogPath.hashed(intent.newPath))
         return true
     }
 
@@ -229,7 +229,7 @@ internal class RenameRollForward(
         try {
             stateDb.renameIntents()
         } catch (e: Exception) {
-            log.warn("the recorded renames could not be read: {}", e.message)
+            LogPath.warn(log, "the recorded renames could not be read: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
             emptyList()
         }
 }

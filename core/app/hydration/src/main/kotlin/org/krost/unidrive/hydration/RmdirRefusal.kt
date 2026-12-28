@@ -23,9 +23,9 @@ internal fun refusedNotEmpty(
     child: String? = null,
 ): RmdirResult {
     if (child == null) {
-        log.info("rmdir of {} refused: not_empty reason={} recursive={}", path, reason, recursive)
+        LogPath.info(log, "rmdir of {} refused: not_empty reason={} recursive={}", LogPath.hashed(path), reason, recursive)
     } else {
-        log.info("rmdir of {} refused: not_empty reason={} recursive={} child={}", path, reason, recursive, child)
+        LogPath.info(log, "rmdir of {} refused: not_empty reason={} recursive={} child={}", LogPath.hashed(path), reason, recursive, LogPath.hashed(child))
     }
     return RmdirResult.NotEmpty(reason, child)
 }
@@ -121,10 +121,10 @@ internal fun refuseIndexedAfterWholeListing(
     try {
         refuseIndexedAfterWholeListing(rowsBelow, listedAt)
     } catch (e: UnobservedChildException) {
-        log.info(
+        LogPath.info(log,
             "#853: {} was indexed after the folder's last whole listing; a fresh whole listing of {} itself is what lets the same rmdir through, a listing of the child's parent does not",
-            e.childPath,
-            folderPath,
+            LogPath.hashed(e.childPath),
+            LogPath.hashed(folderPath),
         )
         throw e
     }
@@ -167,7 +167,7 @@ internal suspend fun listedGhostIsGone(
     try {
         val item = provider.getMetadata(child.path)
         val gone = item.deleted || item.trashed
-        if (!gone) log.info("#853: {} is held DELETED, but the cloud answers it live; the folder delete refuses", child.path)
+        if (!gone) LogPath.info(log, "#853: {} is held DELETED, but the cloud answers it live; the folder delete refuses", LogPath.hashed(child.path))
         gone
     } catch (e: CancellationException) {
         throw e
@@ -175,7 +175,7 @@ internal suspend fun listedGhostIsGone(
         if (RemoteErrors.isNotFound(e)) {
             true
         } else {
-            log.info("#853: {} is held DELETED, but its probe failed ({}); the folder delete refuses", child.path, e.message)
+            LogPath.info(log, "#853: {} is held DELETED, but its probe failed ({}: {}); the folder delete refuses", LogPath.hashed(child.path), e.javaClass.simpleName, LogPath.atDebug(e.message))
             false
         }
     }

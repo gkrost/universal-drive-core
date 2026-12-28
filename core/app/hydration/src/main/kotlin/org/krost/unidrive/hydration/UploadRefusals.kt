@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.telemetry.TransferHandle
 import java.nio.file.Files
 import java.nio.file.Path
@@ -88,7 +89,7 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
         val reason = earlier(path, cachePath, userRetry = handleId.startsWith("history-retry-")) ?: return null
         val err = storedErrorOf(reason)
         impl.stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        impl.log.info("upload of {} not attempted: the provider refused this content before ({})", path, reason)
+        LogPath.info(impl.log, "upload of {} not attempted: the provider refused this content before ({})", LogPath.hashed(path), LogPath.atDebug(reason))
         tx?.finishRefused(reason, errorClass = "refused_earlier", message = reason, attempted = false, spaceReason = (err as? HydrationError.SpaceDeferred)?.message)
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }

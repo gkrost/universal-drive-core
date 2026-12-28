@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.engine.FileEvents
 import org.krost.unidrive.engine.MountHost
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
@@ -76,7 +77,10 @@ class HydrationRenameTrailTest {
         isPinned = false, isHydrated = false, lastSynced = Instant.now(),
     )
 
-    private fun renameLines() = appender.list.map { it.formattedMessage }.filter { it.startsWith("rename applied through the mount") }
+    private fun renameLines(level: Level = Level.INFO) =
+        appender.list.filter { it.level == level }.map { it.formattedMessage }.filter { it.startsWith("rename applied through the mount") }
+
+    private fun hashed(path: String) = LogPath.of(path)
 
     private fun renameEvents() = appender.list.map { it.formattedMessage }.filter { it.startsWith("file_event phase=rename ") }
 
@@ -88,7 +92,8 @@ class HydrationRenameTrailTest {
 
         assertEquals(RenameResult.Ok, hydration.rename("/x/Dates.7z", "/x/_Dates.7z"))
 
-        assertEquals(listOf("rename applied through the mount: file /x/Dates.7z -> /x/_Dates.7z"), renameLines())
+        assertEquals(listOf("rename applied through the mount: file ${hashed("/x/Dates.7z")} -> ${hashed("/x/_Dates.7z")}"), renameLines())
+        assertEquals(listOf("rename applied through the mount: file /x/Dates.7z -> /x/_Dates.7z"), renameLines(Level.DEBUG))
         assertEquals(
             listOf("""file_event phase=rename path="/x/_Dates.7z" from=/x/Dates.7z kind=file via=mount"""),
             renameEvents(),
@@ -105,7 +110,7 @@ class HydrationRenameTrailTest {
 
         assertEquals(RenameResult.Ok, hydration.rename("/d", "/e"))
 
-        assertEquals(listOf("rename applied through the mount: folder /d -> /e"), renameLines())
+        assertEquals(listOf("rename applied through the mount: folder ${hashed("/d")} -> ${hashed("/e")}"), renameLines())
         assertEquals(1, renameEvents().size)
         assertTrue(renameEvents().single().contains("kind=folder"))
     }
@@ -124,7 +129,10 @@ class HydrationRenameTrailTest {
 
         hydration.rename("/a.txt", "/b.txt")
 
-        assertEquals(listOf("rename applied through the mount: file /a.txt -> /b.txt (its cache copy follows later)"), renameLines())
+        assertEquals(
+            listOf("rename applied through the mount: file ${hashed("/a.txt")} -> ${hashed("/b.txt")} (its cache copy follows later)"),
+            renameLines(),
+        )
         assertTrue(renameEvents().single().contains("stage=cache_pending"), renameEvents().toString())
     }
 
