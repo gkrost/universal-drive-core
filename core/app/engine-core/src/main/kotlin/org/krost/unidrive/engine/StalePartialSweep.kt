@@ -2,6 +2,8 @@ package org.krost.unidrive.engine
 
 import org.krost.unidrive.http.ResumableStaging
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.io.engineKey
+import org.krost.unidrive.sync.PathNormalizer
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.io.UncheckedIOException
@@ -27,7 +29,7 @@ object StalePartialSweep {
     ): Int {
         var swept = 0
         try {
-            Files.walk(root).use { stream -> for (path in stream.iterator()) if (visit(path, hasRow)) swept++ }
+            Files.walk(root).use { stream -> for (path in stream.iterator()) if (visit(root, path, hasRow)) swept++ }
         } catch (e: IOException) {
             log.warn("stale partial sweep of {} stopped: {}", LogPath.of(root), e.javaClass.simpleName)
             log.debug("stale partial sweep of {} stopped: {}", root, e.message)
@@ -35,7 +37,7 @@ object StalePartialSweep {
             log.warn("stale partial sweep of {} stopped: {}", LogPath.of(root), e.javaClass.simpleName)
             log.debug("stale partial sweep of {} stopped: {}", root, e.message)
         }
-        if (swept > 0) log.info("swept {} stale download partial(s) below {}", swept, root)
+        if (swept > 0) LogPath.info(log, "swept {} stale download partial(s) below {}", swept, LogPath.hashed(root))
         return swept
     }
 
@@ -47,13 +49,19 @@ object StalePartialSweep {
         hasRow: (String) -> Boolean,
     ): Int = if (sweptRoots.add(root.toAbsolutePath().normalize())) sweep(root, hasRow) else 0
 
+    private fun key(
+        root: Path,
+        file: Path,
+    ): String = PathNormalizer.nfc(engineKey(root.relativize(file)))
+
     private fun visit(
+        root: Path,
         path: Path,
         hasRow: (String) -> Boolean,
     ): Boolean {
         val name = path.fileName?.toString() ?: return false
-        if (name.endsWith(ResumableStaging.SIDECAR_SUFFIX)) return sweepRecord(path, hasRow)
-        if (name.endsWith(ResumableStaging.PARTIAL_SUFFIX)) warnWithoutRecord(path)
+        if (name.endsWith(ResumableStaging.SIDECAR_SUFFIX)) return sweepRecord(root, path, hasRow)
+        if (name.endsWith(ResumableStaging.PARTIAL_SUFFIX)) warnWithoutRecord(root, path)
         return false
     }
 
@@ -61,12 +69,13 @@ object StalePartialSweep {
         sidecar.resolveSibling(sidecar.fileName.toString().removeSuffix(ResumableStaging.SIDECAR_SUFFIX))
 
     private fun sweepRecord(
+        root: Path,
         sidecar: Path,
         hasRow: (String) -> Boolean,
     ): Boolean {
         val identity = ResumableStaging.recordedIdentity(sidecar)
         if (identity == null) {
-            log.warn("download resume record {} cannot be read; leaving it and its partial alone", LogPath.of(sidecar))
+            log.warn("download resume record of {} cannot be read; leaving it and its partial alone", LogPath.of(key(root, destinationOf(sidecar))))
             log.debug("download resume record {} cannot be read; leaving it and its partial alone", sidecar)
             return false
         }
@@ -76,10 +85,14 @@ object StalePartialSweep {
         return Files.notExists(sidecar)
     }
 
-    private fun warnWithoutRecord(partial: Path) {
+    private fun warnWithoutRecord(
+        root: Path,
+        partial: Path,
+    ) {
         val sidecar = partial.resolveSibling(partial.fileName.toString().removeSuffix(ResumableStaging.PARTIAL_SUFFIX) + ResumableStaging.SIDECAR_SUFFIX)
         if (Files.notExists(sidecar)) {
-            log.warn("download partial {} has no resume record; leaving it alone", LogPath.of(partial))
+            val destination = partial.resolveSibling(partial.fileName.toString().removeSuffix(ResumableStaging.PARTIAL_SUFFIX))
+            log.warn("download partial of {} has no resume record; leaving it alone", LogPath.of(key(root, destination)))
             log.debug("download partial {} has no resume record; leaving it alone", partial)
         }
     }

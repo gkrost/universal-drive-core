@@ -79,7 +79,7 @@ class StalePartialSweepLogPathTest {
         StalePartialSweep.sweep(root, hasRow = { false })
 
         val warn = warn().formattedMessage
-        assertTrue(warn.contains(LogPath.of(sidecar)), warn)
+        assertTrue(warn.contains(LogPath.of("/report.txt")), warn)
         assertFalse(warn.contains(sidecar.fileName.toString()), warn)
     }
 
@@ -103,7 +103,7 @@ class StalePartialSweepLogPathTest {
         StalePartialSweep.sweep(root, hasRow = { false })
 
         val warn = warn().formattedMessage
-        assertTrue(warn.contains(LogPath.of(partial)), warn)
+        assertTrue(warn.contains(LogPath.of("/report.txt")), warn)
         assertFalse(warn.contains(partial.fileName.toString()), warn)
     }
 

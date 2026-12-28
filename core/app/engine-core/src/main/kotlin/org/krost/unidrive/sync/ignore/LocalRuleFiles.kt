@@ -80,7 +80,7 @@ class LocalRuleFiles(
         if (path in invalid) return null
         val present = inspect(key(path)) ?: return null
         if (announced.add(path)) {
-            log.info("ignore rule file {} has no copy in the hydration cache; its rules are read from the copy kept in {}", path, dir)
+            LogPath.info(log, "ignore rule file {} has no copy in the hydration cache; its rules are read from the copy kept in {}", LogPath.hashed(path), dir)
         }
         return present
     }
