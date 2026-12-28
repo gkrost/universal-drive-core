@@ -23,6 +23,16 @@ Additive: nothing to migrate. A provider that keeps versions overrides the new v
 OneDrive declares `RemoteVersions`. Internxt declares both: its `keep_overwritten` archives are the versions. A decorator that
 guards writes (`ReadOnlyTrashProvider`) overrides `restoreVersion` and `pruneVersions`.
 
+### The shared-items delta is gone (#1626)
+
+| Member | Before | Now |
+|---|---|---|
+| `deltaWithShared(cursor)` | `CapabilityResult<DeltaPage>`, `Unsupported` by default | removed |
+| `Capability.DeltaShared` | declared by a provider that overrides it | removed |
+
+Migration: no provider in this repository declared it since `include_shared` was retired (#1247). Drop an override or a delegation
+of `deltaWithShared` and call `delta`.
+
 ### The destructive verbs answer `CapabilityResult` (#1519)
 
 The capability ADR's last open part ([`docs/adr/capability-contract.md`](../../../docs/adr/capability-contract.md),

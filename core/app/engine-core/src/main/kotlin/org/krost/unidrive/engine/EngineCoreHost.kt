@@ -66,8 +66,6 @@ class EngineCoreHost(
     // UD-223: on a first sync, adopt the remote's current cursor without listing (the gather's and so the
     // enumeration's first pass too).
     private val fastBootstrap: Boolean = false,
-    // Ask the provider for shared items too, where it supports that.
-    private val includeShared: Boolean = false,
     // archive#660: the ignore rules of the mount's uploads, read from the hydration cache. Null = off.
     private val mountIgnore: IgnoreSettings? = null,
     // The caller's ignore rules where the host builds none of its own: the mirror engine's rules over its
@@ -262,7 +260,6 @@ class EngineCoreHost(
                 RemoteGather.Options(
                     providerId = providerId,
                     fastBootstrap = fastBootstrap,
-                    includeShared = includeShared,
                 ),
             listener =
                 object : RemoteGather.Listener {

@@ -36,13 +36,6 @@ class XtraPlaintextListings(
             page.copy(items = page.items.map { it.plaintextSized(strategy) })
         }
 
-    override suspend fun deltaWithShared(cursor: String?): CapabilityResult<DeltaPage> =
-        when (val result = inner.deltaWithShared(cursor)) {
-            is CapabilityResult.Success ->
-                CapabilityResult.Success(result.value.copy(items = result.value.items.map { it.plaintextSized(strategy) }))
-            is CapabilityResult.Unsupported -> result
-        }
-
     override suspend fun deltaFromLatest(scanContext: ScanContext?): CapabilityResult<DeltaPage> =
         when (val result = inner.deltaFromLatest(scanContext)) {
             is CapabilityResult.Success ->
