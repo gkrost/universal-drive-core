@@ -8,8 +8,8 @@
 #   ~/.config/systemd/user/universal-drive.service        (user-mode systemd unit)
 #   ~/.config/systemd/user/universal-drive@.service       (per-profile template)
 #   ~/.config/systemd/user/universal-drive-mount@.service (per-profile FUSE mount template)
-#   ~/.local/share/systemd/user/unidrive*.service         (the old unit names, aliases of the three above)
 #   a drop-in directory under an old unit name (unidrive@.service.d/) moves to the current name when that has none yet
+#   the alias symlinks of the old unit names an earlier install left in ~/.local/share/systemd/user/ are removed
 #   ~/.local/share/unidrive/                       (log dir)
 #
 # Usage:
@@ -29,12 +29,11 @@ INSTALL_LIB="${HOME}/.local/lib/unidrive"
 INSTALL_BIN="${HOME}/.local/bin"
 LOG_DIR="${HOME}/.local/share/unidrive"
 SYSTEMD_DIR="${HOME}/.config/systemd/user"
-# The old unit names are alias symlinks here, not in SYSTEMD_DIR: `systemctl --user disable` deletes an alias symlink
-# that sits beside its unit in the config directory, and `enable` refuses an old name linked there ("linked unit file").
+# Where earlier installs kept the old unit names, as alias symlinks of the units in SYSTEMD_DIR.
 SYSTEMD_ALIAS_DIR="${HOME}/.local/share/systemd/user"
 
 # The shipped units' current name for an old one (unidrive@work.service -> universal-drive@work.service), empty for
-# any other unit. The old names stay aliases until the second engine release after the rename (dist/README.md).
+# any other unit. The old names no longer work; an upgrade moves what an earlier install left under them.
 current_unit_name() {
     case "$1" in
         unidrive.service) printf 'universal-drive.service' ;;
@@ -254,35 +253,39 @@ mkdir -p "${LOG_DIR}"
 # ~/.local/lib/unidrive/unidrive-mount, /usr/lib/unidrive/unidrive-mount, or UNIDRIVE_MOUNT_BIN
 # (see dist/README.md). Install it from that repository's release or build.
 
-# Systemd user units, and the old names as aliases of them
-mkdir -p "${SYSTEMD_DIR}" "${SYSTEMD_ALIAS_DIR}"
+# Systemd user units
+mkdir -p "${SYSTEMD_DIR}"
 for old in unidrive.service unidrive@.service unidrive-mount@.service; do
     unit="$(current_unit_name "${old}")"
     cp "${SCRIPT_DIR}/${unit}" "${SYSTEMD_DIR}/${unit}"
     echo "  ${SYSTEMD_DIR}/${unit}"
-    # An old unit file left in SYSTEMD_DIR would shadow the alias and run as a second unit for the same profile.
+    # An old unit file left in SYSTEMD_DIR would run as a second unit for the same profile.
     rm -f "${SYSTEMD_DIR}/${old}"
-    ln -sfn "${SYSTEMD_DIR}/${unit}" "${SYSTEMD_ALIAS_DIR}/${old}"
-    echo "  ${SYSTEMD_ALIAS_DIR}/${old} -> ${unit}"
+    # An earlier install's alias would keep the old name working. Only that link goes: a file or link of the user's
+    # own under the same name, pointing elsewhere, stays.
+    alias_link="${SYSTEMD_ALIAS_DIR}/${old}"
+    if [[ -L "${alias_link}" && "$(readlink "${alias_link}")" == "${SYSTEMD_DIR}/${unit}" ]]; then
+        rm -f "${alias_link}"
+        echo "  removed the old name ${alias_link}"
+    fi
 done
-# A drop-in directory under an old unit name (unidrive@.service.d/, unidrive@work.service.d/) applies to the unit only
-# while the old name is an alias; once the aliases are gone it would be silently ignored. Move it to the current
-# name, unless a directory of the current name exists already (then both stay: the user has set the new one up, and
-# merging two sets of drop-ins is not this script's call). Only the shipped units' names move; a drop-in of a unit of
-# the user's own with a similar name is left alone.
+# A drop-in directory under an old unit name (unidrive@.service.d/, unidrive@work.service.d/) applies to no unit
+# any more and would be silently ignored. Move it to the current name, unless a directory of the current name exists
+# already (then both stay: the user has set the new one up, and merging two sets of drop-ins is not this script's
+# call). Only the shipped units' names move; a drop-in of a unit of the user's own with a similar name is left alone.
 for dropin in "${SYSTEMD_DIR}"/unidrive*.service.d; do
     [[ -d "${dropin}" && ! -L "${dropin}" ]] || continue
     renamed="$(current_unit_name "$(basename "${dropin}" .d)")"
     [[ -n "${renamed}" ]] || continue
     if [[ -e "${SYSTEMD_DIR}/${renamed}.d" || -L "${SYSTEMD_DIR}/${renamed}.d" ]]; then
-        echo "  NOTE: ${SYSTEMD_DIR}/${renamed}.d exists; left $(basename "${dropin}") where it is (it stops applying when the old names go)"
+        echo "  NOTE: ${SYSTEMD_DIR}/${renamed}.d exists; left $(basename "${dropin}") where it is (it no longer applies)"
         continue
     fi
     mv "${dropin}" "${SYSTEMD_DIR}/${renamed}.d"
     echo "  moved drop-in $(basename "${dropin}") to ${renamed}.d"
 done
 # An enablement link under an old name (default.target.wants/unidrive@work.service) moves to the current name, so
-# that `systemctl --user disable universal-drive@work.service` finds it and it keeps working once the aliases are gone.
+# that `systemctl --user disable universal-drive@work.service` finds it and the unit still starts at login.
 # Only links to a shipped unit file move; a unit of the user's own with a similar name is left alone.
 for link in "${SYSTEMD_DIR}"/*.wants/unidrive*.service "${SYSTEMD_DIR}"/*.requires/unidrive*.service; do
     [[ -L "${link}" ]] || continue
@@ -326,4 +329,4 @@ echo "  systemctl --user enable --now universal-drive-mount@<profile>.service   
 echo "      (needs the unidrive-mount binary, not installed here: get it from the gkrost/unidrive-mount-linux release)"
 echo "  systemctl --user status universal-drive.service         # check daemon status"
 echo "  journalctl --user -u universal-drive.service -f         # follow logs"
-echo "  (the old unit names, unidrive.service and so on, stay aliases until the second engine release after the rename)"
+echo "  (the old unit names, unidrive.service and so on, no longer work: use the universal-drive names)"

@@ -753,17 +753,17 @@ fun deployLinux(
 
     // archive#1076: the units are dist/'s, the files dist/install.sh copies, so a deploy never swaps a hardened unit with its
     // vault credential for a different one (the old inline unit read the passphrase from an env file and had no hardening).
-    // The old unit names become alias symlinks and their enablement links move to the current names, the layout
-    // dist/install.sh writes (see the notes there).
+    // What an earlier install left under an old unit name goes: its unit file and its alias symlink; enablement links
+    // move to the current names, as dist/install.sh does (see the notes there).
     val distDir = launcherDir.parentFile
-    val aliasDir = file("$home/.local/share/systemd/user")
-    aliasDir.mkdirs()
-    for ((old, unit) in unitAliases) {
+    for ((old, unit) in oldUnitNames) {
         distDir.resolve(unit).copyTo(File(systemdDir, unit), overwrite = true)
         File(systemdDir, old).delete()
-        val alias = aliasDir.toPath().resolve(old)
-        Files.deleteIfExists(alias)
-        Files.createSymbolicLink(alias, File(systemdDir, unit).toPath())
+        val leftAlias = file("$home/.local/share/systemd/user").toPath().resolve(old)
+        if (Files.isSymbolicLink(leftAlias) && Files.readSymbolicLink(leftAlias) == File(systemdDir, unit).toPath()) {
+            Files.delete(leftAlias)
+            println("[deploy] removed the old name $leftAlias")
+        }
     }
     systemdDir
         .listFiles { f -> f.isDirectory && (f.name.endsWith(".wants") || f.name.endsWith(".requires")) }
@@ -771,7 +771,7 @@ fun deployLinux(
             dir.listFiles()?.forEach { link ->
                 val linkPath = link.toPath()
                 val renamed = currentUnitName(link.name)
-                val target = if (Files.isSymbolicLink(linkPath)) unitAliases[Files.readSymbolicLink(linkPath).fileName.toString()] else null
+                val target = if (Files.isSymbolicLink(linkPath)) oldUnitNames[Files.readSymbolicLink(linkPath).fileName.toString()] else null
                 // Only a link to a shipped unit file moves: a unit of the user's own with a similar name stays.
                 if (renamed != null && target != null) {
                     val moved = dir.toPath().resolve(renamed)
@@ -794,12 +794,11 @@ fun deployLinux(
     println("Deployed unidrive $projectVersion:")
     println("  JAR:      $targetJar")
     println("  Launcher: $launcher")
-    println("  Units:    ${unitAliases.values.joinToString(", ") { File(systemdDir, it).path }} (from dist/)")
-    println("  Aliases:  ${unitAliases.keys.joinToString(", ") { File(aliasDir, it).path }}")
+    println("  Units:    ${oldUnitNames.values.joinToString(", ") { File(systemdDir, it).path }} (from dist/)")
 }
 
-// The shipped units by their old names, which stay aliases until the second engine release after the rename.
-val unitAliases =
+// The shipped units by their old names, which an earlier install may still have left behind.
+val oldUnitNames =
     linkedMapOf(
         "unidrive.service" to "universal-drive.service",
         "unidrive@.service" to "universal-drive@.service",
@@ -808,7 +807,7 @@ val unitAliases =
 
 // The current name of a shipped unit given by an old name, an instance included; null for any other unit.
 fun currentUnitName(unit: String): String? =
-    unitAliases.entries.firstNotNullOfOrNull { (old, current) ->
+    oldUnitNames.entries.firstNotNullOfOrNull { (old, current) ->
         val oldStem = old.removeSuffix(".service")
         when {
             unit == old -> current

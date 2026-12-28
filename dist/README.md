@@ -13,7 +13,7 @@ temporary config folder to build the JVM's startup cache (never your config); a 
 
 An upgrade is safe over a running install: active `universal-drive*.service` and `unidrive*.service` units are
 stopped before the jar is replaced and started again afterwards (a shipped unit found under its old name comes back
-under its new one, see [Old unit names](#old-unit-names)), and the jar is unlinked and copied to a fresh file rather than
+under its current one, see [Old unit names](#old-unit-names)), and the jar is unlinked and copied to a fresh file rather than
 overwritten in place. A daemon or mount started by hand keeps running the previous jar; the installer lists
 it so you can restart it. It also warns when no Java 25+ runtime is found.
 
@@ -109,31 +109,29 @@ carries no sandboxing at all, because mounting goes through the setuid `fusermou
 ## Old unit names
 
 The units were called `unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` before the product
-rename. Those names stay aliases of the new ones until the **second engine release after the rename**, which removes
-them; switch scripts and habits to the new names before then. `install.sh` sets them up as symlinks in
-`~/.local/share/systemd/user/` that point at the units in `~/.config/systemd/user/`, so for systemd an old name is
-the same unit as the new one, never a second unit:
+rename. The old names no longer start, stop or enable anything: use `universal-drive.service`,
+`universal-drive@.service` and `universal-drive-mount@.service`. Change your own scripts, and any unit of your own
+that refers to an old name (`After=unidrive.service`).
 
-- `systemctl --user start|stop|restart|status unidrive@work.service` act on `universal-drive@work.service`.
-- `systemctl --user enable unidrive@work.service` enables `universal-drive@work.service` (the link gets the new
-  name), and `disable` works by either name.
-- Unit files that refer to an old name (`After=unidrive.service` in a unit of your own) keep working.
-- A drop-in under an old name (`~/.config/systemd/user/unidrive@.service.d/`) still applies while the aliases
-  exist. `install.sh` moves each such directory of a shipped unit (`unidrive.service.d/`, `unidrive@.service.d/`,
+For an install that still has things under the old names, `install.sh`:
+
+- removes the alias symlinks an earlier install put into `~/.local/share/systemd/user/`. A file or link of your own
+  under one of those names, pointing elsewhere, stays.
+- deletes the old unit files from `~/.config/systemd/user/` (left there, one would run as a second unit beside the
+  new one).
+- moves every enablement link of a shipped unit (`default.target.wants/unidrive@work.service`) to its new name, so
+  what started at login before still does, once.
+- moves each drop-in directory of a shipped unit (`unidrive.service.d/`, `unidrive@.service.d/`,
   `unidrive@work.service.d/`, `unidrive-mount@.service.d/` and so on) to the new name (`universal-drive@.service.d/`)
-  when that directory does not exist yet, and prints what it moved. When both exist it moves nothing, prints a note
-  and leaves the old one: merge the two by hand before the aliases go. A drop-in of a unit of your own is never moved.
-- The journal records the new name: `journalctl --user -u universal-drive@work.service`. Entries written before
-  the upgrade are under the old name.
+  when that directory does not exist yet, and prints what it moved. When both exist it moves nothing and prints a
+  note: the old directory no longer applies, merge the two by hand.
+- starts a unit that was running under its old name again under its new one.
 
-An upgrade from an install with the old names needs nothing from you. `install.sh` installs the units under the
-new names, deletes the old unit files from `~/.config/systemd/user/` (an old file left there would run as a second
-unit beside the new one), links the old names to the new units, and moves every enablement link of a shipped unit
-(`default.target.wants/unidrive@work.service`) to its new name, so what started at login before still does, once.
-Units of your own are left alone, even when their names start with `unidrive`. Units that were running are stopped
-before the copy and started again under their new names. `uninstall.sh` stops, disables and removes only the shipped
-units, under the old and the new names (`unidrive.service`, `unidrive@*.service`, `unidrive-mount@*.service` and the
-three `universal-drive` forms), never a unit that only starts with `unidrive`.
+Units and drop-ins of your own are left alone, even when their names start with `unidrive`. The journal records the
+new name (`journalctl --user -u universal-drive@work.service`); entries written before the rename are under the old
+one. `uninstall.sh` stops, disables and removes only the shipped units, under the old and the new names
+(`unidrive.service`, `unidrive@*.service`, `unidrive-mount@*.service` and the three `universal-drive` forms), never a
+unit that only starts with `unidrive`.
 
 ## Usage — released artefact
 
@@ -155,8 +153,8 @@ verification steps are on the
 bash dist/uninstall.sh
 ```
 
-Removes the binary, wrapper, JAR, and systemd units under their new and old names, with the alias symlinks and the
-enablement links (stopping and disabling any running instances). Keeps `~/.config/unidrive/`
+Removes the binary, wrapper, JAR, and systemd units under their new and old names, with any alias symlinks of an
+earlier install and the enablement links (stopping and disabling any running instances). Keeps `~/.config/unidrive/`
 (profiles + OAuth tokens) and `~/.local/share/unidrive/` (logs) — delete them
 manually if you want a full wipe.
 

@@ -97,7 +97,7 @@ installs a released one and checks the `.sha256` and `.asc` files next to it (th
 Installs to:
 - `~/.local/bin/unidrive`
 - `~/.local/lib/unidrive/unidrive-<version>.jar` and `jvm-flags.txt`
-- `~/.config/systemd/user/universal-drive.service`, `universal-drive@.service` and `universal-drive-mount@.service` (none is enabled), with the old names `unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` as aliases in `~/.local/share/systemd/user/` until the second engine release after the rename ([`dist/README.md`](dist/README.md#old-unit-names))
+- `~/.config/systemd/user/universal-drive.service`, `universal-drive@.service` and `universal-drive-mount@.service` (none is enabled); the old names `unidrive.service`, `unidrive@.service` and `unidrive-mount@.service` no longer work ([`dist/README.md`](dist/README.md#old-unit-names))
 
 The Linux FUSE co-daemon (`unidrive-mount`) is not part of this repository or installer; it comes from
 [`unidrive-mount-linux`](https://github.com/gkrost/unidrive-mount-linux).

@@ -52,7 +52,7 @@ units_installed() { # <home>
         [[ -f "$1/.config/systemd/user/$unit" ]] || return 1
     done
     for unit in unidrive.service unidrive@.service unidrive-mount@.service; do
-        [[ -L "$1/.local/share/systemd/user/$unit" ]] || return 1
+        [[ ! -e "$1/.local/share/systemd/user/$unit" && ! -L "$1/.local/share/systemd/user/$unit" ]] || return 1
     done
 }
 
@@ -176,6 +176,25 @@ if [[ ${status} -eq 0 && -f "${units5}/universal-drive@.service.d/10-env.conf" ]
     ok "a_second_install_moves_no_dropin_again"
 else
     bad "a_second_install_moves_no_dropin_again" "exit=${status} $(grep -E 'drop-in' "${out5}" | tr '\n' ' ')"
+fi
+
+# --- an_upgrade_removes_the_aliases_an_older_install_left: the alias symlinks of an earlier install go, each removal
+# is printed, and a link of the user's own under an old name (another target) stays.
+case7="${tmp}/case-old-aliases"
+units7="${case7}/case-home/.config/systemd/user"
+aliases7="${case7}/case-home/.local/share/systemd/user"
+mkdir -p "${units7}" "${aliases7}" "${case7}/scratch"
+ln -s "${units7}/universal-drive@.service" "${aliases7}/unidrive@.service"
+ln -s "${units7}/universal-drive-mount@.service" "${aliases7}/unidrive-mount@.service"
+ln -s "${case7}/own.service" "${aliases7}/unidrive.service"
+if run_install "$case7" "${case7}/scratch"; then status=0; else status=$?; fi
+if [[ ${status} -eq 0 && ! -L "${aliases7}/unidrive@.service" && ! -L "${aliases7}/unidrive-mount@.service" \
+    && "$(readlink "${aliases7}/unidrive.service")" == "${case7}/own.service" \
+    && $(grep -cF 'removed the old name' "${case7}/install.out") -eq 2 ]]; then
+    ok "an_upgrade_removes_the_aliases_an_older_install_left"
+else
+    bad "an_upgrade_removes_the_aliases_an_older_install_left" \
+        "exit=${status} $(find "${aliases7}" -type l -printf "%f -> %l " | tr '\n' ' ') $(tail -3 "${case7}/install.out" | tr '\n' ' ')"
 fi
 
 # --- uninstall_stops_and_disables_only_the_shipped_units: a stub systemctl answers the list calls with the shipped
