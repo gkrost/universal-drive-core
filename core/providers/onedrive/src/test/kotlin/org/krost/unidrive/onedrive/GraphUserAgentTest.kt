@@ -5,6 +5,7 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.ClientVersion
 import java.nio.file.Files
@@ -109,5 +110,26 @@ class GraphUserAgentTest {
     fun `without an announced build the default user agent carries the fixed default version`() {
         val ua = withAnnounced(null) { OneDriveConfig(tokenPath = dir).userAgent }
         assertEquals("ISV|Universal-Drive|universal-drive-core/0.0.1", ua)
+    }
+
+    @Test
+    fun `a config sends the version announced when it was built, not a later one`() {
+        val earlier = withAnnounced("0.0.5+abc.dirty") { OneDriveConfig(tokenPath = dir) }
+        val sent = mutableListOf<String?>()
+        withAnnounced("0.0.6") {
+            for (config in listOf(earlier, OneDriveConfig(tokenPath = dir))) {
+                val engine = MockEngine { request ->
+                    sent += request.headers[HttpHeaders.UserAgent]
+                    respond("""{"value":[]}""", HttpStatusCode.OK, json)
+                }
+                val svc = service(engine, config)
+                runBlocking { svc.listChildren("/") }
+                svc.close()
+            }
+        }
+        assertEquals(
+            listOf<String?>("ISV|Universal-Drive|universal-drive-core/0.0.5+abc.dirty", "ISV|Universal-Drive|universal-drive-core/0.0.6"),
+            sent,
+        )
     }
 }

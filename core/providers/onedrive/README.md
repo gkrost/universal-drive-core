@@ -102,7 +102,7 @@ Throttling:
 Client identity:
 
 - Published, SharePoint Online: traffic that names its app (a registered app ID plus `User-Agent: ISV|CompanyName|AppName/Version`) is prioritised over undecorated traffic. ([SharePoint Online throttling](https://learn.microsoft.com/en-us/sharepoint/dev/general-development/how-to-avoid-getting-throttled-or-blocked-in-sharepoint-online))
-- Universal Drive sends `ISV|Universal-Drive|universal-drive-core/<engine version>` (`OneDriveConfig.DEFAULT_USER_AGENT`).
+- Universal Drive sends `ISV|Universal-Drive|universal-drive-core/<engine version>` (`OneDriveConfig.DEFAULT_USER_AGENT`), with the version announced when the config is built. An embedding host should leave `userAgent` at its default. `DEFAULT_USER_AGENT` was a compile-time constant until #1664: code compiled against it keeps the old value until it is rebuilt, and Java code reads it through a getter now.
 - Sign-in uses the personal-account authority (`OneDriveConfig.DEFAULT_AUTH_ENDPOINT`) unless the profile sets `authority_url`.
 - Sign-in asks for the scopes `openid`, `offline_access` and `Files.ReadWrite` (`OneDriveConfig.requestedGraphScopes()`, the own-drive read/write form — the matrix and the wider rows are in `docs/dev/specs/onedrive-scopes.md`), not `User.Read`. `GET /me` wants `User.Read` and answers 403 with these scopes, so the provider reads who owns the drive from `GET /me/drive` (`owner.user.id`) instead. A drive without an owner user gives no id: nothing is recorded, and a profile that already has one cannot compare it (the sign-in is then refused as `account_unverified`, `docs/dev/specs/cli-account-name.md`).
 
