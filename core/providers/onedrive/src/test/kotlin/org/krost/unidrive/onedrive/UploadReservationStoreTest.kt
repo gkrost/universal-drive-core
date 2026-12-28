@@ -9,6 +9,8 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.krost.unidrive.onedrive.model.DriveItem
+import org.krost.unidrive.onedrive.model.FileSystemInfo
 import org.krost.unidrive.testing.TestScratch
 
 class UploadReservationStoreTest {
@@ -61,6 +63,56 @@ class UploadReservationStoreTest {
 
         assertFalse(store().holds("/a.bin", "id-1"))
         assertTrue(store().holds("/b.bin", "id-2"), "only the released path goes")
+    }
+
+    private val times = FileSystemInfo("2026-11-01T08:00:00.123Z", "2026-11-02T09:00:00.456Z")
+    private val sent = Instant.parse("2026-11-22T12:00:10Z")
+
+    private fun item(created: Instant = sent, itemTimes: FileSystemInfo? = times) =
+        DriveItem(id = "id-1", createdDateTime = created.toString(), fileSystemInfo = itemTimes)
+
+    // #1672
+    @Test
+    fun `an announced create is told by the server's clock and both file times`() {
+        store().announce("/a.bin", sent, times)
+
+        assertTrue(store().announced("/a.bin", item()))
+        assertFalse(store().announced("/b.bin", item()), "another path")
+        assertFalse(store().announced("/a.bin", item(created = sent.minusMillis(1))), "the item was there before the request")
+        assertFalse(store().announced("/a.bin", item(itemTimes = null)), "an item without times proves nothing")
+        assertFalse(store().announced("/a.bin", item(itemTimes = times.copy(createdDateTime = "2026-11-01T08:00:00Z"))))
+        assertFalse(store().announced("/a.bin", item(itemTimes = times.copy(lastModifiedDateTime = "2026-11-02T09:00:00Z"))))
+    }
+
+    @Test
+    fun `an open announcement stays as it is when the create is sent again`() {
+        assertTrue(store().announce("/a.bin", sent, times))
+
+        assertFalse(store().announce("/a.bin", sent.plusSeconds(60), times))
+        assertTrue(store().announced("/a.bin", item()), "the item of the first request is still told")
+    }
+
+    @Test
+    fun `an announcement needs the server's clock and the file times`() {
+        assertFalse(store().announce("/a.bin", null, times))
+        assertFalse(store().announce("/a.bin", sent, null))
+        assertFalse(store().announced("/a.bin", item()))
+    }
+
+    @Test
+    fun `an announcement goes with its reservation, its upload, a refusal and its age`() {
+        val ends =
+            listOf<(UploadReservationStore) -> Unit>(
+                { it.record("/a.bin", "id-1") },
+                { it.release("/a.bin") },
+                { it.withdraw("/a.bin") },
+                { now = now.plus(UploadReservationStore.MAX_AGE).plusSeconds(1) },
+            )
+        for (end in ends) {
+            assertTrue(store().announce("/a.bin", sent, times))
+            end(store())
+            assertFalse(store().announced("/a.bin", item()))
+        }
     }
 
     @Test

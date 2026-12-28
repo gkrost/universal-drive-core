@@ -110,6 +110,7 @@ class GraphApiService(
     internal var onSlowStreamGauge: ((java.nio.file.Path, org.krost.unidrive.http.StreamGauge) -> Unit)? = null
     private val sessionStore = UploadSessionStore(config.tokenPath)
     internal val uploadReservations = UploadReservationStore(config.tokenPath)
+    private val serverClock = GraphServerClock()
 
     // gkrost/unidrive-cli#1082: read once, written when the stamp (to the hour) moves; a poll no longer rewrites it every minute.
     private val deltaSeen = DeltaSeenClock(config.tokenPath.resolve("delta_last_seen"), deltaSeenNow)
@@ -1339,6 +1340,7 @@ class GraphApiService(
                     }
                 }
             }
+        val announced = conflictBehavior == "fail" && itemId == null && uploadReservations.announce(remotePath, serverClock.now(), fileSystemInfo)
         val sessionResponse =
             sendThrottled(
                 if (itemId != null) "${itemUrl(itemId)}/createUploadSession" else "$driveBase/root:/$encoded:/createUploadSession",
@@ -1354,6 +1356,7 @@ class GraphApiService(
                 setBody(sessionBody.toString())
             }
 
+        if (announced && isTerminalStatus(sessionResponse.status.value)) uploadReservations.withdraw(remotePath)
         requireCreatedSession(sessionResponse)
         val session = json.decodeFromString<UploadSession>(sessionResponse.bodyAsText())
         val url =
@@ -1667,6 +1670,7 @@ class GraphApiService(
                         configure()
                     },
                 )
+            serverClock.saw(response.headers[HttpHeaders.Date])
             when {
                 response.status == HttpStatusCode.Unauthorized && !refreshed -> {
                     log.info("Got 401 on {} — forcing token refresh and retrying once", endpoint.substringBefore('?').takeLast(60))

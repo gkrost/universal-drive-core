@@ -21,7 +21,9 @@ import org.krost.unidrive.testing.TestScratch
  * empty item under the real name, and its session record is lost (no cancel reached the server). The next create of
  * the same file meets that item as a name conflict:
  * - when the reservation is this profile's, the upload completes into the same item id, at full size;
- * - when it is not, the empty item is kept and the upload lands beside it.
+ * - when it is not, the empty item is kept and the upload lands beside it;
+ * - when only the announcement of the session create is left (#1672: its answer was lost), the upload completes into the item,
+ *   which holds only if the drive gives the empty item the `fileSystemInfo` of the session's request.
  *
  * Gated: UNIDRIVE_INTEGRATION_TESTS=true, UNIDRIVE_LIVE_ONEDRIVE_TOKEN_DIR names a signed-in TEST profile's folder. Works in a
  * `/_bench-MMDD-HHMM-stub` folder that is removed afterwards.
@@ -82,6 +84,24 @@ class OneDriveUnfinishedStubLiveTest {
                 println("LIVE foreign: stub id=${foreignStub.id} kept size=${provider.getMetadata(foreign).size}; upload landed at ${beside.path} id=${beside.id}")
                 assertNotEquals(foreignStub.id, beside.id)
                 assertEquals(0L, provider.getMetadata(foreign).size, "the empty item that is not this profile's is untouched")
+
+                // Only the announcement is left, as after a lost answer (#1672).
+                val unanswered = "$folder/unanswered.bin"
+                val sent = java.time.Instant.now().minusSeconds(120)
+                cutOffAfterSessionCreate(provider, local, unanswered)
+                val source = org.krost.unidrive.PathUploadSource(local)
+                val times =
+                    org.krost.unidrive.onedrive.model.FileSystemInfo(
+                        java.time.Instant.ofEpochMilli(source.createdMillis ?: source.modifiedMillis).toString(),
+                        java.time.Instant.ofEpochMilli(source.modifiedMillis).toString(),
+                    )
+                UploadReservationStore(tokenPath).run {
+                    release(unanswered)
+                    announce(unanswered, sent, times)
+                }
+                val unansweredStub = provider.getMetadata(unanswered)
+                println("LIVE unanswered stub: id=${unansweredStub.id} size=${unansweredStub.size} modified=${unansweredStub.modified} sent=${times.lastModifiedDateTime}")
+                assertEquals(unansweredStub.id, provider.upload(local, unanswered, existingRemoteId = null).id)
 
                 println("LIVE listing: " + provider.listChildren(folder).joinToString { "${it.name}=${it.size}" })
             } finally {
