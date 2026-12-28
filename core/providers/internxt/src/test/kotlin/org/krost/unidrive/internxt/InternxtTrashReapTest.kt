@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -189,6 +190,8 @@ class InternxtTrashReapTest {
             capturingProviderLog { appender ->
                 val first = p.delta("2026-10-01T10:00:00Z", null, quiet())
                 assertTrue(first.items.single { it.id == "f1" }.deleted, "the row is reaped at all")
+                assertEquals(1, reapLines(appender, Level.INFO).size, "the first report is one INFO line")
+                assertEquals(1, reapLines(appender, Level.DEBUG).count { it.startsWith("row f1 (") }, "and its clear twin at DEBUG")
                 // A poll's rewind window re-delivers the row while the index still lags: the check reaps it again.
                 p.delta("2026-10-01T10:00:00Z", null, quiet())
 
@@ -200,7 +203,7 @@ class InternxtTrashReapTest {
                 assertTrue("its folder does not hold it" in line, "the folder answer: $line")
                 assertTrue("delivered as deleted" in line, "the outcome: $line")
                 assertTrue("changes again" in line && "full gather" in line, "the way back is said: $line")
-                assertEquals(1, reapLines(appender, Level.DEBUG).count { "f1" in it }, "the re-delivery keeps its line at DEBUG")
+                assertEquals(2, reapLines(appender, Level.DEBUG).count { it.startsWith("row f1 (") }, "the re-delivery adds a DEBUG line only")
             }
         }
 
@@ -276,7 +279,10 @@ class InternxtTrashReapTest {
                 provider(drive.engine).delta("2026-10-01T10:00:00Z", null, quiet())
 
                 val line = reapLines(appender, Level.INFO).single()
-                assertTrue("row f1 (Trashprobe.txt)" in line, "the uuid leads and the row's own name is the grep handle: $line")
+                assertTrue("row f1 (${LogPath.of("Trashprobe.txt")})" in line, "the uuid leads and the hash of the row's own name follows: $line")
+                assertTrue("Trashprobe" !in line, "no clear name at INFO: $line")
+                val clear = reapLines(appender, Level.DEBUG)
+                assertTrue(clear.any { "row f1 (Trashprobe.txt)" in it }, "the clear name is at DEBUG: $clear")
             }
         }
 
@@ -319,7 +325,7 @@ class InternxtTrashReapTest {
 
                 assertTrue(page.items.single { it.id == "d1" }.deleted, "held only as a tombstone is as gone as not held")
                 val line = reapLines(appender, Level.INFO).single()
-                assertTrue("row d1 (Docs)" in line, "the folder row is named: $line")
+                assertTrue("row d1 (${LogPath.of("Docs")})" in line, "the folder row is named by the hash of its name: $line")
                 assertTrue("status=EXISTS deleted=true removed=false" in line, "the folder answer names its fields: $line")
             }
         }
