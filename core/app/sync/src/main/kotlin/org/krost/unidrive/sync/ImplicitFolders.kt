@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.LoggerFactory
@@ -76,7 +77,13 @@ class ImplicitFolders {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("#575: folder {} not recorded, the next pass plans it again: {}: {}", remote, e.javaClass.simpleName, e.message)
+                LogPath.warn(
+                    log,
+                    "#575: folder {} not recorded, the next pass plans it again: {}: {}",
+                    LogPath.hashed(remote),
+                    e.javaClass.simpleName,
+                    LogPath.atDebug(e.message),
+                )
             }
         }
         deferred.clear()
@@ -114,7 +121,13 @@ class ImplicitFolders {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log.warn("#575: could not keep the emptied folder {}: {}: {}", remote, e.javaClass.simpleName, e.message)
+                LogPath.warn(
+                    log,
+                    "#575: could not keep the emptied folder {}: {}: {}",
+                    LogPath.hashed(remote),
+                    e.javaClass.simpleName,
+                    LogPath.atDebug(e.message),
+                )
             }
         }
     }

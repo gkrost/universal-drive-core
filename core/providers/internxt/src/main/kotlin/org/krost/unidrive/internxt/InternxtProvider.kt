@@ -1111,17 +1111,26 @@ class InternxtProvider(
                 kotlinx.coroutines.delay(backoffMs)
             } catch (e: InternxtDownloadBudgetExhaustedException) {
                 // archive#1065: a download that used up its whole time budget would use it up again from byte 0.
-                log.warn("shard-commit attempt {}/{} not repeated: {}", attempt + 1, maxAttempts, e.message)
+                LogPath.warn(
+                    log,
+                    "shard-commit attempt {}/{} not repeated: {}: {}",
+                    attempt + 1,
+                    maxAttempts,
+                    e.javaClass.simpleName,
+                    LogPath.atDebug(e.message),
+                )
                 throw e
             } catch (e: java.io.IOException) {
                 attempt++
                 if (attempt >= maxAttempts) throw e
                 val backoffMs = (1_000L shl (attempt - 1)).coerceAtMost(60_000L)
-                log.warn(
-                    "shard-commit attempt {}/{} hit IOException ({}), sleeping {}ms before retry",
+                LogPath.warn(
+                    log,
+                    "shard-commit attempt {}/{} hit IOException ({}: {}), sleeping {}ms before retry",
                     attempt,
                     maxAttempts,
-                    e.message ?: e.javaClass.simpleName,
+                    e.javaClass.simpleName,
+                    LogPath.atDebug(e.message),
                     backoffMs,
                 )
                 kotlinx.coroutines.delay(backoffMs)
@@ -1182,10 +1191,12 @@ class InternxtProvider(
             try {
                 api.getFileMeta(existingRemoteId)
             } catch (e: Exception) {
-                log.warn(
-                    "keep_overwritten: getFileMeta({}) failed ({}); falling through to destructive replace",
+                LogPath.warn(
+                    log,
+                    "keep_overwritten: getFileMeta({}) failed ({}: {}); falling through to destructive replace",
                     existingRemoteId,
-                    e.message ?: e.javaClass.simpleName,
+                    e.javaClass.simpleName,
+                    LogPath.atDebug(e.message),
                 )
                 return false
             }
@@ -3255,11 +3266,13 @@ class InternxtProvider(
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
-            log.warn(
-                "#417: re-reading {} {} after write failed ({}); keeping the last known modified time",
+            LogPath.warn(
+                log,
+                "#417: re-reading {} {} after write failed ({}: {}); keeping the last known modified time",
                 kind,
                 uuid,
-                e.message ?: e.javaClass.simpleName,
+                e.javaClass.simpleName,
+                LogPath.atDebug(e.message),
             )
             return latest ?: fallback
         }
@@ -3307,7 +3320,7 @@ class InternxtProvider(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("No server time for the cursor ({}: {}), using the client clock", e.javaClass.simpleName, e.message)
+            LogPath.warn(log, "No server time for the cursor ({}: {}), using the client clock", e.javaClass.simpleName, LogPath.atDebug(e.message))
         }
         return api.serverNowOrNull() ?: Instant.now()
     }
@@ -3635,11 +3648,13 @@ class InternxtProvider(
             try {
                 refetch(offset)
             } catch (e: InternxtApiException) {
-                log.warn(
-                    "Re-reading the last page of the listing at offset {} failed ({}: {}); the gather is not trusted as complete",
+                LogPath.warn(
+                    log,
+                    "Re-reading the last page of the listing at offset {} failed ({} {}: {}); the gather is not trusted as complete",
                     offset,
+                    e.javaClass.simpleName,
                     e.statusCode,
-                    e.message,
+                    LogPath.atDebug(e.message),
                 )
                 return false
             }
@@ -4658,13 +4673,7 @@ class InternxtProvider(
             } catch (e: InternxtApiException) {
                 if (!isServerSideListingFailure(e.statusCode)) throw e
                 heavyListingsUnavailableUntil.set(Instant.now().plus(LISTING_UNAVAILABLE_TTL))
-                log.warn(
-                    "The cursor listing failed server-side ({}: {}), falling back to the folder tree walk; " +
-                        "skipping the account-wide listings until {}",
-                    e.statusCode,
-                    e.message,
-                    heavyListingsUnavailableUntil.get(),
-                )
+                LogPath.warn(log, "The cursor listing failed server-side ({} {}: {}), falling back to the folder tree walk; " + "skipping the account-wide listings until {}", e.javaClass.simpleName, e.statusCode, LogPath.atDebug(e.message), heavyListingsUnavailableUntil.get())
                 // The walk stores its own progress, so a walk that is stopped resumes. Its marker replaces the cursor
                 // listing's and carries it as it stands, see [TreeMarker.takenOverFrom]; the cursor listing's rows stay.
                 return scopedFullDelta(
@@ -5987,10 +5996,12 @@ internal suspend fun commitWithRetry(
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (listingErr: Exception) {
-                    finishUploadLog.warn(
-                        "finishUpload-lost-response reconcile listing failed for {}: {}; propagating original failure",
+                    LogPath.warn(
+                        finishUploadLog,
+                        "finishUpload-lost-response reconcile listing failed for {}: {}: {}; propagating original failure",
                         folderUuid,
-                        listingErr.message,
+                        listingErr.javaClass.simpleName,
+                        LogPath.atDebug(listingErr.message),
                     )
                     throw ioe
                 }
@@ -6035,10 +6046,12 @@ internal suspend fun commitWithRetry(
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (listingErr: Exception) {
-                    finishUploadLog.warn(
-                        "finishUpload-409 reconcile listing failed for {}: {}; propagating original 409{}",
+                    LogPath.warn(
+                        finishUploadLog,
+                        "finishUpload-409 reconcile listing failed for {}: {}: {}; propagating original 409{}",
                         folderUuid,
-                        listingErr.message,
+                        listingErr.javaClass.simpleName,
+                        LogPath.atDebug(listingErr.message),
                         e.requestId?.let { " requestId=$it" } ?: "",
                     )
                     throw InternxtApiException(

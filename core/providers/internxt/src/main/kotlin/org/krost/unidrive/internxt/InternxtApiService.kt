@@ -42,6 +42,7 @@ import org.krost.unidrive.http.progressTrackingFileRangeBody
 import org.krost.unidrive.http.throttleWaitMs
 import org.krost.unidrive.http.withUploadWatchdog
 import org.krost.unidrive.internxt.model.*
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -1764,7 +1765,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             if (e.statusCode == 429 || e.statusCode == 503) bridgeBudget.recordThrottle(e.retryAfterMs ?: 0L)
             throw e
         } catch (e: UploadWatchdogException) {
-            log.warn("{} ({})", e.message, e.reason)
+            LogPath.warn(log, "Internxt upload watchdog cut the request ({}: {}): {}", e.javaClass.simpleName, e.reason, LogPath.atDebug(e.message))
             throw e
         } catch (e: java.io.IOException) {
             throw shardPutFailure(progress, outerLimitMs, e)
@@ -1991,14 +1992,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                             .coerceAtMost(remainingMs)
                     outageStep++
                     outageWaitedMs += waitMs
-                    log.warn(
-                        "GET {} has no connection ({}); retrying in {} ms ({} of {} ms spent)",
-                        url,
-                        e.message,
-                        waitMs,
-                        outageWaitedMs,
-                        connectOutageBudgetMs,
-                    )
+                    LogPath.warn(log, "GET {} has no connection ({}: {}); retrying in {} ms ({} of {} ms spent)", url, e.javaClass.simpleName, LogPath.atDebug(e.message), waitMs, outageWaitedMs, connectOutageBudgetMs)
                     kotlinx.coroutines.delay(waitMs)
                     index-- // the outage schedule, not the ladder, paces this retry
                 } else if (index < delays.size) {

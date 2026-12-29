@@ -10,6 +10,7 @@ import org.krost.unidrive.CapabilityResult
 import org.krost.unidrive.ViewKind
 import org.krost.unidrive.ViewList
 import org.krost.unidrive.ViewRef
+import org.krost.unidrive.io.LogPath
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -297,7 +298,13 @@ class ViewCache(
                 !slot.failing.also { slot.failing = true }
             }
         if (firstOfStreak) {
-            log.warn("The {} view could not be refreshed: {}", ViewNamespaces.wireName(kind), cause.message ?: cause.javaClass.simpleName)
+            LogPath.warn(
+                log,
+                "The {} view could not be refreshed: {}: {}",
+                ViewNamespaces.wireName(kind),
+                cause.javaClass.simpleName,
+                LogPath.atDebug(cause.message),
+            )
         } else {
             log.debug("The {} view could not be refreshed: {}", ViewNamespaces.wireName(kind), cause.message)
         }

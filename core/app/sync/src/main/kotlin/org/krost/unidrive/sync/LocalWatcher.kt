@@ -93,7 +93,7 @@ class LocalWatcher(
                     } catch (_: ClosedWatchServiceException) {
                         break
                     } catch (e: Exception) {
-                        log.warn("Watch error: ${e.message}")
+                        LogPath.warn(log, "Watch error: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
                     }
                 }
             }, "unidrive-watcher")
@@ -106,7 +106,7 @@ class LocalWatcher(
         try {
             watchService?.close()
         } catch (e: java.io.IOException) {
-            log.warn("WatchService close failed during stop(): {}", e.message)
+            LogPath.warn(log, "WatchService close failed during stop(): {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
         }
         watchThread?.join(2000)
         if (watchThread?.isAlive == true) {

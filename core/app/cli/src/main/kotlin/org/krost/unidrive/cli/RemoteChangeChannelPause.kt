@@ -6,6 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.hydration.PauseGate
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
@@ -31,7 +32,7 @@ internal object RemoteChangeChannelPause {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn("the push channel did not follow the pause ({}: {})", e.javaClass.simpleName, e.message)
+                    LogPath.warn(log, "the push channel did not follow the pause ({}: {})", e.javaClass.simpleName, LogPath.atDebug(e.message))
                 }
             }
         }

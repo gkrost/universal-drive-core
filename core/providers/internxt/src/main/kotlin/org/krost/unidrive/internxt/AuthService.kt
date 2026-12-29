@@ -20,6 +20,7 @@ import org.krost.unidrive.auth.RefreshableTokenLatch
 import org.krost.unidrive.http.ErrorBodyExcerpt
 import org.krost.unidrive.http.HttpRetryBudget
 import org.krost.unidrive.internxt.model.*
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -455,7 +456,12 @@ open class AuthService(
             if (isJwtExpired()) throw e
             if (!transientRefreshFailureLogged) {
                 transientRefreshFailureLogged = true
-                log.warn("JWT refresh failed ({}); keeping the stored token, which has not expired, and trying again on the next call", e.message)
+                LogPath.warn(
+                    log,
+                    "JWT refresh failed ({}: {}); keeping the stored token, which has not expired, and trying again on the next call",
+                    e.javaClass.simpleName,
+                    LogPath.atDebug(e.message),
+                )
             }
             // Signed out while the refresh was tried: the credentials it started from are not used any more.
             signedIn()

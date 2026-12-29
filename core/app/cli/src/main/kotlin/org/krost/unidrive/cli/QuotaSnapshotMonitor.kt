@@ -9,6 +9,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.engine.QuotaState
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
@@ -188,7 +189,7 @@ internal class QuotaSnapshotMonitor(
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn("quota refresh crashed: {}", e.message)
+                    LogPath.warn(log, "quota refresh crashed: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
                 } finally {
                     releaseFetch(fetch, ok)
                 }
@@ -325,7 +326,7 @@ internal class QuotaSnapshotMonitor(
                 error = "${e.javaClass.simpleName}: ${e.message ?: "quota fetch failed"}",
             )
             lastFetchAtMs = clock()
-            log.warn("quota refresh failed; serving the last snapshot flagged stale: {}", e.message)
+            LogPath.warn(log, "quota refresh failed; serving the last snapshot flagged stale: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
             return false
         }
     }

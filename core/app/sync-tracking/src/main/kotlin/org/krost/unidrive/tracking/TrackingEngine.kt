@@ -697,15 +697,22 @@ class TrackingEngine(
             // The cursor aged out or the drive re-keyed (Graph 410): deletions in the gap will never arrive
             // incrementally. Clear it and re-enumerate in full so they are reaped and unchanged paths are not; a
             // failing full pass is incomplete (deletes suppressed), never an exception out of here.
-            log.warn(
-                "Delta cursor expired ({}); clearing it and re-enumerating the full inventory.",
-                e.message,
+            LogPath.warn(
+                log,
+                "Delta cursor expired ({}: {}); clearing it and re-enumerating the full inventory.",
+                e.javaClass.simpleName,
+                LogPath.atDebug(e.message),
             )
             if (!dryRun) trackingSet.saveDeltaCursor(null)
             try {
                 walkDelta(cursor = null, incremental = false)
             } catch (e2: ProviderException) {
-                log.warn("Full re-enumeration after cursor expiry failed; marking pass incomplete: ${e2.message}")
+                LogPath.warn(
+                    log,
+                    "Full re-enumeration after cursor expiry failed; marking pass incomplete: {}: {}",
+                    e2.javaClass.simpleName,
+                    LogPath.atDebug(e2.message),
+                )
                 RemoteEnumResult(emptyMap(), complete = false, incremental = false)
             }
         }
@@ -766,7 +773,12 @@ class TrackingEngine(
         } catch (e: DeltaCursorExpiredException) {
             throw e
         } catch (e: ProviderException) {
-            log.warn("Remote enumeration failed mid-loop; marking pass incomplete: ${e.message}")
+            LogPath.warn(
+                log,
+                "Remote enumeration failed mid-loop; marking pass incomplete: {}: {}",
+                e.javaClass.simpleName,
+                LogPath.atDebug(e.message),
+            )
             complete = false
         }
         // An incomplete pass never advances the cursor (syncOnce saves it only for a complete one).

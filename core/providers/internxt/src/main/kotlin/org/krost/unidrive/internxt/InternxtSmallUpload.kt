@@ -200,7 +200,13 @@ internal class InternxtSmallUpload(
         try {
             withContext(Dispatchers.IO) { store().write(job.pathHash, record) }
         } catch (e: IOException) {
-            log.warn("could not record the finished commit of {} ({}); continuing, the upload does not depend on it", LogPath.of(job.remotePath), e.message ?: e.javaClass.simpleName)
+            LogPath.warn(
+                log,
+                "could not record the finished commit of {} ({}: {}); continuing, the upload does not depend on it",
+                LogPath.hashed(job.remotePath),
+                e.javaClass.simpleName,
+                LogPath.atDebug(e.message),
+            )
         }
         return entry to record
     }

@@ -57,6 +57,7 @@ import org.krost.unidrive.http.truncateErrorBody
 import org.krost.unidrive.http.throttleWaitMs
 import org.krost.unidrive.http.withUploadWatchdog
 import org.krost.unidrive.http.writeStagedDownload
+import org.krost.unidrive.io.LogPath
 import java.nio.file.Path
 
 /** A refusal of the Dropbox API: [summary] is the `error_summary` (`path/not_found/..`), [error] the structured `error` object if any. */
@@ -268,7 +269,7 @@ class DropboxApi(
                             block = request,
                         )
                     } catch (e: UploadWatchdogException) {
-                        log.warn("{} ({})", e.message, e.reason)
+                        LogPath.warn(log, "Dropbox upload watchdog cut the request ({}: {}): {}", e.javaClass.simpleName, e.reason, LogPath.atDebug(e.message))
                         throw e
                     }
                 }

@@ -13,6 +13,10 @@ import kotlin.test.assertTrue
  * `folder`, `root`, `target` or `trigger`), or the bare word `name`, must pass the path through `LogPath`, or be listed
  * in `log-path-guard-baseline.txt`. The baseline holds the sites of today and only shrinks: a listed site that was
  * converted or removed must be taken out of the list.
+ *
+ * The same calls must not read an exception's `message` (or `localizedMessage`) outside `LogPath.atDebug(…)` or
+ * `HistorySanitizer.message(…)`: a message can quote a path. `log-message-guard-baseline.txt` holds the exceptions,
+ * each under a comment line that gives its reason, and only shrinks too.
  */
 class LogPathGuardTest {
     private val scratch = TestScratch.directory("log-path-guard")
@@ -126,15 +130,102 @@ class LogPathGuardTest {
         assertTrue(stale.isEmpty(), "Remove from log-path-guard-baseline.txt (converted or gone):\n" + stale.joinToString("\n"))
     }
 
+    @Test
+    fun `a log line that reads an exception message fails the guard`() {
+        val source =
+            """
+            class X {
+                fun a() {
+                    log.warn("x {}", e.message)
+                    log.error("y {}", e?.message ?: "none")
+                    log.info("z {}", e.cause?.localizedMessage)
+                    log.warn("inline ${'$'}{e.message} gone")
+                    log.warn("lambda {}", failures.joinToString { it.message.orEmpty() })
+                    LogPath.warn(log, "v {} {}", LogPath.hashed(path), e.message)
+                    LogPath.error(log, "w {} {}", LogPath.atDebug(e.message), other.message)
+                }
+            }
+            """.trimIndent()
+        assertEquals(
+            listOf(
+                "m/src/main/kotlin/X.kt|log.warn(\"x {}\", e.message)",
+                "m/src/main/kotlin/X.kt|log.error(\"y {}\", e?.message ?: \"none\")",
+                "m/src/main/kotlin/X.kt|log.info(\"z {}\", e.cause?.localizedMessage)",
+                "m/src/main/kotlin/X.kt|log.warn(\"inline ${'$'}{e.message} gone\")",
+                "m/src/main/kotlin/X.kt|log.warn(\"lambda {}\", failures.joinToString { it.message.orEmpty() })",
+                "m/src/main/kotlin/X.kt|LogPath.warn(log, \"v {} {}\", LogPath.hashed(path), e.message)",
+                "m/src/main/kotlin/X.kt|LogPath.error(log, \"w {} {}\", LogPath.atDebug(e.message), other.message)",
+            ),
+            scanMessageFixture("m/src/main/kotlin/X.kt", source),
+        )
+    }
+
+    @Test
+    fun `a message kept for debug or sanitized passes the guard`() {
+        val source =
+            """
+            class X {
+                fun a() {
+                    LogPath.warn(log, "x {}", LogPath.atDebug(e.message ?: e.toString()))
+                    LogPath.info(log, "x {}", LogPath.atDebug("${'$'}{e.message} (${'$'}{it.localizedMessage})"))
+                    log.warn("x {}", HistorySanitizer.message(e.message))
+                    log.warn("x {}", e.javaClass.simpleName)
+                    log.warn("the word e.message in a literal is only words {}", record.messageId)
+                    log.debug("x {}", e.message)
+                    // log.warn("x {}", e.message)
+                }
+            }
+            """.trimIndent()
+        assertEquals(emptyList(), scanMessageFixture("m/src/main/kotlin/X.kt", source))
+    }
+
+    @Test
+    fun `every site that logs an exception message is listed in the baseline or converted`() {
+        val unlisted = unlisted(scanMessages(repositoryCore()), baseline(MESSAGE_BASELINE))
+        assertTrue(
+            unlisted.isEmpty(),
+            "WARN, ERROR and INFO calls that log an exception message: log the class and pass the message through " +
+                "LogPath.atDebug(...).\n" + unlisted.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun `the message baseline lists no site that no longer exists`() {
+        val stale = unlisted(baseline(MESSAGE_BASELINE), scanMessages(repositoryCore()))
+        assertTrue(stale.isEmpty(), "Remove from $MESSAGE_BASELINE (converted or gone):\n" + stale.joinToString("\n"))
+    }
+
+    @Test
+    fun `every entry of the message baseline stands under a reason`() {
+        var reason = false
+        val bare =
+            resource(MESSAGE_BASELINE).filter { line ->
+                if (line.isBlank()) reason = false
+                if (line.startsWith("#")) reason = true
+                line.isNotBlank() && !reason
+            }
+        assertEquals(emptyList(), bare, "each block of entries needs a comment line above it that says why it may stay")
+    }
+
     private fun scanFixture(
         relative: String,
         source: String,
-    ): List<String> {
+    ): List<String> = scan(fixture(relative, source))
+
+    private fun scanMessageFixture(
+        relative: String,
+        source: String,
+    ): List<String> = scanMessages(fixture(relative, source))
+
+    private fun fixture(
+        relative: String,
+        source: String,
+    ): Path {
         val root = Files.createTempDirectory(scratch, "fixture")
         val file = root.resolve(relative)
         Files.createDirectories(file.parent)
         Files.writeString(file, source)
-        return scan(root)
+        return root
     }
 
     private fun unlisted(
@@ -149,11 +240,11 @@ class LogPathGuardTest {
         }
     }
 
-    private fun baseline(): List<String> =
-        checkNotNull(javaClass.getResourceAsStream("/log-path-guard-baseline.txt")) { "baseline missing" }
-            .bufferedReader()
-            .readLines()
-            .filter { it.isNotBlank() && !it.startsWith("#") }
+    private fun baseline(name: String = "log-path-guard-baseline.txt"): List<String> =
+        resource(name).filter { it.isNotBlank() && !it.startsWith("#") }
+
+    private fun resource(name: String): List<String> =
+        checkNotNull(javaClass.getResourceAsStream("/$name")) { "$name missing" }.bufferedReader().readLines()
 
     private fun repositoryCore(): Path {
         var d: Path? = Path.of(System.getProperty("user.dir")).toAbsolutePath()
@@ -164,7 +255,14 @@ class LogPathGuardTest {
         error("core/ not found above ${System.getProperty("user.dir")}")
     }
 
-    private fun scan(root: Path): List<String> =
+    private fun scan(root: Path): List<String> = scanMain(root, ::findings)
+
+    private fun scanMessages(root: Path): List<String> = scanMain(root, ::messageFindings)
+
+    private fun scanMain(
+        root: Path,
+        findingsOf: (String, String) -> List<String>,
+    ): List<String> =
         Files.walk(root).use { files ->
             files
                 .filter { it.toString().endsWith(".kt") }
@@ -172,7 +270,7 @@ class LogPathGuardTest {
                 .filter { "/src/main/" in "/$it" && "/build/" !in "/$it" }
                 .toList()
         }.sorted().flatMap { relative ->
-            findings(relative, Files.readString(root.resolve(relative)))
+            findingsOf(relative, Files.readString(root.resolve(relative)))
         }
 
     // `LogPath.warn(log, format, ...)` (and error, info) is a call too: its arguments are checked like those of `log.warn`.
@@ -180,6 +278,9 @@ class LogPathGuardTest {
     private val identifier = Regex("""\b[A-Za-z_][A-Za-z0-9_]*\b""")
     private val camelBoundary = Regex("""_|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])""")
     private val pathComponents = setOf("path", "dir", "file", "folder", "root", "target", "trigger")
+
+    private val messageRead = Regex("""\.\s*(?:message|localizedMessage)\b(?!\s*\()""")
+    private val safeCall = Regex("""\b(?:LogPath\.atDebug|HistorySanitizer\.message)\(""")
 
     // An identifier names a path when one of its camelCase components is path-like (`remotePath`, `syncRoot`,
     // `fileName`, `ROOT_DIR`), or it is the bare word `name`.
@@ -194,14 +295,40 @@ class LogPathGuardTest {
         relative: String,
         text: String,
     ): List<String> =
+        calls(relative, text) { code, helper ->
+            arguments(code).drop(if (helper) 1 else 0).any { argument -> namesPath(argument) && "LogPath." !in argument }
+        }
+
+    private fun messageFindings(
+        relative: String,
+        text: String,
+    ): List<String> = calls(relative, text) { code, _ -> messageRead.containsMatchIn(withoutSafeCalls(code)) }
+
+    private fun calls(
+        relative: String,
+        text: String,
+        isFinding: (code: String, helper: Boolean) -> Boolean,
+    ): List<String> =
         callStart.findAll(text).mapNotNull { m ->
             val lineStart = text.lastIndexOf('\n', m.range.first) + 1
             if (text.substring(lineStart, m.range.first).trimStart().let { it.startsWith("*") || it.startsWith("//") }) return@mapNotNull null
             val (end, code) = callBody(text, m.range.last + 1)
-            val helper = text.startsWith("LogPath.", m.range.first)
-            if (!arguments(code).drop(if (helper) 1 else 0).any { argument -> namesPath(argument) && "LogPath." !in argument }) return@mapNotNull null
+            if (!isFinding(code, text.startsWith("LogPath.", m.range.first))) return@mapNotNull null
             "$relative|" + text.substring(m.range.first, end).replace(Regex("""\s+"""), " ")
         }.toList()
+
+    // The code without the calls that may take a message, each cut out up to its matching ")".
+    private fun withoutSafeCalls(code: String): String {
+        val call = safeCall.find(code) ?: return code
+        var depth = 1
+        var end = call.range.last + 1
+        while (end < code.length && depth > 0) {
+            if (code[end] == '(') depth++
+            if (code[end] == ')') depth--
+            end++
+        }
+        return code.substring(0, call.range.first) + withoutSafeCalls(code.substring(end))
+    }
 
     // The arguments of a call: its code split at the commas outside every nested call and lambda.
     private fun arguments(code: String): List<String> {
@@ -231,6 +358,10 @@ class LogPathGuardTest {
         text: String,
         from: Int,
     ): Pair<Int, String> = CodeScan(text, from).run()
+
+    private companion object {
+        const val MESSAGE_BASELINE = "log-message-guard-baseline.txt"
+    }
 
     private class CodeScan(
         private val text: String,

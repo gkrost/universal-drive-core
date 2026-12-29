@@ -1,5 +1,7 @@
 package org.krost.unidrive.engine
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -20,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.slf4j.LoggerFactory
 
 /**
  * The provider's references of a view, kept in memory: single flight, a TTL, stale while revalidate, a bound on the
@@ -561,5 +564,30 @@ class ViewCacheTest {
             val none = cache.page(ViewKind.FAVORITES, offset = 0, limit = 50)
             assertTrue(none.end)
             assertEquals(ViewState.UNAVAILABLE, none.state)
+        }
+
+    @Test
+    fun `a failed refresh logs the class and keeps the message for debug`() =
+        runTest {
+            val logger = LoggerFactory.getLogger(ViewCache::class.java) as ch.qos.logback.classic.Logger
+            val level = logger.level
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            logger.level = ch.qos.logback.classic.Level.DEBUG
+            try {
+                provider.failure = IOException("cannot read plan.txt")
+                cache().get(recents)
+                runCurrent()
+
+                val lines = appender.list.map { it.level.toString() to it.formattedMessage }
+                val line = lines.single { it.first == "WARN" }.second
+                assertTrue("IOException" in line, line)
+                assertFalse("plan.txt" in line, line)
+                assertTrue(lines.any { it.first == "DEBUG" && "plan.txt" in it.second }, lines.toString())
+            } finally {
+                logger.detachAppender(appender)
+                logger.level = level
+                appender.stop()
+            }
         }
 }

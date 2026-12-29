@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.StateChangeStamp
 import org.slf4j.Logger
@@ -115,7 +116,7 @@ internal class UploadSnapshotCache(
             val message = e.message
             val now = clock()
             if (message != lastWarnCause || now - lastWarnAtMs >= WARN_INTERVAL_MS) {
-                log.warn("upload health unavailable: {}", message)
+                LogPath.warn(log, "upload health unavailable: {}: {}", e.javaClass.simpleName, LogPath.atDebug(message))
                 lastWarnCause = message
                 lastWarnAtMs = now
             }

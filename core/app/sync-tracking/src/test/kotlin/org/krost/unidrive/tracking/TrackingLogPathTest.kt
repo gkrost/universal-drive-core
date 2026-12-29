@@ -321,4 +321,18 @@ class TrackingLogPathTest {
             hash = null,
             mimeType = null,
         )
+
+    @Test
+    fun `an expired cursor logs the class at warn and the message at debug`() {
+        seed()
+        provider.expiredCursor = provider.nextCursor
+
+        seed()
+
+        val warn = line(engineAppender, "WARN", "Delta cursor expired")
+        assertTrue("DeltaCursorExpiredException" in warn, warn)
+        assertFalse("simulated" in warn, warn)
+        val debug = line(engineAppender, "DEBUG", "Delta cursor expired")
+        assertTrue("simulated 410 Gone" in debug, debug)
+    }
 }

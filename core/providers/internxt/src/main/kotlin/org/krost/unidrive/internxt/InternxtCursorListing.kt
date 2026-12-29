@@ -16,6 +16,7 @@ import org.krost.unidrive.internxt.model.InternxtFile
 import org.krost.unidrive.internxt.model.InternxtFolder
 import org.krost.unidrive.internxt.model.InternxtJson
 import org.krost.unidrive.internxt.model.SyncPage
+import org.krost.unidrive.io.LogPath
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -457,15 +458,17 @@ private suspend fun leaveCursorAfter(
     if (times >= FAILURES_BEFORE_FALLBACK) {
         val fallback = unfilteredPositionAfter(cursor)
         if (fallback != null) {
-            log.info(
+            LogPath.info(
+                log,
                 "The {} listing failed {} times in a row on the same cursor (updatedAt {}) with {}: leaving the cursor, " +
-                    "continuing from updatedAt {} without the status filter and skipping the rows that are not live. Last error: {}",
+                    "continuing from updatedAt {} without the status filter and skipping the rows that are not live. Last error: {}: {}",
                 stream,
                 times,
                 instantOfCursor(cursor),
                 if (kind == "408") "HTTP 408" else "a server-side failure (HTTP ${e.statusCode})",
                 fallback.since,
-                e.message,
+                e.javaClass.simpleName,
+                LogPath.atDebug(e.message),
             )
             onPosition(fallback)
             return fallback

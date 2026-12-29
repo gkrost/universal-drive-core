@@ -1,6 +1,7 @@
 package org.krost.unidrive.internxt
 
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.io.LogPath
 
 // The finishUpload idempotency types and the commit-recovery helpers around commitWithRetry, kept out of
 // InternxtProvider (size ratchet, #534).
@@ -156,7 +157,13 @@ private fun bridgeLookupFailed(
     fileId: String,
     e: Exception,
 ): Boolean {
-    finishUploadLog.warn("reconcile: bridge info for candidate fileId={} failed ({}); not adopting it", fileId, e.message)
+    LogPath.warn(
+        finishUploadLog,
+        "reconcile: bridge info for candidate fileId={} failed ({}: {}); not adopting it",
+        fileId,
+        e.javaClass.simpleName,
+        LogPath.atDebug(e.message),
+    )
     return false
 }
 

@@ -1,5 +1,8 @@
 package org.krost.unidrive.sync
 
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import kotlin.test.assertFalse
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.SyncAction
@@ -13,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.slf4j.LoggerFactory
 
 /**
  * gkrost/unidrive-cli#575: against a provider that declares ImplicitFolders (S3), a folder that gets a file in the same pass is
@@ -181,5 +185,31 @@ class ImplicitFoldersTest {
 
             assertEquals(n, provider.implicitFolderCalls.size, "every folder holds its file, so no marker")
             assertTrue(implicit.pathChecks <= 8L * n, "path checks ${implicit.pathChecks} for $n sibling folders must stay near $n x depth")
+        }
+
+    @Test
+    fun `a folder that could not be kept is named by hash and its failure by class`() =
+        runTest {
+            Files.createDirectories(syncRoot.resolve("Bilder"))
+            db.upsertEntry(folderRow("/Bilder"))
+            provider.listChildrenThrow["/Bilder"] = java.io.IOException("cannot list Bilder")
+            val logger = LoggerFactory.getLogger(ImplicitFolders::class.java) as ch.qos.logback.classic.Logger
+            val level = logger.level
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            logger.addAppender(appender)
+            logger.level = ch.qos.logback.classic.Level.DEBUG
+            try {
+                ImplicitFolders().keepEmptied(provider, listOf(SyncAction.DeleteRemote("/Bilder/x.jpg")), db, PlaceholderManager(syncRoot))
+
+                val lines = appender.list.map { it.level.toString() to it.formattedMessage }
+                val line = lines.single { it.first == "WARN" }.second
+                assertTrue("IOException" in line, line)
+                assertFalse("Bilder" in line, line)
+                assertTrue(lines.any { it.first == "DEBUG" && "Bilder" in it.second }, lines.toString())
+            } finally {
+                logger.detachAppender(appender)
+                logger.level = level
+                appender.stop()
+            }
         }
 }
