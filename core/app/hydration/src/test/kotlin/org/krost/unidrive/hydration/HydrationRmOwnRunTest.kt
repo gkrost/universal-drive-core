@@ -4,8 +4,8 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.PermanentUploadFailureException
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.time.Instant
@@ -27,7 +27,7 @@ class HydrationRmOwnRunTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
     )
 
     private suspend fun emptyFolderTree(): Env {
@@ -36,14 +36,14 @@ class HydrationRmOwnRunTest {
         val db = StateDatabase(TestScratch.directory("ud-952-db").resolve("state.db"))
         db.initialize()
         val engine =
-            testSyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-952-root"),
                 cacheRoot = TestScratch.directory("ud-952-cache"),
                 cacheKey = "ud-952-isolated-profile",
             )
-        engine.syncOnce()
+        engine.enumerateRemoteIntoState(reset = false)
         return Env(provider, db, engine)
     }
 

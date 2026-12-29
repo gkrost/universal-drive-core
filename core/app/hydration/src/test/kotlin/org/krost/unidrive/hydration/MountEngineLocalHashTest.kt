@@ -5,7 +5,6 @@ import org.krost.unidrive.*
 import org.krost.unidrive.engine.FileEventTally
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -19,7 +18,7 @@ import org.krost.unidrive.testing.TestScratch
  * archive#396: the local hash the mount operations record (moved here from `SyncEngineLocalHashTest`
  * with the operations, archive#560 U3). A write-back through the cache and a mount-mode re-download must
  * record the hash of the bytes they just sent or placed, so LocalScanner's touch check never pairs
- * stale bytes with fresh stats. Driven end to end on the mount front-end of a `SyncEngine` host with
+ * stale bytes with fresh stats. Driven end to end on the mount front-end of its host with
  * a fake hashless provider.
  */
 class MountEngineLocalHashTest {
@@ -44,7 +43,7 @@ class MountEngineLocalHashTest {
     // The scanner captures provider.hashAlgorithm() at construction, so build the engine
     // only after a test has finished configuring the provider.
     private fun engine(cacheRoot: Path? = null) =
-        testSyncEngine(
+        testHost(
             provider = provider,
             db = db,
             syncRoot = syncRoot,
@@ -74,19 +73,6 @@ class MountEngineLocalHashTest {
             .digest(Files.readAllBytes(path))
             .joinToString("") { "%02x".format(it) }
 
-    /** Initial sync that downloads [name] with [content], leaving a synced row and a stored cursor. */
-    private suspend fun downloadFile(
-        eng: SyncEngine,
-        name: String,
-        content: ByteArray,
-        hash: String? = null,
-    ) {
-        provider.files["/$name"] = content
-        provider.deltaItems = listOf(remoteFile("/$name", content.size.toLong(), hash = hash))
-        eng.syncOnce()
-        assertTrue(Files.exists(syncRoot.resolve(name)), "precondition: $name was downloaded")
-    }
-
     // archive#337: an upload row takes the file's stats after the transfer, so an edit that lands
     // mid-upload is already in the baseline. Its hash must not be recorded too.
     private fun editDuringUpload(edited: ByteArray) {
@@ -106,7 +92,7 @@ class MountEngineLocalHashTest {
             // touch shield from every mount-edited file.
             val eng = engine()
             provider.deltaItems = emptyList()
-            eng.syncOnce()
+            eng.enumerateRemoteIntoState(reset = false)
             // archive#319: the write-back requires the row the FUSE create flow wrote
             // (HydrationImpl.create) — a row-less upload is refused so it cannot
             // resurrect a vanished path. Seed the never-uploaded row here.
@@ -151,12 +137,10 @@ class MountEngineLocalHashTest {
             val cacheRoot = TestScratch.directory("ud-396-hyd-cache")
             val eng = engine(cacheRoot)
             val first = ByteArray(1024) { ((it * 3) and 0xff).toByte() }
-            downloadFile(eng, "doc.bin", first)
-            // Mount mode: the row is served from the daemon cache and nothing is in the sync
-            // root (a row describing a sync-root file keeps its hash in ensureHydrated — the
-            // sync-root bytes are unchanged, so the recorded hash still describes them).
-            db.upsertEntry(assertNotNull(db.getEntry("/doc.bin")).copy(localMtime = null, localSize = null))
-            Files.deleteIfExists(syncRoot.resolve("doc.bin"))
+            provider.files["/doc.bin"] = first
+            provider.deltaItems = listOf(remoteFile("/doc.bin", first.size.toLong()))
+            eng.enumerateRemoteIntoState(reset = false)
+            eng.ensureHydrated("/doc.bin")
             val staleHash = assertNotNull(db.getEntry("/doc.bin")).localHash
             assertNotNull(staleHash)
 
@@ -177,7 +161,7 @@ class MountEngineLocalHashTest {
         runTest {
             val eng = engine()
             provider.deltaItems = emptyList()
-            eng.syncOnce()
+            eng.enumerateRemoteIntoState(reset = false)
             // archive#319: the write-back requires the row the FUSE create flow wrote.
             seedLocalOnlyRow("/local.txt")
             val cacheCopy = TestScratch.directory("ud-396-wb-race").resolve("local.txt")
@@ -203,7 +187,7 @@ class MountEngineLocalHashTest {
             provider.reportSentSha256 = { bytes -> "marker-${bytes.size}" }
             val eng = engine()
             provider.deltaItems = emptyList()
-            eng.syncOnce()
+            eng.enumerateRemoteIntoState(reset = false)
             seedLocalOnlyRow("/local.txt")
             val cacheCopy = TestScratch.directory("ud-1406-wb").resolve("local.txt")
             Files.writeString(cacheCopy, "written through the mount, hashed only as it was sent")

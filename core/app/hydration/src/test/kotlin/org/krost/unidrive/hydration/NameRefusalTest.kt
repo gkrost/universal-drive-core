@@ -13,8 +13,8 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -155,7 +155,7 @@ class NameRefusalTest {
 
     private lateinit var provider: NameRuleProvider
     private lateinit var db: StateDatabase
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private lateinit var hydration: HydrationImpl
     private val events = mutableListOf<HydrationEvent>()
     private lateinit var collector: Job
@@ -165,7 +165,7 @@ class NameRefusalTest {
         provider = NameRuleProvider()
         db = StateDatabase(dbPath = TestScratch.directory("ud-name-db").resolve("state.db"), inMemory = true)
         db.initialize()
-        engine = testSyncEngine(provider = provider, db = db, syncRoot = TestScratch.directory("ud-name-sync"), cacheRoot = TestScratch.directory("ud-name-cache"))
+        engine = testHost(provider = provider, db = db, syncRoot = TestScratch.directory("ud-name-sync"), cacheRoot = TestScratch.directory("ud-name-cache"))
         hydration =
             HydrationImpl(
                 syncEngine = engine,

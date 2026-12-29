@@ -24,11 +24,11 @@ import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.RemoteContentRefusedForVersionException
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.engine.MountHost
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -674,7 +674,7 @@ internal class HydrationTestEnv(
     val hydration: HydrationImpl
 
     /** The engine under the hydration layer (the mount's guard, its ignore rules). */
-    val engine: SyncEngine
+    val engine: MountHost
 
     /** archive#778: the mount's pause gate (the daemon's `daemon.pause` state). */
     val pause: PauseGate
@@ -700,7 +700,7 @@ internal class HydrationTestEnv(
                 topLevelNames = { db.listDirectChildren("").map { it.path.removePrefix("/") } },
                 ignoreCase = false,
             )
-        engine = testSyncEngine(
+        engine = testHost(
             provider = fakeProvider,
             db = db,
             syncRoot = TestScratch.directory("unidrive-hydration-sync"),
@@ -1018,7 +1018,7 @@ internal class HydrationTestEnv(
 
     inner class SyncEngineFacade internal constructor(
         private val fakeProvider: MinimalFakeProvider,
-        private val syncEngine: SyncEngine,
+        private val syncEngine: MountHost,
     ) {
         fun seedRemoteContent(path: String, content: String) {
             fakeProvider.seedContent(path, content)
