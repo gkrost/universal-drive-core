@@ -43,6 +43,7 @@ import org.krost.unidrive.engine.localNameIssue
 import org.krost.unidrive.engine.idIndex
 import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.model.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -1541,17 +1542,11 @@ open class SyncEngine(
                         if (applied) appliedCounts.merge(label, 1, Int::plus)
                         consecutiveFailures = 0
                     } catch (e: AuthenticationException) {
-                        // UD-253: include exception class + full stack for auth failures.
+                        // UD-253: auth failures log the exception class, and the full stack at DEBUG.
                         // UD-203: append `requestId=<id>` when the provider's exception
                         // carries one, so the ERROR log line points at a Graph / S3 /
                         // Internxt support trace.
-                        log.error(
-                            "Authentication failed, stopping sync: {}: {}{}",
-                            e.javaClass.simpleName,
-                            e.message,
-                            org.krost.unidrive.requestIdSuffix(e),
-                            e,
-                        )
+                        LogPath.error(log, "Authentication failed, stopping sync: {}: {}{}", e.nameAndStatus(), LogPath.atDebug(e.message), org.krost.unidrive.requestIdSuffix(e), LogPath.atDebug(e))
                         throw e
                     } catch (e: CancellationException) {
                         // A stop is not a failure of this action: no failure count, log line or failure-log entry.
@@ -2017,8 +2012,7 @@ open class SyncEngine(
         val text = what.replaceFirstChar { it.uppercaseChar() } + " failed for {}: {}: {}"
         val standIn = action is SyncAction.DownloadContent && restoreToPlaceholder(action.path, action.remoteItem)
         // archive#530: one WARN line, the stack trace at DEBUG. #1161: the cloud path is named only as its LogPath hash.
-        log.warn(if (standIn) "$text — left a 0-byte stand-in at the path; the next pass retries" else text, LogPath.of(action.path), e.javaClass.simpleName, e.message)
-        log.debug(text, action.path, e.javaClass.simpleName, e.message, e)
+        LogPath.warn(log, if (standIn) "$text — left a 0-byte stand-in at the path; the next pass retries" else text, LogPath.hashed(action.path), e.nameAndStatus(), LogPath.atDebug(e.message), LogPath.atDebug(e))
         reporter.onWarning("Failed: ${action.path} - ${e.message}")
         logFailure(action, e)
     }
@@ -2300,11 +2294,13 @@ open class SyncEngine(
                 // provider doesn't support it), fall back to an empty set so
                 // resolveSlice() derives alias context from each page's own items
                 // (pre-fix behaviour — still better than crashing the sync).
-                log.warn(
-                    "#115: preliminary root-children listing failed ({}); " +
+                LogPath.warn(
+                    log,
+                    "#115: preliminary root-children listing failed ({}: {}); " +
                         "XDG aliasing may not fire for streaming pages whose canonical " +
                         "folder entry falls on a later page.",
-                    e.message,
+                    e.nameAndStatus(),
+                    LogPath.atDebug(e.message),
                 )
                 emptySet()
             }
@@ -3043,7 +3039,7 @@ open class SyncEngine(
         } catch (e: AuthenticationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Conflict copy {} was kept locally but not uploaded yet: {}", keptLocalEdit, e.message)
+            LogPath.warn(log, "Conflict copy {} was kept locally but not uploaded yet: {}: {}", LogPath.hashed(keptLocalEdit), e.nameAndStatus(), LogPath.atDebug(e.message))
         }
     }
 
@@ -4022,10 +4018,12 @@ open class SyncEngine(
                     // issuing mkdirs (remote writes during teardown, the 409s this avoids).
                     throw e
                 } catch (e: Exception) {
-                    log.warn(
-                        "#116 fast-bootstrap: root-children listing failed ({}); " +
+                    LogPath.warn(
+                        log,
+                        "#116 fast-bootstrap: root-children listing failed ({}: {}); " +
                             "matching top-level folders will fall back to mkdir (may 409).",
-                        e.message,
+                        e.nameAndStatus(),
+                        LogPath.atDebug(e.message),
                     )
                     emptyMap()
                 }
@@ -4187,13 +4185,7 @@ open class SyncEngine(
                         try {
                             semaphore.withPermit { applyCreateRemoteFolder(action) }
                         } catch (e: AuthenticationException) {
-                            log.error(
-                                "Authentication failed, stopping sync: {}: {}{}",
-                                e.javaClass.simpleName,
-                                e.message,
-                                org.krost.unidrive.requestIdSuffix(e),
-                                e,
-                            )
+                            LogPath.error(log, "Authentication failed, stopping sync: {}: {}{}", e.nameAndStatus(), LogPath.atDebug(e.message), org.krost.unidrive.requestIdSuffix(e), LogPath.atDebug(e))
                             throw e
                         } catch (e: CancellationException) {
                             // A sibling's auth failure or a stop cancels this create; it did not fail.

@@ -10,6 +10,7 @@ import org.krost.unidrive.engine.FileEvents
 import org.krost.unidrive.internxt.model.BucketEntry
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.withLocalIoRetry
+import org.krost.unidrive.nameAndStatus
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -200,7 +201,13 @@ internal class InternxtSmallUpload(
         try {
             withContext(Dispatchers.IO) { store().write(job.pathHash, record) }
         } catch (e: IOException) {
-            log.warn("could not record the finished commit of {} ({}); continuing, the upload does not depend on it", LogPath.of(job.remotePath), e.message ?: e.javaClass.simpleName)
+            LogPath.warn(
+                log,
+                "could not record the finished commit of {} ({}: {}); continuing, the upload does not depend on it",
+                LogPath.hashed(job.remotePath),
+                e.nameAndStatus(),
+                LogPath.atDebug(e.message),
+            )
         }
         return entry to record
     }

@@ -1,0 +1,64 @@
+# Sites that read an exception message in a WARN, ERROR or INFO line outside LogPath.atDebug, as <file>|<call>,
+# in blocks that each start with the reason. Only ever shrinks.
+
+# Local database error: the message comes from SQLite, the history.db or state.db file layer, or names the state database that was moved aside.
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.info("daemon: could not move the corrupt state.db at {} aside: {}", dbPath, moveFailure.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.warn("daemon: {}", recovery.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.warn("Strict-name blocks could not be reconciled at start: {}", e.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.warn("transfer history unavailable for profile '{}' ({}: {}); the daemon runs without it", profileName, e.javaClass.simpleName, e.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.warn("closing the transfer history of profile '{}' failed: {}", profileName, e.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/HistoryRpcHandler.kt|log.warn("history.list: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/HistoryRpcHandler.kt|log.warn("history.retry: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/HistoryRpcHandler.kt|log.warn("history.report: reading history.db failed ({}: {})", e.javaClass.simpleName, e.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ScanStaging.kt|log.info("Opening {} failed ({})", file, e.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/StateDatabase.kt|log.info("Opening {} failed ({})", dbPath, e.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/UploadHandleBook.kt|log.warn("records of client upload handles not written, kept for the next flush: {}", e.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/telemetry/BatchingWriter.kt|log.warn("{} for {} could not answer the op: {}", logLabel, profile, e.message ?: e.javaClass.simpleName)
+
+# Local file of the engine: the metrics file, the coroutine dump and its JVM probes, the user-dirs file.
+app/cli/src/main/kotlin/org/krost/unidrive/cli/CoroutineDebug.kt|log.warn("could not install the coroutine debug probes; dumps are unavailable: {}", it.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/CoroutineDebug.kt|log.warn("coroutine dump failed: {}", e.message)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/MetricsRpcHandler.kt|log.warn("metrics.query: the metrics file cannot be read ({}: {})", e.javaClass.simpleName, e.message)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/XdgUserDirs.kt|getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
+
+# The message quotes only the exclude pattern, which the same line already shows.
+app/sync/src/main/kotlin/org/krost/unidrive/sync/ExcludePatterns.kt|log.warn("Invalid exclude pattern '{}', skipping: {}", pattern, failure.message)
+
+# The message is built in the Internxt code from a stream name, folder uuid, route, field names, a decoder class and an HTTP status, never from a response body.
+providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.info("{}; the poll falls back to the offset listing", e.message)
+providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.warn("{} (server request id {}); dropping its descendants this pass", e.message, e.requestId ?: "not sent")
+providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.warn("{}; falling back to the offset listing", e.message)
+
+# The message of a failed token refresh: it comes from the sign-in endpoint, the network or the refresh deadline, and names no cloud path.
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh stalled past the latch deadline: {}. Treating as retryable, not expired.", e.message, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh hit a transient network failure: {}: {}. Treating as retryable, not expired.", failure.errorClass, failure.message, e, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh failed: {}: {}. User will be prompted to re-authenticate.", failure.errorClass, failure.message, e, )
+
+# converted separately: the OneDrive provider.
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Graph delta parse failed after {} attempts at {}: {}", attempt, url.substringBefore('?').takeLast(60), e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Graph delta parse failed (attempt {}/{}), retrying in {}ms: {}", attempt, maxAttempts, backoff, e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Graph delta I/O failed (attempt {}/{}), retrying in {}ms: {}", attempt, maxAttempts, backoff, e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn( "Download itemId={} returned an HTML page instead of bytes — re-resolving the " + "download URL and retrying once: {}", itemId, e.message, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Graph download failed after {} attempts for itemId={}: {}", flakeAttempts, itemId, e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn( "Graph download failed (attempt {}/{}), retrying in {}ms: {}", flakeAttempts, MAX_FLAKE_ATTEMPTS, backoff, e.message, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.info( "Upload session status probe for {} failed ({}); keeping the session and asking again (retry {} of {})", remotePath, probe.failure.message, attempt + 1, CHUNK_RETRY_DELAYS_MS.lastIndex, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.info( "Chunk upload {}-{}/{} broke off ({}); probing the session and sending the chunk again (retry {} of {})", currentOffset, endByte, fileSize, e.message, attempt + 1, CHUNK_RETRY_DELAYS_MS.lastIndex, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("{} ({})", e.message, e.reason)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.info("Upload session status probe at offset {} broke off ({}); retrying the chunk from the offset it had", currentOffset, e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.info("Upload session status probe at offset {} broke off ({}); retrying the chunk from the offset it had", currentOffset, e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Failed to parse sharing link response: {}", e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Failed to create subscription: {}", e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Failed to renew subscription: {}", e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Failed to delete subscription: {}", e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OAuthService.kt|log.warn("$label: auth POST failed after {} attempts: {}", attempt, e.message)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OAuthService.kt|log.warn( "$label: auth POST failed (attempt {}/{}), retrying in {}ms: {}", attempt, MAX_AUTH_FLAKE_ATTEMPTS, backoffMs, e.message, )
+
+# converted separately: these files move to :app:daemon.
+app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuth.kt|log.error(e.message)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt|log.warn("IPC: reply write failed for id={}, closing the connection: {}", connId, e.message)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt|log.warn("IPC: post-reply hook for connId={} threw: {}", connId, e.message)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/PresenceProofs.kt|log.warn("presence: the anchor cannot be written: {}", e.message)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/SubscriptionRenewalScheduler.kt|log.warn("Scheduled webhook renewal failed for profile {}: {}", profileName, e.message)
+
+# The message is the engine's own text, "Stopping sync after N consecutive failures": no path, and it is the line's reason.
+app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|LogPath.error(log, "Stopping sync pass: {} (last on {}) — treating as upstream outage", deferredStreak.failure?.message, LogPath.hashed(action.path))

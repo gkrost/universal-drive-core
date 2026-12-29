@@ -374,6 +374,21 @@ class InternxtLogPathTest {
             }
         }
 
+    @Test
+    fun `a failed meta read shows the status on the warn and keeps the message for debug`() =
+        withDrive(keepOverwritten = true) { _, provider, tmp ->
+            withProviderLog { appender ->
+                // the drive holds no such file: the meta read is refused, the replace after it too
+                runCatching { provider.upload(local(tmp), "/report.bin", existingRemoteId = "gone-1", onProgress = null) }
+
+                val warn = appender.warns().single { "keep_overwritten: getFileMeta" in it }
+                assertTrue("InternxtApiException 404" in warn, warn)
+                assertFalse("API error" in warn, warn)
+                val debug = appender.debugs().single { "keep_overwritten: getFileMeta" in it }
+                assertTrue("API error" in debug, debug)
+            }
+        }
+
     // ---- keep_overwritten: the archive rename -------------------------------------------------------------------------
 
     @Test

@@ -69,7 +69,7 @@ internal class PinDownloads(
                 return
             }
             val n = failures.merge(path, 1, Int::plus) ?: 1
-            if (n == 1) log.warn("pinned file {} not downloaded: {}", LogPath.of(path), r.error.message)
+            if (n == 1) log.warn("pinned file {} not downloaded: {}", LogPath.of(path), r.error.javaClass.simpleName)
             log.debug("pinned file {} not downloaded ({} of {}): {}", path, n, MAX_FAILURES, r.error.message)
         }
     }

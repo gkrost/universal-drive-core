@@ -9,6 +9,7 @@ import org.krost.unidrive.DeltaCursorExpiredException
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
@@ -886,7 +887,12 @@ class RemoteGather(
             // persisted cursor and re-enumerate the FULL inventory from a null cursor
             // (incremental = false), so genuine deletes during the stale window are
             // reaped and unchanged paths are not.
-            log.warn("#110: delta cursor expired ({}); clearing it and re-enumerating the full inventory.", e.message)
+            LogPath.warn(
+                log,
+                "#110: delta cursor expired ({}: {}); clearing it and re-enumerating the full inventory.",
+                e.nameAndStatus(),
+                LogPath.atDebug(e.message),
+            )
             cursorState.setDeltaCursor("")
             // Abandon the stale scan context and start a fresh one for the full re-enum.
             db.completeScan(scanId)

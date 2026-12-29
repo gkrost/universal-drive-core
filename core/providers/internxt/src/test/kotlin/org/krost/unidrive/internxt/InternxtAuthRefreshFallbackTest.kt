@@ -3,6 +3,8 @@ package org.krost.unidrive.internxt
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.krost.unidrive.AuthenticationException
@@ -120,6 +122,28 @@ class InternxtAuthRefreshFallbackTest {
             }
         } finally {
             logger.detachAppender(appender)
+            appender.stop()
+        }
+    }
+
+    @Test
+    fun `the fallback warns with the class and keeps the server text for debug`() {
+        val logger = LoggerFactory.getLogger(AuthService::class.java) as ch.qos.logback.classic.Logger
+        val level = logger.level
+        val appender = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(appender)
+        logger.level = ch.qos.logback.classic.Level.DEBUG
+        try {
+            withAuth(jwtWithExp(inTwoHours()), listOf(transient)) { auth -> auth.getValidCredentials() }
+
+            val lines = appender.list.map { it.level.toString() to it.formattedMessage }
+            val line = lines.single { it.first == "WARN" }.second
+            assertTrue("TransientNetworkException" in line, line)
+            assertFalse("bad gateway" in line, line)
+            assertTrue(lines.any { it.first == "DEBUG" && "bad gateway" in it.second }, lines.toString())
+        } finally {
+            logger.detachAppender(appender)
+            logger.level = level
             appender.stop()
         }
     }

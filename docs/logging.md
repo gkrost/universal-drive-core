@@ -31,6 +31,9 @@ timed out) logs the same line at DEBUG, ending `, cancelled by a failing sibling
 metrics: the sibling's own failure is the WARN to read (#1387). A cancel by the caller, a shutdown, the upload watchdog's
 cut and the attempt's own timeout stay WARN.
 
+An exception's message can quote a path, so a WARN, ERROR or INFO line names the exception's class and the message goes to
+the DEBUG line beside it (`LogPath.atDebug`); `log-message-guard-baseline.txt` lists the lines that keep it, each block with its reason.
+
 ## Wall clocks
 
 The log's timestamps are local: logback renders the file pattern's `%d` (`yyyy-MM-dd HH:mm:ss.SSS`) in the JVM's default
