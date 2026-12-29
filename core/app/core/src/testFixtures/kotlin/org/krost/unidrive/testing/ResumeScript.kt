@@ -28,8 +28,9 @@ class ScriptedAnswer(
 
 /**
  * The content host of a resume contract, independent of the transport: each provider module turns a [ScriptedAnswer]
- * into a response of its own fake. The first request's body breaks after [breakAt] bytes (its announced length is the
- * whole object); every later request is answered by [reply] when it carries `Range`, and with the whole object when not.
+ * into a response of its own fake. The first request's body breaks after at most [breakAt] bytes, as soon as the partial
+ * file holds some ([StagedReset]; its announced length is the whole object), so a test takes the offset of the retry from
+ * [stagedAtRequest] and never from [breakAt]; every later request is answered by [reply] when it carries `Range`, and with the whole object when not.
  * [content] is what the host stores (Internxt: the ciphertext), so a Range offset is an offset into it.
  */
 class ResumeScript(

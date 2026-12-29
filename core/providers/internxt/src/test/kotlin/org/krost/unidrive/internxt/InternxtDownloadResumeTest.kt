@@ -41,7 +41,7 @@ import kotlin.test.assertTrue
  * result: the kept prefix is re-encrypted into the digest, so a prefix that is not the bytes of this version fails the hash.
  *
  * Driven through the provider, so the real retry (`retryShardCommit`: bridge info, key and IV again, a fresh cipher) runs;
- * only the transport is faked. The fake storage host breaks the first body after [breakAt] bytes.
+ * only the transport is faked. The fake storage host breaks the first body after at most [breakAt] bytes.
  */
 class InternxtDownloadResumeTest {
     private val fileUuid = "file-uuid-1"

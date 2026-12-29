@@ -46,7 +46,7 @@ import kotlin.test.assertTrue
  * `Range` request against the download URL, instead of starting from byte 0. The size check and the quickXorHash check run
  * over the whole result, so a resume that is wrong fails closed.
  *
- * The fake CDN breaks the first body after [BREAK_AT] bytes and then behaves as each test says.
+ * The fake CDN breaks the first body after at most [BREAK_AT] bytes and then behaves as each test says.
  */
 class OneDriveDownloadResumeTest {
     private val itemId = "item-1"

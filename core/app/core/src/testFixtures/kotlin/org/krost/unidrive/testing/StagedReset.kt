@@ -17,7 +17,7 @@ class StagedReset(
 ) {
     @Volatile private var lapse: IllegalStateException? = null
 
-    /** Sends the first [upTo] bytes of the body through [write] (a range of it) and returns when the file holds bytes; the caller then resets. */
+    /** Sends at most the first [upTo] bytes of the body through [write] (a range of it) and returns once the file holds bytes; the caller then resets. */
     suspend fun sendUntilStaged(
         upTo: Int,
         write: suspend (from: Int, to: Int) -> Unit,
