@@ -15,7 +15,7 @@ object PerScanMdc : AbstractCoroutineContextElement(Key) {
     object Key : CoroutineContext.Key<PerScanMdc>
 
     /** The [MDCContext] to run a scan of [scanId] in: the carried one with the id added, or the thread's MDC for a daemon; null when neither applies. */
-    internal fun scanContext(
+    fun scanContext(
         context: CoroutineContext,
         scanId: String,
     ): MDCContext? {

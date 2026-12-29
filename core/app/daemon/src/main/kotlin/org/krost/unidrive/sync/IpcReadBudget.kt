@@ -45,7 +45,7 @@ internal object IpcReadBudget {
 
     // The wire member of a locate's ids: HydrationIpcHandler.locateReply reads request.strings("remote_ids") and the
     // corpus fixture hydration.locate.ndjson spells it (ipc-write-protocol.md: members besides remote_ids are
-    // ignored). :app:sync must not depend on :app:hydration (checkModuleEdges), so the name lives here once, and the
+    // ignored). :app:daemon must not depend on :app:hydration (checkModuleEdges), so the name lives here once, and the
     // corpus row auth/read-budget.ndjson pins the real shape end to end.
     private const val LOCATE_IDS_MEMBER = "remote_ids"
 

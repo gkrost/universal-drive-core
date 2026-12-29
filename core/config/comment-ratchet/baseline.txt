@@ -5,10 +5,11 @@
 app/cli 7355
 app/cli-spi 51
 app/core 2626
+app/daemon 1103
 app/engine-core 6255
 app/hydration 5015
 app/ipc-model 292
-app/sync 5751
+app/sync 4647
 app/sync-tracking 302
 app/xtra 461
 providers/dropbox 170

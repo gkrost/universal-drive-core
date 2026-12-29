@@ -4,9 +4,9 @@
 implements: the engine's own CLI, the Windows client, the UI, the Linux co-daemon and the MCP bridge.
 
 **Touches:**
-- `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuth.kt` — token files, handshake, verb classes (server side).
-- `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuthClient.kt` — the engine's client side.
-- `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt` — one session per connection; the gate before the handler lookup; the handshake timeout.
+- `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcAuth.kt` — token files, handshake, verb classes (server side).
+- `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcAuthClient.kt` — the engine's client side.
+- `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt` — one session per connection; the gate before the handler lookup; the handshake timeout.
 - `core/app/core/src/main/kotlin/org/krost/unidrive/io/OwnerOnlyGrants.kt` — read-only check that only the current user can reach a path.
 - `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt`, `SyncCommand.kt` — issue the tokens at start.
 - `scripts/golden/unicode-tree/ipc-auth.ps1` — the same client side for the PowerShell probes.

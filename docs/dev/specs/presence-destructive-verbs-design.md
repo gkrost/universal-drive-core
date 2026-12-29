@@ -25,7 +25,7 @@ deletes and X-tra export-key; `relocate --delete-source` and vault re-key come l
 ## 1. Where things stand
 
 - The presence mechanism exists: `presence.enroll`, `presence.challenge`, the gate and the anchor
-  (`core/app/sync/src/main/kotlin/org/krost/unidrive/sync/PresenceProofs.kt`, spec `docs/dev/specs/ipc-authentication.md`
+  (`core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/PresenceProofs.kt`, spec `docs/dev/specs/ipc-authentication.md`
   section 4a). The gate runs after the scope check (`IpcAuth.kt:131`), finds the proof in the request's `presence` member
   and checks the nonce entry against verb and `params_hash` (`PresenceProofs.kt:160-174`, `:245-255`). A nonce lives 60 s
   (`PresenceProofs.kt:302`) and is spent by every check (`:257`).
