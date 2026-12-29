@@ -15,7 +15,6 @@ import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.engine.MountWiring
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -59,7 +58,7 @@ class HydrationCacheBudgetTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
         val syncRoot: Path,
     )
 
@@ -69,7 +68,7 @@ class HydrationCacheBudgetTest {
         db.initialize()
         val syncRoot = TestScratch.directory("ud-450-root")
         val engine =
-            testSyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,
@@ -100,10 +99,14 @@ class HydrationCacheBudgetTest {
         evictionMinIntervalMs = minIntervalMs,
     )
 
-    /** Files a normal sync run put into the sync root, then read once through the mount (the cache copy stays). */
+    /**
+     * Files the enumeration brought into the state, read once through the mount (the cache copy stays). The sync root holds
+     * the same bytes, as in a profile that was a mirror before: the mount must leave them alone.
+     */
     private suspend fun Env.syncedAndRead(vararg names: String): Map<String, Path> {
         names.forEachIndexed { i, n -> provider.seed("/$n", bytesOf(i * 7 + 1)) }
-        engine.syncOnce()
+        engine.enumerateRemoteIntoState(reset = false)
+        names.forEachIndexed { i, n -> Files.write(syncRoot.resolve(n), bytesOf(i * 7 + 1)) }
         return names.associateWith { engine.ensureHydrated("/$it") }
     }
 
@@ -387,7 +390,7 @@ class HydrationCacheBudgetTest {
             assertEquals(1000L, report.bytesAfter)
             assertEquals(2, report.evictedFiles)
             assertEquals(1000L, hydration.cacheSizeBytes())
-            // The mirror pass's sync-root files are untouched (the mount writes nothing there), and
+            // The former mirror's sync-root files are untouched (the mount writes nothing there), and
             // the row's local copy is gone with the eviction: archive#560 U6 marks it not hydrated, and the
             // next open refills it from the remote.
             assertTrue(Files.exists(env.syncRoot.resolve("a.txt")))
@@ -603,7 +606,7 @@ class HydrationCacheBudgetTest {
         runTest {
             val env = freshEnv()
             env.provider.seed("/small.bin", bytesOf(1, 1_000))
-            env.engine.syncOnce()
+            env.engine.enumerateRemoteIntoState(reset = false)
             // 1 KiB into the cache, hydrated before this instance exists: the sweep below finds it by
             // walking, not by accounting.
             env.engine.ensureHydrated("/small.bin")
@@ -624,7 +627,7 @@ class HydrationCacheBudgetTest {
 
             // A pin of 5 KiB crosses the budget: the pin's trigger walks and evicts what nobody uses.
             env.provider.seed("/cold.bin", bytesOf(2, 5_000))
-            env.engine.syncOnce()
+            env.engine.enumerateRemoteIntoState(reset = false)
             assertIs<HydrateResult.Ok>(hydration.hydrate("/cold.bin"))
             advanceUntilIdle()
 
@@ -660,7 +663,7 @@ class HydrationCacheBudgetTest {
         runTest {
             val env = freshEnv()
             env.provider.seed("/a.bin", bytesOf(1, 1_000))
-            env.engine.syncOnce()
+            env.engine.enumerateRemoteIntoState(reset = false)
             val cache = env.engine.ensureHydrated("/a.bin")
             val hydration = env.hydration(this, budget = 1_000_000)
             hydration.sweepCache()

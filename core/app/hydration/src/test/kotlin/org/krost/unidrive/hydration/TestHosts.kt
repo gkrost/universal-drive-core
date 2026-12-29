@@ -13,16 +13,14 @@ import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.mountCoreHost
 import java.nio.file.Path
 
-// #265 E3: the only two construction sites of this suite (TestHostsGuardTest keeps it that way).
+// #265 E3: the only construction site of this suite's host (TestHostsGuardTest keeps it that way).
 //
 // testHost is for a test that exercises the mount only. It answers a MountHost, so the compiler refuses a
-// SyncEngine member in such a test. It builds a SyncEngine, or, with the property unidrive.test.host=core, the host a
-// mount daemon runs on (mountCoreHost, #265 E4). The build runs the suite on both (hydration/build.gradle.kts); E6
-// flips the default.
+// SyncEngine member in such a test. It builds the host a mount daemon runs on (mountCoreHost, #265 E4), or, with the
+// property unidrive.test.host=engine, a SyncEngine. The build runs the suite on both (hydration/build.gradle.kts).
 //
-// testSyncEngine is for a test that drives mirror behaviour through the mount (syncOnce,
-// enumerateRemoteIntoState) or compares the SyncEngine's own layout with the mount's. Its callers are E6's
-// category (b); E7 deletes it with them.
+// No test drives mirror behaviour through the mount any more (#265 E6): a test that needs rows calls
+// enumerateRemoteIntoState, as the daemon does. E7 deletes the engine host.
 //
 // The parameters are the ones the suite passes, and an omitted argument keeps SyncEngine's default. cacheKey
 // defaults to "" because no test passes providerId, and SyncEngine's own default for cacheKey is that providerId.
@@ -50,8 +48,8 @@ internal fun testHost(
     mountIgnore: IgnoreSettings? = null,
     viewNamespaces: ViewNamespaces = ViewNamespaces.NONE,
 ): MountHost =
-    if (System.getProperty("unidrive.test.host") == "core") {
-        mountCoreHost(
+    if (System.getProperty("unidrive.test.host") == "engine") {
+        testSyncEngine(
             provider = provider,
             db = db,
             syncRoot = syncRoot,
@@ -69,7 +67,7 @@ internal fun testHost(
             viewNamespaces = viewNamespaces,
         )
     } else {
-        testSyncEngine(
+        mountCoreHost(
             provider = provider,
             db = db,
             syncRoot = syncRoot,
@@ -89,7 +87,7 @@ internal fun testHost(
     }
 
 @Suppress("LongParameterList")
-internal fun testSyncEngine(
+private fun testSyncEngine(
     provider: CloudProvider,
     db: StateDatabase,
     syncRoot: Path,

@@ -1,7 +1,7 @@
 package org.krost.unidrive.hydration
 
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -18,13 +18,13 @@ import org.krost.unidrive.testing.TestScratch
  */
 class MountEngineWiringTest {
     private lateinit var db: StateDatabase
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
 
     @BeforeTest
     fun setUp() {
         db = StateDatabase(TestScratch.directory("ud-u3-wiring-db").resolve("state.db")).also { it.initialize() }
         engine =
-            testSyncEngine(
+            testHost(
                 provider = MinimalFakeProvider(),
                 db = db,
                 syncRoot = TestScratch.directory("ud-u3-wiring-root"),
@@ -43,7 +43,7 @@ class MountEngineWiringTest {
         assertSame(first, MountEngine.over(engine))
         assertSame(engine.mountWiring, engine.mountWiring, "the wiring is built once per engine")
 
-        val other = testSyncEngine(provider = MinimalFakeProvider(), db = db, syncRoot = TestScratch.directory("ud-u3-other"))
+        val other = testHost(provider = MinimalFakeProvider(), db = db, syncRoot = TestScratch.directory("ud-u3-other"))
         assertTrue(MountEngine.over(other) !== first, "another engine has its own")
     }
 

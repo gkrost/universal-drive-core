@@ -16,8 +16,8 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
- * #265 E3: [testHost] and [testSyncEngine] in TestHosts.kt are the only places this suite builds a SyncEngine. E4 runs
- * the suite on the core host by changing the factory alone, which proves nothing for a test that builds its own engine.
+ * #265 E3: [testHost] in TestHosts.kt is the only place this suite builds a SyncEngine. The
+ * suite runs on the core host by the factory alone, which proves nothing for a test that builds its own engine.
  * A bare EngineCoreHost stays allowed (MountCoreHostOperationsTest builds one on purpose, #265 E2).
  * Gradle runs tests from the module folder, so the sources are at `src/test/kotlin`.
  */
@@ -36,10 +36,10 @@ class TestHostsGuardTest {
                     .sorted()
                     .toList()
             }
-        assertEquals(emptyList(), offenders, "build the host through testHost or testSyncEngine (TestHosts.kt)")
+        assertEquals(emptyList(), offenders, "build the host through testHost (TestHosts.kt)")
     }
 
-    /** Without this the second run of the suite (testOnCoreHost) could build a SyncEngine and prove nothing. */
+    /** Without this the two runs of the suite (test, testOnEngineHost) could build the same host and prove nothing. */
     @Test
     fun `testHost builds the host this run names`() {
         val base = TestScratch.directory("test-hosts")
@@ -47,8 +47,8 @@ class TestHostsGuardTest {
         try {
             val host = testHost(FakeCloudProvider(), db, syncRoot = base, cacheRoot = base.resolve("cache"))
             when (val named = System.getProperty("unidrive.test.host")) {
-                "core" -> assertIs<EngineCoreHost>(host)
-                "engine", null -> assertIs<SyncEngine>(host)
+                "core", null -> assertIs<EngineCoreHost>(host)
+                "engine" -> assertIs<SyncEngine>(host)
                 else -> fail("unidrive.test.host=$named names no host")
             }
         } finally {

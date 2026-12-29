@@ -1,9 +1,9 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,7 +26,7 @@ class MountEngineWatermarkStatTest {
     private lateinit var syncRoot: Path
     private lateinit var db: StateDatabase
     private lateinit var provider: FakeCloudProvider
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
 
     @BeforeTest
     fun setUp() {
@@ -34,7 +34,7 @@ class MountEngineWatermarkStatTest {
         db = StateDatabase(TestScratch.directory("ud-337-db").resolve("state.db")).also { it.initialize() }
         provider = FakeCloudProvider()
         engine =
-            testSyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,
@@ -62,7 +62,7 @@ class MountEngineWatermarkStatTest {
     fun `a write-back whose cache copy changes during the upload records the pre-upload watermark`() =
         runTest {
             provider.deltaItems = emptyList()
-            engine.syncOnce()
+            engine.enumerateRemoteIntoState(reset = false)
             // archive#319: the write-back requires the row the FUSE create flow wrote.
             seedLocalOnlyRow("/local.txt")
             val cacheCopy = TestScratch.directory("ud-337-wb").resolve("local.txt")

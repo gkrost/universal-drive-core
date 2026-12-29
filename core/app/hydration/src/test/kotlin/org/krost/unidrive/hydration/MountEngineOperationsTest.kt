@@ -3,13 +3,13 @@ package org.krost.unidrive.hydration
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.*
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.engine.RemoteOperationGuard
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
@@ -26,7 +26,7 @@ import org.krost.unidrive.testing.TestScratch
 class MountEngineOperationsTest {
     private lateinit var syncRoot: Path
     private lateinit var db: StateDatabase
-    private lateinit var engine: SyncEngine
+    private lateinit var engine: MountHost
     private lateinit var provider: FakeCloudProvider
     private lateinit var dbFile: Path
 
@@ -38,7 +38,7 @@ class MountEngineOperationsTest {
         db.initialize()
         provider = FakeCloudProvider()
         engine =
-            testSyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = syncRoot,
@@ -115,7 +115,7 @@ class MountEngineOperationsTest {
                     return items.map { if (it.remotePath == "/f3.txt") ProviderException("server refused /f3.txt") else null }
                 }
             }
-        val mount = MountEngine.over(testSyncEngine(provider = batching, db = db, syncRoot = syncRoot))
+        val mount = MountEngine.over(testHost(provider = batching, db = db, syncRoot = syncRoot))
         val paths = (1..12).map { "/f$it.txt" }
         paths.forEach { db.upsertEntry(trackedRow(it, isFolder = false)) }
 
@@ -508,7 +508,7 @@ class MountEngineOperationsTest {
                 cloudItem("/big/f1.txt", deleted = true),
             )
             provider.deltaCursor = "after-trash"
-            engine.syncOnce()
+            engine.enumerateRemoteIntoState(reset = false)
 
             assertEquals(
                 org.krost.unidrive.sync.model.EntryStatus.DELETED,
@@ -528,7 +528,7 @@ class MountEngineOperationsTest {
             // Use a dedicated temp cache root so the test does not pollute ~/.cache.
             val cacheRoot = TestScratch.directory("unidrive-cache-test")
             val engineWithCache =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -565,7 +565,7 @@ class MountEngineOperationsTest {
         runTest {
             val cacheRoot = TestScratch.directory("unidrive-cache-test")
             val engineWithCache =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -610,7 +610,7 @@ class MountEngineOperationsTest {
         runTest {
             val cacheRoot = TestScratch.directory("unidrive-cache-test")
             val engineWithCache =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -660,7 +660,7 @@ class MountEngineOperationsTest {
             val auditDir = TestScratch.directory("unidrive-audit-test")
             val auditLog = AuditLog(auditDir, profileName = "test")
             val engineWithAudit =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -705,7 +705,7 @@ class MountEngineOperationsTest {
             val auditDir = TestScratch.directory("unidrive-audit-test")
             val auditLog = AuditLog(auditDir, profileName = "test")
             val engineWithAudit =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -761,7 +761,7 @@ class MountEngineOperationsTest {
             )
             val cacheRoot = TestScratch.directory("unidrive-excl-test")
             val engineWithDefaults =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -788,7 +788,7 @@ class MountEngineOperationsTest {
         runTest {
             val cacheRoot = TestScratch.directory("unidrive-excl-nonexcl-test")
             val engineWithDefaults =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -830,7 +830,7 @@ class MountEngineOperationsTest {
             // with a stale/absent watermark would be replayed on EVERY daemon restart.
             val cacheRoot = TestScratch.directory("unidrive-excl-watermark-test")
             val engineWithDefaults =
-                testSyncEngine(
+                testHost(
                     provider = provider,
                     db = db,
                     syncRoot = syncRoot,
@@ -937,7 +937,7 @@ class MountEngineOperationsTest {
 
             val cacheRoot = TestScratch.directory("unidrive-cache-test")
             val engineWithIntegrity =
-                testSyncEngine(
+                testHost(
                     provider = hashingProvider,
                     db = db,
                     syncRoot = syncRoot,
@@ -1152,7 +1152,7 @@ class MountEngineOperationsTest {
                         return cloudItem(toPath).copy(id = remoteId)
                     }
                 }
-            val mountEngine = testSyncEngine(provider = idAware, db = db, syncRoot = syncRoot)
+            val mountEngine = testHost(provider = idAware, db = db, syncRoot = syncRoot)
             db.upsertEntry(trackedRow("/dup.txt", isFolder = false))
             db.upsertEntry(trackedRow("/dup (dup-bbbbbbbb).txt", isFolder = false).copy(remoteId = "bbbbbbbb-2", remotePath = "/dup.txt"))
             db.upsertEntry(trackedRow("/other (dup-cccccccc).txt", isFolder = false).copy(remoteId = "cccccccc-3", remotePath = "/other.txt"))
@@ -1176,7 +1176,7 @@ class MountEngineOperationsTest {
                         calls += Triple(remoteId, remotePath, isFolder)
                     }
                 }
-            val mountEngine = testSyncEngine(provider = typed, db = db, syncRoot = syncRoot)
+            val mountEngine = testHost(provider = typed, db = db, syncRoot = syncRoot)
             val row = trackedRow("/folder", isFolder = true)
             db.upsertEntry(row)
             mountEngine.deleteRemote("/folder")
@@ -1261,7 +1261,7 @@ class MountEngineOperationsTest {
     private fun versionedMount(): Pair<VersionedProvider, MountEngine> {
         val versioned = VersionedProvider(FakeCloudProvider())
         val host =
-            testSyncEngine(
+            testHost(
                 provider = versioned,
                 db = db,
                 syncRoot = syncRoot,

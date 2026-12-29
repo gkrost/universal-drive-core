@@ -6,8 +6,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import kotlin.test.Test
@@ -28,7 +28,7 @@ class HydrationRmdirDuringDeleteTest {
     private class Env(
         val provider: MemProvider,
         val db: StateDatabase,
-        val engine: SyncEngine,
+        val engine: MountHost,
     )
 
     private suspend fun syncedTree(): Env {
@@ -38,14 +38,14 @@ class HydrationRmdirDuringDeleteTest {
         val db = StateDatabase(TestScratch.directory("ud-746-3-db").resolve("state.db"))
         db.initialize()
         val engine =
-            testSyncEngine(
+            testHost(
                 provider = provider,
                 db = db,
                 syncRoot = TestScratch.directory("ud-746-3-root"),
                 cacheRoot = TestScratch.directory("ud-746-3-cache"),
                 cacheKey = "ud-746-3-isolated-profile",
             )
-        engine.syncOnce()
+        engine.enumerateRemoteIntoState(reset = false)
         return Env(provider, db, engine)
     }
 

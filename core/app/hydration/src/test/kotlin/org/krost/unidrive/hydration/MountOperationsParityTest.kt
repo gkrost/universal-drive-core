@@ -6,9 +6,9 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.ProviderException
+import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
@@ -30,7 +30,7 @@ import org.krost.unidrive.testing.TestScratch
 /**
  * archive#560 U1: characterization tests for the mount operations (`ensureHydrated`, `uploadFromCache`,
  * `deleteRemote`, `renameRemote`, `createRemoteFolder`, `remoteItemOrNull`), which moved from
- * `SyncEngine` to [MountEngine] in U3. They run on the mount front-end of a `SyncEngine` host (the
+ * `SyncEngine` to [MountEngine] in U3. They run on the mount front-end of its host (the
  * production wiring, `MountEngine.over`) and pin what the code does today, so each extraction PR of
  * archive#560 proves parity. Only behaviour no other test pins is covered here; a test whose name starts
  * with "current behaviour" pins something a later unit may change on purpose. The enumeration and
@@ -64,7 +64,7 @@ class MountOperationsParityTest {
         scope: List<String> = emptyList(),
         auditLog: AuditLog? = null,
         root: Path = syncRoot,
-    ) = testSyncEngine(
+    ) = testHost(
         provider = provider,
         db = db,
         syncRoot = root,
@@ -90,20 +90,6 @@ class MountOperationsParityTest {
         hash = if (isFolder) null else "hash-$path",
         mimeType = null,
     )
-
-    /** A plain sync puts the remote file into the sync root; the row then describes that file. */
-    private suspend fun syncDown(
-        e: SyncEngine,
-        path: String,
-    ) {
-        provider.files[path] = content
-        provider.deltaItems = listOf(remoteItem(path))
-        e.syncOnce()
-        provider.deltaItems = emptyList()
-        provider.deltaCursor = "cursor-2"
-        provider.downloadByIdCalls.clear()
-        provider.downloadByPathCalls.clear()
-    }
 
     private fun downloads() = provider.downloadByIdCalls.size + provider.downloadByPathCalls.size
 
@@ -142,7 +128,7 @@ class MountOperationsParityTest {
         )
 
     private fun writeCache(
-        e: SyncEngine,
+        e: MountHost,
         path: String,
         bytes: ByteArray,
     ): Path =

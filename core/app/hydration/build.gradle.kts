@@ -24,32 +24,31 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
-    // archive#560 U3: the tests build hydration on a SyncEngine (the host of the shared core today) through
-    // HydrationImpl's compatibility constructor. Test scope only.
+    // The engine host of the second run (testOnEngineHost) and mountCoreHost. Test scope only, until #265 E7.
     testImplementation(project(":app:sync"))
     // The engine test fakes (FakeCloudProvider) the mount-operation tests share with :app:sync.
     testImplementation(testFixtures(project(":app:sync")))
 }
 
-// #265 E4: the host the suite's testHost builds: "engine" (a SyncEngine, the default) or "core" (the shared core host a
-// mount daemon runs on). `check` runs the suite on both, until E7 removes the engine from this module's tests.
-// -PunidriveTestHost=core switches `test`, for a focused run only: with it `check` runs the core host twice.
+// #265 E6: the host the suite's testHost builds: "core" (the shared core host a mount daemon runs on, the default) or
+// "engine" (a SyncEngine). `check` runs the suite on both, until E7 removes the engine from this module's tests.
+// -PunidriveTestHost=engine switches `test`, for a focused run only: with it `check` runs the engine host twice.
 tasks.test {
     useJUnit()
-    systemProperty("unidrive.test.host", providers.gradleProperty("unidriveTestHost").getOrElse("engine"))
+    systemProperty("unidrive.test.host", providers.gradleProperty("unidriveTestHost").getOrElse("core"))
 }
 
-val testOnCoreHost = tasks.register<Test>("testOnCoreHost") {
+val testOnEngineHost = tasks.register<Test>("testOnEngineHost") {
     group = "verification"
-    description = "Runs the hydration tests on the shared core host, as a mount daemon does (#265)."
+    description = "Runs the hydration tests on a SyncEngine as the mount's host (#265)."
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnit()
-    systemProperty("unidrive.test.host", "core")
+    systemProperty("unidrive.test.host", "engine")
     // Both runs share build/test-home, and the suite is timing-sensitive: one after the other.
     mustRunAfter(tasks.test)
 }
 
 tasks.check {
-    dependsOn(testOnCoreHost)
+    dependsOn(testOnEngineHost)
 }
