@@ -105,7 +105,7 @@
         </article>
         <article class="card">
           <h3>Credentials in the platform store</h3>
-          <p>Internxt credentials go only to the host's native store (Secret Service, DPAPI, Keychain) and fail closed. <code>unidrive doctor</code> names how each credential is protected.</p>
+          <p>Internxt credentials go to the host's native store (Secret Service, DPAPI, Keychain) or, with vault sealing on, are sealed under a vault key; without either they fail closed. OneDrive and Dropbox tokens and S3 keys use the same store; on a Linux host without a Secret Service they stay in owner-only files, not encrypted, unless vault sealing is on. <code>unidrive doctor</code> names how each credential is protected.</p>
         </article>
         <article class="card">
           <h3>A user daemon</h3>
