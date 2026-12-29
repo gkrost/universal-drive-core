@@ -3,16 +3,13 @@ package org.krost.unidrive.http
 import java.io.IOException
 
 /**
- * #1415 (R2): a download stream that stays far below the rate this profile's downloads usually get is closed and asked again
- * from the bytes already on disk (`Range: bytes=N-`), instead of crawling for minutes on one slow connection.
- *
- * One download rides one connection; its rate is steady within the stream and differs widely between streams, and the stall
- * watchdog acts only when no byte arrives at all. The floor is [floorPercent] % of the median line rate of this profile's
- * recent completed download streams ([DownloadRates], [SlowStreams]). A stream whose line rate over the last [windowMs] is under
- * it is re-dialled, at most [maxRedials] times per download, so a line that is just slow finishes on its last connection
- * instead of looping. No floor until [minHistory] streams of at least [minSampleBytes] were seen, for an object smaller than
- * [minObjectBytes], or when what is left would arrive within one more window at the current rate. Off unless the profile asks
- * ([KEY]).
+ * A download stream far below this profile's usual rate is closed and asked again from the bytes on disk
+ * (`Range: bytes=N-`): a stream's rate is steady but differs widely between streams, and the stall watchdog acts only
+ * when no byte arrives.
+ * The floor is [floorPercent] % of the median line rate of recent completed streams ([DownloadRates], [SlowStreams]).
+ * A stream under it over the last [windowMs] is re-dialled, at most [maxRedials] times per download, so a slow line
+ * finishes. No floor below [minHistory] streams of [minSampleBytes], for an object smaller than [minObjectBytes], or
+ * when the rest would arrive within one window. Off unless the profile sets [KEY].
  */
 data class SlowStreamPolicy(
     val enabled: Boolean = false,
@@ -31,7 +28,6 @@ data class SlowStreamPolicy(
     }
 
     companion object {
-        /** Profile key that turns the re-dial on (`true`); absent, blank or `false` keeps it off. */
         const val KEY = "download_slow_redial"
 
         const val DEFAULT_FLOOR_PERCENT = 25
@@ -40,11 +36,11 @@ data class SlowStreamPolicy(
         const val DEFAULT_MIN_OBJECT_BYTES = 32L * 1024 * 1024
         const val DEFAULT_MIN_HISTORY = 3
 
-        // A smaller download says more about its round trips and TCP's ramp-up than about the line's rate.
+        // A smaller download measures round trips and TCP ramp-up more than the line.
         const val DEFAULT_MIN_SAMPLE_BYTES = 16L * 1024 * 1024
         private const val MAX_FLOOR_PERCENT = 99
 
-        /** The policy of the profile key [KEY]: `true` turns it on with the defaults; absent, blank or `false` is off; anything else is refused. */
+        /** `true` turns it on with the defaults; absent, blank or `false` is off; anything else is refused. */
         fun resolve(raw: String?): SlowStreamPolicy {
             val text = raw?.trim().orEmpty()
             return when (text.lowercase()) {
@@ -57,9 +53,8 @@ data class SlowStreamPolicy(
 }
 
 /**
- * The line rates (bytes per second, see [SlowStreams]) of a profile's recent completed download streams, the newest [capacity]
- * of them. Only streams that complete enter it, so on a line that has become slow the median keeps its old value for longer and
- * the floor stays high until enough slow streams have completed; with a capacity of 16 that lag is accepted.
+ * Line rates (bytes/s) of the newest [capacity] completed streams. Only completed ones enter, so on a line that became
+ * slow the median lags; accepted at a capacity of 16.
  */
 class DownloadRates(
     private val capacity: Int = DEFAULT_CAPACITY,
@@ -73,7 +68,7 @@ class DownloadRates(
         while (rates.size > capacity) rates.removeFirst()
     }
 
-    /** The median of the recorded rates, or null while fewer than [minSamples] are recorded. */
+    /** Null while fewer than [minSamples] are recorded. */
     @Synchronized
     fun median(minSamples: Int): Double? {
         if (rates.isEmpty() || rates.size < minSamples) return null
@@ -91,12 +86,9 @@ class DownloadRates(
 }
 
 /**
- * One profile's slow-stream re-dial: its [policy], the [rates] its completed streams left, and the download streams open now.
- *
- * Streams that run together share the line, so a rate is compared and recorded per line, not per stream: a stream's rate times
- * the average number of download streams that were open beside it (itself included) over the same span. Four healthy streams
- * at a quarter of the solo rate each are as fast as one solo stream; one of four far below its share is not. The average is the
- * time integral of the open-stream count, so streams that start or stop inside a window count for the part of it they were open.
+ * One profile's re-dial state. Streams running together share the line, so a rate is recorded and compared per line: a
+ * stream's rate times the time-averaged number of download streams open beside it (itself included). Four streams at a
+ * quarter of the solo rate each are healthy; one of four far below its share is not.
  */
 class SlowStreams(
     val policy: SlowStreamPolicy,
@@ -107,18 +99,17 @@ class SlowStreams(
     private var openNanos = 0.0 // the integral of [open] over time, in stream-nanoseconds, up to [changedAt]
     private var changedAt = clock()
 
-    /** The download streams open now (gauges not yet closed). */
     val openStreams: Int
         @Synchronized get() = open
 
     /**
-     * The integral of the open-stream count up to [now]: the difference of two readings over their span is the average count. A
-     * [now] read before the last open or close (another thread's, under the lock) counts no span after that change, never a negative one.
+     * Integral of the open-stream count up to [now]; two readings over their span give the average. A [now] read before the
+     * last open or close counts no span after it, never a negative one.
      */
     @Synchronized
     internal fun streamTime(now: Long): Double = openNanos + open.toDouble() * maxOf(0L, now - changedAt)
 
-    /** One more stream is open from now: answers now (read under the lock, so opens and closes stay in clock order) and the integral then. */
+    /** Time is read under the lock, so opens and closes stay in clock order. */
     @Synchronized
     internal fun opened(): Pair<Long, Double> {
         val now = clock()
@@ -137,10 +128,9 @@ class SlowStreams(
     }
 
     /**
-     * The gauge of one connection of a download of [objectSize] bytes that still has [remaining] bytes to bring, after [redials]
-     * re-dials of this download. It counts as an open stream until it is closed ([StreamGauge.close], [StreamGauge.completed]).
-     * It is armed (it may throw [SlowStreamException]) only when the policy is on, a re-dial is left, the object is large enough,
-     * the history holds enough streams and the caller can [resume] from the bytes on disk; a gauge that is not armed only measures.
+     * Gauge of one connection with [remaining] of [objectSize] bytes left after [redials] re-dials; it counts as open until
+     * closed. Armed (may throw [SlowStreamException]) only when the policy is on, a re-dial is left, the object is large
+     * enough, the history suffices and the caller can [resume]; otherwise it only measures.
      */
     fun gauge(
         objectSize: Long,
@@ -157,9 +147,8 @@ class SlowStreams(
 }
 
 /**
- * Measures one connection's body as it arrives ([onBytes]) and, when armed, throws [SlowStreamException] once its line rate
- * (see [SlowStreams]) over the last window is under the floor. [completed] hands the stream's line rate to the history and
- * closes it; [close] ends its count as an open stream (once, whatever ends the body).
+ * [onBytes] throws [SlowStreamException] when armed and under the floor. [completed] records the line rate and closes;
+ * [close] ends the open count once.
  */
 class StreamGauge internal constructor(
     private val streams: SlowStreams,
@@ -183,19 +172,16 @@ class StreamGauge internal constructor(
 
     private var closed = false
 
-    // (time, bytes so far, stream time), oldest first; the rate over the last window is measured from the newest sample at least a window old.
+    // (time, bytes, stream time), oldest first; measured from the newest sample at least a window old.
     private val sampleTimes = ArrayDeque<Long>().apply { addLast(start) }
     private val sampleBytes = ArrayDeque<Long>().apply { addLast(0L) }
     private val sampleStreamTimes = ArrayDeque<Double>().apply { addLast(startStreamTime) }
 
-    /** The bytes this connection brought. */
     var bytes = 0L
         private set
 
-    /** True when this gauge may end the stream. */
     val armed: Boolean get() = floor != null
 
-    /** [count] more bytes arrived. Throws [SlowStreamException] when the stream's line rate has stayed under the floor for a window. */
     fun onBytes(count: Int) {
         bytes += count
         val limit = floor ?: return
@@ -217,12 +203,12 @@ class StreamGauge internal constructor(
         if (rate >= limit) return // at the floor on its own: no need to ask how many share the line
         val sharing = averageStreams(sampleStreamTimes.first(), streams.streamTime(now), span)
         if (rate * sharing >= limit) return
-        // What is left arrives within one more window at this rate: a new connection would not pay for itself.
+        // The rest arrives within one window: a new connection would not pay.
         if (rate > 0.0 && (remaining - bytes) / rate * NANOS_PER_SECOND < windowNanos) return
         throw SlowStreamException(rate, medianBytesPerSecond ?: 0.0, sharing)
     }
 
-    /** The stream ended whole: its line rate goes to the history (when it is large enough to say something), and it closes. */
+    /** Records the line rate (if the stream was large enough) and closes. */
     fun completed(total: Long = bytes) {
         val now = clock()
         val span = now - start
@@ -239,7 +225,7 @@ class StreamGauge internal constructor(
         streams.closed()
     }
 
-    // The average count of open streams over [span]; at least 1, this stream itself.
+    // At least 1, this stream itself.
     private fun averageStreams(
         from: Double,
         to: Double,
@@ -255,10 +241,7 @@ class StreamGauge internal constructor(
     }
 }
 
-/**
- * A download stream stayed under the slow-stream floor: the caller closes it and asks again from the bytes on disk.
- * [bytesPerSecond] is the stream's own rate over the window, [streams] the average count of download streams open over it.
- */
+/** [bytesPerSecond] is the stream's own rate; [streams] the average count of streams open beside it. */
 class SlowStreamException(
     val bytesPerSecond: Double,
     val medianBytesPerSecond: Double,

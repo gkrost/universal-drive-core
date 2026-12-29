@@ -20,29 +20,20 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 
-// The body arrives in chunks of a few KiB; they are gathered here so the file takes one write per 512 KiB, not one per chunk (#1407).
+// One write per 512 KiB, not one per arriving chunk of a few KiB.
 private const val STAGED_DOWNLOAD_BUFFER_BYTES = 512 * 1024
 
-// The oldest gathered byte is written once a chunk arrives this much later. The stall watchdog sees a download's progress in its
-// file (60 s at the least), and a line of 8 KiB/s fills 512 KiB in 64 s: a slow but live body would look stalled (#1509).
+// The stall watchdog sees progress in the file (60 s at least), and 8 KiB/s fills 512 KiB in 64 s: flush after this age.
 internal const val PENDING_MAX_AGE_NANOS = 1_000_000_000L
 private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
 /**
- * Streams a download body into a staging file next to [destination] and moves it over [destination] in one atomic step,
- * so a failure at any point leaves the previous [destination] as it was and no staging file behind (the
- * counterpart of [streamingFileBody] for downloads).
- *
- * [declaredBytes] is the length the other side promised (the response's Content-Length); null or negative: unknown, no
- * check. A body of another length is refused before the move with [RemoteIncompleteDownloadException], the typed failure
- * Internxt raises for a stored object of another size than declared: the sync engine quarantines the row instead of
- * retrying it, and hydration reports it as `remote_incomplete` with the numbers (`DownloadFailures`,
- * `RemoteIncompleteMemory`), never as `not_found`. Only a body that ENDS cleanly at another length is that: a body that
- * is cut off by a failure (a connection reset; the channel's `closedCause`) propagates that failure unchanged, so the
- * transfer is retried like any other failed one instead of being quarantined. The message names [what]
- * ("Dropbox download of '/f.txt'").
- *
- * Returns the number of bytes written.
+ * Streams a download into a staging file next to [destination] and moves it over atomically, so a failure leaves the
+ * previous [destination] and no staging file.
+ * [declaredBytes] is the promised Content-Length (null or negative: no check). A body that ENDS cleanly at another
+ * length is refused before the move with [RemoteIncompleteDownloadException], which quarantines the row
+ * (`remote_incomplete`, never `not_found`). A body cut off by a failure (`closedCause`) propagates that failure, so the
+ * transfer is retried instead. The message names [what]. Returns the bytes written.
  */
 suspend fun writeStagedDownload(
     channel: ByteReadChannel,
@@ -52,9 +43,8 @@ suspend fun writeStagedDownload(
 ): Long = writeStagedDownload(channel, destination, declaredBytes, what, StagedDownloadSteps())
 
 /**
- * What a staged download brought: the [bytes] written, their [sha256] (lower-case hex; null unless the call hashed them), and the [stagedSize] and
- * [stagedMtimeMillis] the finished file had when it was moved into place (the stats a [org.krost.unidrive.DownloadReceipt] names,
- * so a reader can tell the file it holds is the one that was hashed).
+ * [sha256] is lower-case hex, null unless hashed. [stagedSize] and [stagedMtimeMillis] are the finished file's stats, so
+ * a reader can tell it holds the hashed file.
  */
 class StagedDownloadResult(
     val bytes: Long,
@@ -64,8 +54,8 @@ class StagedDownloadResult(
 )
 
 /**
- * [writeStagedDownload] that also computes the SHA-256 of the body as it is written (#1406): a provider whose rows carry no
- * content hash of the plaintext (an S3 object of several parts) no longer needs a second read of the whole file to hash it.
+ * [writeStagedDownload] that also hashes the body as written, for a provider without a plaintext content hash (a
+ * multipart S3 object), saving a second read.
  */
 suspend fun writeStagedDownloadHashing(
     channel: ByteReadChannel,
@@ -76,13 +66,9 @@ suspend fun writeStagedDownloadHashing(
     stageDownload(channel, destination, declaredBytes, what, StagedDownloadSteps(), MessageDigest.getInstance("SHA-256"))
 
 /**
- * The steps of [writeStagedDownload] that touch the disk, replaceable so a test can hold the destination locked for a
- * moment (which Java's own file opens cannot do on Windows) and see that the data was forced to disk before the move.
- *
- * The finished staging file reaches the disk (`force(false)`: the data, not the metadata) before it is moved over the
- * destination, so a power loss cannot leave the destination with its new name and a zero-filled body. The move is
- * retried while another process holds the destination for a moment (antivirus, the indexer; `withLocalIoRetry`): the
- * download is complete by then and must not be thrown away for a lock that clears.
+ * The disk steps, replaceable so a test can hold the destination locked (Java's own opens cannot on Windows). The data
+ * is forced to disk before the move, so a power loss cannot leave a zero-filled body under the new name. The move is
+ * retried while another process holds the destination.
  */
 internal class StagedDownloadSteps(
     val force: (FileChannel) -> Unit = { it.force(false) },
@@ -114,12 +100,10 @@ internal suspend fun stageDownload(
     digest: MessageDigest?,
 ): StagedDownloadResult =
     withContext(steps.io) {
-        // gkrost/unidrive-cli#1207: only when missing (createDirectories on an existing folder throws and catches an
-        // exception inside the JDK, and every download after the first into a folder paid for it).
+        // Only when missing: createDirectories on an existing folder throws and catches inside the JDK.
         ensureDirectory(destination.parent)
-        // A name near the 255-byte component limit cannot take the suffix, so it is staged short. The random part keeps
-        // overlapping downloads into one destination (a cancelled one still draining, hydration racing sync) from sharing
-        // a staging file; the suffix stays last so sweepers matching *.unidrive-tmp still find leftovers.
+        // A name near the 255-byte limit cannot take the suffix, so it is staged short. The random part keeps overlapping
+        // downloads of one destination apart; the suffix stays last so sweepers matching *.unidrive-tmp find leftovers.
         val staging =
             destination.parent.resolve(
                 stagingSiblingName(destination.fileName.toString(), ".${java.util.UUID.randomUUID()}$STAGING_SUFFIX"),
@@ -147,13 +131,11 @@ internal suspend fun stageDownload(
                         if (filled == buf.size || now - pendingSince >= PENDING_MAX_AGE_NANOS) drain()
                     }
                     if (filled > 0) drain()
-                    // Only a body that is complete is worth the flush; a failed one is deleted below.
+                    // Only a complete body is worth the flush.
                     steps.force(out)
                     n
                 }
-            // Ktor's readAvailable answers -1 for a channel that the engine closed with a failure (a connection reset in
-            // the middle of the body), exactly as for a clean end: the failure is only in closedCause. It is rethrown
-            // as what it is, so a dropped transfer is not mistaken for a stored object of another length.
+            // readAvailable answers -1 for a failed channel as for a clean end; the failure is only in closedCause.
             channel.closedCause?.let { throw it }
             if (declaredBytes != null && declaredBytes >= 0L && written != declaredBytes) {
                 throw RemoteIncompleteDownloadException(
@@ -162,16 +144,15 @@ internal suspend fun stageDownload(
                     declaredBytes = declaredBytes,
                 )
             }
-            // The stats of the finished file name the digest, so only a hashing download reads them, in one call, before the move
-            // (the move keeps them, and nothing else holds this name). The plain download's result is only its byte count.
+            // Read only for a hashing download, before the move (which keeps them).
             val stats = digest?.let { steps.attributes(staging) }
             withLocalIoRetry(delayMs = steps.delayMs, windows = steps.windows) { steps.move(staging, destination) }
             StagedDownloadResult(written, digest?.let { HexFormat.of().formatHex(it.digest()) }, stats?.size() ?: 0L, stats?.lastModifiedTime()?.toMillis() ?: 0L)
         } catch (e: Throwable) {
             val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
-            // A cleanup that fails (the same scanner holds the staging file) must not replace the failure that matters.
+            // A failing cleanup must not replace the failure that matters.
             runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()?.let(e::addSuppressed)
-            // #1407: a streamed read may hold bytes of this attempt; the retry writes another file.
+            // A streamed read may hold this attempt's bytes; the retry writes another file.
             if (held) StagingDrops.dropped(destination)
             throw e
         }
