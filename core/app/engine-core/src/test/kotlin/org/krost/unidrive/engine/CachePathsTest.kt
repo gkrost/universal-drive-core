@@ -160,15 +160,21 @@ class CachePathsTest {
     @Test
     fun `a path without links below the folder is answered without a real-path walk`() {
         val file = write(dir.resolve("a").resolve("b.txt"))
-        val before = CachePaths.realPathWalks.get()
+        var resolutions = 0
+        CachePaths.realPathObserver.set { resolutions++ }
+        try {
+            CachePaths.resolveInside(dir, "/a/b.txt")
+            CachePaths.resolveInside(dir, "/a/new.txt")
+            CachePaths.resolveInside(dir, "/no/such/folder/c.txt")
+            assertTrue(CachePaths.isInside(dir, file))
+            assertTrue(CachePaths.isInside(base.resolve("not-yet"), base.resolve("not-yet").resolve("a.txt")))
+            assertEquals(0, resolutions)
 
-        CachePaths.resolveInside(dir, "/a/b.txt")
-        CachePaths.resolveInside(dir, "/a/new.txt")
-        CachePaths.resolveInside(dir, "/no/such/folder/c.txt")
-        assertTrue(CachePaths.isInside(dir, file))
-        assertTrue(CachePaths.isInside(base.resolve("not-yet"), base.resolve("not-yet").resolve("a.txt")))
-
-        assertEquals(before, CachePaths.realPathWalks.get(), "each walk is two real paths, about 8 ms each on Windows")
+            assertTrue(CachePaths.isInside(dir, dir.resolve("a/../a/b.txt")))
+            assertTrue(resolutions > 0, "a path that needs the fallback performs real-path resolutions")
+        } finally {
+            CachePaths.realPathObserver.remove()
+        }
     }
 
     @Test

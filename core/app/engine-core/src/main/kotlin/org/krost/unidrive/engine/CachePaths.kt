@@ -10,7 +10,6 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The containment rules of a profile's hydration cache folder (`<cacheRoot>/unidrive/hydration/<cacheKey>`): every
@@ -36,7 +35,7 @@ object CachePaths {
     ): Path {
         val root = cacheDir.toAbsolutePath().normalize()
         val resolved = root.resolve(logicalPath.trimStart('/')).normalize()
-        return if (plainlyInside(root, resolved)) resolved else walked(cacheDir).resolveInside(logicalPath)
+        return if (plainlyInside(root, resolved)) resolved else Pass(cacheDir).resolveInside(logicalPath)
     }
 
     /**
@@ -48,11 +47,9 @@ object CachePaths {
     fun isInside(
         cacheDir: Path,
         candidate: Path,
-    ): Boolean = plainlyInside(cacheDir.toAbsolutePath().normalize(), candidate) || walked(cacheDir).isInside(candidate)
+    ): Boolean = plainlyInside(cacheDir.toAbsolutePath().normalize(), candidate) || Pass(cacheDir).isInside(candidate)
 
-    internal val realPathWalks = AtomicLong()
-
-    private fun walked(cacheDir: Path): Pass = Pass(cacheDir).also { realPathWalks.incrementAndGet() }
+    internal val realPathObserver = ThreadLocal<() -> Unit>()
 
     // True when no entry between [root] and [path] is a link or another reparse point: the spelling is the place then. False is
     // "not known", and the full walk answers: a `..` (it may follow a link), a name the platform rewrites, an unreadable entry.
@@ -255,13 +252,18 @@ object CachePaths {
             }
             val real =
                 try {
-                    realPathCalls++
-                    path.toRealPath()
+                    resolveRealPath(path)
                 } catch (_: IOException) {
                     return Probe.UNRESOLVED
                 }
             present[path] = real
             return Probe.EXISTS
+        }
+
+        private fun resolveRealPath(path: Path): Path {
+            realPathCalls++
+            realPathObserver.get()?.invoke()
+            return path.toRealPath()
         }
 
         // The folder's real path, or null when it is absent ([folderMissing] decides the lexical answer) or cannot
@@ -272,8 +274,7 @@ object CachePaths {
                 var real: Path? = null
                 var missing = false
                 try {
-                    realPathCalls++
-                    real = root.toRealPath()
+                    real = resolveRealPath(root)
                 } catch (_: NoSuchFileException) {
                     missing = true
                 } catch (_: IOException) {
