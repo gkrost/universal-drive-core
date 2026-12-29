@@ -117,7 +117,13 @@ fun SyncConfig.tombstoneRetentionDays(profileName: String): Int =
 
 /** Whether this profile verifies downloaded files with a comparable provider hash, inherited from [SyncConfig.verifyIntegrity] when unset. */
 fun SyncConfig.verifyIntegritySetting(profileName: String): Boolean =
-    providers[profileName]?.verifyIntegrityOverride ?: verifyIntegrity
+    verifyIntegrityEffective(providers[profileName]?.verifyIntegrityOverride, verifyIntegrity)
+
+/** The one resolution of `verify_integrity`: the profile's own value, else `[general]`'s, else off. */
+fun verifyIntegrityEffective(
+    own: Boolean?,
+    general: Boolean?,
+): Boolean = own ?: general ?: false
 
 /** issue#72: an out-of-range daemon-limit key is refused naming the section, key and range (the CLI exits 78). */
 internal fun validateDaemonLimit(
