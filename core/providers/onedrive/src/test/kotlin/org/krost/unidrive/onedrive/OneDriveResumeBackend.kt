@@ -18,6 +18,7 @@ import org.krost.unidrive.testing.RangeReply
 import org.krost.unidrive.testing.ResumeBackend
 import org.krost.unidrive.testing.ResumeScript
 import org.krost.unidrive.testing.ScriptedAnswer
+import org.krost.unidrive.testing.StagedReset
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
 
@@ -60,18 +61,18 @@ internal object OneDriveResumeBackend {
                 a.contentRange?.let { HttpHeaders.ContentRange to listOf(it) },
             )
         val status = HttpStatusCode.fromValue(a.status)
-        return if (a.cut) respond(brokenBody(a.body, a.beforeReset), status, headersOf(*headers.toTypedArray())) else respond(a.body, status, headersOf(*headers.toTypedArray()))
+        val reset = a.reset ?: return respond(a.body, status, headersOf(*headers.toTypedArray()))
+        return respond(brokenBody(a.body, reset), status, headersOf(*headers.toTypedArray()))
     }
 
     @OptIn(DelicateCoroutinesApi::class)
     private fun brokenBody(
         bytes: ByteArray,
-        beforeReset: (suspend () -> Unit)?,
+        reset: StagedReset,
     ): ByteReadChannel =
         GlobalScope
             .writer(autoFlush = true) {
-                channel.writeFully(bytes, 0, bytes.size)
-                beforeReset?.invoke() // the reader takes what was flushed before the reset
+                reset.sendUntilStaged(bytes.size) { from, to -> channel.writeFully(bytes, from, to) }
                 channel.cancel(IOException("connection reset"))
             }.channel
 }
