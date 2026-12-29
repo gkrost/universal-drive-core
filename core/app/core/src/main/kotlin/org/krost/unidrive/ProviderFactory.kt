@@ -8,17 +8,15 @@ import java.nio.file.Path
  */
 @Suppress("TooManyFunctions") // one SPI: each provider-lifecycle hook (create, auth, preflight) is a separate optional default
 interface ProviderFactory {
-    /** Provider type identifier (e.g. "sftp", "onedrive"). */
+    /** E.g. "sftp", "onedrive". */
     val id: String
 
-    /** Display metadata for the provider (id, displayName, tier, etc.). */
     val metadata: ProviderMetadata
 
     /**
      * Creates a [CloudProvider] from pre-resolved configuration.
-     *
-     * @param properties the `config.toml` field names (`host`, `port`, `client_id`, ...); the caller has
-     *   already resolved config-file-versus-env-var precedence.
+     * @param properties the `config.toml` field names (`host`, `port`, `client_id`, ...), config-file-versus-env-var
+     *   precedence already resolved.
      * @param tokenPath directory where this profile stores tokens/credentials.
      * @throws ConfigurationException if required properties are missing or invalid.
      */
@@ -27,13 +25,13 @@ interface ProviderFactory {
         tokenPath: Path,
     ): CloudProvider
 
-    /** Whether this provider has enough configuration to count as authenticated; [properties] as in [create]. */
+    /** Whether there is enough configuration to count as authenticated; [properties] as in [create]. */
     fun isAuthenticated(
         properties: Map<String, String?>,
         profileDir: Path,
     ): Boolean
 
-    /** Offline credential health check (token files, env vars, config completeness); no network calls. Defaults to [isAuthenticated]. */
+    /** Offline credential check (token files, env vars, config completeness); no network calls. */
     fun checkCredentialHealth(
         properties: Map<String, String?>,
         profileDir: Path,
@@ -44,12 +42,12 @@ interface ProviderFactory {
             CredentialHealth.Missing("Not configured or missing credentials")
         }
 
-    /** Whether a file of this provider in [profileDir] is sealed under the vault's credential seal key, so the profile stays locked until `vault.unlock`. */
+    /** Whether a file in [profileDir] is sealed under the vault's credential seal key, so the profile stays locked until `vault.unlock`. */
     fun needsCredentialSeal(profileDir: Path): Boolean = false
 
     /**
-     * Rewrites this provider's credential files in [profileDir] (token, credentials, pending sign-in) under the
-     * seal policy `vault seal-credentials on|off` installed in this process. Default: no such files.
+     * Rewrites this provider's credential files in [profileDir] (pending sign-in included) under the installed
+     * `vault seal-credentials` policy.
      */
     fun migrateCredentialFiles(profileDir: Path): org.krost.unidrive.auth.CredentialMigrationResult =
         org.krost.unidrive.auth.CredentialMigrationResult()
@@ -60,23 +58,19 @@ interface ProviderFactory {
         profileDir: Path,
     ): String = "$id provider"
 
-    /** The provider-specific prompts of the `profile add` wizard, issued in list order (a dependent prompt goes after the one it depends on). */
+    /** Prompts of the `profile add` wizard, issued in list order (a dependent prompt after the one it depends on). */
     fun credentialPrompts(): List<PromptSpec> = emptyList()
 
-    /**
-     * Checks the non-secret values `profile add` was given before the profile is written, without
-     * side effects (nothing is created). Returns the refusal, or null when the values are usable.
-     * Default: nothing to check.
-     */
+    /** Checks the non-secret values of `profile add` before the profile is written, creating nothing. Null when usable. */
     fun preflightAdd(properties: Map<String, String?>): AddRefusal? = null
 
-    /** Environment-variable name to config-property key, for credentials this provider reads from the environment. The CLI warns when both the variable and the `config.toml` key are set (env is then ignored). */
+    /** Env variable name to config key for credentials read from the environment. The CLI warns when both are set (env is then ignored). */
     fun envVarMappings(): Map<String, String> = emptyMap()
 
-    /** Whether this provider has an interactive auth flow (typically OAuth) for the CLI `auth` subcommand and the MCP `auth_begin` / `auth_complete` tools. */
+    /** Whether there is an interactive (typically OAuth) flow for CLI `auth` and MCP `auth_begin` / `auth_complete`. */
     fun supportsInteractiveAuth(): Boolean = false
 
-    /** Begins an interactive auth flow; only invoked when [supportsInteractiveAuth] is true. */
+    /** Only invoked when [supportsInteractiveAuth] is true. */
     suspend fun beginInteractiveAuth(profileDir: java.nio.file.Path): BeginAuthResult =
         throw UnsupportedOperationException("$id has no interactive auth flow")
 
@@ -90,9 +84,8 @@ interface ProviderFactory {
         throw UnsupportedOperationException("$id has no interactive auth flow")
 
     /**
-     * [beginInteractiveAuth] with the profile's non-secret config [properties] (the keys [create] gets,
-     * without passwords and secrets), for a flow that needs a profile value before any token exists:
-     * Dropbox's app key. Defaults to the variant without them.
+     * [beginInteractiveAuth] with the profile's non-secret [properties] (no passwords or secrets), for a flow that needs
+     * one before any token exists (Dropbox's app key).
      */
     suspend fun beginInteractiveAuth(
         profileDir: java.nio.file.Path,
@@ -107,11 +100,11 @@ interface ProviderFactory {
         properties: Map<String, String?>,
     ): CompleteAuthResult = completeInteractiveAuth(profileDir, continuationHandle, secret)
 
-    /** Abandons an in-flight interactive auth flow, releasing per-handle resources (HTTP clients, timers). Default no-op. */
+    /** Abandons an in-flight flow, releasing its resources. */
     suspend fun cancelInteractiveAuth(continuationHandle: String) { /* no-op */ }
 }
 
-/** A stable [token] a front-end switches on and a human [message] (never a secret). */
+/** [token] is stable for front-ends to switch on; [message] is never a secret. */
 data class AddRefusal(
     val token: String,
     val message: String,
@@ -132,9 +125,8 @@ sealed class CredentialHealth {
     ) : CredentialHealth()
 
     /**
-     * The credential stops working soon. [hours] is the whole hours left (0 = expired already, or under an hour left);
-     * [remainingMs], when the provider knows it, is the exact time left and tells the two apart: positive = still valid,
-     * zero or negative = expired. Null = only [hours] is known (a 0 then means expired).
+     * [hours] is the whole hours left (0 = expired or under an hour left). [remainingMs], when known, is exact: positive =
+     * valid, else expired. With it null, 0 hours means expired.
      */
     data class ExpiresIn(
         val hours: Long,

@@ -27,44 +27,37 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
 /**
- * Per-request correlation id, sent as `X-Unidrive-Request-Id` and logged as `req=<id>`.
- * Not in the MDC: Ktor's pipelines do not carry it across dispatcher suspensions.
- * Read it with [requestId].
+ * Correlation id, sent as `X-Unidrive-Request-Id` and logged as `req=<id>`. Not in the MDC: Ktor's pipelines do not
+ * carry it across dispatcher suspensions.
  */
 val RequestIdKey: AttributeKey<String> = AttributeKey("unidrive.requestId")
 
-// Nanotime the request was created at (its `→` line), from which [QueuedMsKey] is measured.
+// The request's creation time (its `→` line), the start of [QueuedMsKey].
 private val CreatedNanosKey: AttributeKey<Long> = AttributeKey("unidrive.requestCreatedNanos")
 
-// Milliseconds the request waited locally from creation to send; reaches the `←` line as `queued=<ms>`.
+// Local wait from creation to send; `queued=<ms>` on the `←` line.
 private val QueuedMsKey: AttributeKey<Long> = AttributeKey("unidrive.requestQueuedMs")
 
-// The endpoint class of the attempt (see [EndpointClassifier]); the WARN `←` line of an error reply names it (#1387).
 private val EndpointClassKey: AttributeKey<String> = AttributeKey("unidrive.requestEndpointClass")
 
-// The reply of this attempt whose size was unknown on arrival; its `←` line is logged once the count is final,
-// or at the attempt's end.
+// The reply whose size was unknown on arrival; its `←` line waits for the final count or the attempt's end.
 private val CountedKey: AttributeKey<CountedReply> = AttributeKey("unidrive.countedReply")
 
-// The counted body of this request whose length the builder did not declare; the `←` line and the attempt
-// metrics read the bytes that actually left through it.
+// The counted body of a request without a declared length.
 private val CountedUpKey: AttributeKey<CountedUp> = AttributeKey("unidrive.countedUp")
 
-/** The correlation id of this request; `null` before the plugin has run or when it is not installed. */
 fun HttpRequestBuilder.requestId(): String? = attributes.getOrNull(RequestIdKey)
 
-// The class ends the line, after the size segment, so a parser that reads up to `(Nms) queued=Nms up=.. dn=..` still
-// matches. Only the WARN lines of error replies carry it; the DEBUG lines of every request stay as they were.
+// Last on the line, so parsers that read up to `dn=..` still match.
 private fun endpointSegment(endpointClass: String?): String = endpointClass?.let { " endpoint=$it" } ?: ""
 
-// Process-wide id sequence with a random start: a recreated client cannot reuse ids, and two processes
-// writing one log almost surely do not overlap.
+// Random start, so a recreated client does not reuse ids and two processes writing one log do not overlap.
 private val requestIdSequence = AtomicLong(UUID.randomUUID().mostSignificantBits and 0xFFFFFFFFL)
 
 /**
- * Ktor client plugin: `install(RequestId)`, optionally with `metrics`, `provider` and `endpoints` to report each
- * attempt as a [RequestAttempt]. Without a sink on the tap nothing is recorded, but attempts are still classified
- * for the abandonment WARN and the in-flight registry.
+ * `install(RequestId)`, optionally with `metrics`, `provider` and `endpoints` to report each attempt as a
+ * [RequestAttempt]. Without a sink nothing is recorded, but attempts are still classified for the abandonment WARN and
+ * the in-flight registry.
  */
 @Suppress("TooGenericExceptionCaught") // the failure is classified, recorded and rethrown unchanged
 @OptIn(io.ktor.utils.io.InternalAPI::class) // the counted reply replaces the response body (see CountedReply)
@@ -79,8 +72,8 @@ val RequestId =
         val inFlight = pluginConfig.inFlight
         val retries = RetryTracker()
 
-        // One Send is one attempt: it sees a failure with no response, and a response whose job completes when the
-        // body is consumed. Redirects and provider-level retries are separate attempts.
+        // One Send is one attempt: it sees a failure without a response, and a response whose job completes when the body is
+        // consumed. Redirects and retries are separate attempts.
         on(Send) { request ->
             val startedAtMs = System.currentTimeMillis()
             val startNanos = System.nanoTime()
@@ -93,9 +86,7 @@ val RequestId =
             val retryKey = RetryTracker.keyOf(method + ' ' + request.url.buildString())
             val retryNo = retries.retryNo(retryKey, startNanos)
             val openRequest = inFlight?.started(endpointClass)
-            // A body whose size the builder did not declare is wrapped so the bytes that actually leave are
-            // counted (the request side of the CountedReply below). A request with no body at all and a
-            // protocol upgrade gain none.
+            // A body of undeclared size is wrapped so the bytes that leave are counted; no body and protocol upgrades are not.
             val countedUp =
                 (request.body as? OutgoingContent)
                     ?.takeIf {
@@ -120,9 +111,8 @@ val RequestId =
             ) {
                 val endNanos = System.nanoTime()
                 openRequest?.close()
-                // An abandoned request leaves no ← line; this WARN names kind, class and duration, never id or path.
-                // A cancel that a sibling's failure caused (#1387) is the group's doing: the failure itself is the
-                // signal, so the cancelled attempts go to DEBUG, one line each.
+                // An abandoned request leaves no ← line; this WARN names kind, class and duration, never id or path. A cancel caused
+                // by a sibling's failure is DEBUG: the failure itself is the signal.
                 if (outcome == AttemptOutcome.TIMEOUT || outcome == AttemptOutcome.CANCELLED) {
                     val profileSegment = profile?.let { " [$it]" } ?: ""
                     val bySibling = outcome == AttemptOutcome.CANCELLED && failure?.isCancelledBySiblingFailure() == true
@@ -150,7 +140,7 @@ val RequestId =
                 }
                 val sink = metrics?.sink ?: return
                 retries.ended(retryKey, outcome.retryable, endNanos)
-                // The sink promises not to throw; a broken one must still never fail the request that was measured.
+                // A broken sink must never fail the measured request.
                 runCatching {
                     sink.record(
                         RequestAttempt(
@@ -174,7 +164,7 @@ val RequestId =
                 try {
                     proceed(request)
                 } catch (e: Throwable) {
-                    // No answer came; a counted upload still names the bytes that left (declared bodies stay null).
+                    // No answer: a counted upload still names the bytes that left (declared bodies stay null).
                     report(AttemptOutcome.ofFailure(e), headersMs = null, bytesUp = countedUp?.bytesWritten(), bytesDown = null, throttled = false, failure = e)
                     throw e
                 }
@@ -182,13 +172,13 @@ val RequestId =
             val response = call.response
             val status = response.status.value
             val throttled = status == HttpStatusCode.TooManyRequests.value || response.headers.contains(HttpHeaders.RetryAfter)
-            // The declared length, or — for a body without one — what actually left by the time the answer came.
+            // Declared length, else what had left when the answer came.
             val bytesUp = call.request.content.contentLength ?: countedUp?.bytesWritten()
             val counted = call.request.attributes.getOrNull(CountedKey)
             fun finish(cause: Throwable?) {
                 val outcome = if (cause == null) AttemptOutcome.ofStatus(status) else AttemptOutcome.ofFailure(cause)
-                // Without Content-Length the size is what the client read (unknown on failure). A counted body that
-                // never finished logs its ← line here, so every attempt pairs a → with a ←.
+                // Without Content-Length the size is what the client read (unknown on failure). A counted body that never finished
+                // logs its ← line here, so every → has a ←.
                 val bytesDown = if (cause == null) response.contentLength() ?: counted?.bytesRead() else null
                 if (cause == null) counted?.logCountSoFar() else counted?.logUnknown()
                 report(outcome, headersMs, bytesUp, bytesDown, throttled, cause)
@@ -220,12 +210,11 @@ val RequestId =
             val warn = status >= HttpStatusCode.BadRequest.value
             if (!warn && !log.isDebugEnabled) return@onResponse
             val queuedMs = request.attributes.getOrNull(QueuedMsKey) ?: 0L
-            // The total runs from request creation; `queued=<ms>` tells the local wait apart from engine time.
+            // Total from request creation; `queued=` tells local wait from engine time.
             val elapsed =
                 response.responseTime.timestamp - response.requestTime.timestamp + queuedMs
-            // The profile is in the message because worker threads have no MDC. The server's request id rides
-            // along for provider support. The up/dn byte segment follows `(Nms)` so regexes ending at `\d+ms\)`
-            // still match. A reply without Content-Length is logged by the counting channel once its size is known.
+            // The profile is in the message because worker threads have no MDC. The up/dn segment follows `(Nms)` so regexes
+            // ending at `\d+ms\)` still match.
             val upBytes = request.content.contentLength ?: request.attributes.getOrNull(CountedUpKey)?.bytesWritten()
             val dnBytes = response.contentLength() ?: return@onResponse
             val sizeSegment = formatSizeSegment(upBytes, dnBytes)
@@ -259,8 +248,7 @@ val RequestId =
             }
         }
 
-        // A reply without a size in its headers gets a counting body so the `←` line names the bytes actually read;
-        // the attempt metrics read the same counter.
+        // A reply without a size in its headers gets a counting body.
         client.receivePipeline.intercept(HttpReceivePipeline.Before) { response ->
             if (response.contentLength() != null) return@intercept
             val request = response.call.request
@@ -310,31 +298,26 @@ val RequestId =
         }
     }
 
-/** Settings of [RequestId]; every one is optional. */
 class RequestIdConfig {
-    /** Where attempts are reported once the tap has a sink; null for a client that reports nothing. */
+    /** Null for a client that reports nothing. */
     var metrics: RequestMetricsTap? = null
 
-    /** Counts the attempts open now; null when nobody asks. Read while requests run, so not a late-bound tap. */
+    /** Counts open attempts; read while requests run, so not a late-bound tap. */
     var inFlight: RequestInFlight? = null
 
-    /** The provider id written into every attempt. */
     var provider: String = "unknown"
 
-    /** Names the endpoints of this client's API; the default hides every path ([EndpointClassifier.OPAQUE]). */
+    /** The default hides every path. */
     var endpoints: EndpointClassifier = EndpointClassifier.OPAQUE
 
-    /** Profile name printed into the response line as `[profile]`; null omits it. */
+    /** Printed as `[profile]`; null omits it. */
     var profile: String? = null
 
     /** Response headers that may carry the server's own request id; the first present one prints as `srv=<id>`. */
     var serverRequestIdHeaders: List<String> = emptyList()
 }
 
-/**
- * The ` up=N dn=M` segment of the close line: empty when both counts are zero or both unknown,
- * otherwise `?` stands for a single unknown count.
- */
+/** Empty when both counts are zero or both unknown; `?` for a single unknown one. */
 internal fun formatSizeSegment(
     up: Long?,
     dn: Long?,
@@ -346,21 +329,21 @@ internal fun formatSizeSegment(
     return " up=$upStr dn=$dnStr"
 }
 
-// Query strings can carry bearer tokens and access hashes (e.g. SAS-style URLs).
+// Query strings can carry bearer tokens and access hashes (SAS-style URLs).
 internal fun redact(url: String): String {
     val q = url.indexOf('?')
     return if (q < 0) url else url.substring(0, q) + "?<redacted>"
 }
 
-// Unlike [formatSizeSegment] this never drops the segment: a transfer that died early shows `dn=?`.
+// Never drops the segment: a transfer that died early shows `dn=?`.
 internal fun formatCountedSizeSegment(
     up: Long?,
     dn: Long?,
 ): String = if (dn == null) " up=${up ?: "?"} dn=?" else formatSizeSegment(up, dn)
 
 /**
- * A reply whose size the headers did not name. [channel] counts the bytes read; [onDone] fires once with the final
- * count, the count so far if the attempt ends first, or null if the transfer died.
+ * [channel] counts the bytes read; [onDone] fires once: the final count, the count so far if the attempt ends first,
+ * or null if the transfer died.
  */
 internal class CountedReply(
     private val delegate: ByteReadChannel,
@@ -389,9 +372,8 @@ internal class CountedReply(
 }
 
 /**
- * A [ByteReadChannel] that counts bytes as it pulls them into a staging [Source]; at end of body everything
- * pulled has been consumed, so the count is the body size. [onProgress] fires at each step of the consumer's
- * read loop, including the end-of-body check.
+ * Counts bytes as they are pulled; at end of body that is the body size. [onProgress] fires at each step of the
+ * consumer's read loop, the end-of-body check included.
  */
 @OptIn(io.ktor.utils.io.InternalAPI::class)
 internal class CountingByteReadChannel(
@@ -434,9 +416,8 @@ internal class CountingByteReadChannel(
 }
 
 /**
- * The request side of [CountedReply]: a body without a declared length is wrapped in Ktor's own observable
- * content (the same wrapper `onUpload` installs), and [bytesWritten] names the bytes the transport pulled —
- * final once the answer arrived, the count so far if it came while the body was still going.
+ * Request side of [CountedReply], in Ktor's own observable content (the `onUpload` wrapper). [bytesWritten] is what the
+ * transport pulled, which may still be growing when an early answer arrives.
  */
 @OptIn(io.ktor.utils.io.InternalAPI::class) // ObservableContent is the engine's own upload-progress wrapper
 private class CountedUp(
@@ -446,10 +427,8 @@ private class CountedUp(
     private val written = AtomicLong()
     private val content = ObservableContent(delegate, callContext, this)
 
-    /** The body installed on the request in place of the delegate's. */
     val outgoing: OutgoingContent get() = content
 
-    /** The bytes the transport pulled so far; 0 until it started pulling. */
     fun bytesWritten(): Long = written.get()
 
     override suspend fun onProgress(
@@ -460,7 +439,7 @@ private class CountedUp(
     }
 }
 
-// The original response with its body replaced by the counting channel; times and context stay the delegate's.
+// The response with its body replaced; times and context stay the delegate's.
 @OptIn(io.ktor.utils.io.InternalAPI::class)
 private class CountedHttpResponse(
     private val delegate: HttpResponse,

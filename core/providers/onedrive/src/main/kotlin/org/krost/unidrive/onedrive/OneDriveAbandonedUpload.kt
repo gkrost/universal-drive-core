@@ -36,13 +36,13 @@ internal suspend fun GraphApiService.abandonNewUpload(remotePath: String) {
             if (e.statusCode == 404 || isTerminalStatus(e.statusCode)) return
             throw e
         }
-    val emptyFile = !item.isFolder && item.file != null && item.size == 0L
+    val eTag = item.guardETag
     val placeholder = item.id == reservation.itemId && (reservation.createdByEngine || createdWithSession(item, reservation))
-    if (!placeholder || !emptyFile || item.eTag == null) {
+    if (!placeholder || !item.isProvenEmptyFile || eTag == null) {
         val reason =
             when {
                 item.id != reservation.itemId -> "the item at the name is not the one the session reserved"
-                !emptyFile -> "the item is not an empty file"
+                !item.isProvenEmptyFile -> "the item is not known to be an empty file"
                 reservation.sessionServerTime == null -> "the reservation has no server clock (an older build recorded it)"
                 !placeholder -> "the item may predate the session"
                 else -> "the item has no eTag"
@@ -51,7 +51,7 @@ internal suspend fun GraphApiService.abandonNewUpload(remotePath: String) {
         return
     }
     try {
-        deleteItem(item.id, item.eTag)
+        deleteItem(item.id, eTag)
     } catch (e: GraphApiException) {
         if (!isTerminalStatus(e.statusCode)) throw e
         abandonLog.warn("The empty item an abandoned upload reserved at {} stays: its delete answered {}", LogPath.of(remotePath), e.statusCode)

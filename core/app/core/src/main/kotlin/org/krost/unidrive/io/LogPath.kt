@@ -15,17 +15,13 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * How a cloud path is named in a WARN, ERROR or INFO line: a 12-hex-character HMAC-SHA256 of the path under a random key
- * that is made on first use and lives owner-only in the config folder. The same path gives the same text within one
- * install, so lines about one file can be matched, and another install, or anyone without the key, cannot turn the text
- * back into a path or test a guess. A converted site logs the clear path at DEBUG beside its WARN.
- *
- * Without [use], or when the key file cannot be read or made, a key lives in memory for the process: the text is still
- * a hash, stable until the process ends. The clear path is never the fallback.
- *
- * [warn], [error] and [info] log a line whose arguments are marked by [hashed], [hashedList] or [atDebug]: the marked
- * paths by their hash, a detail (an exception's message, which can carry a name) as "(at DEBUG)", and the same line
- * with the clear values at DEBUG. They hand the arguments on to slf4j as varargs, so they spread them.
+ * How a cloud path is named in a WARN, ERROR or INFO line: a 12-hex HMAC-SHA256 under a random key, made on first use
+ * and kept owner-only in the config folder. One path gives one text per install, and without the key it cannot be
+ * reversed or guessed. A converted site logs the clear path at DEBUG beside its line.
+ * Without [use], or with an unreadable key file, a key lives in memory for the process; the clear path is never the
+ * fallback.
+ * [warn], [error] and [info] take arguments marked by [hashed], [hashedList] or [atDebug] (a detail such as an
+ * exception message, which can carry a name, shows as "(at DEBUG)") and log the clear values at DEBUG.
  */
 @Suppress("TooManyFunctions", "SpreadOperator")
 public object LogPath {
@@ -40,7 +36,7 @@ public object LogPath {
         roots: List<String>,
         ignoreRootCase: Boolean,
     ) {
-        // Match roots longest first. Punctuation inside a name cannot identify where the path ends.
+        // Longest first: punctuation inside a name cannot identify where the path ends.
         val rootsPattern: Regex? =
             roots.takeIf { it.isNotEmpty() }?.let { r ->
                 val alternatives = r.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) }
@@ -50,12 +46,9 @@ public object LogPath {
 
     @Volatile private var state: State? = null
 
-    // A seam for the repair-race tests, reporting a repair's phases in order: TEMP_WRITTEN once the repair temp
-    // holds its bytes, VERIFIED once the verify re-read has passed (right before the move), MOVED once the move
-    // has replaced the file (before the adopt re-read). Each phase fires at most once per repair, on the thread
-    // that called [use], so a test can play another start's steps in exactly the window it pins. A hook must not
-    // throw: a throw is not caught here — it leaves makeKey through loadKey's catch, and the start falls back to
-    // the process key with a WARN. Acceptable for a test seam, whose own assertions then fail. Null in production.
+    // Test seam for the repair race. Each phase fires once per repair on the thread calling [use]: TEMP_WRITTEN, VERIFIED
+    // (right before the move), MOVED (before the adopt re-read). A hook must not throw: a throw ends in the process key
+    // with a WARN. Null in production.
     @Volatile internal var onRepairPhase: ((RepairPhase) -> Unit)? = null
 
     internal enum class RepairPhase { TEMP_WRITTEN, VERIFIED, MOVED }
@@ -89,16 +82,13 @@ public object LogPath {
         shown: String,
     ): Any = LogArgument({ shown }) { of(path) }
 
-    /**
-     * The same for a list of paths: each is hashed on the line, the list is joined by commas, [suffix] follows it. Each
-     * text is made only for a line that goes out, so a long list costs nothing at a level that is off.
-     */
+    /** [hashed] for a list: joined by commas, then [suffix]. Texts are made only for a line that goes out. */
     public fun hashedList(
         paths: Collection<Any?>,
         suffix: String = "",
     ): Any = LogArgument({ paths.joinToString(",") + suffix }) { paths.joinToString(",") { of(it.toString()) } + suffix }
 
-    /** A log argument that stays off the line of the level, such as an exception's message: "(at DEBUG)" there. */
+    /** "(at DEBUG)" on the line, such as for an exception's message. */
     public fun atDebug(detail: Any?): Any = LogArgument({ detail }) { AT_DEBUG }
 
     public fun warn(
@@ -136,7 +126,7 @@ public object LogPath {
             }
         }
 
-    // A trailing atDebug(throwable) is the exception of the DEBUG line, so its trace is there and not on the other.
+    // A trailing atDebug(throwable) puts the trace on the DEBUG line only.
     private fun debugBeside(
         log: Logger,
         format: String,
@@ -147,8 +137,8 @@ public object LogPath {
     }
 
     /**
-     * Redacts URLs in [text] with no known-root match. If the sole match starts the text, hashes the whole text.
-     * A later or repeated match is ambiguous and returns null. Use [of] when the input is a known path.
+     * Redacts URLs in [text] with no known-root match. A sole match at the start hashes the whole text; a later or repeated
+     * match is ambiguous and returns null. Use [of] for a known path.
      */
     public fun message(text: String): String? {
         val s = current()
@@ -167,9 +157,8 @@ public object LogPath {
             fallback(e.javaClass.simpleName)
         }
 
-    // Creation makes the key owner-only; a file an older version made wider is tightened when it is read, so the
-    // decision's "owner-only in the config folder" holds for the file's whole life. Best effort: a failure to
-    // tighten is a WARN, never a broken command. A file system without POSIX modes is left as it is.
+    // A key file an older version made wider is tightened when read. Best effort: a failure is a WARN; a file system
+    // without POSIX modes is left as is.
     @Suppress("TooGenericExceptionCaught") // whatever goes wrong with the key, logging goes on with the process key
     private fun readKey(keyFile: Path): ByteArray? {
         val bytes = if (Files.isRegularFile(keyFile)) Files.readAllBytes(keyFile).takeIf { it.size == KEY_BYTES } else null
@@ -186,7 +175,7 @@ public object LogPath {
         return bytes
     }
 
-    // Written to an owner-only temp file and linked into place, so a second process never reads a half-written key.
+    // Owner-only temp file, then linked into place, so a second process never reads a half-written key.
     private fun makeKey(keyFile: Path): ByteArray? {
         val key = newKey()
         val temp = keyFile.resolveSibling("$KEY_FILE.${System.nanoTime()}.tmp")
@@ -195,15 +184,10 @@ public object LogPath {
             Files.createLink(keyFile, temp)
             return key
         } catch (_: FileAlreadyExistsException) {
-            // A file in the key's place that is not a key (empty, truncated — an older version could leave it) would
-            // fall back on every start, so the install never regains restart-stable hashes on its own. It is replaced
-            // with one atomic move, with one WARN. Two starts that race over one corrupt file: the file is re-read
-            // right before it is replaced, and it is replaced only while it still holds exactly the unusable bytes
-            // just read — a key another start wrote meanwhile is kept, and this start adopts it (loadKey re-reads);
-            // after the move the key on disk is adopted as well. What does not hold: the window between the verify
-            // re-read and the move — a start that loses it keeps its own key until it restarts, and the install's
-            // next start converges on the file's bytes; closing that window would take a file lock. A folder in the
-            // key's place, or a file that cannot be replaced, stays as it is and the caller falls back.
+            // A file in the key's place that is not a key (empty, truncated) would fall back on every start, so it is replaced by
+            // one atomic move, with a WARN. It is re-read right before the move and replaced only while it holds the same unusable
+            // bytes, so a key another start wrote is kept and adopted. A start losing the remaining window keeps its own key until
+            // restart; closing it would take a file lock. A folder or unreplaceable file stays and the caller falls back.
             val unusable =
                 try {
                     Files.readAllBytes(keyFile).takeIf { it.size != KEY_BYTES }
@@ -232,14 +216,12 @@ public object LogPath {
                 try {
                     Files.deleteIfExists(repairTemp)
                 } catch (_: IOException) {
-                    // the repair temp is owner-only; nothing more to do
                 }
             }
         } finally {
             try {
                 Files.deleteIfExists(temp)
             } catch (_: IOException) {
-                // the temp file is owner-only; nothing more to do
             }
         }
     }

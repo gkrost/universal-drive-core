@@ -41,7 +41,8 @@ import kotlin.test.assertTrue
  * 8. an empty item created before the session (by the server's clock) may predate it and is never deleted; a reservation of an
  *    older build, which recorded no clock, deletes no item either;
  * 9. the session's record stays until the server acknowledged its cancel (a 404 counts), so a failed cancel can be asked again;
- * 10. the session of a file landed under its server name (a similar name) is found under that name too.
+ * 10. the session of a file landed under its server name (a similar name) is found under that name too;
+ * 11. an item whose answer names no size or a blank eTag is never deleted: nothing proves it empty, or guards the delete.
  */
 class OneDriveAbandonedUploadTest {
     private val size = 5 * 1024 * 1024
@@ -69,6 +70,8 @@ class OneDriveAbandonedUploadTest {
         var itemAtName: Pair<String, Long>? = null
         var cancelRemovesStub = true
         var cancelFails = false
+        var namesSize = true
+        var eTag = stubETag
         var itemCreated = "2026-12-14T08:00:00.300Z"
         var lookupFailure: Throwable? = null
         var itemDeleteFailure: Throwable? = null
@@ -111,7 +114,7 @@ class OneDriveAbandonedUploadTest {
                             json(),
                         )
                         respond(
-                            """{"id":"$id","name":"big.bin","size":$itemSize,"eTag":${JsonPrimitive(stubETag)},"createdDateTime":"$itemCreated",
+                            """{"id":"$id","name":"big.bin",${if (namesSize) "\"size\":$itemSize," else ""}"eTag":${JsonPrimitive(eTag)},"createdDateTime":"$itemCreated",
                                "file":{"mimeType":"application/octet-stream"},"parentReference":{"path":"/drive/root:"}}""",
                             HttpStatusCode.OK,
                             json(),
@@ -213,6 +216,35 @@ class OneDriveAbandonedUploadTest {
             abandon(drive)
 
             assertEquals("stub-id" to 1234L, drive.itemAtName)
+            assertTrue(drive.itemDeleteIfMatch.isEmpty(), "no item delete was sent: ${drive.requests}")
+        }
+
+    @Test
+    fun `abandoning a new upload never deletes an item whose answer names no size`() =
+        runTest {
+            val drive = Drive()
+            cancelledUpload(drive)
+            drive.cancelRemovesStub = false
+            drive.itemAtName = "stub-id" to 1234L
+            drive.namesSize = false
+
+            abandon(drive)
+
+            assertEquals("stub-id" to 1234L, drive.itemAtName)
+            assertTrue(drive.itemDeleteIfMatch.isEmpty(), "no item delete was sent: ${drive.requests}")
+        }
+
+    @Test
+    fun `abandoning a new upload never deletes its item under a blank eTag`() =
+        runTest {
+            val drive = Drive()
+            cancelledUpload(drive)
+            drive.cancelRemovesStub = false
+            drive.eTag = " "
+
+            abandon(drive)
+
+            assertEquals("stub-id" to 0L, drive.itemAtName)
             assertTrue(drive.itemDeleteIfMatch.isEmpty(), "no item delete was sent: ${drive.requests}")
         }
 

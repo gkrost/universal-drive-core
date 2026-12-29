@@ -1,18 +1,16 @@
 package org.krost.unidrive
 
 /**
- * Names that are stored data or a wire label, never a product name (#1480). They are bytes in encrypted files, in key
- * files, in the credential stores, in state.db, on the cloud accounts, in the IPC handshake, or names of files already on
- * users' disks. Renaming one breaks decryption, sign-in or the client, or orphans data on every account, so they keep
- * "unidrive" through the product rename (#1461). FrozenNamesKeepTheirBytesTest pins the bytes of each; a rename fails CI.
- *
+ * Names that are stored data or a wire label, never a product name: bytes in encrypted files, key files, credential
+ * stores, state.db, the cloud accounts, the IPC handshake and files on users' disks. Renaming one breaks decryption,
+ * sign-in or a client, or orphans data, so they keep "unidrive". FrozenNamesKeepTheirBytesTest pins each.
  * Other repositories carry the same bytes: the Windows client (IPC labels and client names, namespace ids, the socket
  * folder, the legacy logon files), the Linux mount (IPC labels, the socket, [FUSE_FSNAME]) and the MCP bridge.
  */
 object FrozenNames {
     // ── X-tra encrypted files and key files ─────────────────────────────────────────────────────────────────────
 
-    /** Prefix of the associated data of every Tink streaming seal (TinkStreamingStrategy). */
+    /** Associated data prefix of every Tink streaming seal (TinkStreamingStrategy). */
     const val XTRA_TINK_AAD_PREFIX = "unidrive-xtra-tink"
 
     /** Associated data of every file-key wrap of the symmetric strategy (XtraSymmetricKeyStore). */
@@ -66,7 +64,7 @@ object FrozenNames {
     const val IPC_SOCKET_DIR_WINDOWS = "unidrive-ipc"
     const val IPC_SOCKET_DIR_POSIX_PREFIX = "unidrive-ipc-"
 
-    /** A profile's socket is `unidrive-<disk name>.sock`; ProfileDiskName measures its length, so the caches hang on it. */
+    /** A profile's socket is `unidrive-<disk name>.sock`; ProfileDiskName measures its length. */
     const val IPC_SOCKET_PREFIX = "unidrive-"
     const val IPC_SOCKET_SUFFIX = ".sock"
 
@@ -94,8 +92,7 @@ object FrozenNames {
     /** The suffix of every staging file (`*.unidrive-tmp`) the sweepers match. */
     const val STAGING_SUFFIX = ".unidrive-tmp"
 
-    /** Prefixes of the temp folders in `java.io.tmpdir` that a later run sweeps by name: the X-tra plaintext staging
-     *  (XtraStaging), the dry-run state.db snapshot (StateDatabase) and the relocation scratch (CloudRelocator). */
+    /** Temp folder prefixes in `java.io.tmpdir` that a later run sweeps by name (XtraStaging, StateDatabase, CloudRelocator). */
     const val XTRA_STAGING_DIR_PREFIX = "unidrive-xtra-"
     const val DRYRUN_SNAPSHOT_DIR_PREFIX = "unidrive-dryrun-"
     const val RELOCATE_TEMP_DIR_PREFIX = "unidrive-relocate-"

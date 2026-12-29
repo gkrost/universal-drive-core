@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -246,6 +247,8 @@ class S3LogPathTest {
             S3Provider(config(), fake.engine).move("/d", "/e")
 
             assertInfoHashesKey("d/a.txt", "is gone since the listing")
+            assertEquals("b", fake.text("e/b.txt"), "the move copies the rest")
+            assertNull(fake.text("d/b.txt"), "the move removes the source it copied")
         }
 
     // ── S3Api: the upload the watchdog cut names the key through its message ────────────────

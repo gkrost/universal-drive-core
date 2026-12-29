@@ -8,53 +8,48 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 
 /**
- * The per-file event surface of the engine: one line per event in one format, so a run's log is an audit trail
- * a script can read.
- *
+ * The engine's per-file events, one line per event in one format, so a log is a script-readable audit trail.
  * ```
  * file_event phase=upload_done path="/Pix/a b.jpg" bytes=1048576 ms=812 retries=0 [key=value ...]
  * file_trace phase=upload_progress path="/Pix/a b.jpg" bytes=4194304 total=1048576
  * ```
- *
- * `file_event` lines are DEBUG, a few per file and phase, never one per chunk; `file_trace` lines are TRACE and
- * carry byte-level progress. Both go to [LOGGER_NAME]. [FileEventTally] folds the same events into the per-pass
- * INFO `file_summary` line.
- *
- * `path` is always quoted (quote and backslash escaped, control characters as `\n`, `\t`, `\uXXXX`) and passed
- * through [UrlRedaction] so a name that looks like a URL loses its query. A secret never belongs in an event:
- * callers hand over names, sizes, durations and counts, nothing a provider sent back.
+ * `file_event` is DEBUG, never one per chunk; `file_trace` is TRACE with byte progress. Both go to [LOGGER_NAME].
+ * [FileEventTally] folds them into the per-pass INFO `file_summary` line.
+ * `path` is always quoted (quote and backslash escaped, control characters as `\n`, `\t`, `\uXXXX`) and passed through
+ * [UrlRedaction]. A secret never belongs in an event: names, sizes, durations and counts only, nothing a provider sent
+ * back.
  */
 object FileEvents {
     const val LOGGER_NAME = "org.krost.unidrive.FileEvents"
 
     private val log: Logger = LoggerFactory.getLogger(LOGGER_NAME)
 
-    /** The phases of a file's way through the engine; [wire] is what the line says. */
+    /** [wire] is what the line says. */
     enum class Phase(
         val wire: String,
     ) {
-        /** The local watcher handed a changed path to the next pass. */
+        /** The watcher handed a changed path to the next pass. */
         PICKUP("pickup"),
 
-        /** The cloud reported an item that differs from the row the engine holds (new, changed, gone, or renamed `from` its old path). */
+        /** The cloud item differs from the engine's row (new, changed, gone, or renamed `from` its old path). */
         REMOTE_CHANGE("remote_change"),
 
-        /** An upload is about to start: bytes is the size on disk. */
+        /** bytes is the size on disk. */
         UPLOAD_START("upload_start"),
 
-        /** Byte-level progress of an upload (TRACE only, `file_trace`): bytes so far, `total` among the extras. */
+        /** TRACE only; bytes so far, `total` among the extras. */
         UPLOAD_PROGRESS("upload_progress"),
 
-        /** The provider answered an upload (the cloud confirmed it): bytes sent, ms for the whole call. */
+        /** The cloud confirmed: bytes sent, ms for the whole call. */
         UPLOAD_DONE("upload_done"),
 
-        /** An upload failed: ms until the failure, `error` names the exception class (never its text). */
+        /** `error` names the exception class, never its text. */
         UPLOAD_FAILED("upload_failed"),
 
-        /** The SHA-256 of the sent bytes was recorded for the row: `via=provider` (hashed while sending) or `via=file` (a second read). */
+        /** `via=provider` (hashed while sending) or `via=file` (a second read). */
         HASH_DONE("hash_done"),
 
-        /** The row of the uploaded file was written: the engine now holds the cloud's id and version for it. */
+        /** The row now holds the cloud's id and version. */
         UPLOAD_CONFIRMED("upload_confirmed"),
 
         // Written by the download, hydration and cache code; named here so the trail has one vocabulary.
@@ -75,7 +70,7 @@ object FileEvents {
         RENAME("rename"),
     }
 
-    /** One `file_event` at DEBUG. [tally] is updated whatever the log level, so the cycle summary is right at INFO. */
+    /** [tally] is updated at any log level. */
     fun event(
         phase: Phase,
         path: String,
@@ -90,7 +85,7 @@ object FileEvents {
         log.debug(line("file_event", phase, path, bytes, ms, retries, extra))
     }
 
-    /** One `file_trace` at TRACE: byte-level detail ([bytes] so far, `total` among [extra]). Callers keep the rate coarse. */
+    /** Callers keep the rate coarse. */
     fun trace(
         phase: Phase,
         path: String,
@@ -101,7 +96,7 @@ object FileEvents {
         log.trace(line("file_trace", phase, path, bytes, null, null, extra))
     }
 
-    /** Whether TRACE events are written; callers skip the work of a progress callback when they are not. */
+    /** Callers skip progress callbacks when false. */
     fun traceEnabled(): Boolean = log.isTraceEnabled
 
     fun progress(phase: Phase, path: String, total: Long?): ((Long) -> Unit)? {
@@ -115,7 +110,6 @@ object FileEvents {
         }
     }
 
-    /** The per-cycle summary at INFO, when anything happened. */
     fun summary(
         scanId: String,
         tally: FileEventTally,
@@ -166,9 +160,8 @@ object FileEvents {
 }
 
 /**
- * What one sync pass did, by phase, for the `file_summary` line, plus the failed attempts of an upload for its
- * `retries=`. A retry is an earlier failed attempt by this process; retries a provider makes inside one call
- * (an HTTP 429, a dropped chunk) are not counted.
+ * One pass by phase, plus failed upload attempts for `retries=` (earlier failures in this process; a provider's own
+ * retries are not counted).
  */
 class FileEventTally {
     private class Counter {
@@ -181,10 +174,10 @@ class FileEventTally {
     private val retried = AtomicLong()
     private val failedAttempts = ConcurrentHashMap<String, Int>()
 
-    // `remote_change` is one line per changed item; a first full listing would write one per file of the account.
+    // Bounded: a first full listing would write one line per file of the account.
     private val remoteChangeLines = AtomicLong()
 
-    /** Starts a new pass: counters go to zero; failed attempts are kept, since a retry spans passes. */
+    /** Failed attempts are kept: a retry spans passes. */
     fun reset() {
         counters.values.forEach {
             it.count.reset()
@@ -195,7 +188,7 @@ class FileEventTally {
         remoteChangeLines.set(0)
     }
 
-    /** Counts an event for the summary without writing its line. */
+    /** Counts without writing a line. */
     fun record(
         phase: FileEvents.Phase,
         bytes: Long?,
@@ -209,7 +202,7 @@ class FileEventTally {
         if (phase == FileEvents.Phase.UPLOAD_DONE && retries != null && retries > 0) retried.addAndGet(retries.toLong())
     }
 
-    /** The failed attempts of [path] so far; a success forgets them. */
+    /** A success forgets them. */
     fun attemptsFailed(path: String): Int = failedAttempts[path] ?: 0
 
     fun noteFailure(path: String) {
@@ -221,7 +214,6 @@ class FileEventTally {
         failedAttempts.remove(path)
     }
 
-    /** Whether one more `remote_change` line may be written in this pass (bound: [REMOTE_CHANGE_LINES_PER_PASS]). */
     fun mayLogRemoteChange(): Boolean = remoteChangeLines.incrementAndGet() <= REMOTE_CHANGE_LINES_PER_PASS
 
     fun remoteChangeLinesSuppressed(): Long = maxOf(0L, remoteChangeLines.get() - REMOTE_CHANGE_LINES_PER_PASS)
