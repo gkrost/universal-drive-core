@@ -189,6 +189,31 @@ class RatchetCheck(unittest.TestCase):
         problems = self.problems({"app/n": 2}, {"app/n": 2}, {}, {})
         self.assertIn("app/n gained 2 comment lines against BASE (2, BASE 0): the change may not add comment lines", problems)
 
+    def test_with_a_base_a_module_whose_lines_came_from_another_module_is_a_move(self):
+        # A module move takes its comment lines along; the change adds none, so the total is what tells a move from a gain.
+        problems, notes = skc.check({"app/s": 100, "app/d": 40}, {"app/s": 100, "app/d": 40}, {"app/s": 140}, {"app/s": 140}, "BASE")
+        self.assertEqual([], problems)
+        self.assertEqual(1, len([n for n in notes if "app/d" in n and "a move, not a gain" in n]), notes)
+
+    def test_with_a_base_a_move_that_adds_one_line_is_a_gain(self):
+        problems = self.problems({"app/s": 101, "app/d": 40}, {"app/s": 101, "app/d": 40}, {"app/s": 140}, {"app/s": 140})
+        self.assertIn("app/d gained 40 comment lines against BASE (40, BASE 0): the change may not add comment lines", problems)
+
+    def test_with_a_base_a_moved_module_leaves_no_slack_in_its_new_entry(self):
+        problems = self.problems({"app/s": 100, "app/d": 40}, {"app/s": 100, "app/d": 45}, {"app/s": 140}, {"app/s": 140})
+        self.assertIn("baseline gained app/d (the baseline only goes down)", problems)
+
+    def test_with_a_base_lines_moved_into_an_existing_module_follow_the_same_rule(self):
+        moved = {"app/s": 100, "app/e": 50}, {"app/s": 100, "app/e": 50}, {"app/s": 140, "app/e": 10}, {"app/s": 140, "app/e": 10}
+        self.assertEqual([], self.problems(*moved))
+        raised = {"app/s": 100, "app/e": 50}, {"app/s": 100, "app/e": 55}, {"app/s": 140, "app/e": 10}, {"app/s": 140, "app/e": 10}
+        self.assertIn("baseline raised for app/e: 10 at BASE, 55 here (the baseline only goes down)", self.problems(*raised))
+
+    def test_with_a_base_a_move_into_a_module_with_slack_under_its_entry_passes(self):
+        # The entry was not raised, so the slack the module already had under it only shrank.
+        slack = {"app/s": 100, "app/e": 50}, {"app/s": 100, "app/e": 60}, {"app/s": 140, "app/e": 10}, {"app/s": 140, "app/e": 60}
+        self.assertEqual([], self.problems(*slack))
+
     def test_with_a_base_a_raised_baseline_value_fails(self):
         self.assertEqual(
             ["baseline raised for app/a: 10 at BASE, 12 here (the baseline only goes down)"],
