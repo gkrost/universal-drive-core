@@ -3,10 +3,10 @@
 **Status:** Implemented in part. The lock body carries the holder mode (`ProcessLock.Mode`: `SYNC` or `DAEMON`) and `sync` and `daemon run` are mutually exclusive through it. The mount deliberately takes no lock of its own: it is a client of the daemon, which holds the profile lock (see `unidrive-daemon-design.md`). The text below is the original proposal and is kept for its rationale.
 **Origin:** Critical-tier BACKLOG entry "Mount-write clobbered by legacy SyncEngine on next `--watch` cycle (data loss class)" committed in `976ca75`.
 **Touches:**
-- `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/ProcessLock.kt` (extend lock body with mode metadata).
+- `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/ProcessLock.kt` (extend lock body with mode metadata).
 - `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/Main.kt` (`acquireProfileLock` extension or sibling for mount).
 - `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/MountCommand.kt` (acquire lock at startup, release on exit).
-- `core/app/sync/src/test/kotlin/org/krost/unidrive/sync/ProcessLockTest.kt` (cover the new mode-carrying behavior).
+- `core/app/daemon/src/test/kotlin/org/krost/unidrive/sync/ProcessLockTest.kt` (cover the new mode-carrying behavior).
 
 ## 1. Problem
 
@@ -27,7 +27,7 @@ The two writers race; the engine's `--watch` cycle runs every minute, so the mou
 
 ### 1.3 Existing partial defense
 
-`core/app/sync/src/main/kotlin/org/krost/unidrive/sync/ProcessLock.kt` already implements an inter-process advisory lock (UD-272 history). `Main.acquireProfileLock()` (`Main.kt:560-585`) acquires it at the start of every `SyncCommand.run()` so two `unidrive sync` processes can't run against the same profile simultaneously. The lock file lives at `providerConfigDir()/.lock` with a sibling `.lock.pid` carrying the holder's PID for diagnostic messages.
+`core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/ProcessLock.kt` already implements an inter-process advisory lock (UD-272 history). `Main.acquireProfileLock()` (`Main.kt:560-585`) acquires it at the start of every `SyncCommand.run()` so two `unidrive sync` processes can't run against the same profile simultaneously. The lock file lives at `providerConfigDir()/.lock` with a sibling `.lock.pid` carrying the holder's PID for diagnostic messages.
 
 `MountCommand.run()` does NOT acquire this lock today. That's the structural omission this design closes.
 

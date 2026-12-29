@@ -6,7 +6,9 @@
 //                       - a file NOT in the baseline reaches FILE_MIN lines, or a function NOT in the baseline
 //                         reaches FUN_MIN lines (a new giant is a new entry, and a new entry needs a reason),
 //                       - with -PsizeRatchetBase=<git ref>: a baseline value is higher than the ref's baseline
-//                         (the baseline only goes down; a PR that raises it shows up here).
+//                         (the baseline only goes down; a PR that raises it shows up here). An entry that stands under
+//                         another module path in this baseline, at no more than its value at the ref and with the ref's
+//                         entry gone, is a move and passes: a module move needs no baseline-raise label.
 //   sizeRatchetLower  rewrites config/size-ratchet/baseline.txt DOWN only: lowers every recorded value that
 //                     shrank, drops entries that fell under the thresholds, never raises or adds one.
 //
@@ -71,7 +73,41 @@ fun sizeRatchetParse(text: String): Map<String, Int> =
         it.substring(0, at).trim() to it.substring(at + 1).toInt()
     }
 
+// Carries the reference size forward only for a one-to-one move of a file or function.
+fun sizeRatchetMoved(old: Map<String, Int>, base: Map<String, Int>): Map<String, Int> {
+    val removed = (old.keys - base.keys).groupBy { it.substringAfterLast('/') }
+    val added = (base.keys - old.keys).groupBy { it.substringAfterLast('/') }
+    return added.mapNotNull { (suffix, keys) ->
+        val from = removed[suffix]?.singleOrNull() ?: return@mapNotNull null
+        val to = keys.singleOrNull() ?: return@mapNotNull null
+        to to old.getValue(from)
+    }.toMap()
+}
+
+val sizeRatchetMoveTest = tasks.register("sizeRatchetMoveTest") {
+    group = "verification"
+    doLast {
+        for ((prefix, suffix) in listOf("file:" to "A.kt", "fun:" to "A.kt::large#1")) {
+            fun key(module: String) = "${prefix}app/$module/src/main/kotlin/test/$suffix"
+            val old = key("old")
+            val moved = key("moved")
+            val copy = key("copy")
+
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(moved to 1200)) == mapOf(moved to 1200))
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(moved to 1201)) == mapOf(moved to 1200))
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(old to 1200, copy to 1200)).isEmpty())
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(moved to 1200, copy to 1200)).isEmpty()) {
+                "One removed $suffix must not authorize two added entries"
+            }
+            check(sizeRatchetMoved(mapOf(old to 1200, copy to 1200), mapOf(moved to 1200)).isEmpty()) {
+                "Two removed entries must not authorize one moved $suffix"
+            }
+        }
+    }
+}
+
 tasks.register("sizeRatchet") {
+    dependsOn(sizeRatchetMoveTest)
     group = "verification"
     description = "Fails when a baselined file or function grows, or a new one crosses the size thresholds."
     doLast {
@@ -104,7 +140,18 @@ tasks.register("sizeRatchet") {
                     val cur = base[key]
                     if (!raiseAllowed && cur != null && cur > v) problems += "baseline raised for $key: $v at $baseRef, $cur here (the baseline only goes down)"
                 }
-                if (!raiseAllowed) for (key in base.keys - oldMap.keys) problems += "baseline gained $key (the baseline only goes down)"
+                if (!raiseAllowed) {
+                    val moved = sizeRatchetMoved(oldMap, base)
+                    if (moved.isNotEmpty()) logger.lifecycle("sizeRatchet: ${moved.size} entries moved from another path, not gained.")
+                    for (key in base.keys - oldMap.keys) {
+                        val was = moved[key]
+                        when {
+                            was == null -> problems += "baseline gained $key (the baseline only goes down)"
+                            base.getValue(key) > was ->
+                                problems += "baseline raised for the moved entry $key: $was at $baseRef, ${base.getValue(key)} here (the baseline only goes down)"
+                        }
+                    }
+                }
             } else {
                 logger.warn("sizeRatchet: no baseline at $baseRef, comparison skipped")
             }

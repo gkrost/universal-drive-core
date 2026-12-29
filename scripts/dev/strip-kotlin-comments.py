@@ -16,6 +16,9 @@ Usage: strip-kotlin-comments.py FILE                    print the stripped form
                                                           exits 1 when a module is over BASELINE or has comments and no
                                                           entry; with --base also when a module has more comment lines
                                                           than at REV, or BASELINE is higher than or adds to REV's.
+                                                          A module that gained against REV passes as a move when the
+                                                          total over all modules did not grow and its entry is its
+                                                          count, or one the change did not raise.
                                                           Exits 2 on an error, a REV git cannot resolve included
 
 --stats counts the physical lines of main sources (ROOT/<module>/src/main/**/*.kt, a module being the path before
@@ -248,10 +251,21 @@ def check(now: dict, baseline: dict, base_counts, base_baseline, base_name: str)
             )
         elif recorded is not None and count > recorded:
             problems.append(f"{module} grew: {count} comment lines, baseline {recorded} (+{count - recorded})")
+    # A change that moves comment lines from one module to another adds none: a module that gained against the base is a
+    # move, not a gain, when the total over all modules did not grow. The module's entry must be exactly its count, or
+    # one the change did not raise, so that the move creates no slack a later change could spend.
+    moved = set()
+    if base_counts is not None and sum(now.values()) <= sum(base_counts.values()):
+        kept = base_baseline or {}
+        moved = {
+            m
+            for m, count in now.items()
+            if count > base_counts.get(m, 0) and (baseline.get(m) == count or baseline.get(m, 0) <= kept.get(m, -1))
+        }
     if base_counts is not None:
         for module, count in now.items():
             was = base_counts.get(module, 0)
-            if count > was:
+            if count > was and module not in moved:
                 problems.append(
                     f"{module} gained {count - was} comment lines against {base_name} ({count}, {base_name} {was}): "
                     "the change may not add comment lines"
@@ -259,14 +273,20 @@ def check(now: dict, baseline: dict, base_counts, base_baseline, base_name: str)
     if base_baseline is not None:
         for module, value in base_baseline.items():
             cur = baseline.get(module)
-            if cur is not None and cur > value:
+            if cur is not None and cur > value and module not in moved:
                 problems.append(
                     f"baseline raised for {module}: {value} at {base_name}, {cur} here (the baseline only goes down)"
                 )
         for module in sorted(baseline.keys() - base_baseline.keys()):
-            problems.append(f"baseline gained {module} (the baseline only goes down)")
+            if module not in moved:
+                problems.append(f"baseline gained {module} (the baseline only goes down)")
     shrunk = [m for m, v in baseline.items() if now.get(m, 0) < v]
     notes = []
+    if moved:
+        notes.append(
+            f"commentRatchet: {', '.join(sorted(moved))} took in lines other modules lost (the total did not grow "
+            f"against {base_name}): a move, not a gain."
+        )
     if shrunk:
         notes.append(
             f"commentRatchet: {len(shrunk)} modules are under their baseline ({', '.join(shrunk)}); run "
