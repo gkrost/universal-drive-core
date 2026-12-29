@@ -29,6 +29,7 @@ import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.RemoteConflictException
 import org.krost.unidrive.ScanContext
 import org.krost.unidrive.ScanProgress
+import org.krost.unidrive.io.LogPath
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -438,9 +439,10 @@ class S3Provider(
                 return write(true)
             } catch (e: S3Exception) {
                 if (!createGuardRefusal(e)) throw e
-                log.info(
+                LogPath.info(
+                    log,
                     "S3 refused If-None-Match on '{}' ({} {}); {}",
-                    key,
+                    LogPath.hashed(key),
                     e.status,
                     e.code,
                     if (config.createFromListing) "a create is backed by the sync's listing from now on (s3_create_from_listing)" else "checking that the key is free with a HEAD instead",
@@ -542,7 +544,7 @@ class S3Provider(
             val held = if (same) api.listParts(key, pending.uploadId) else null
             if (held != null) {
                 uploads.save(pending) // a resumed upload is not stale: renew its record's age
-                log.info("Resuming the multipart upload of '{}' with {} part(s) already on S3", key, held.size)
+                LogPath.info(log, "Resuming the multipart upload of '{}' with {} part(s) already on S3", LogPath.hashed(key), held.size)
                 return pending.uploadId to held.associateBy { it.number }
             }
             abortQuietly(key, pending.uploadId)
@@ -575,7 +577,7 @@ class S3Provider(
         staleSweep.withLock {
             if (staleSwept) return
             uploads.olderThan(java.time.Instant.now().minus(java.time.Duration.ofDays(STALE_UPLOAD_DAYS))).filter { it.key != except }.forEach {
-                log.info("Aborting the multipart upload of '{}' left open for more than {} days", it.key, STALE_UPLOAD_DAYS)
+                LogPath.info(log, "Aborting the multipart upload of '{}' left open for more than {} days", LogPath.hashed(it.key), STALE_UPLOAD_DAYS)
                 if (abortQuietly(it.key, it.uploadId)) uploads.remove(it.key)
             }
             staleSwept = true
@@ -601,7 +603,7 @@ class S3Provider(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log.warn("Could not abort the multipart upload of '{}' ({}); its parts stay until a lifecycle rule removes them", org.krost.unidrive.io.LogPath.of(key), e.javaClass.simpleName)
+            log.warn("Could not abort the multipart upload of '{}' ({}); its parts stay until a lifecycle rule removes them", LogPath.of(key), e.javaClass.simpleName)
             log.debug("Could not abort the multipart upload of '{}' ({}); its parts stay until a lifecycle rule removes them", key, e.message)
             false
         }
@@ -805,7 +807,7 @@ class S3Provider(
                             copyObject(source, target, free = target !in leftovers)
                         } catch (e: S3Exception) {
                             if (e.status != 404 || e.code != "NoSuchKey") throw e
-                            log.info("'{}' is gone since the listing; the move copies the rest", listed.key)
+                            LogPath.info(log, "'{}' is gone since the listing; the move copies the rest", LogPath.hashed(listed.key))
                         }
                     }
                 }
