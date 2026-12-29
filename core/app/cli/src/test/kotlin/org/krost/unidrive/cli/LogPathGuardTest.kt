@@ -127,7 +127,7 @@ class LogPathGuardTest {
     @Test
     fun `the baseline lists no site that no longer exists`() {
         val stale = unlisted(baseline(), scan(repositoryCore()))
-        assertTrue(stale.isEmpty(), "Remove from log-path-guard-baseline.txt (converted or gone):\n" + stale.joinToString("\n"))
+        assertTrue(stale.isEmpty(), "Remove from $PATH_BASELINE (converted or gone):\n" + stale.joinToString("\n"))
     }
 
     @Test
@@ -196,6 +196,14 @@ class LogPathGuardTest {
     }
 
     @Test
+    fun `every file a baseline names exists`() {
+        for (name in listOf(PATH_BASELINE, MESSAGE_BASELINE)) {
+            val gone = baseline(name).map { it.substringBefore('|') }.distinct().filterNot { Files.isRegularFile(repositoryCore().resolve(it)) }
+            assertEquals(emptyList(), gone, "$name names files that moved or are gone: move their entries with them")
+        }
+    }
+
+    @Test
     fun `every entry of the message baseline stands under a reason`() {
         var reason = false
         val bare =
@@ -240,7 +248,7 @@ class LogPathGuardTest {
         }
     }
 
-    private fun baseline(name: String = "log-path-guard-baseline.txt"): List<String> =
+    private fun baseline(name: String = PATH_BASELINE): List<String> =
         resource(name).filter { it.isNotBlank() && !it.startsWith("#") }
 
     private fun resource(name: String): List<String> =
@@ -360,6 +368,7 @@ class LogPathGuardTest {
     ): Pair<Int, String> = CodeScan(text, from).run()
 
     private companion object {
+        const val PATH_BASELINE = "log-path-guard-baseline.txt"
         const val MESSAGE_BASELINE = "log-message-guard-baseline.txt"
     }
 
