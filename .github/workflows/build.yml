@@ -602,8 +602,9 @@ jobs:
             --tests 'org.krost.unidrive.io.OwnerOnlyTest' \
             --tests 'org.krost.unidrive.io.OwnerOnlyGrantsTest' \
             --tests 'org.krost.unidrive.io.LocalIoRetryTest' \
-            :app:sync:test \
+            :app:daemon:test \
             --tests 'org.krost.unidrive.sync.IpcAuthTest' \
+            :app:sync:test \
             --tests 'org.krost.unidrive.sync.SyncEngineTest.#230 an invalid-named remote folder is quarantined*' \
             :app:hydration:test \
             --tests 'org.krost.unidrive.hydration.HydrationUploadQueueTest' \

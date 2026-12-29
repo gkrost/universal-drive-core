@@ -829,6 +829,8 @@ dependencies {
     implementation(project(":app:xtra"))
     // StateDatabase, SyncEntry, PathNormalizer and SyncScope live in :app:engine-core (archive#560 U2).
     implementation(project(":app:engine-core"))
+    // The IPC server and client, the profile lock and the profile mode live in :app:daemon (#265 E5).
+    implementation(project(":app:daemon"))
     // The CliExtension SPI that CliExtensionLoader discovers implementations of (archive#560).
     implementation(project(":app:cli-spi"))
     // The CLI owns the tracking-set commands and renders their user-facing

@@ -905,6 +905,12 @@ tasks.register("checkModuleEdges") {
                     violations += "$from -> $it (the shared engine core may depend only on :app:core; :app:sync and :app:hydration depend on it)"
                 }
             }
+            // #265 E5: the daemon infrastructure serves both front-ends and depends on neither.
+            if (from == ":app:daemon") {
+                (to - setOf(":app:core", ":app:engine-core", ":app:ipc-model")).forEach {
+                    violations += "$from -> $it (the daemon infrastructure may depend only on :app:core, :app:engine-core and :app:ipc-model)"
+                }
+            }
             // gkrost/unidrive-cli#266: the typed IPC wire model is a leaf beside :app:core (its one escaper); the
             // front-ends and the CLI depend on it, never the reverse.
             if (from == ":app:ipc-model") {

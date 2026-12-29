@@ -15,8 +15,8 @@ dependencies {
     // The state repository, path and scope rules, and the remote-operation guards
     // shared with the mount operations (archive#560 U2).
     implementation(project(":app:engine-core"))
-    // The typed IPC wire model: the event lines of the server and its fan-out.
-    implementation(project(":app:ipc-model"))
+    // The profile mode of a config section, and the IPC server the progress reporter writes to (#265 E5).
+    implementation(project(":app:daemon"))
 
     implementation(libs.kotlinx.coroutines.core)
     // gkrost/unidrive-cli#225: MDCContext, so a daemon's scan id and a rule-file download keep the daemon's log context.

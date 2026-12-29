@@ -17,7 +17,7 @@ class HydrationCacheLayoutTest {
         val cacheRoot = TestScratch.directory("ud-e1-cache-root")
         // Verbatim short key, the blank key (falls back to "default"), and a long key (hashes, archive#135).
         for (cacheKey in listOf("work", "", "a".repeat(100))) {
-            val canonical = IpcServer.canonicalDiskName(cacheKey.ifBlank { "default" }, IpcServer.diskNameDirectory())
+            val canonical = IpcServer.canonicalDiskName(cacheKey.ifBlank { "default" })
 
             assertEquals(
                 cacheRoot.resolve("unidrive/hydration").resolve(canonical),

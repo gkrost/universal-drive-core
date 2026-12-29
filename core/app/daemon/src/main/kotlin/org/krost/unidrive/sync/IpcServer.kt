@@ -243,10 +243,10 @@ class IpcServer(
         get() = syncStream.refused.get()
 
     // gkrost/unidrive-cli#1333: runs [block] holding the lock a subscribe takes its start and its dump's state under.
-    internal fun <T> underSyncStreamLockForTest(block: () -> T): T = syncStream.underLock(block)
+    fun <T> underSyncStreamLockForTest(block: () -> T): T = syncStream.underLock(block)
 
     // gkrost/unidrive-cli#1333: sets the state under the stream's lock, for tests that need a state on a server nothing emits on.
-    internal fun setStateForTest(state: SyncState) {
+    fun setStateForTest(state: SyncState) {
         underSyncStreamLockForTest { syncStream.state = state }
     }
 
@@ -367,10 +367,10 @@ class IpcServer(
     /**
      * Test-only accessor used by IpcSyncSubscriberSetTest to assert that
      * disconnected connections are removed from the subscriber set (T4 in
-     * the spec). Same-module visibility is sufficient — `internal` works
-     * for tests living in `:app:sync`.
+     * the spec). Public, not internal: the IpcProgressReporter tests in
+     * `:app:sync` use it too.
      */
-    internal val syncSubscribersSnapshot: Set<String>
+    val syncSubscribersSnapshot: Set<String>
         get() = syncSubscribers.toSet()
 
     /** The registered connections, one line each, for a test that finds one left over: whose is it, and is it stuck or slow. */
@@ -626,7 +626,7 @@ class IpcServer(
      * surfacing the rare timing window for future operator debugging.
      *
      * Public for the same module-boundary reason as `registerSyncSubscriber`
-     * (called from `SyncCommand` in `:app:cli`; `IpcServer` is in `:app:sync`).
+     * (called from `SyncCommand` in `:app:cli`; `IpcServer` is in `:app:daemon`).
      *
      * On partial-write failure, the subscriber receives a truncated state
      * dump and then nothing further from this method. The connection's

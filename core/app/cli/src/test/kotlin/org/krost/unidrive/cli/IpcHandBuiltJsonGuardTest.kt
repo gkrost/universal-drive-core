@@ -25,7 +25,7 @@ class IpcHandBuiltJsonGuardTest {
 
     private val allowlist: Map<String, Allowed> =
         mapOf(
-            "sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuthClient.kt" to Allowed(
+            "daemon/src/main/kotlin/org/krost/unidrive/sync/IpcAuthClient.kt" to Allowed(
                 2,
                 "client request lines hello and hello.proof of the handshake",
             ),

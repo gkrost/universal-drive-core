@@ -313,7 +313,7 @@ class IpcAuth(
                 listOf(PresenceProofs.ENROLL, PresenceProofs.CHALLENGE).forEach { put(it, VerbClass.ADMIN) }
                 // gkrost/unidrive-cli#798: the held-delete sweep verbs are mount semantics (the drain of a released hold)
                 // and owner-only; the BEGIN is guarded (see PRESENCE_DESTRUCTIVE_VERBS), the pages and the cancel are not.
-                // The wire names are literals here: :app:sync must not depend on the mount front-end (checkModuleEdges).
+                // The wire names are literals here: :app:daemon must not depend on the mount front-end (checkModuleEdges).
                 listOf("deletes.sweep_begin", "deletes.sweep_add", "deletes.sweep_cancel").forEach { put(it, VerbClass.ADMIN) }
                 // trash.empty (presence-destructive-verbs-design.md section 3.2): empties the provider's whole trash for good,
                 // owner-only like auth.logout and guarded (see PRESENCE_DESTRUCTIVE_VERBS). A literal for the same reason as above.
