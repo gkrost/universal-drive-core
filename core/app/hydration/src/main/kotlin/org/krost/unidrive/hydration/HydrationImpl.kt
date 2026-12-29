@@ -2922,15 +2922,14 @@ class HydrationImpl(
         return mkdir(key)
     }
 
-    override suspend fun mkdir(path: String): MkdirResult {
+    override suspend fun mkdir(path: String): MkdirResult = recordingMkdir(path) { makeFolder(path) }
+
+    private suspend fun makeFolder(path: String): MkdirResult {
         val normalised = path.trimEnd('/').let { if (it == "") "/" else it }
         providerRefusal(normalised)?.let { return MkdirResult.Failed(it) }
         if (refusedNewName(normalised)) return MkdirResult.Failed(HydrationError.InvalidPath)
-        // Scope guard: a folder created outside the profile's sync_path set
-        // would land in the cloud but never show in the mounted view (the view
-        // only lists the scope). Refuse before touching the provider.
-        // The read-only paths (the trash) are asked first: they lie outside a scoped profile's sync_path set, and the
-        // contract answers read_only for them (archive#1074).
+        // Refused before the provider is asked: a folder outside sync_path would land in the cloud and never show in the view.
+        // The read-only paths (the trash) come first: they lie outside it too, and their answer is read_only (archive#1074).
         if (mount.isReadOnlyPath(normalised)) return MkdirResult.Failed(HydrationError.ReadOnly)
         if (mount.isOutOfScope(normalised)) return MkdirResult.Failed(HydrationError.OutOfScope)
         // gkrost/unidrive-cli#68: a folder the ignore rules (or exclude_patterns) exclude is made here only, like any ignored
@@ -2946,9 +2945,7 @@ class HydrationImpl(
             stampingEvents.emit(HydrationEvent.Hydrated(normalised, bytes = 0L, fetched = true))
             MkdirResult.Ok
         }.getOrElse { e ->
-            // gkrost/unidrive-cli#452 (extends #438 item 9): a cancelled caller is not a failed request — the
-            // cancellation goes on instead of becoming a failure reply, as unlink, rename and open_write_begin
-            // already rethrow it.
+            // A cancelled caller is not a failed request: the cancellation goes on (gkrost/unidrive-cli#452).
             if (e is CancellationException) throw e
             // The drive refuses the folder by its name, or a folder above it: the folder is accepted here, so the client
             // can fill it, and reported as blocked; its subtree waits for it (see MountEngine.recordBlockedFolder).
@@ -2970,10 +2967,8 @@ class HydrationImpl(
                 return@getOrElse MkdirResult.Ok
             }
             val msg = e.message ?: ""
-            // gkrost/unidrive-cli#452: the provider's own answer classifies the failure, not the message text. The
-            // free-text match this replaces answered parent_not_found for any message mentioning 404 or "not found"
-            // — a OneDrive body embeds the response (request ids, quoted names), so a 409 or a 5xx could break
-            // mkdir -p callers. RemoteErrors.isNotFound is the one rule the engine classifies absence by.
+            // gkrost/unidrive-cli#452: the provider's own answer classifies the failure, not the message text: a OneDrive body
+            // embeds the response (request ids, quoted names). RemoteErrors.isNotFound is the engine's one rule for absence.
             when {
                 RemoteErrors.isNotFound(e) -> {
                     stampingEvents.emit(HydrationEvent.Failed(normalised, HydrationError.Generic(msg)))
@@ -3060,7 +3055,7 @@ class HydrationImpl(
     override suspend fun unlink(
         path: String,
         permanent: Boolean,
-    ): UnlinkResult = unlinkRow(path, permanent).also { if (it is UnlinkResult.Ok) announceRemoved(path) }
+    ): UnlinkResult = recordingUnlink(path) { unlinkRow(path, permanent) }.also { if (it is UnlinkResult.Ok) announceRemoved(path) }
 
     // archive#1199: a delete through this verb may come from the CLI (`unidrive rm`), not from the client that shows the
     // mount, and a provider whose listing lags a trash never reports it back. The subscribers learn of it here.
@@ -3208,10 +3203,10 @@ class HydrationImpl(
         path: String,
         recursive: Boolean,
         permanent: Boolean,
-    ): RmdirResult = rmdirRow(path, recursive, permanent).also { if (it is RmdirResult.Ok) announceRemoved(path) }
+    ): RmdirResult = recordingRmdir(path) { rmdirRow(path, recursive, permanent) }.also { if (it is RmdirResult.Ok) announceRemoved(path) }
 
     override suspend fun rmdirDiscardingLocal(path: String, permanent: Boolean): RmdirResult =
-        rmdirRow(path, recursive = true, permanent, discardLocal = true).also { if (it is RmdirResult.Ok) announceRemoved(path) }
+        recordingRmdir(path) { rmdirRow(path, recursive = true, permanent, discardLocal = true) }.also { if (it is RmdirResult.Ok) announceRemoved(path) }
 
     private suspend fun rmdirRow(
         path: String,
@@ -3294,8 +3289,6 @@ class HydrationImpl(
             }
         }
     }
-
-
 
     // Test drive 2: `rm -rf` of a folder whose row is gone (an rmdir that kept rows below) clears those rows as unlink does.
     private suspend fun rmdirRowless(folder: String, recursive: Boolean, permanent: Boolean, discardLocal: Boolean): RmdirResult {
@@ -3617,13 +3610,13 @@ class HydrationImpl(
         oldPath: String,
         newPath: String,
         replace: Boolean,
-    ): RenameResult = renameAt(oldPath, newPath, replace, creatingParents = false)
+    ): RenameResult = recordingRename(oldPath, newPath) { renameAt(oldPath, newPath, replace, creatingParents = false) }
 
     override suspend fun renameCreatingParents(
         oldPath: String,
         newPath: String,
         replace: Boolean,
-    ): RenameResult = renameAt(oldPath, newPath, replace, creatingParents = true)
+    ): RenameResult = recordingRename(oldPath, newPath) { renameAt(oldPath, newPath, replace, creatingParents = true) }
 
     // The refusal of a destination whose parent is not a folder row (null: it is, or the destination is at the root). gkrost/unidrive-cli#445:
     // "create_parents":true makes the folders above first, as mkdir -p does, so only a file in the way or a refused folder refuses.

@@ -287,7 +287,8 @@ class HistoryReader internal constructor(
         operationId: String,
     ): Boolean {
         connection().prepareStatement(
-            "SELECT 1 FROM transfers WHERE path = ? AND source IS NULL AND (${TelemetryStore.SORT_TIME}, operation_id) > (?, ?) LIMIT 1",
+            "SELECT 1 FROM transfers WHERE path = ? AND source IS NULL AND (${TelemetryStore.SORT_TIME}, operation_id) > (?, ?) " +
+                "AND NOT ($REFUSED_NAMESPACE_ROW) LIMIT 1",
         ).use { ps ->
             ps.setString(1, path)
             ps.setLong(2, sortMs)
@@ -367,13 +368,18 @@ class HistoryReader internal constructor(
     companion object {
         private val log = LoggerFactory.getLogger(HistoryReader::class.java)
 
-        /**
-         * A later engine row of the outer row's path, the comparison of [hasLaterRow] correlated to the outer `transfers`:
-         * seeks `idx_transfers_path` by path, so a long history does not cost a scan per row.
-         */
+        private const val NAMESPACE_DIRECTIONS = "('delete', 'rename', 'mkdir')"
+
+        // #1708: a failed delete, rename or new folder changed nothing, so the failed upload of its path still stands.
+        private const val REFUSED_NAMESPACE_ROW = "direction IN $NAMESPACE_DIRECTIONS AND result <> 'success'"
+
+        // A later engine row of the outer row's path, the comparison of [hasLaterRow] correlated to the outer `transfers`:
+        // seeks `idx_transfers_path` by path, so a long history does not cost a scan per row.
         private val LATER_ROW_SUBQUERY =
             "SELECT 1 FROM transfers later WHERE later.path = transfers.path AND later.source IS NULL AND " +
                 "(${TelemetryStore.sortTime("later")}, later.operation_id) > " +
-                "(${TelemetryStore.sortTime("transfers")}, transfers.operation_id)"
+                "(${TelemetryStore.sortTime("transfers")}, transfers.operation_id) " +
+                // REFUSED_NAMESPACE_ROW, except that it supersedes an earlier refusal of its own direction.
+                "AND (NOT (later.direction IN $NAMESPACE_DIRECTIONS AND later.result <> 'success') OR later.direction = transfers.direction)"
     }
 }

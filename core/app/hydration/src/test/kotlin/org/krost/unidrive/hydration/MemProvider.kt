@@ -201,7 +201,11 @@ internal class MemProvider : CloudProvider {
         ).also { items[remotePath] = it }
     }
 
+    // When set, delete() throws it.
+    @Volatile var deleteFailure: Exception? = null
+
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {
+        deleteFailure?.let { throw it }
         deleteReached?.complete(Unit)
         deleteRelease?.await()
         deleted += remotePath
