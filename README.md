@@ -149,8 +149,8 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   - `set <name> <key> <value>` (`--unset` removes the key) changes one documented key; a running daemon reads it at its
     next start. `set --all <key> <value>` (and `set --all --unset <key>`) changes every configured profile in one write:
     all of them or none, and the refusal names the profile. `--all` takes no profile name, `--force` or disclaimer
-    acknowledgement; it refuses the `xtra_*` keys, and `authority_url` / `application_id` unless every profile is a
-    OneDrive one.
+    acknowledgement; it refuses the `xtra_*` keys. Setting `authority_url` or `application_id` this way requires every
+    profile to be a OneDrive one; removing them with `--unset` works with other profiles beside it.
   - `list --json` prints the configured keys and, beside them, what applies: `require_presence_effective`,
     `max_concurrent_transfers_effective`, `max_concurrent_transfers_cap` (the provider's audited cap) and
     `verify_integrity_effective` (the profile's own, else `[general]`'s, else off). Read-only and offline.

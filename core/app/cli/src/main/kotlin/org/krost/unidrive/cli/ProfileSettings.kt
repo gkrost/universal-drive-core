@@ -680,7 +680,7 @@ internal fun writeConfigAtomically(
             "max_pending_attempts caps total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. A value of 1 allows zero retries. " +
             "A running daemon does not reload the config: restart it.",
         "--all instead of a profile name changes every configured profile in one write: all of them or none. It refuses " +
-            "xtra_encryption, xtra_algorithm and xtra_name_encryption, and authority_url and application_id unless every profile is a OneDrive one.",
+            "xtra_encryption, xtra_algorithm and xtra_name_encryption, and it sets authority_url and application_id only when every profile is a OneDrive one; --unset removes them from any mix.",
         "verify_integrity checks downloaded files against the provider's recorded hash when available. " +
             "An unset profile inherits [general].verify_integrity, which defaults to false.",
         "require_presence (off, destructive, admin) wins over [general].require_presence for this profile, off included; " +

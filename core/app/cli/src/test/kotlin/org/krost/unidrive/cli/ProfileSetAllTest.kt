@@ -141,6 +141,20 @@ class ProfileSetAllTest {
     }
 
     @Test
+    fun `a OneDrive key is removed while other profiles are of another type`() {
+        val keys = mapOf("application_id" to "11111111-2222-3333-4444-555555555555", "authority_url" to "https://login.microsoftonline.com/organizations")
+        for ((key, value) in keys) {
+            val line = "$key = \"$value\"\n"
+            val mixed = "[providers.one]\ntype = \"onedrive\"\n${line}label = \"Büro\" # keep me\n\n" + profile("work", "max_concurrent_transfers = 2\n")
+            writeConfig(mixed)
+
+            assertEquals(0, set("--all", "--unset", key), out.toString(Charsets.UTF_8))
+
+            assertEquals(mixed.replace(line, ""), config(), key)
+        }
+    }
+
+    @Test
     fun `a profile name together with --all is refused`() {
         writeConfig(twoProfiles)
         assertRefused("profile_with_all", "--all", "work", "max_concurrent_transfers", "3")
