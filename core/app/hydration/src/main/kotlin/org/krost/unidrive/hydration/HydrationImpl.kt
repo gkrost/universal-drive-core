@@ -4306,6 +4306,6 @@ class HydrationImpl(
         // archive#728: a client that wrote through the mount and died without closing its handles never
         // reaches closeHandle: pick the sizes up here, while the paths are still known.
         val released = handles.disconnect(connectionId) ?: return
-        released.values.forEach { accountCacheFileOnDisk(it) }
+        if (released.isNotEmpty()) recoveryUploadScope.launch { released.values.toSet().forEach { accountCacheFileOnDisk(it) } }
     }
 }

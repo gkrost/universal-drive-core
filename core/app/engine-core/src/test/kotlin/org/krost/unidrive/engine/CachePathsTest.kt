@@ -1,10 +1,12 @@
 package org.krost.unidrive.engine
 
 import org.junit.Assume
+import org.krost.unidrive.io.Os
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -125,6 +127,70 @@ class CachePathsTest {
 
         assertTrue(CachePaths.isInside(dir, link))
         assertEquals(link, CachePaths.resolveInside(dir, "/alias.txt"))
+    }
+
+    private fun junction(link: Path, target: Path) {
+        Assume.assumeTrue("junctions (mklink /J) exist only on Windows", Os.isWindows())
+        val made = ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString()).redirectErrorStream(true).start()
+        val output = made.inputStream.readBytes().toString(Charsets.UTF_8)
+        Assume.assumeTrue("mklink /J is not available here: $output", made.waitFor() == 0 && Files.exists(link, LinkOption.NOFOLLOW_LINKS))
+    }
+
+    @Test
+    fun `a junction that leads out of the folder does not count, one that stays inside does`() {
+        val outDir = Files.createDirectories(base.resolve("outdir"))
+        write(outDir.resolve("b.txt"))
+        write(dir.resolve("real").resolve("b.txt"))
+        junction(dir.resolve("out"), outDir)
+        junction(dir.resolve("deep").also { Files.createDirectories(it) }.resolve("out"), outDir)
+        junction(dir.resolve("alias"), dir.resolve("real"))
+
+        for (logical in listOf("/out", "/out/b.txt", "/out/new.txt", "/out/no/such/folder.txt", "/deep/out/b.txt")) {
+            assertFailsWith<SecurityException>(logical) { CachePaths.resolveInside(dir, logical) }
+            assertFalse(CachePaths.isInside(dir, dir.resolve(logical.trimStart('/'))), logical)
+        }
+        assertEquals(dir.resolve("alias").resolve("b.txt"), CachePaths.resolveInside(dir, "/alias/b.txt"))
+        Files.delete(outDir.resolve("b.txt"))
+        Files.delete(outDir)
+        assertFailsWith<SecurityException>("a junction whose target is gone") { CachePaths.resolveInside(dir, "/out/b.txt") }
+    }
+
+    // ---- the plain path: no link below the folder, so no real path is asked (gkrost/universal-drive-core#1709) ----
+
+    @Test
+    fun `a path without links below the folder is answered without a real-path walk`() {
+        val file = write(dir.resolve("a").resolve("b.txt"))
+        val before = CachePaths.realPathWalks.get()
+
+        CachePaths.resolveInside(dir, "/a/b.txt")
+        CachePaths.resolveInside(dir, "/a/new.txt")
+        CachePaths.resolveInside(dir, "/no/such/folder/c.txt")
+        assertTrue(CachePaths.isInside(dir, file))
+        assertTrue(CachePaths.isInside(base.resolve("not-yet"), base.resolve("not-yet").resolve("a.txt")))
+
+        assertEquals(before, CachePaths.realPathWalks.get(), "each walk is two real paths, about 8 ms each on Windows")
+    }
+
+    @Test
+    fun `the plain path answers what the full walk answers, odd names included`() {
+        write(dir.resolve("a").resolve("b.txt"))
+        val linkedRoot = base.resolve("linked-root")
+        val roots = mutableListOf(dir, base.resolve("not-yet"))
+        if (runCatching { Files.createSymbolicLink(linkedRoot, dir) }.isSuccess) roots.add(linkedRoot)
+        val names =
+            listOf(
+                "/", "/a", "/a/b.txt", "/A/B.TXT", "/a/./b.txt", "/a/new/c.txt", "/a/b.txt/below-a-file", "/..", "/a/../../x", "/a/../b.txt",
+                "/NUL", "/a/nul.txt", "/COM1", "/a./b.txt", "/a/b.txt.", "/a/...", "/a/b.txt::\$DATA", "/a:stream", "/c:x", "/a//b.txt",
+            )
+
+        fun answer(block: () -> Any): Any = runCatching(block).fold({ it }, { it.javaClass.name })
+        for (root in roots) {
+            for (name in names) {
+                assertEquals(answer { CachePaths.Pass(root).resolveInside(name) }, answer { CachePaths.resolveInside(root, name) }, "resolveInside $root $name")
+                val candidate = runCatching { root.resolve(name.trimStart('/')) }.getOrNull() ?: continue
+                assertEquals(CachePaths.Pass(root).isInside(candidate), CachePaths.isInside(root, candidate), "isInside $candidate")
+            }
+        }
     }
 
     // ---- Pass: one containment memo for a pass over many rows (archive#729) ----

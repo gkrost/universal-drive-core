@@ -49,6 +49,28 @@ class HydrationPathContainmentTest {
             assertEquals(HydrationError.INVALID_PATH_TOKEN, tokenOf(result))
         }
 
+    @Test
+    fun `the verbs refuse a path below a junction that leads out of the cache folder`() =
+        runBlocking<Unit> {
+            Assume.assumeTrue("junctions (mklink /J) exist only on Windows", windows)
+            val env = env()
+            val target = env.write(env.base.resolve("outside").resolve("doc.txt"), "keep these bytes")
+            Files.createDirectories(env.cacheDir)
+            val link = env.cacheDir.resolve("docs")
+            val made = ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.parent.toString()).redirectErrorStream(true).start()
+            made.inputStream.readBytes()
+            Assume.assumeTrue("mklink /J is not available here", made.waitFor() == 0)
+            env.db.upsertEntry(env.folderRow("/docs"))
+            env.db.upsertEntry(env.fileRow("/docs/doc.txt"))
+
+            assertEquals(HydrationError.INVALID_PATH_TOKEN, tokenOf(env.hydration.openForRead("c1", "h1", "/docs/doc.txt")), "open_read")
+            assertEquals(HydrationError.INVALID_PATH_TOKEN, tokenOf(env.hydration.openWriteBegin("c1", "/docs/doc.txt", "h2")), "open_write_begin")
+            assertEquals(HydrationError.INVALID_PATH_TOKEN, tokenOf(env.hydration.openForWrite("c1", "h3", "/docs/doc.txt", link.resolve("doc.txt"))), "open_write")
+            assertEquals(HydrationError.INVALID_PATH_TOKEN, tokenOf(env.hydration.create("c1", "h4", "/docs/new.txt")), "create")
+            assertEquals("keep these bytes", Files.readString(target))
+            assertFalse(Files.exists(target.resolveSibling("new.txt")))
+        }
+
     // ---- logical paths whose cache file would lie outside the folder -------------------------------------------
 
     @Test

@@ -652,6 +652,29 @@ class HydrationCacheBudgetTest {
             assertFalse(Files.exists(cache), "the one walk that ran found the cache over budget")
         }
 
+    // The daemon calls onConnectionClosed on one of the four IPC threads: a stat per handle there held up every handshake.
+    @Test
+    fun `a disconnect frees its handles at once and looks at their cache files on the upload scope`() =
+        runTest {
+            val env = freshEnv()
+            env.provider.seed("/a.bin", bytesOf(1, 1_000))
+            env.engine.syncOnce()
+            val cache = env.engine.ensureHydrated("/a.bin")
+            val hydration = env.hydration(this, budget = 1_000_000)
+            hydration.sweepCache()
+            repeat(200) { assertTrue(hydration.openForRead("conn", "h$it", "/a.bin") is OpenResult.Ok) }
+            runCurrent()
+            val before = hydration.cacheHealth().bytes
+            Files.write(cache, bytesOf(1, 5_000)) // a client that wrote and died: the new size is not accounted yet
+
+            hydration.onConnectionClosed("conn")
+
+            assertFalse(hydration.holdsHandles("conn"), "the handles are gone when the call returns")
+            assertEquals(before, hydration.cacheHealth().bytes, "no cache file was looked at on the calling thread")
+            runCurrent()
+            assertEquals(5_000L, hydration.cacheHealth().bytes, "the size is accounted on the upload scope")
+        }
+
     /**
      * Syncs and reads [count] files through the mount, outside any test scheduler: this is minutes of file and database
      * work on a slow disk, and `runTest` gives its whole body one real-time limit that is meant for the part on virtual time.
