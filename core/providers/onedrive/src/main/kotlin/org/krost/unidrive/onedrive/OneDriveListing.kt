@@ -1,6 +1,7 @@
 package org.krost.unidrive.onedrive
 
 import org.krost.unidrive.SkippedEntries
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.onedrive.model.DriveItem
 import org.slf4j.Logger
 import java.util.concurrent.ConcurrentHashMap
@@ -31,7 +32,7 @@ internal class OneDriveListing(
             vaultSkips.incrementAndGet()
             val name = item.name ?: "(unnamed)"
             if (loggedVault.compareAndSet(false, true)) {
-                log.info("Skipping Personal Vault entry (protected): {}", name)
+                LogPath.info(log, "Skipping Personal Vault entry (protected): {}", LogPath.hashed(name))
             } else {
                 log.debug("Skipping Personal Vault entry (protected): {}", name)
             }

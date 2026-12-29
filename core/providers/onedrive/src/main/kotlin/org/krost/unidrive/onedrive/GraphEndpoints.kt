@@ -6,6 +6,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
 import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpMethod
 import org.krost.unidrive.HttpDefaults
 import org.krost.unidrive.http.EndpointClassifier
 import org.krost.unidrive.http.RequestId
@@ -57,6 +58,22 @@ internal fun graphHttpClient(
         }
     }
     return if (engine != null) HttpClient(engine, configure) else unidriveHttpClient(configure = configure)
+}
+
+internal fun graphEndpointClass(
+    method: HttpMethod,
+    endpoint: String,
+): String {
+    val uri =
+        try {
+            java.net.URI(endpoint)
+        } catch (_: java.net.URISyntaxException) {
+            null
+        }
+    val host = uri?.host
+    val path = uri?.rawPath
+    if (host.isNullOrEmpty() || path.isNullOrEmpty()) return "${method.value} (unparsable URL)"
+    return GraphEndpoints.classifier.classify(method.value, host, path)
 }
 
 // Same origin (scheme, host, port) as the service's [GraphApiService.baseUrl], which is the Graph host over https; a

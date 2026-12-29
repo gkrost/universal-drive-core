@@ -16,6 +16,8 @@ import org.krost.unidrive.TransientNetworkException
 import org.krost.unidrive.auth.CredentialStore
 import org.krost.unidrive.auth.Pkce
 import org.krost.unidrive.http.HttpRetryBudget
+import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.onedrive.model.*
 import java.util.concurrent.TimeUnit
 
@@ -357,16 +359,18 @@ class OAuthService(
             } catch (e: Exception) {
                 attempt++
                 if (attempt >= MAX_AUTH_FLAKE_ATTEMPTS) {
-                    log.warn("$label: auth POST failed after {} attempts: {}", attempt, e.message)
+                    LogPath.warn(log, "$label: auth POST failed after {} attempts: {}: {}", attempt, e.nameAndStatus(), LogPath.atDebug(e.message))
                     throw e
                 }
                 val backoffMs = 2_000L * (1L shl (attempt - 1)) // 2s, 4s
-                log.warn(
-                    "$label: auth POST failed (attempt {}/{}), retrying in {}ms: {}",
+                LogPath.warn(
+                    log,
+                    "$label: auth POST failed (attempt {}/{}), retrying in {}ms: {}: {}",
                     attempt,
                     MAX_AUTH_FLAKE_ATTEMPTS,
                     backoffMs,
-                    e.message,
+                    e.nameAndStatus(),
+                    LogPath.atDebug(e.message),
                 )
                 delay(backoffMs)
             }
