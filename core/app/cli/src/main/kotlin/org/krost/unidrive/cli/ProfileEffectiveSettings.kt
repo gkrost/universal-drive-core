@@ -10,7 +10,6 @@ import org.krost.unidrive.sync.RawGeneral
 import org.krost.unidrive.sync.RawProvider
 import org.krost.unidrive.sync.verifyIntegrityEffective
 
-/** #1681: what the daemon runs with, read offline; a transfer member that cannot be known is null. */
 internal fun JsonObjectBuilder.putEffectiveSettings(
     general: RawGeneral,
     rp: RawProvider,

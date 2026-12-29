@@ -202,7 +202,6 @@ class EngineCoreHost(
     // caller that leaves providerId blank), which then runs at the conservative 4.
     private val providerMetadata = org.krost.unidrive.ProviderRegistry.getMetadata(providerId)
 
-    // issue#72: the transfer budget the guard runs at.
     private val effectiveTransferBudget: Int = effectiveTransferBudget(maxConcurrentTransfersOverride, providerMetadata)
 
     /**
