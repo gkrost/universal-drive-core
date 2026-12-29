@@ -223,12 +223,13 @@ class ResumableStaging private constructor(
         }
     }
 
-    /** A body cut off by a failure is checkpointed, then that failure rethrown. */
+    /** A body cut off by a failure is checkpointed, then that failure rethrown. A whole one is not: [commit] forces it (#1712). */
     suspend fun append(
         source: ByteReadChannel,
         onChunk: ((ByteArray, Int) -> Unit)? = null,
     ) = withContext(Dispatchers.IO) {
         val buf = ByteArray(APPEND_BUFFER_BYTES)
+        var ended = false
         try {
             while (true) {
                 val n = source.readAvailable(buf)
@@ -238,8 +239,9 @@ class ResumableStaging private constructor(
             }
             // Outside the runCatching: a whole body that could not be written is a disk failure, not a short body.
             flush()
+            ended = source.closedCause == null
         } finally {
-            runCatching { checkpoint() }
+            if (!ended) runCatching { checkpoint() }
         }
         source.closedCause?.let { throw it }
     }

@@ -440,6 +440,69 @@ class ResumableStagingTest {
         assertContentEquals(big, Files.readAllBytes(destination))
     }
 
+    private val sidecar get() = destination.resolveSibling("f.bin" + ResumableStaging.SIDECAR_SUFFIX)
+
+    // gkrost/universal-drive-core#1712: a force and a record are for a body that will be continued, not for one that is committed next.
+    @Test
+    fun `a body that arrives whole is forced once, by the commit, and never gets a record`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        var forces = 0
+        staging.forceData = { forces++ }
+
+        runBlocking { staging.append(ByteReadChannel(payload)) }
+
+        assertEquals(0, forces, "the commit forces the whole file")
+        assertFalse(Files.exists(sidecar), "a record of a whole body is deleted at once")
+        assertEquals(payload.size.toLong(), Files.size(staging.partialPath), "every byte is in the file")
+        runBlocking { staging.commit(destination) }
+        assertEquals(1, forces)
+        assertContentEquals(payload, Files.readAllBytes(destination))
+    }
+
+    @Test
+    fun `a body cut by a failure or by its consumer is forced and recorded before the failure is rethrown`() {
+        val cut = ByteChannel()
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        var forces = 0
+        staging.forceData = { forces++ }
+        val failure =
+            assertFailsWith<IOException> {
+                runBlocking {
+                    cut.writeFully(payload, 0, 4_000)
+                    cut.flush()
+                    staging.append(cut) { _, _ -> cut.cancel(IOException("reset")) }
+                }
+            }
+        assertTrue("reset" in failure.toString(), "$failure")
+        assertEquals(1, forces)
+        assertEquals(4_000L, ResumableStaging.keptOffset(destination, identity))
+
+        assertFailsWith<IllegalStateException> { runBlocking { staging.append(ByteReadChannel(payload.copyOfRange(4_000, 6_000))) { _, _ -> error("too slow") } } }
+        assertEquals(2, forces)
+        assertEquals(6_000L, ResumableStaging.keptOffset(destination, identity))
+        staging.release()
+    }
+
+    @Test
+    fun `a body that ends short without a failure is recorded when the partial is released`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        runBlocking { staging.append(ByteReadChannel(payload.copyOf(4_000))) }
+        staging.release()
+
+        assertEquals(4_000L, ResumableStaging.keptOffset(destination, identity))
+    }
+
+    @Test
+    fun `a process that dies between the last byte and the commit still finds its older record`() {
+        keepPrefix(3_000)
+        val staging = assertNotNull(ResumableStaging.open(destination, identity, expectedOffset = 3_000))
+        runBlocking { staging.append(ByteReadChannel(payload.copyOfRange(3_000, payload.size))) }
+
+        // A record that names the whole object is no prefix: the next attempt would start from zero.
+        assertEquals(3_000L, ResumableStaging.keptOffset(destination, identity))
+        staging.discard()
+    }
+
     // #1407: what a streamed read that watches the destination counts (StagingDrops); the hook runs after the bytes are gone.
     private fun <T> drops(block: () -> T): Int {
         var n = 0
