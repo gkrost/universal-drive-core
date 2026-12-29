@@ -491,6 +491,10 @@ class StateDatabase(
             StateRewrite.rewrite(this, conn, { statements.clear() }, usableSpace, whenText)
         }
 
+    // Without planner statistics (none before the first clean close) SQLite answers a question about few rows by reading every alive
+    // one (#1710), so the query names its index. Not on a read-only open: the file can be older than the index.
+    private fun sparseIndex(name: String): String = if (readOnly) "" else "INDEXED BY $name"
+
     /** Runs [body] on the writer connection inside one transaction, with the monitor held (the purge of tombstones, see TombstonePurge.kt). */
     internal fun <T> withWriter(
         method: String,
@@ -550,7 +554,7 @@ class StateDatabase(
             batch {
                 val keep = LinkedHashSet<String>()
                 conn.createStatement().use { stmt ->
-                    stmt.executeQuery("SELECT remote_id FROM sync_entries WHERE $PENDING_UPLOAD_ROWS").use { rs ->
+                    stmt.executeQuery("SELECT remote_id FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS").use { rs ->
                         while (rs.next()) keep += rs.getString(1)
                     }
                     stmt.executeQuery("SELECT * FROM alive_entries WHERE is_folder=0").use { rs ->
@@ -2126,7 +2130,7 @@ class StateDatabase(
         read("pendingLocalMarks") { c ->
             c
                 .prepareStatement(
-                    "SELECT * FROM sync_entries WHERE status='EXISTS' AND pending_local IS NOT NULL",
+                    "SELECT * FROM sync_entries ${sparseIndex("idx_sync_entries_pending_local")} WHERE status='EXISTS' AND pending_local IS NOT NULL",
                 ).use { stmt ->
                     stmt.executeQuery().use { rs ->
                         val out = mutableListOf<Pair<SyncEntry, String>>()
@@ -2711,7 +2715,7 @@ class StateDatabase(
         read("countWriteUploadFailed") { c ->
             c.createStatement().use { stmt ->
                 val rs = stmt.executeQuery(
-                    "SELECT COUNT(*) FROM sync_entries WHERE status='EXISTS' " +
+                    "SELECT COUNT(*) FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE status='EXISTS' " +
                         "AND pending_upload=1 AND last_error_at IS NOT NULL",
                 )
                 rs.next()
@@ -2735,7 +2739,7 @@ class StateDatabase(
         read("pendingUploadPaths") { c ->
             val out = mutableListOf<String>()
             c.createStatement().use { stmt ->
-                val rs = stmt.executeQuery("SELECT path FROM sync_entries WHERE $PENDING_UPLOAD_ROWS ORDER BY path")
+                val rs = stmt.executeQuery("SELECT path FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS ORDER BY path")
                 while (rs.next()) out += rs.getString(1)
             }
             return out
@@ -2782,7 +2786,7 @@ class StateDatabase(
         read("pendingRowDetails") { c ->
             val out = mutableListOf<PendingRowDetail>()
             c.createStatement().use { stmt ->
-                val rs = stmt.executeQuery("SELECT path, local_size, last_synced, last_error_at FROM sync_entries WHERE $PENDING_UPLOAD_ROWS")
+                val rs = stmt.executeQuery("SELECT path, local_size, last_synced, last_error_at FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS")
                 while (rs.next()) {
                     out +=
                         PendingRowDetail(
@@ -2838,7 +2842,7 @@ class StateDatabase(
         read("pendingUploadRows") { c ->
             val out = mutableListOf<PendingUploadRow>()
             c.createStatement().use { stmt ->
-                val rs = stmt.executeQuery("SELECT path, last_synced, last_error_at FROM sync_entries WHERE $PENDING_UPLOAD_ROWS")
+                val rs = stmt.executeQuery("SELECT path, last_synced, last_error_at FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS")
                 while (rs.next()) {
                     out +=
                         PendingUploadRow(
@@ -3766,11 +3770,7 @@ class StateDatabase(
         private const val SQLITE_RESULT_MASK = 0xFF
         private const val SQLITE_CONSTRAINT = 19
 
-        /**
-         * The WHERE clause that selects the alive file rows awaiting upload; [pendingUploadPaths] and
-         * [resetKeepingPending] share it. the `pending_upload` column (gkrost/unidrive-cli#845), not the spelling
-         * of the key: an S3 key may start with `local:`. `idx_sync_entries_pending_upload` serves it without a table walk.
-         */
+        // The alive file rows awaiting upload: the `pending_upload` column (gkrost/unidrive-cli#845), not a key like `local:`.
         internal const val PENDING_UPLOAD_ROWS = "status='EXISTS' AND pending_upload=1 AND is_folder=0 AND is_hydrated<>0"
 
         /**
