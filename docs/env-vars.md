@@ -19,7 +19,7 @@ hold the writer's thread.
 - **Default:** `5000` (5 seconds)
 - **Accepted range:** `100..600000` (100ms..10min)
 - **Out-of-range or unparseable values silently fall back to the default.**
-- **Code:** `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `writeNonBlocking`.
+- **Code:** `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `writeNonBlocking`.
 
 Raise this when an operator is seeing legitimate `Write timeout exceeded
 for IPC client` log lines on a system with known socket back-pressure
@@ -44,7 +44,7 @@ Time spent waiting for a reply does not count.
 - **Accepted range:** `60000..86400000` (1 min..24 h); a value outside it is
   clamped to the nearer bound.
 - **Negative or unparseable values fall back to the default.**
-- **Code:** `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `parseIdleTimeoutMs`, `idleExpired`.
+- **Code:** `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `parseIdleTimeoutMs`, `idleExpired`.
 
 The daemon closes an idle connection only between requests, so a request
 that meets that close was not processed. End of stream before any reply byte
@@ -68,7 +68,7 @@ handshake over that limit gets `too_many_clients` as its `hello.proof` reply
 - **Accepted range:** `4..256`; a value outside it is clamped to the nearer
   bound.
 - **Unset, unparseable, `0` or negative values fall back to the default.**
-- **Code:** `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `parseMaxClients`.
+- **Code:** `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt`, `parseMaxClients`.
 
 The Windows client alone may hold 8 connections (a pool of 6 plus 2
 subscriptions); the CLI, the tray, the status UI and scripts share the rest.
@@ -99,7 +99,7 @@ only in the folder its own environment names.
   invisible to processes outside the package.
 - The hydration cache folder of a profile does not move with the socket.
 - **Code:** `core/app/engine-core/src/main/kotlin/org/krost/unidrive/sync/IpcSocketDir.kt`,
-  `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcSocketPaths.kt`.
+  `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcSocketPaths.kt`.
 
 ## OneDrive
 

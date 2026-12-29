@@ -11,10 +11,11 @@ The Universal Drive engine: a multi-platform cloud-sync core. Pure JVM, zero tel
 │   │   ├── cli/            # CLI entry point and subcommand mapping
 │   │   ├── cli-spi/        # CLI extension SPI (`org.krost.unidrive.cli.ext`)
 │   │   ├── core/           # Provider SPI (`CloudProvider`, `ProviderFactory`), auth and HTTP helpers
+│   │   ├── daemon/         # Daemon infrastructure: IPC server, authentication, profile lock
 │   │   ├── engine-core/    # Shared engine primitives: state.db, path and scope rules, remote gather
 │   │   ├── hydration/      # De/hydration pipeline
 │   │   ├── ipc-model/      # IPC wire types: replies, events, error tokens
-│   │   ├── sync/           # Sync engine (ships the MVP), IPC server
+│   │   ├── sync/           # Sync engine (ships the MVP)
 │   │   ├── sync-tracking/  # Frozen tracking-set engine (`unidrive ts`)
 │   │   └── xtra/           # X-tra client-side content encryption
 │   └── providers/
