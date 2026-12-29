@@ -769,6 +769,17 @@ jobs:
         working-directory: core
         run: ./gradlew :app:engine-core:test --tests 'org.krost.unidrive.sync.ignore.*' --no-daemon
 
+      # The package filter still selects the other ignore tests when the oracle test is skipped or has moved, so a green
+      # Gradle step proves nothing about it. The test writes this report; the checkout is fresh and no cache holds it.
+      - name: Require the oracle report
+        working-directory: core
+        run: |
+          report=app/engine-core/build/reports/ignore-oracle.txt
+          if [ ! -s "$report" ]; then
+            echo "::error::no oracle report at core/$report: the oracle test did not run"
+            exit 1
+          fi
+
       # Runs in core, which always exists: when the build never ran (a dependency download failed, #458) the reports
       # directory is missing, and a working-directory that does not exist fails the step before its fallback can run.
       - name: Oracle and benchmark report
