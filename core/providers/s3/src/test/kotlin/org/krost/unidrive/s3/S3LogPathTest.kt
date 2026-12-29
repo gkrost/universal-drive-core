@@ -246,6 +246,7 @@ class S3LogPathTest {
             S3Provider(config(), fake.engine).move("/d", "/e")
 
             assertInfoHashesKey("d/a.txt", "is gone since the listing")
+            assertEquals("b", fake.text("e/b.txt"), "the move copies the rest")
         }
 
     // ── S3Api: the upload the watchdog cut names the key through its message ────────────────
