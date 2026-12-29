@@ -79,6 +79,35 @@ class QuickXorHashTest {
         }
     }
 
+    /** Microsoft's definition, bit by bit: bit b of byte k goes to bit (11 * k + b) mod 160; then the length into bytes 12 to 19. */
+    private fun byDefinition(bytes: ByteArray): String {
+        val bits = BooleanArray(160)
+        for ((k, byte) in bytes.withIndex()) {
+            for (b in 0 until 8) if (byte.toInt() ushr b and 1 == 1) ((11L * k + b) % 160).toInt().let { bits[it] = !bits[it] }
+        }
+        for (b in 0 until 64) if (bytes.size.toLong() ushr b and 1L == 1L) (96 + b).let { bits[it] = !bits[it] }
+        return Base64.getEncoder().encodeToString(ByteArray(20) { i -> (0 until 8).sumOf { b -> if (bits[i * 8 + b]) 1 shl b else 0 }.toByte() })
+    }
+
+    // gkrost/universal-drive-core#1718: the input is folded in blocks of 160 bytes, so the lengths and pieces around them matter.
+    @Test
+    fun `every length and every split around the 160-byte blocks gives the hash of the definition`() {
+        val data = java.util.Random(1718).let { r -> ByteArray(1_000).also(r::nextBytes) }
+        for (length in (0..330) + listOf(479, 480, 481, 1_000)) {
+            assertEquals(byDefinition(data.copyOf(length)), hashOf(data.copyOf(length)), "length $length")
+        }
+        val whole = byDefinition(data)
+        for (first in 0..330) {
+            for (second in intArrayOf(0, 1, 159, 160, 161, 320)) {
+                val qxh = QuickXorHash()
+                qxh.update(data, 0, first)
+                qxh.update(data, first, second)
+                qxh.update(data, first + second, data.size - first - second)
+                assertEquals(whole, qxh.digestBase64(), "pieces of $first, $second and the rest")
+            }
+        }
+    }
+
     @Test
     fun `digest leaves the state alone`() {
         val qxh = QuickXorHash()
