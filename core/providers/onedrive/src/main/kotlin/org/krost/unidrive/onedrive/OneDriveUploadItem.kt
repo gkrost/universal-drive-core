@@ -89,13 +89,18 @@ internal suspend fun GraphApiService.requestSessionOfOwnItem(
     return response
 }
 
+internal fun plannedGuard(
+    ifMatchETag: String?,
+    remotePath: String,
+): String? = ifMatchETag?.ifBlank { throw GraphApiException("The recorded eTag of '$remotePath' is blank: its replace or delete would be unguarded") }
+
 internal suspend fun GraphApiService.requestUploadSession(
     target: UploadTarget,
     conflictBehavior: String,
     ifMatchETag: String?,
     fileSystemInfo: FileSystemInfo?,
 ): HttpResponse {
-    check(target.itemId == null || ifMatchETag != null) { "An upload session on an existing item needs an If-Match" }
+    check(target.itemId == null || !ifMatchETag.isNullOrBlank()) { "An upload session on an existing item needs an If-Match" }
     val body =
         buildJsonObject {
             putJsonObject("item") {

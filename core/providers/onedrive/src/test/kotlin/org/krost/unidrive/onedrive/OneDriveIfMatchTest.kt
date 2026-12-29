@@ -449,6 +449,41 @@ class OneDriveIfMatchTest {
         }
 
     @Test
+    fun `a blank plan-time eTag is refused before any request`() =
+        runTest {
+            for (eTag in listOf("", " \t")) {
+                val requests = mutableListOf<String>()
+                val engine =
+                    MockEngine { request ->
+                        requests += "${request.method.value} ${request.url.encodedPath}"
+                        respond(driveItemJson("owned-id", "doc.txt", eTag = "etag-current"), HttpStatusCode.OK, jsonHeaders())
+                    }
+                val provider = providerWith(engine)
+                val local = TestScratch.file("ud-blank-plan-etag", ".txt")
+                Files.write(local, "world".toByteArray())
+
+                assertFailsWith<GraphApiException> { provider.upload(local, "/doc.txt", existingRemoteId = "owned-id", ifMatchETag = eTag) }
+                assertFailsWith<GraphApiException> { provider.delete("/doc.txt", ifMatchETag = eTag) }
+
+                assertEquals(emptyList(), requests, "eTag='$eTag'")
+                provider.close()
+                Files.deleteIfExists(local)
+            }
+        }
+
+    @Test
+    fun `a blank eTag of Graph is not handed to the engine as a version`() =
+        runTest {
+            for ((eTag, version) in listOf(" " to null, "etag-current" to "etag-current")) {
+                val engine = MockEngine { respond(driveItemJson("owned-id", "doc.txt", eTag = eTag), HttpStatusCode.OK, jsonHeaders()) }
+                val provider = providerWith(engine)
+
+                assertEquals(version, provider.getMetadata("/doc.txt").version)
+                provider.close()
+            }
+        }
+
+    @Test
     fun `a cancelled guard lookup is rethrown, not absorbed into an unconditional replace`() =
         runTest {
             var puts = 0

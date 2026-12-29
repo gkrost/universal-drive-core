@@ -379,7 +379,7 @@ class OneDriveProvider(
         ifMatchETag: String?,
         remotePath: String,
     ): String? =
-        ifMatchETag
+        plannedGuard(ifMatchETag, remotePath)
             ?: try {
                 itemAt(remotePath).guardETag ?: throw GraphApiException("OneDrive answered no eTag for '$remotePath': its replace would be unguarded")
             } catch (e: CancellationException) {
@@ -602,6 +602,7 @@ class OneDriveProvider(
     }
 
     override suspend fun delete(remotePath: String, ifMatchETag: String?) {
+        val guard = plannedGuard(ifMatchETag, remotePath)
         val item =
             try {
                 itemAt(remotePath)
@@ -613,7 +614,7 @@ class OneDriveProvider(
         // concurrent edit since the plan surfaces as 412 rather than destroying an unseen version.
         // Null (the legacy default and the current engine call sites, which persist no plan-time
         // eTag) preserves the unconditional delete-by-id.
-        graphApi.deleteItem(item.id, ifMatchETag)
+        graphApi.deleteItem(item.id, guard)
     }
 
     // The id decides, for the caller's own items as for shared ones: between the gather and this call the item can have
@@ -1092,7 +1093,7 @@ class OneDriveProvider(
             // DB row via TRASHED without touching the local file.
             accessRevoked = removed?.state == "removed",
             // The Graph eTag: the only token Graph's If-Match accepts (the content hash above never matches it).
-            version = eTag,
+            version = guardETag,
         )
     }
 
