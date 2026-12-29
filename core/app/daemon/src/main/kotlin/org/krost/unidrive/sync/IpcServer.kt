@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonPrimitive
 import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.ndjsonLine
@@ -16,6 +17,7 @@ import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.HandlerThrewReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.OkReply
+import org.krost.unidrive.nameAndStatus
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.net.StandardProtocolFamily
@@ -754,7 +756,13 @@ class IpcServer(
             // otherwise leave the connection open: the client waits on a reply line that never
             // comes, until its own timeout. Close it instead, so the client fails fast; the
             // connection's reader then does the usual cleanup (entry removal, close listeners).
-            log.warn("IPC: reply write failed for id={}, closing the connection: {}", connId, e.message)
+            LogPath.warn(
+                log,
+                "IPC: reply write failed for id={}, closing the connection: {}: {}",
+                connId,
+                e.nameAndStatus(),
+                LogPath.atDebug(e.message),
+            )
             closeChannel(entry.channel)
         }
         // The third failed handshake closes the connection (its reader then cleans up).
@@ -769,7 +777,7 @@ class IpcServer(
                 kotlinx.coroutines.withContext(handlerDispatcher) { pending() }
             }.onFailure { e ->
                 currentCoroutineContext().ensureActive()
-                log.warn("IPC: post-reply hook for connId={} threw: {}", connId, e.message)
+                LogPath.warn(log, "IPC: post-reply hook for connId={} threw: {}: {}", connId, e.nameAndStatus(), LogPath.atDebug(e.message))
             }
         }
     }

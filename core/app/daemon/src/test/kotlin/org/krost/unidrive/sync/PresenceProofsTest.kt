@@ -1,5 +1,9 @@
 package org.krost.unidrive.sync
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
@@ -14,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assume.assumeTrue
 import org.krost.unidrive.io.OwnerOnly
 import org.krost.unidrive.io.grantProblem
+import org.slf4j.LoggerFactory
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
@@ -678,5 +683,33 @@ class PresenceProofsTest {
                 )
             assertEquals("anchor_write_failed", error(p.enroll(enrollRequest(p, keyPair(), passphrase = passphrase))))
             assertFalse(p.enrolled)
+        }
+
+    /** #1161: the message of a failed write can name a file, so it stands on the DEBUG line only. */
+    @Test
+    fun an_anchor_that_cannot_be_written_is_logged_by_class_its_message_at_debug() =
+        runTest {
+            val logger = LoggerFactory.getLogger(PresenceProofs::class.java) as Logger
+            val appender = ListAppender<ILoggingEvent>().also { it.start() }
+            val oldLevel = logger.level
+            logger.level = Level.DEBUG
+            logger.addAppender(appender)
+            try {
+                val p =
+                    PresenceProofs(
+                        dir.resolve(PresenceProofs.ANCHOR_FILE), "p1", PresencePolicy.DESTRUCTIVE, { true },
+                        failureDelayMs = 0, grantProblem = { "wide-open" },
+                    )
+                assertEquals("anchor_write_failed", error(p.enroll(enrollRequest(p, keyPair(), passphrase = passphrase))))
+            } finally {
+                logger.detachAppender(appender)
+                logger.level = oldLevel
+            }
+            val lines = appender.list.filter { "anchor cannot be written" in it.formattedMessage }
+            assertEquals(
+                "presence: the anchor cannot be written: IOException: (at DEBUG)",
+                lines.single { it.level == Level.WARN }.formattedMessage,
+            )
+            assertTrue("wide-open" in lines.single { it.level == Level.DEBUG }.formattedMessage)
         }
 }

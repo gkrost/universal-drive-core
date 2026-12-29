@@ -34,12 +34,8 @@ providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|l
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh hit a transient network failure: {}: {}. Treating as retryable, not expired.", failure.errorClass, failure.message, e, )
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh failed: {}: {}. User will be prompted to re-authenticate.", failure.errorClass, failure.message, e, )
 
-# converted separately: the daemon infrastructure of :app:daemon.
+# The daemon refuses to start: the message is the engine's own reason and names the local profile folder or its token file. It is the line's reason, printed on stderr as well.
 app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcAuth.kt|log.error(e.message)
-app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt|log.warn("IPC: reply write failed for id={}, closing the connection: {}", connId, e.message)
-app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt|log.warn("IPC: post-reply hook for connId={} threw: {}", connId, e.message)
-app/daemon/src/main/kotlin/org/krost/unidrive/sync/PresenceProofs.kt|log.warn("presence: the anchor cannot be written: {}", e.message)
-app/daemon/src/main/kotlin/org/krost/unidrive/sync/SubscriptionRenewalScheduler.kt|log.warn("Scheduled webhook renewal failed for profile {}: {}", profileName, e.message)
 
 # The message is the engine's own text, "Stopping sync after N consecutive failures": no path, and it is the line's reason.
 app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|LogPath.error(log, "Stopping sync pass: {} (last on {}) — treating as upstream outage", deferredStreak.failure?.message, LogPath.hashed(action.path))

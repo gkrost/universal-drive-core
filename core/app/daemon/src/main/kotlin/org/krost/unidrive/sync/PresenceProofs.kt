@@ -21,6 +21,7 @@ import org.krost.unidrive.ipc.PresenceChallengeReply
 import org.krost.unidrive.ipc.PresenceEnrolledReply
 import org.krost.unidrive.ipc.PresenceRefusalReply
 import org.krost.unidrive.ipc.PresenceStatus
+import org.krost.unidrive.nameAndStatus
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.Files
@@ -256,7 +257,7 @@ class PresenceProofs(
         try {
             writeAnchor(encoded)
         } catch (e: IOException) {
-            log.warn("presence: the anchor cannot be written: {}", e.message)
+            LogPath.warn(log, "presence: the anchor cannot be written: {}: {}", e.nameAndStatus(), LogPath.atDebug(e.message))
             return ANCHOR_WRITE_FAILED
         }
         anchor = newKey
