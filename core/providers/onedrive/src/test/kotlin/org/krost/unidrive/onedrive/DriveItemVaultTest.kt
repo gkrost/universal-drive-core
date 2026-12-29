@@ -25,7 +25,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "vault-id",
                 name = "SomeUnknownLocaleVault",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
             )
@@ -38,7 +38,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "vault-de",
                 name = "Persönlicher Tresor",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
             )
@@ -51,7 +51,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "vault-en",
                 name = "Personal Vault",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
             )
@@ -64,7 +64,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "vault-mixed",
                 name = "personal VAULT",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
             )
@@ -85,7 +85,7 @@ class DriveItemVaultTest {
                 DriveItem(
                     id = "vault-$localizedName",
                     name = localizedName,
-                    size = 0,
+                    reportedSize = 0,
                     folder = null,
                     file = null,
                 )
@@ -99,7 +99,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "folder-id",
                 name = "My Documents",
-                size = 0,
+                reportedSize = 0,
                 folder = FolderDetails(childCount = 0),
                 file = null,
             )
@@ -112,7 +112,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "file-id",
                 name = "empty.txt",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = FileDetails(mimeType = "text/plain"),
             )
@@ -126,7 +126,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "weird",
                 name = null,
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
             )
@@ -142,7 +142,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "tomb-removed",
                 name = "gone.txt",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
                 removed = Removed(state = "deleted"),
@@ -153,7 +153,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "tomb-deleted",
                 name = "gone.txt",
-                size = 0,
+                reportedSize = 0,
                 folder = null,
                 file = null,
                 deleted = Deleted(state = "deleted"),
@@ -169,7 +169,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "user-folder",
                 name = "Personal Vault",
-                size = 0,
+                reportedSize = 0,
                 folder = FolderDetails(childCount = 4),
                 file = null,
             )
@@ -179,7 +179,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "user-file",
                 name = "Persönlicher Tresor",
-                size = 2048,
+                reportedSize = 2048,
                 folder = null,
                 file = FileDetails(mimeType = "application/pdf"),
             )
@@ -192,7 +192,7 @@ class DriveItemVaultTest {
             DriveItem(
                 id = "folder-id",
                 name = "Photos",
-                size = 1024,
+                reportedSize = 1024,
                 folder = FolderDetails(childCount = 5),
                 file = null,
             )

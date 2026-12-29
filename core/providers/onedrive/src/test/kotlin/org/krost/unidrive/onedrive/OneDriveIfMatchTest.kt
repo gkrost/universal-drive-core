@@ -41,6 +41,7 @@ import org.krost.unidrive.testing.TestScratch
  *     is nothing left to guard (#453).
  *  8. a cancellation of the guard lookup is rethrown, not absorbed into an unconditional
  *     replace (#453).
+ *  9. a guard lookup that names no eTag fails the upload: the item exists, and nothing would guard its replace (#1672).
  */
 class OneDriveIfMatchTest {
     private fun driveItemJson(
@@ -423,6 +424,28 @@ class OneDriveIfMatchTest {
             assertEquals("doc.txt", result.name)
             provider.close()
             Files.deleteIfExists(local)
+        }
+
+    @Test
+    fun `a guard lookup without an eTag fails the upload and no unconditional put goes out`() =
+        runTest {
+            for (eTag in listOf(null, " ")) {
+                var puts = 0
+                val engine =
+                    MockEngine { request ->
+                        if (request.method == HttpMethod.Put) puts++
+                        respond(driveItemJson("owned-id", "doc.txt", eTag = eTag), HttpStatusCode.OK, jsonHeaders())
+                    }
+                val provider = providerWith(engine)
+                val local = TestScratch.file("ud-guard-no-etag", ".txt")
+                Files.write(local, "world".toByteArray())
+
+                assertFailsWith<GraphApiException> { provider.upload(local, "/doc.txt", existingRemoteId = "owned-id") }
+
+                assertEquals(0, puts, "eTag=$eTag")
+                provider.close()
+                Files.deleteIfExists(local)
+            }
         }
 
     @Test

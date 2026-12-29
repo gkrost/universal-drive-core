@@ -67,21 +67,24 @@ internal suspend fun GraphApiService.createUploadItem(
     return item
 }
 
-// The file times come after the answer to [createUploadItem], under a new eTag: the guard is a read-back's. One with bytes is a 412.
+// The file times come after the answer to [createUploadItem], under a new eTag: the guard is a read-back's. An item with bytes is a
+// 412, and so is one whose answers never prove it empty or name no eTag: no session is opened on it.
 internal suspend fun GraphApiService.requestSessionOfOwnItem(
     remotePath: String,
     itemId: String,
     fileSystemInfo: FileSystemInfo?,
 ): HttpResponse {
-    var response: HttpResponse
+    var response: HttpResponse?
     var tries = 0
     do {
         if (tries > 0) delay(SESSION_RETRY_MS * tries)
         val item = getItemById(itemId)
         if (item.size != 0L) throw GraphApiException("The empty item of the upload of '$remotePath' was written to meanwhile", 412)
-        response = requestUploadSession(UploadTarget(remotePath, itemId), "replace", item.eTag, fileSystemInfo)
+        val eTag = item.guardETag?.takeIf { item.isProvenEmptyFile }
+        response = eTag?.let { requestUploadSession(UploadTarget(remotePath, itemId), "replace", it, fileSystemInfo) }
         tries++
-    } while (response.status.value == 412 && tries < SESSION_TRIES)
+    } while ((response == null || response.status.value == 412) && tries < SESSION_TRIES)
+    if (response == null) throw GraphApiException("The item of the upload of '$remotePath' could not be read as an empty file with an eTag", 412)
     if (response.status.value != 412 && isTerminalStatus(response.status.value)) dropOwnEmptyItem(remotePath)
     return response
 }
@@ -92,6 +95,7 @@ internal suspend fun GraphApiService.requestUploadSession(
     ifMatchETag: String?,
     fileSystemInfo: FileSystemInfo?,
 ): HttpResponse {
+    check(target.itemId == null || ifMatchETag != null) { "An upload session on an existing item needs an If-Match" }
     val body =
         buildJsonObject {
             putJsonObject("item") {

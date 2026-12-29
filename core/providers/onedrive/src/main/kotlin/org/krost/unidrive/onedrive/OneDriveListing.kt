@@ -25,7 +25,7 @@ internal class OneDriveListing(
             // A shortcut to a OneNote notebook or another package has neither facet: a named skip, not a facetless item.
             if (remote.folder == null && remote.file == null) return skipPackage(item, "shortcut target")
             // Use the target's facets and keep the shortcut's own identity and placement.
-            return item.copy(size = if (item.size == 0L) remote.size ?: 0L else item.size, folder = remote.folder, file = remote.file)
+            return item.copy(reportedSize = if (item.size == 0L) remote.size ?: item.reportedSize else item.size, folder = remote.folder, file = remote.file)
         }
         if (item.isPersonalVault) {
             vaultSkips.incrementAndGet()

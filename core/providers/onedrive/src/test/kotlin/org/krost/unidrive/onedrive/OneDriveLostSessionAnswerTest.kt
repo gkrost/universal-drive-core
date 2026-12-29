@@ -48,7 +48,12 @@ import kotlin.test.assertTrue
  * 9. an upload without a fault costs one create, one read-back and one session, and leaves no note;
  * 10. a keep-both upload makes no item of its own and leaves no note;
  * 11. an upload the drive refuses for good leaves no empty item behind;
- * 12. a drive that refuses the item's create gets the `fail` session it always got.
+ * 12. a drive that refuses the item's create gets the `fail` session it always got;
+ * 13. an item whose read-back leaves out its size, its file facet or its eTag gets no session: it stays, the upload lands beside it;
+ * 14. a read-back that is complete on a later try goes through;
+ * 15. a recorded empty item met again is completed into only when its answer proves it empty and names an eTag.
+ *
+ * No test may see a `replace` session without `If-Match`: the fake grants one, as the service does, and [tearDown] fails on it.
  *
  * The fake drive does what OneDrive Personal was measured to do on 2026-12-28: a create through `children` keeps the file times it is
  * asked for, to the second, and shows them, under a new eTag, on a read-back only; a `fail` session gives its item the server's time
@@ -59,6 +64,7 @@ class OneDriveLostSessionAnswerTest {
     private lateinit var profile: Path
     private lateinit var afterKill: Path
     private lateinit var local: Path
+    private val unguardedReplaces = mutableListOf<String>()
 
     @BeforeTest
     fun setUp() {
@@ -71,6 +77,7 @@ class OneDriveLostSessionAnswerTest {
     fun tearDown() {
         for (dir in listOf(profile, afterKill)) Files.walk(dir).sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
         Files.deleteIfExists(local)
+        assertEquals(emptyList(), unguardedReplaces, "a replace session on an existing item always carries If-Match")
     }
 
     private data class Item(val id: String, val size: Long, val created: Instant, val times: JsonObject?, val version: Int = 1)
@@ -84,6 +91,7 @@ class OneDriveLostSessionAnswerTest {
         var itemCreate = Answer.ANSWERED
         var sessionCreate = Answer.ANSWERED
         var refuseChunks = false
+        var editRead: (String) -> String = { it }
         var onCreated: () -> Unit = {}
         private var target = "" to ""
 
@@ -138,8 +146,8 @@ class OneDriveLostSessionAnswerTest {
                 }
                 path.endsWith("/children") -> json("""{"value":[${items.entries.joinToString(",") { itemJson(it.key, it.value) }}]}""")
                 path.endsWith("/root") -> json("""{"id":"root-id","name":"root","folder":{},"root":{}}""")
-                byId != null -> json(itemJson(byId.key, byId.value))
-                name in items -> json(itemJson(name, items.getValue(name)))
+                byId != null -> json(editRead(itemJson(byId.key, byId.value)))
+                name in items -> json(editRead(itemJson(name, items.getValue(name))))
                 else -> refusal(HttpStatusCode.NotFound, "itemNotFound")
             }
         }
@@ -166,7 +174,9 @@ class OneDriveLostSessionAnswerTest {
             when (bodyOf(request).getValue("item").jsonObject.getValue("@microsoft.graph.conflictBehavior").jsonPrimitive.content) {
                 "rename" -> target = name.replace(".", " 1.") to "copy-id"
                 "replace" -> {
-                    if (existing == null || request.headers[HttpHeaders.IfMatch] != eTag(existing)) return refusal(HttpStatusCode.PreconditionFailed, "preconditionFailed")
+                    val guard = request.headers[HttpHeaders.IfMatch]
+                    if (guard.isNullOrBlank()) unguardedReplaces += name
+                    if (existing == null || (!guard.isNullOrBlank() && guard != eTag(existing))) return refusal(HttpStatusCode.PreconditionFailed, "preconditionFailed")
                     target = name to existing.id
                 }
                 else -> {
@@ -394,4 +404,83 @@ class OneDriveLostSessionAnswerTest {
             assertEquals(whole, drive.sizes())
             assertTrue("POST root:/big.bin:/createUploadSession" in drive.requests, "${drive.requests}")
         }
+
+    private fun without(field: String): (String) -> String = { item ->
+        val value = mapOf("size" to "\\d+", "eTag" to "\"[^\"]*\"", "file" to "\\{[^}]*\\}").getValue(field)
+        item.replace(Regex("\"$field\":$value,"), "").also { check(it != item) { "no $field in $item" } }
+    }
+
+    private val blankETag: (String) -> String = { it.replace(Regex("\"eTag\":\"[^\"]*\""), "\"eTag\":\" \"") }
+
+    private fun Drive.count(request: String) = requests.count { it == request }
+
+    private suspend fun assertNoSessionOnItsItem(edit: (String) -> String) {
+        val drive = Drive().apply { editRead = edit }
+
+        engineOn(profile, drive) { assertTrue(it.create().keptBoth) }
+
+        assertEquals(keptBoth, drive.sizes())
+        assertEquals(0, drive.count("POST items/own-id/createUploadSession"), "${drive.requests}")
+        assertEquals(3, drive.count("GET items/own-id"), "an incomplete answer is asked for again: ${drive.requests}")
+    }
+
+    @Test
+    fun `a read-back without a size gets no session`() = runTest { assertNoSessionOnItsItem(without("size")) }
+
+    @Test
+    fun `a read-back without a file facet gets no session`() = runTest { assertNoSessionOnItsItem(without("file")) }
+
+    @Test
+    fun `a read-back without an eTag gets no session`() = runTest { assertNoSessionOnItsItem(without("eTag")) }
+
+    @Test
+    fun `a read-back with a blank eTag gets no session`() = runTest { assertNoSessionOnItsItem(blankETag) }
+
+    @Test
+    fun `bytes somebody wrote survive a read-back without a size`() =
+        runTest {
+            val drive = Drive().apply { editRead = without("size") }
+            drive.onCreated = { drive.items["big.bin"] = drive.items.getValue("big.bin").copy(size = 3, version = 3) }
+
+            engineOn(profile, drive) { assertTrue(it.create().keptBoth) }
+
+            assertEquals(mapOf("big.bin" to 3L, "big 1.bin" to size.toLong()), drive.sizes())
+        }
+
+    @Test
+    fun `a read-back that is complete on the second try goes through`() =
+        runTest {
+            for (field in listOf("size", "file", "eTag")) {
+                val drive = Drive()
+                var reads = 0
+                engineOn(profile, drive) { provider ->
+                    drive.editRead = { if (reads++ == 0) without(field)(it) else it }
+                    assertFalse(provider.create().keptBoth, field)
+                }
+
+                assertEquals(whole, drive.sizes(), field)
+                assertEquals(2, drive.count("GET items/own-id"), "$field: ${drive.requests}")
+                assertEquals(1, drive.count("POST items/own-id/createUploadSession"), "$field: ${drive.requests}")
+            }
+        }
+
+    private suspend fun assertRecordedItemIsKept(edit: (String) -> String) {
+        val drive = Drive()
+        engineOn(profile, drive) { provider ->
+            drive.sessionCreate = Answer.LOST
+            assertFailsWith<java.io.IOException> { provider.create() }
+            drive.sessionCreate = Answer.ANSWERED
+            drive.editRead = edit
+
+            provider.create()
+        }
+
+        assertEquals(keptBoth, drive.sizes())
+    }
+
+    @Test
+    fun `a recorded empty item met again without a size is kept`() = runTest { assertRecordedItemIsKept(without("size")) }
+
+    @Test
+    fun `a recorded empty item met again with a blank eTag is kept`() = runTest { assertRecordedItemIsKept(blankETag) }
 }

@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 data class DriveItem(
     @SerialName("id") val id: String,
     @SerialName("name") val name: String? = null,
-    @SerialName("size") val size: Long = 0,
+    @SerialName("size") internal val reportedSize: Long = SIZE_ABSENT,
     @SerialName("lastModifiedDateTime") val lastModifiedDateTime: String? = null,
     @SerialName("createdDateTime") val createdDateTime: String? = null,
     @SerialName("webUrl") val webUrl: String? = null,
@@ -24,13 +24,19 @@ data class DriveItem(
     @SerialName("malware") val malware: MalwareFacet? = null,
     // Present on a package, an item that is neither a file nor a folder (a OneNote notebook): it is never synced or downloaded.
     @SerialName("package") val packageFacet: PackageFacet? = null,
-    // Optimistic-concurrency tag; changes on any metadata or content mutation. Threaded
-    // back to PATCH calls via the `If-Match` header so a concurrent editor can be
-    // detected (Graph returns 412 Precondition Failed instead of silently overwriting).
+    // Changes on any metadata or content mutation. Sent back as `If-Match` ([guardETag]), so that a concurrent edit is a 412
+    // instead of a silent overwrite.
     @SerialName("eTag") val eTag: String? = null,
 ) {
     val isFolder: Boolean get() = folder != null
     val isFile: Boolean get() = file != null
+
+    /** The reported size, 0 when the answer names none. What may be overwritten or deleted as empty is told by [isProvenEmptyFile]. */
+    val size: Long get() = if (reportedSize == SIZE_ABSENT) 0L else reportedSize
+
+    val isProvenEmptyFile: Boolean get() = isFile && !isFolder && reportedSize == 0L
+
+    val guardETag: String? get() = eTag?.takeIf { it.isNotBlank() }
 
     /**
      * A shortcut (or other item of a heterogeneous collection) whose facets are only on `remoteItem`: no folder, file,
@@ -63,6 +69,8 @@ data class DriveItem(
         }
 
     companion object {
+        internal const val SIZE_ABSENT: Long = -1L
+
         /**
          * Locale-specific display names for OneDrive Personal Vault. Verified against the
          * localised OneDrive clients; extend as new locales surface.
