@@ -10,7 +10,9 @@ kotlin {
 // extensions implement and :app:cli loads (the `ts` commands are one). Kept
 // out of :app:cli so an extension does not depend on the CLI that loads it
 // (archive#560). The SPI's signatures expose CloudProvider (:app:core) and
-// SyncConfig (:app:sync), so both are api. CloudProvider's methods are suspend and addSubcommand takes a
+// SyncConfig (:app:sync), so both are api. SyncConfig's API names types of :app:engine-core and :app:daemon
+// (ConfigValueException, ProfileMode, IpcServer); :app:sync exports both with api, so they reach an extension
+// through this module. CloudProvider's methods are suspend and addSubcommand takes a
 // picocli-annotated object, so coroutines and picocli are api too, at the CLI's versions: an extension declares
 // :app:cli-spi alone.
 dependencies {

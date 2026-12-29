@@ -22,7 +22,7 @@ Removed entirely from the tree:
 
 What stays:
 
-- `core/app/sync/IpcServer.kt` — UDS event-broadcast server. Takes only `socketPath: Path`.
+- `core/app/daemon/IpcServer.kt` — UDS event-broadcast server. Takes only `socketPath: Path`.
 - `core/app/sync/IpcProgressReporter.kt` — emits NDJSON events over UDS to whatever client connects.
 - The CLI on non-Linux JVMs still builds. Linux is the **target**, not the only platform that compiles.
 

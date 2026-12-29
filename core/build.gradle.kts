@@ -902,7 +902,7 @@ tasks.register("checkModuleEdges") {
             }
             if (from == ":app:engine-core") {
                 (to - ":app:core").forEach {
-                    violations += "$from -> $it (the shared engine core may depend only on :app:core; :app:sync and :app:hydration depend on it)"
+                    violations += "$from -> $it (the shared engine core may depend only on :app:core; :app:daemon, :app:sync and :app:hydration depend on it)"
                 }
             }
             // #265 E5: the daemon infrastructure serves both front-ends and depends on neither.
@@ -927,6 +927,11 @@ tasks.register("checkModuleEdges") {
         }
         if (":app:hydration" in testEdges[":app:sync"].orEmpty()) {
             violations += ":app:sync (test) -> :app:hydration (mount-operation tests belong in :app:hydration, whose tests depend on :app:sync)"
+        }
+        // #265 E5: :app:sync's tests depend on :app:daemon for the progress reporter; the reverse test edge would make the
+        // two test scopes mutually dependent, as archive#560 U3 did for the front-ends. The CLI is out as for :app:sync-tracking.
+        (testEdges[":app:daemon"].orEmpty() intersect setOf(":app:sync", ":app:hydration", ":app:cli")).sorted().forEach {
+            violations += ":app:daemon (test) -> $it (the daemon infrastructure depends on neither front-end nor on the CLI, in its tests too)"
         }
         // Cycle check (depth-first, three colours).
         val state = mutableMapOf<String, Int>()

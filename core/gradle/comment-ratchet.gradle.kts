@@ -8,7 +8,9 @@
 //                             baseline value is higher than the ref's or added (the baseline only goes down). CI passes
 //                             the commit the pull request merges into; locally pass `git merge-base HEAD origin/main`.
 //                             The ref's counts judge a change by what it adds itself, so the slack a cleanup left under
-//                             the baseline cannot be spent twice by changes that each pass alone. A ref git cannot
+//                             the baseline cannot be spent twice by changes that each pass alone. A module that gained
+//                             is a move, not a gain, when the total over all modules did not grow and its entry is its
+//                             count or one the change did not raise. A ref git cannot
 //                             resolve fails; a ref without a baseline (before the ratchet) skips only that comparison.
 //                         A module under its baseline passes and says so: lower the baseline with commentRatchetLower.
 //   commentRatchetLower   rewrites config/comment-ratchet/baseline.txt DOWN only: lowers every value that shrank,

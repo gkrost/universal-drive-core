@@ -242,10 +242,10 @@ class IpcServer(
     internal val droppedBroadcastEventsForTest: Long
         get() = syncStream.refused.get()
 
-    // gkrost/unidrive-cli#1333: runs [block] holding the lock a subscribe takes its start and its dump's state under.
+    // gkrost/unidrive-cli#1333: runs [block] holding the lock a subscribe takes its start and its dump's state under. Public, not internal: its callers are the `IpcProgressReporter` tests in `:app:sync`.
     fun <T> underSyncStreamLockForTest(block: () -> T): T = syncStream.underLock(block)
 
-    // gkrost/unidrive-cli#1333: sets the state under the stream's lock, for tests that need a state on a server nothing emits on.
+    // gkrost/unidrive-cli#1333: sets the state under the stream's lock, for tests that need a state on a server nothing emits on. Public for the same reason as [underSyncStreamLockForTest].
     fun setStateForTest(state: SyncState) {
         underSyncStreamLockForTest { syncStream.state = state }
     }
