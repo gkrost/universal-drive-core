@@ -29,6 +29,11 @@ providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.
 providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.warn("{} (server request id {}); dropping its descendants this pass", e.message, e.requestId ?: "not sent")
 providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.warn("{}; falling back to the offset listing", e.message)
 
+# The message of a failed token refresh: it comes from the sign-in endpoint, the network or the refresh deadline, and names no cloud path.
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh stalled past the latch deadline: {}. Treating as retryable, not expired.", e.message, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh hit a transient network failure: {}: {}. Treating as retryable, not expired.", failure.errorClass, failure.message, e, )
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh failed: {}: {}. User will be prompted to re-authenticate.", failure.errorClass, failure.message, e, )
+
 # converted separately: the OneDrive provider.
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Graph delta parse failed after {} attempts at {}: {}", attempt, url.substringBefore('?').takeLast(60), e.message)
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Graph delta parse failed (attempt {}/{}), retrying in {}ms: {}", attempt, maxAttempts, backoff, e.message)
@@ -47,9 +52,6 @@ providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.k
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/GraphApiService.kt|log.warn("Failed to delete subscription: {}", e.message)
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OAuthService.kt|log.warn("$label: auth POST failed after {} attempts: {}", attempt, e.message)
 providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OAuthService.kt|log.warn( "$label: auth POST failed (attempt {}/{}), retrying in {}ms: {}", attempt, MAX_AUTH_FLAKE_ATTEMPTS, backoffMs, e.message, )
-providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh stalled past the latch deadline: {}. Treating as retryable, not expired.", e.message, )
-providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh hit a transient network failure: {}: {}. Treating as retryable, not expired.", failure.errorClass, failure.message, e, )
-providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/TokenManager.kt|log.warn( "OAuth refresh failed: {}: {}. User will be prompted to re-authenticate.", failure.errorClass, failure.message, e, )
 
 # converted separately: these files move to :app:daemon.
 app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcAuth.kt|log.error(e.message)
