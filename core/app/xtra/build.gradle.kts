@@ -30,7 +30,7 @@ dependencies {
     // module itself stays on :app:core (the CLI does the wiring, as with every provider).
     testImplementation(project(":app:engine-core"))
     testImplementation(project(":app:sync"))
-    testImplementation(testFixtures(project(":app:sync")))
+    testImplementation(testFixtures(project(":app:engine-core")))
     testImplementation(project(":app:hydration"))
     // The store of the download-integrity tests: a localfs root, wrapped as the CLI wraps every provider.
     testImplementation(project(":providers:localfs"))

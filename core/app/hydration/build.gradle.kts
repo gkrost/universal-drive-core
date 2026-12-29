@@ -24,31 +24,11 @@ dependencies {
 
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
-    // The engine host of the second run (testOnEngineHost) and mountCoreHost. Test scope only, until #265 E7.
-    testImplementation(project(":app:sync"))
-    // The engine test fakes (FakeCloudProvider) the mount-operation tests share with :app:sync.
-    testImplementation(testFixtures(project(":app:sync")))
+    // The engine test fakes (FakeCloudProvider) the mount-operation tests share with :app:sync. No :app:sync, in the
+    // tests neither (#265 E7, checkModuleEdges): the suite runs on the host a mount daemon runs on.
+    testImplementation(testFixtures(project(":app:engine-core")))
 }
 
-// #265 E6: the host the suite's testHost builds: "core" (the shared core host a mount daemon runs on, the default) or
-// "engine" (a SyncEngine). `check` runs the suite on both, until E7 removes the engine from this module's tests.
-// -PunidriveTestHost=engine switches `test`, for a focused run only: with it `check` runs the engine host twice.
 tasks.test {
     useJUnit()
-    systemProperty("unidrive.test.host", providers.gradleProperty("unidriveTestHost").getOrElse("core"))
-}
-
-val testOnEngineHost = tasks.register<Test>("testOnEngineHost") {
-    group = "verification"
-    description = "Runs the hydration tests on a SyncEngine as the mount's host (#265)."
-    testClassesDirs = sourceSets["test"].output.classesDirs
-    classpath = sourceSets["test"].runtimeClasspath
-    useJUnit()
-    systemProperty("unidrive.test.host", "engine")
-    // Both runs share build/test-home, and the suite is timing-sensitive: one after the other.
-    mustRunAfter(tasks.test)
-}
-
-tasks.check {
-    dependsOn(testOnEngineHost)
 }

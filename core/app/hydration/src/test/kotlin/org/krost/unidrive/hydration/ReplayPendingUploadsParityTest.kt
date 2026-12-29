@@ -2,7 +2,6 @@ package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
-import org.krost.unidrive.sync.LocalScanner
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
@@ -81,9 +80,23 @@ class ReplayPendingUploadsParityTest {
                 val engine = testHost(provider = provider, db = db, syncRoot = syncRoot, cacheRoot = cacheRoot)
                 val hydration = HydrationImpl(syncEngine = engine, stateDb = db, recoveryUploadScope = this)
 
-                // A file dropped into the sync root, recorded by the scanner (no cache copy).
-                Files.writeString(syncRoot.resolve("scanned.txt"), "sync-root bytes")
-                LocalScanner(syncRoot, db).scan()
+                // A file dropped into the sync root of a former mirror, with the row its LocalScanner wrote (no cache copy).
+                val scanned = Files.writeString(syncRoot.resolve("scanned.txt"), "sync-root bytes")
+                db.upsertEntry(
+                    SyncEntry(
+                        path = "/scanned.txt",
+                        remoteId = null,
+                        remoteHash = null,
+                        remoteSize = 0L,
+                        remoteModified = null,
+                        localMtime = Files.getLastModifiedTime(scanned).toMillis(),
+                        localSize = Files.size(scanned),
+                        isFolder = false,
+                        isPinned = false,
+                        isHydrated = true,
+                        lastSynced = Instant.EPOCH,
+                    ),
+                )
                 // A file created through the mount whose upload never landed (its bytes only in the cache).
                 db.upsertEntry(
                     SyncEntry(

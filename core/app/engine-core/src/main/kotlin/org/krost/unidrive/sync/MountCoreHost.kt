@@ -8,7 +8,6 @@ import org.krost.unidrive.engine.NameKey
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.engine.TrashNamespace
 import org.krost.unidrive.engine.ViewNamespaces
-import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.model.PendingLocal
 import org.slf4j.LoggerFactory
@@ -39,9 +38,9 @@ fun mountCoreHost(
     backupsNamespace: BackupsNamespace = BackupsNamespace(),
     viewInvalidationSink: (changedPaths: Set<String>, full: Boolean, moved: List<RemoteGather.RemoteMerge.Move>) -> Unit = { _, _, _ -> },
     uploadInFlight: (path: String) -> Boolean = { false },
-    auditLog: AuditLog? = null,
+    auditLog: AuditSink? = null,
 ): EngineCoreHost {
-    val log = LoggerFactory.getLogger(SyncEngine::class.java)
+    val log = LoggerFactory.getLogger("org.krost.unidrive.sync.SyncEngine") // the name these lines have always had
     log.info(engineSettingsLine(verifyIntegrity, maxPendingAttempts, maxConcurrentLargeDownloadsOverride))
     val localRoot = LocalRootQuestions(syncRoot)
     return EngineCoreHost(
@@ -66,25 +65,11 @@ fun mountCoreHost(
         backupsNamespace = backupsNamespace,
         viewInvalidationSink = viewInvalidationSink,
         uploadInFlight = uploadInFlight,
-        auditLog = auditLog?.asSink(),
+        auditLog = auditLog,
         localTopAliases = localRoot::canonicalToLocalTop,
         localFolderExists = localRoot::holdsFolder,
-        matchesGlob = Reconciler::matchesGlob,
+        matchesGlob = ExcludeGlob::matches,
         acceptExcludePatterns = ExcludePatterns::accepted,
         log = log,
     )
-}
-
-internal fun AuditLog.asSink(): AuditSink {
-    val audit = this
-    return object : AuditSink {
-        override fun emit(
-            action: String,
-            path: String,
-            result: String,
-            size: Long?,
-            oldHash: String?,
-            newHash: String?,
-        ) = audit.emit(action = action, path = path, result = result, size = size, oldHash = oldHash, newHash = newHash)
-    }
 }

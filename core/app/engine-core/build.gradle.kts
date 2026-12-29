@@ -1,7 +1,7 @@
 plugins {
     kotlin("jvm")
-    // The ignore tests' in-memory IgnoreFileSource (MemoryIgnoreSource) is shared with the
-    // ignore tests that stay in :app:sync (they drive SyncEngine and Reconciler against it).
+    // The engine test fakes (FakeCloudProvider, and MemoryIgnoreSource of the ignore tests) are shared with the tests
+    // of :app:sync, :app:hydration, :app:xtra and :app:cli.
     `java-test-fixtures`
 }
 
@@ -23,6 +23,11 @@ dependencies {
     implementation(libs.sqlite.jdbc)
     // slf4j-api for StateDatabase's log lines (same route app:sync takes).
     implementation(libs.slf4j.api)
+
+    // FakeCloudProvider implements the provider SPI and suspends (delay); its scratch is TestScratch's.
+    testFixturesApi(project(":app:core"))
+    testFixturesImplementation(testFixtures(project(":app:core")))
+    testFixturesImplementation(libs.kotlinx.coroutines.core)
 
     // The ignore tests make their scratch with TestScratch, which deletes it at JVM exit (#790).
     testImplementation(testFixtures(project(":app:core")))

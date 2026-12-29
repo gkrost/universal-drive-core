@@ -9,7 +9,6 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.engine.MountHost
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
@@ -62,7 +61,7 @@ class MountOperationsParityTest {
 
     private fun engine(
         scope: List<String> = emptyList(),
-        auditLog: AuditLog? = null,
+        auditLog: RecordingAudit? = null,
         root: Path = syncRoot,
     ) = testHost(
         provider = provider,
@@ -194,8 +193,7 @@ class MountOperationsParityTest {
     @Test
     fun `current behaviour - a cancelled uploadFromCache rethrows, is audited as failed and leaves the row pending`() =
         runTest {
-            val auditDir = TestScratch.directory("ud-560-audit")
-            val audit = AuditLog(auditDir, profileName = "parity")
+            val audit = RecordingAudit()
             val e = engine(auditLog = audit)
             val created = mountCreatedRow("/new.txt")
             db.upsertEntry(created)
@@ -206,9 +204,8 @@ class MountOperationsParityTest {
 
             assertEquals(created, db.getEntry("/new.txt"), "the row stays a pending upload")
             assertTrue(Files.exists(cache), "the cache copy stays")
-            val lines = Files.readAllLines(auditFileIn(auditDir)).filter { it.isNotBlank() }
-            assertEquals(1, lines.size)
-            assertTrue(lines[0].contains("failed:CancellationException"), lines[0])
+            val line = audit.lines.single()
+            assertTrue(line.startsWith("Upload /new.txt failed:CancellationException"), line)
         }
 
     // ── uploadFromCache failure ──────────────────────────────────────────────────────────────

@@ -885,9 +885,8 @@ tasks.register("checkModuleEdges") {
     description = "Fails on a forbidden module dependency edge (#560) or a cycle between modules."
     doLast {
         val edges = mainProjectEdges()
-        // The mount front-end's tests run on a SyncEngine host (the only MountHost in production), so
-        // :app:hydration's tests depend on :app:sync. The reverse test edge made the two test scopes
-        // mutually dependent (archive#560 U3); the mount-operation tests live in :app:hydration since U8.
+        // The two front-ends meet in no test scope either: a mount runs on the shared core host (mountCoreHost), and
+        // so do :app:hydration's tests (#265 E7); the mount-operation tests live in :app:hydration (archive#560 U8).
         val testEdges = testProjectEdges()
         edges.toSortedMap().forEach { (from, to) ->
             if (to.isNotEmpty()) logger.info("module edge: $from -> ${to.joinToString(", ")}")
@@ -926,7 +925,10 @@ tasks.register("checkModuleEdges") {
             }
         }
         if (":app:hydration" in testEdges[":app:sync"].orEmpty()) {
-            violations += ":app:sync (test) -> :app:hydration (mount-operation tests belong in :app:hydration, whose tests depend on :app:sync)"
+            violations += ":app:sync (test) -> :app:hydration (mount-operation tests belong in :app:hydration)"
+        }
+        if (":app:sync" in testEdges[":app:hydration"].orEmpty()) {
+            violations += ":app:hydration (test) -> :app:sync (the mount's tests run on mountCoreHost, not on the mirror engine)"
         }
         // #265 E5: :app:sync's tests depend on :app:daemon for the progress reporter; the reverse test edge would make the
         // two test scopes mutually dependent, as archive#560 U3 did for the front-ends. The CLI is out as for :app:sync-tracking.

@@ -10,7 +10,6 @@ import org.krost.unidrive.engine.RemoteOperationGuard
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -20,8 +19,7 @@ import org.krost.unidrive.testing.TestScratch
 
 /**
  * The mount operations (`ensureHydrated`, `uploadFromCache`, `deleteRemote`) on the mount front-end
- * of a `SyncEngine` host, the production wiring (`MountEngine.over`). Moved here from
- * `SyncEngineTest` with the operations (archive#560 U3), unchanged.
+ * of the mount's host, the production wiring (`MountEngine.over`).
  */
 class MountEngineOperationsTest {
     private lateinit var syncRoot: Path
@@ -657,8 +655,7 @@ class MountEngineOperationsTest {
     fun `uploadFromCache emits audit log on success`() =
         runTest {
             val cacheRoot = TestScratch.directory("unidrive-cache-test")
-            val auditDir = TestScratch.directory("unidrive-audit-test")
-            val auditLog = AuditLog(auditDir, profileName = "test")
+            val auditLog = RecordingAudit()
             val engineWithAudit =
                 testHost(
                     provider = provider,
@@ -688,22 +685,14 @@ class MountEngineOperationsTest {
 
             engineWithAudit.uploadFromCache("/foo.txt", cacheFile)
 
-            // Verify that exactly one audit entry was written to today's file.
-            val auditFile = auditFileIn(auditDir)
-            assertTrue(Files.exists(auditFile), "audit file must exist after uploadFromCache")
-            val lines = Files.readAllLines(auditFile).filter { it.isNotBlank() }
-            assertEquals(1, lines.size, "exactly one audit entry must be emitted on success")
-            assertTrue(lines[0].contains("\"Upload\""), "audit entry must record action=Upload")
-            assertTrue(lines[0].contains("/foo.txt"), "audit entry must record the path")
-            assertTrue(lines[0].contains("\"success\""), "audit entry must record result=success")
+            assertEquals(listOf("Upload /foo.txt success"), auditLog.lines)
         }
 
     @Test
     fun `uploadFromCache emits audit log when provider throws`() =
         runTest {
             val cacheRoot = TestScratch.directory("unidrive-cache-test")
-            val auditDir = TestScratch.directory("unidrive-audit-test")
-            val auditLog = AuditLog(auditDir, profileName = "test")
+            val auditLog = RecordingAudit()
             val engineWithAudit =
                 testHost(
                     provider = provider,
@@ -737,13 +726,8 @@ class MountEngineOperationsTest {
                 engineWithAudit.uploadFromCache("/foo.txt", cacheFile)
             }
 
-            val auditFile = auditFileIn(auditDir)
-            assertTrue(Files.exists(auditFile), "audit file must exist after failed uploadFromCache")
-            val lines = Files.readAllLines(auditFile).filter { it.isNotBlank() }
-            assertEquals(1, lines.size, "exactly one audit entry must be emitted on failure")
-            assertTrue(lines[0].contains("\"Upload\""), "audit entry must record action=Upload")
-            assertTrue(lines[0].contains("/foo.txt"), "audit entry must record the path")
-            assertTrue(lines[0].contains("\"result\":\"failed:"), "audit entry must record a failed result")
+            val line = auditLog.lines.single()
+            assertTrue(line.startsWith("Upload /foo.txt failed:"), line)
         }
 
     // ── uploadFromCache: excluded-path guard (keep-local, surface (b) fix) ───
@@ -983,7 +967,7 @@ class MountEngineOperationsTest {
     @Test
     fun `deleteRemote_treats_folder_not_found_resolution_error_as_already_deleted`() =
         runTest {
-            // Guards: SyncEngine.deleteRemote must NOT throw when the provider
+            // Guards: deleteRemote must NOT throw when the provider
             // throws ProviderException("Folder not found: <seg> in <path>") —
             // the typed path-resolution failure emitted by InternxtProvider.resolveFolder
             // when a parent folder is already gone on the remote.
@@ -1015,7 +999,7 @@ class MountEngineOperationsTest {
     @Test
     fun `deleteRemote_treats_item_not_found_metadata_miss_as_already_deleted`() =
         runTest {
-            // Guards: SyncEngine.deleteRemote must NOT throw when the provider
+            // Guards: deleteRemote must NOT throw when the provider
             // throws ProviderException("Item not found: <path>") —
             // the typed metadata-miss emitted by InternxtProvider.getMetadata
             // when the leaf item itself is absent (parent exists, leaf is gone).

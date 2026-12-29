@@ -7,7 +7,7 @@ package org.krost.unidrive.sync
  * provider's audited cap applies). It reads the engine's own values, not the configuration's, so a command that stops
  * handing one over shows the default here, and the tests of `sync` and `daemon run` read it.
  */
-internal fun engineSettingsLine(
+fun engineSettingsLine(
     verifyIntegrity: Boolean,
     maxPendingAttempts: Int,
     maxConcurrentLargeDownloadsOverride: Int?,
