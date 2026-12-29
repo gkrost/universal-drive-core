@@ -27,9 +27,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * #1161 (S7, `providers` group, s3): every WARN that names an object key, a listing key or a multipart record's
- * file name names it only as its `LogPath` hash; the clear text and the full message stay on the DEBUG line
- * beside each WARN. The guard never sees these sites (`key`, `fileName` under its pattern), so these tests are
+ * #1161 (S7, `providers` group, s3): every WARN and INFO that names an object key, a listing key or a multipart
+ * record's file name names it only as its `LogPath` hash; the clear text and the full message stay on the DEBUG
+ * line beside it. The guard never sees these sites (`key`, `fileName` under its pattern), so these tests are
  * their only enforcement. The tests run on `LogPath`'s per-process fallback key — no [LogPath.use] here.
  */
 class S3LogPathTest {
@@ -178,6 +178,74 @@ class S3LogPathTest {
 
             val debug = line(providerAppender, "DEBUG", "Leaving out S3 key")
             assertTrue(debug.contains("odd/../leak.txt"), debug)
+        }
+
+    // ── S3Provider: the INFO lines of a create, a resume, the stale sweep and a folder move ─
+
+    /** The one INFO line with [text] carries only the hash of [key], and the DEBUG line beside it the key itself. */
+    private fun assertInfoHashesKey(
+        key: String,
+        text: String,
+    ) {
+        val (info, debug) =
+            listOf("INFO", "DEBUG").map { level ->
+                providerAppender.list.map { it.level.levelStr to it.formattedMessage }.filter { it.first == level && text in it.second }.map { it.second }
+            }
+        assertEquals(1, info.size, "one INFO with '$text': $info")
+        assertTrue("'${LogPath.of(key)}'" in info.single(), info.single())
+        assertFalse(key in info.single(), info.single())
+        assertEquals(1, debug.size, "one DEBUG with '$text': $debug")
+        assertTrue("'$key'" in debug.single(), debug.single())
+    }
+
+    @Test
+    fun `a refused create guard logs the key hash at info and the key at debug`() =
+        runTest {
+            val fake = FakeS3()
+            fake.failures += Triple({ r: FakeS3.Request -> r.headers.containsKey("if-none-match") }, 501, "NotImplemented")
+
+            S3Provider(config(), fake.engine).upload(localFile("new.txt").also { Files.write(it, "n".toByteArray()) }, "/new.txt")
+
+            assertInfoHashesKey("new.txt", "S3 refused If-None-Match on")
+        }
+
+    @Test
+    fun `a resumed multipart upload logs the key hash at info and the key at debug`() =
+        runTest {
+            val fake = FakeS3()
+            leaveOpen(fake, "big.bin")
+
+            S3Provider(config(), fake.engine).upload(localFile("big.bin"), "/big.bin")
+
+            assertInfoHashesKey("big.bin", "Resuming the multipart upload of")
+        }
+
+    @Test
+    fun `a stale multipart abort logs the key hash at info and the key at debug`() =
+        runTest {
+            val fake = FakeS3()
+            leaveOpen(fake, "old.bin")
+            Files.list(dir.resolve("s3-uploads")).use { it.toList() }.filter { it.toString().endsWith(".json") }.forEach {
+                Files.writeString(it, Files.readString(it).replace(Regex("\"savedAtMillis\":\\d+"), "\"savedAtMillis\":1"))
+            }
+
+            val next = localFile("next.bin").also { Files.write(it, ByteArray((2 * mib).toInt())) }
+            S3Provider(config(), fake.engine).upload(next, "/next.bin")
+
+            assertInfoHashesKey("old.bin", "Aborting the multipart upload of")
+        }
+
+    @Test
+    fun `a key gone during a folder move logs its hash at info and the key at debug`() =
+        runTest {
+            val fake = FakeS3()
+            fake.put("d/a.txt", "a")
+            fake.put("d/b.txt", "b")
+            fake.failures += Triple({ r: FakeS3.Request -> r.headers["x-amz-copy-source"]?.endsWith("d/a.txt") == true }, 404, "NoSuchKey")
+
+            S3Provider(config(), fake.engine).move("/d", "/e")
+
+            assertInfoHashesKey("d/a.txt", "is gone since the listing")
         }
 
     // ── S3Api: the upload the watchdog cut names the key through its message ────────────────
