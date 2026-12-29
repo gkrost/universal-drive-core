@@ -22,8 +22,8 @@ import java.nio.file.attribute.PosixFilePermissions
  *   directory (not a symbolic link) owned by this uid with mode 700.
  *
  * In the engine core since #265 E1: the canonical-name rule ([ProfileDiskName]) derives the folder a
- * profile's on-disk name is measured against from these checks, and that rule must not depend on :app:sync.
- * Public for the same reason (Kotlin `internal` is module-scoped; :app:sync reads it across the boundary).
+ * profile's on-disk name is measured against from these checks, and that rule must not depend on :app:daemon.
+ * Public for the same reason (Kotlin `internal` is module-scoped; :app:daemon reads it across the boundary).
  */
 object IpcSocketDir {
     const val WINDOWS_DIR_NAME = FrozenNames.IPC_SOCKET_DIR_WINDOWS

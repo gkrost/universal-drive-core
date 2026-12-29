@@ -3,7 +3,7 @@
 **Status:** Superseded by the per-subscriber fan-out (`IpcSyncFanOut`, gkrost/unidrive-cli#926 S3; `IpcSyncStream`, gkrost/unidrive-cli#1333). Kept as history; the stream's contract is [sync-progress-events.md](sync-progress-events.md#producers). Was: implemented (`IpcServer.syncSubscribers`, the `sync.subscribe` verb registered in `DaemonRuntime`, `IpcSyncSubscriberSetTest`). Revised after deep-review pass surfaced eight findings against the first draft (`479d5d0` + `3944481`); this revision is end-to-end consistent against all eight.
 **Origin:** Phase 2 mount smoke-test finding, BACKLOG entry committed in `1de0cb3`, refined in `013da46`.
 **Touches:**
-- `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt` (broadcast filter, new public methods, dispatchRequest extension for post-reply hook).
+- `core/app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt` (broadcast filter, new public methods, dispatchRequest extension for post-reply hook).
 - `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/IpcProgressReporter.kt` (no change — see §3.4).
 - `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt` (verb registration, external close-listener).
 - Existing IPC test suites that today connect-and-listen without subscribing (`IpcServerTest`, `IpcProgressReporterTest` — see §3.5 and §5).
@@ -123,7 +123,7 @@ Membership is set-semantics; thread-safe (`ConcurrentHashMap.newKeySet`); no sep
 
 #### 3.2.2 New public methods on `IpcServer`
 
-All three methods are `public` (not `internal`). The composite Gradle build places `IpcServer` in `:app:sync` and the caller (`SyncCommand`) in `:app:cli`; Kotlin `internal` visibility does not cross module boundaries in this layout. The existing `writeToConnection` is `public` for the same reason.
+All three methods are `public` (not `internal`). The composite Gradle build places `IpcServer` in `:app:daemon` and the caller (`SyncCommand`) in `:app:cli`; Kotlin `internal` visibility does not cross module boundaries in this layout. The existing `writeToConnection` is `public` for the same reason.
 
 ```kotlin
 /**
@@ -382,7 +382,7 @@ Pre-populate `server.updateState(SyncState(profile="p", actionTotal=1, actionInd
 
 #### T4 — `subscriber_set_is_cleaned_up_on_disconnect`
 
-Connect a client. Send `{"verb":"sync.subscribe"}`. Read the reply. `server.emit(...)`, confirm the client reads it. Close the client. Poll `server.syncSubscribersSnapshot` (test-only `internal val` accessor that returns `syncSubscribers.toSet()`) with a 500ms deadline; assert the disconnected connId is no longer present. The `internal` modifier works here because the test lives in the same `:app:sync` Gradle module as `IpcServer`.
+Connect a client. Send `{"verb":"sync.subscribe"}`. Read the reply. `server.emit(...)`, confirm the client reads it. Close the client. Poll `server.syncSubscribersSnapshot` (the test accessor that returns `syncSubscribers.toSet()`) with a 500ms deadline; assert the disconnected connId is no longer present. The accessor is `public`, not `internal`: `IpcServer` lives in `:app:daemon` and this test in `:app:sync`.
 
 #### Test names (locked)
 
