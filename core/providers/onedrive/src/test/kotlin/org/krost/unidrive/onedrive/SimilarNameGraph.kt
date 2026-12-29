@@ -21,7 +21,7 @@ import java.net.URLDecoder
  * siblings with the same key but different names are "similar"; the second create is refused with the two
  * 409 shapes measured against the live service:
  *  - a folder create (`POST .../children`, no conflict behaviour) answers `nameAlreadyExists` /
- *    "Name already exists", for a true duplicate and a similar name alike;
+ *    "Name already exists", for a true duplicate and a similar name alike; an empty file's create is taken to do the same;
  *  - a file PUT or upload-session create answers `nameAlreadyExists` / "The specified item name is
  *    incompatible with a similar name on an existing item." for a similar name, whatever the conflict
  *    behaviour (the `rename` keep-both is refused as well), and "Name already exists" for a true duplicate
@@ -228,7 +228,7 @@ class SimilarNameGraph(
         val body = (request.body as TextContent).text
         val name = Regex("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(body)!!.groupValues[1].let { unescape(it) }
         if (exact(parent, name) != null || similar(parent, name) != null) return nameExists()
-        val node = Node(newId(), name, true, parent)
+        val node = Node(newId(), name, isFolder = "\"file\":" !in body, parent)
         parent.children[name] = node
         byId[node.id] = node
         return json(itemJson(node), HttpStatusCode.Created)
@@ -348,6 +348,9 @@ class SimilarNameGraph(
             target.parent?.children?.remove(target.name)
             removeTree(target)
             return respond("", HttpStatusCode.NoContent)
+        }
+        if (request.method == HttpMethod.Post && id.endsWith("/createUploadSession")) {
+            return createSession(request, pathOf(byId[id.removeSuffix("/createUploadSession")] ?: return itemNotFound()).removePrefix("/"))
         }
         val node = byId[id] ?: return itemNotFound()
         return when (request.method) {

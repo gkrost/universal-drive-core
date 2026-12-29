@@ -379,6 +379,8 @@ class OneDriveLogPathTest {
                             respond("""{"uploadUrl":"https://upload.example/chunk","expirationDateTime":"2030-01-01T00:00:00Z"}""", HttpStatusCode.OK, json)
                     }
                 }
+                request.method == HttpMethod.Post && request.url.encodedPath.endsWith("/children") ->
+                    respond("""{"error":{"code":"nameAlreadyExists","message":"Name already exists"}}""", HttpStatusCode.Conflict, json)
                 request.method == HttpMethod.Put && request.url.toString() == "https://upload.example/chunk" ->
                     respond("""{"id":"kept-id","name":"empty 1.txt","size":${5 * 1024 * 1024},"file":{},"parentReference":{"path":"/drive/root:"}}""", HttpStatusCode.Created, json)
                 request.method == HttpMethod.Get && request.url.encodedPath.endsWith("/children") ->

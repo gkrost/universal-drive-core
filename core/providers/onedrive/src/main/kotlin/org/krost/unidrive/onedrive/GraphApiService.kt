@@ -110,6 +110,7 @@ class GraphApiService(
     internal var onSlowStreamGauge: ((java.nio.file.Path, org.krost.unidrive.http.StreamGauge) -> Unit)? = null
     private val sessionStore = UploadSessionStore(config.tokenPath)
     internal val uploadReservations = UploadReservationStore(config.tokenPath)
+    internal val serverClock = GraphServerClock()
 
     // gkrost/unidrive-cli#1082: read once, written when the stamp (to the hour) moves; a poll no longer rewrites it every minute.
     private val deltaSeen = DeltaSeenClock(config.tokenPath.resolve("delta_last_seen"), deltaSeenNow)
@@ -137,7 +138,7 @@ class GraphApiService(
         deltaSeen.record()
     }
 
-    private fun encodePath(path: String): String =
+    internal fun encodePath(path: String): String =
         path.split("/").joinToString("/") {
             URLEncoder.encode(it, "UTF-8").replace("+", "%20")
         }
@@ -1061,6 +1062,7 @@ class GraphApiService(
             // A terminal answer (a 409 on the final chunk among them) leaves a live session behind: it is cancelled.
             if (e.statusCode in 400..499 && e.statusCode != 408 && e.statusCode != 429) {
                 discardSession(remotePath, uploadUrl)
+                if (conflictBehavior == "fail" && itemId == null) dropOwnEmptyItem(remotePath)
             }
             throw e
         }
@@ -1323,37 +1325,13 @@ class GraphApiService(
     ): Pair<String, Long> {
         val remotePath = target.remotePath
         val itemId = target.itemId
-        val encoded = encodePath(remotePath.removePrefix("/"))
-        val sessionBody =
-            buildJsonObject {
-                putJsonObject("item") {
-                    put("@microsoft.graph.conflictBehavior", conflictBehavior)
-                    // No item.fileSize (#16 sent it for an early quota check): OneDrive Personal answers every session create
-                    // that carries it with 400 invalidRequest, measured 2026-11-22 (with it 400, without it 200, same file and
-                    // path). A full drive still refuses typed: a 507 from a chunk is InsufficientRemoteSpaceException.
-                    if (fileSystemInfo != null) {
-                        putJsonObject("fileSystemInfo") {
-                            fileSystemInfo.createdDateTime?.let { put("createdDateTime", it) }
-                            fileSystemInfo.lastModifiedDateTime?.let { put("lastModifiedDateTime", it) }
-                        }
-                    }
-                }
-            }
+        val own = if (conflictBehavior == "fail" && itemId == null) createUploadItem(remotePath, fileSystemInfo) else null
         val sessionResponse =
-            sendThrottled(
-                if (itemId != null) "${itemUrl(itemId)}/createUploadSession" else "$driveBase/root:/$encoded:/createUploadSession",
-                HttpMethod.Post,
-            ) {
-                contentType(ContentType.Application.Json)
-                // If-Match makes the session-create conditional on the caller's view of the item
-                // being current. A concurrent edit between the metadata fetch and this call flips
-                // the server-side eTag and Graph returns 412 Precondition Failed instead of
-                // silently overwriting the other editor's change. Caller passes null to opt out
-                // (new files or call sites without an eTag in hand).
-                if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
-                setBody(sessionBody.toString())
+            if (own != null) {
+                requestSessionOfOwnItem(remotePath, own.id, fileSystemInfo)
+            } else {
+                requestUploadSession(target, conflictBehavior, ifMatchETag, fileSystemInfo)
             }
-
         requireCreatedSession(sessionResponse)
         val session = json.decodeFromString<UploadSession>(sessionResponse.bodyAsText())
         val url =
@@ -1372,7 +1350,7 @@ class GraphApiService(
         // The store keeps one session per path: the one this replaces would be lost to the store, so it is cancelled.
         sessionStore.getSession(remotePath)?.uploadUrl?.takeIf { it != url }?.let { cancelUploadSession(remotePath, it) }
         sessionStore.put(remotePath, url, expiresAt, fileSize, localMtimeMillis, ifMatchETag, conflictBehavior)
-        if (conflictBehavior == "fail" && itemId == null) recordReservedItem(remotePath, serverTimeOf(sessionResponse.headers[HttpHeaders.Date]))
+        if (conflictBehavior == "fail" && itemId == null && own == null) recordReservedItem(remotePath, serverTimeOf(sessionResponse.headers[HttpHeaders.Date]))
         log.info("Upload session created: {} ({} bytes, conflictBehavior={})", remotePath, fileSize, conflictBehavior)
         return url to 0L
     }
@@ -1667,6 +1645,7 @@ class GraphApiService(
                         configure()
                     },
                 )
+            serverClock.saw(response.headers[HttpHeaders.Date])
             when {
                 response.status == HttpStatusCode.Unauthorized && !refreshed -> {
                     log.info("Got 401 on {} — forcing token refresh and retrying once", endpoint.substringBefore('?').takeLast(60))
@@ -1695,7 +1674,7 @@ class GraphApiService(
 
     // [what] names the operation in the message of a write ("Upload failed: ..."); without it the message is "API error: ...".
     // Either way the Graph request id rides on the exception and the error body is cut.
-    private suspend fun requireSuccess(
+    internal suspend fun requireSuccess(
         response: HttpResponse,
         what: String? = null,
     ): HttpResponse {
