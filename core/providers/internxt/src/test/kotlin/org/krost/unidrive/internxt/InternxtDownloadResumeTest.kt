@@ -19,8 +19,8 @@ import kotlinx.coroutines.GlobalScope
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.http.ResumableStaging
+import org.krost.unidrive.testing.StagedReset
 import org.krost.unidrive.testing.TestScratch
-import org.krost.unidrive.testing.awaitStagedBytes
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -85,6 +85,8 @@ class InternxtDownloadResumeTest {
             Files.size(destination.resolveSibling(destination.fileName.toString() + ResumableStaging.PARTIAL_SUFFIX))
         }.getOrDefault(0L)
 
+    private val reset = StagedReset { stagedBytes() }
+
     @OptIn(DelicateCoroutinesApi::class)
     private fun brokenBody(
         bytes: ByteArray,
@@ -92,8 +94,7 @@ class InternxtDownloadResumeTest {
     ): ByteReadChannel =
         GlobalScope
             .writer(autoFlush = true) {
-                channel.writeFully(bytes, 0, upTo)
-                awaitStagedBytes { stagedBytes() > 0 } // the reader takes what was flushed before the reset
+                reset.sendUntilStaged(upTo) { from, to -> channel.writeFully(bytes, from, to) }
                 channel.cancel(IOException("connection reset"))
             }.channel
 
@@ -149,6 +150,7 @@ class InternxtDownloadResumeTest {
                     json,
                 )
             request.url.host == "shard-host.invalid" && request.method == HttpMethod.Get -> {
+                reset.check()
                 val n = shardRanges.size
                 val range = request.headers[HttpHeaders.Range]
                 shardRanges += range
@@ -199,8 +201,8 @@ class InternxtDownloadResumeTest {
     @Test
     fun `an Internxt resume at a non-block-aligned offset decrypts to the right plaintext`() =
         runTest {
-            // 1003 = 62 * 16 + 11: the resumed bytes start inside a cipher block. Whatever part of the 1003 arrived (the
-            // reader may have taken fewer), an offset that is not a block multiple is the case under test.
+            // 1003 = 62 * 16 + 11: the resumed bytes start inside a cipher block, also when the reset comes up to three bytes
+            // earlier ([StagedReset] sends the last ones one by one).
             breakAt = 1_003
             val provider = newProvider()
 

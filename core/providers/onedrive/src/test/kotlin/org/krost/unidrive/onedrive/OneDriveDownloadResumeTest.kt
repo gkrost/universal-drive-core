@@ -21,8 +21,8 @@ import org.junit.Assume.assumeTrue
 import org.krost.unidrive.PermanentDownloadFailureException
 import org.krost.unidrive.QuickXorHash
 import org.krost.unidrive.http.ResumableStaging
+import org.krost.unidrive.testing.StagedReset
 import org.krost.unidrive.testing.TestScratch
-import org.krost.unidrive.testing.awaitStagedBytes
 import java.io.IOException
 import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
@@ -76,16 +76,16 @@ class OneDriveDownloadResumeTest {
             Files.size(destination.resolveSibling(destination.fileName.toString() + ResumableStaging.PARTIAL_SUFFIX))
         }.getOrDefault(0L)
 
+    private val reset = StagedReset { stagedBytes() }
+
     @OptIn(DelicateCoroutinesApi::class)
     private fun brokenBody(
         bytes: ByteArray,
-        from: Int,
         upTo: Int,
     ): ByteReadChannel =
         GlobalScope
             .writer(autoFlush = true) {
-                channel.writeFully(bytes, from, upTo - from)
-                awaitStagedBytes { stagedBytes() > 0 } // the reader takes what was flushed before the reset
+                reset.sendUntilStaged(upTo) { from, to -> channel.writeFully(bytes, from, to) }
                 channel.cancel(IOException("connection reset"))
             }.channel
 
@@ -116,7 +116,7 @@ class OneDriveDownloadResumeTest {
     ): HttpResponseData {
         if (n == 0) {
             return respond(
-                brokenBody(content, 0, BREAK_AT),
+                brokenBody(content, BREAK_AT),
                 HttpStatusCode.OK,
                 headersOf(HttpHeaders.ContentType to listOf("application/octet-stream"), HttpHeaders.ContentLength to listOf(content.size.toString())),
             )
@@ -135,6 +135,7 @@ class OneDriveDownloadResumeTest {
         val engine =
             MockEngine { request: HttpRequestData ->
                 if (request.url.toString() == cdnUrl) {
+                    reset.check()
                     val n = contentRequests.size
                     val range = request.headers[HttpHeaders.Range]
                     contentRequests += range
@@ -367,6 +368,7 @@ class OneDriveDownloadResumeTest {
             }
 
             assertFailsWith<Exception> { service.downloadFile(itemId, destination) }
+            reset.check()
 
             assertFalse(Files.exists(destination), "a result that fails the hash is never published")
             assertEquals(3, contentRequests.size, "$contentRequests")
