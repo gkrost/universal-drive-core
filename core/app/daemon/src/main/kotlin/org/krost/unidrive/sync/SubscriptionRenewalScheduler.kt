@@ -6,6 +6,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.slf4j.LoggerFactory
 import java.time.Clock
 import java.time.Instant
@@ -78,7 +80,13 @@ class SubscriptionRenewalScheduler(
                     // cancelled.
                     throw e
                 } catch (e: Exception) {
-                    log.warn("Scheduled webhook renewal failed for profile {}: {}", profileName, e.message)
+                    LogPath.warn(
+                        log,
+                        "Scheduled webhook renewal failed for profile {}: {}: {}",
+                        profileName,
+                        e.nameAndStatus(),
+                        LogPath.atDebug(e.message),
+                    )
                 }
             }
         jobs[profileName] = job
