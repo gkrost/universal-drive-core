@@ -187,6 +187,46 @@ class StateGroupCommitTest {
         }
 
     @Test
+    fun `what is written alongside a row shares its commit and is counted once when the group is retried row by row`() =
+        runBlocking {
+            val stall = Stall()
+            val group = StateGroupCommit(db, write = stall.hook(db, fail = "/bad"))
+            fun placed(path: String): () -> Unit = { db.recordHydrationPlacement(path, PLACED_BY_SYNC) }
+            val first = async(Dispatchers.Default) { group.upsertEntry(row("/first"), alongside = placed("/first")) }
+            assertTrue(stall.entered.await(20, TimeUnit.SECONDS))
+            val commits = AtomicInteger()
+            db.batchCommitHook = { commits.incrementAndGet() }
+            val good = async(Dispatchers.Default) { group.upsertEntry(row("/good"), alongside = placed("/good")) }
+            awaitTrue("the good row queued") { group.queued == 1 }
+            val bad = async(Dispatchers.Default) { runCatching { group.upsertEntry(row("/bad"), alongside = placed("/bad")) } }
+            awaitTrue("the bad row queued") { group.queued == 2 }
+            val unplaced = async(Dispatchers.Default) { runCatching { group.upsertEntry(row("/unplaced")) { error("no statistics") } } }
+            awaitTrue("three rows queued") { group.queued == 3 }
+            stall.release.countDown()
+            withTimeout(20_000) { listOf(first, good).awaitAll() }
+            assertTrue(withTimeout(20_000) { bad.await() }.isFailure)
+            assertTrue(withTimeout(20_000) { unplaced.await() }.isFailure, "a failure alongside the row is the caller's")
+            db.batchCommitHook = null
+            assertEquals(2, commits.get(), "one commit for the first row and one for the good one, none for a statistics row")
+            assertEquals(setOf("/first", "/good"), committedPaths(), "a row whose statistics failed is not kept either")
+            val stats = checkNotNull(db.hydrationStatsSummary())
+            assertEquals(2, stats.paths)
+            assertEquals(2L, stats.placements, "the rolled back group did not count the good placement twice")
+        }
+
+    @Test
+    fun `what is written alongside a row joins the open batch of its caller`() =
+        runBlocking {
+            val group = StateGroupCommit(db)
+            db.beginBatch()
+            group.upsertEntry(row("/x")) { db.recordHydrationPlacement("/x", PLACED_BY_SYNC) }
+            db.rollbackBatch()
+            assertEquals(1L, group.inlineRows)
+            assertEquals(setOf<String>(), committedPaths())
+            assertEquals(null, db.hydrationStatsSummary())
+        }
+
+    @Test
     fun `an Error during the row-by-row retry fails the row and the rows behind it, none is answered as written`() =
         runBlocking {
             val stall = Stall()

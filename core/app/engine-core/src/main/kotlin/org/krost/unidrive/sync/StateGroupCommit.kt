@@ -46,6 +46,7 @@ class StateGroupCommit(
     private class Pending(
         val entry: SyncEntry,
         val keepMarks: Boolean,
+        val alongside: (() -> Unit)?,
     ) {
         /** Set, before [wake] completes, once the row is answered: committed, or failed with [failure]. */
         @Volatile var done = false
@@ -85,19 +86,23 @@ class StateGroupCommit(
     internal val queued: Int get() = queue.size
 
     /**
-     * Writes [entry] as [StateDatabase.upsertEntry] does, on another thread, and returns when it is committed. A failure of
-     * this row (and only of this row) is thrown here, as the plain call would have thrown it.
+     * Writes [entry] as [StateDatabase.upsertEntry] does, on another thread, and returns when it is committed, with what
+     * [alongside] writes in the same transaction. A failure of the two (and only of these) is thrown here; neither is kept then.
      */
     suspend fun upsertEntry(
         entry: SyncEntry,
         keepMarks: Boolean = false,
+        alongside: (() -> Unit)? = null,
     ) {
         if (db.isDisposable || db.ownsOpenBatch()) {
             inlineCount.incrementAndGet()
-            db.upsertEntry(entry, keepMarks)
+            db.batch {
+                db.upsertEntry(entry, keepMarks)
+                alongside?.invoke()
+            }
             return
         }
-        val mine = Pending(entry, keepMarks)
+        val mine = Pending(entry, keepMarks, alongside)
         queue.add(mine)
         // NonCancellable: the transfer this row records has happened; a cancelled scope must not lose the row.
         withContext(NonCancellable + dispatcher) {
@@ -175,10 +180,15 @@ class StateGroupCommit(
         }
     }
 
+    private fun writeOne(p: Pending) {
+        write(p.entry, p.keepMarks)
+        p.alongside?.invoke()
+    }
+
     @Suppress("TooGenericExceptionCaught") // a row that fails must fail its own caller, whatever it throws
     private fun writeGroup(group: List<Pending>) {
         try {
-            db.batch { for (p in group) write(p.entry, p.keepMarks) }
+            db.batch { for (p in group) writeOne(p) }
             commitCount.incrementAndGet()
             rowCount.addAndGet(group.size.toLong())
             if (group.size > largest) largest = group.size
@@ -196,7 +206,7 @@ class StateGroupCommit(
     private fun writeRowByRow(group: List<Pending>) {
         for ((i, p) in group.withIndex()) {
             try {
-                write(p.entry, p.keepMarks)
+                db.batch { writeOne(p) }
                 commitCount.incrementAndGet()
                 rowCount.incrementAndGet()
             } catch (rowFailure: Exception) {
