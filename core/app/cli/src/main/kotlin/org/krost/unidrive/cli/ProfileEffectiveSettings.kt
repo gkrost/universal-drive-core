@@ -10,11 +10,7 @@ import org.krost.unidrive.sync.RawGeneral
 import org.krost.unidrive.sync.RawProvider
 import org.krost.unidrive.sync.verifyIntegrityEffective
 
-/**
- * #1681: the values a profile's daemon runs with, beside the configured ones of `profile list --json`. Offline: the
- * cap comes from the provider's static metadata. A transfer member is null when the provider type is unknown, and the
- * effective one also when the configured value is out of range (the daemon refuses to start on it).
- */
+/** #1681: what the daemon runs with, read offline; a transfer member that cannot be known is null. */
 internal fun JsonObjectBuilder.putEffectiveSettings(
     general: RawGeneral,
     rp: RawProvider,

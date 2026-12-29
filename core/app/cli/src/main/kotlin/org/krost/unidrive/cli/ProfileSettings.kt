@@ -44,7 +44,8 @@ import java.util.concurrent.Callable
 internal class ProfileCommandError(
     val token: String,
     message: String,
-) : Exception(message)
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * The profile keys `profile set` may change: the documented, non-secret ones. Everything else in a
@@ -695,7 +696,6 @@ class ProfileSetCommand : Callable<Int> {
     @ParentCommand
     lateinit var profileCmd: ProfileCommand
 
-    // With --all there is no profile name, so the positionals move up by one.
     @Parameters(index = "0", paramLabel = "<name>", description = ["Profile name (the immutable id); not with --all"])
     lateinit var first: String
 

@@ -12,10 +12,8 @@ import org.krost.unidrive.sync.editProfileKey
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** What one `profile set` asks for, the same for every profile it touches. */
 internal class ProfileSetRequest(
     val spec: ProfileSettings.Spec,
-    /** The raw value; null removes the key. */
     val input: String?,
     val configPath: Path,
     val force: Boolean,
@@ -24,7 +22,6 @@ internal class ProfileSetRequest(
     val key: String get() = spec.key
 }
 
-/** One profile's validated edit; [text] is the whole config with it applied, nothing written yet. */
 internal class ProfileEdit(
     val profile: String,
     val text: String,
@@ -32,10 +29,8 @@ internal class ProfileEdit(
     val edited: RawProvider,
 )
 
-/**
- * Edits [request]'s key of profile [name] in [text] and runs every guard of the edit; throws [ProfileCommandError].
- * [current] is the profile's section before the edit.
- */
+/** One profile's edit with every guard of it; [ProfileEdit.text] is the whole config, not yet written. */
+@Suppress("ThrowsCount")
 internal fun planProfileEdit(
     main: Main,
     request: ProfileSetRequest,
@@ -60,7 +55,6 @@ internal fun planProfileEdit(
             ProfileKeyEdit.UnsupportedLayout ->
                 throw ProfileCommandError("unsupported_layout", "$key spans several lines in config.toml; edit it by hand")
         }
-    // The edit must leave a config that still parses and reads back as asked.
     val reread =
         try {
             SyncConfig.parseRaw(edited, request.configPath.toString()).providers[name]
@@ -75,16 +69,12 @@ internal fun planProfileEdit(
     return ProfileEdit(name, edited, current, reread)
 }
 
-/** `profile set --all`: every profile is planned before anything is written. */
 internal object ProfileSetAll {
-    // Turning encryption on or off is a per-profile decision with its own guards (--force, the disclaimer).
     private val PER_PROFILE_KEYS =
         setOf(ProfileSettings.XTRA_ENCRYPTION, ProfileSettings.XTRA_ALGORITHM, XtraNameEncryption.KEY)
 
-    // Keys only a OneDrive profile reads.
     private val ONEDRIVE_KEYS = setOf(ProfileSettings.AUTHORITY_URL, ProfileSettings.APPLICATION_ID)
 
-    /** A profile name beside `--all`: a third argument, or a first one that is a profile rather than a key. */
     fun refuseProfileName(
         key: String,
         extra: String?,
@@ -111,10 +101,7 @@ internal object ProfileSetAll {
         }
     }
 
-    /**
-     * Plans [request] for every configured profile, each on the text the one before left. One refusal refuses the whole
-     * call and names the profile.
-     */
+    @Suppress("ThrowsCount")
     fun plan(
         main: Main,
         request: ProfileSetRequest,
@@ -133,13 +120,12 @@ internal object ProfileSetAll {
             try {
                 planProfileEdit(main, request, latest, name, current).also { latest = it.text }
             } catch (e: ProfileCommandError) {
-                throw ProfileCommandError(e.token, "profile '$name': ${e.message}")
+                throw ProfileCommandError(e.token, "profile '$name': ${e.message}", e)
             }
         }
     }
 }
 
-/** The `ok` reply of `profile set`: the one profile's members, or with [all] one entry per profile. */
 internal fun profileSetReply(
     spec: ProfileSettings.Spec,
     edits: List<ProfileEdit>,
