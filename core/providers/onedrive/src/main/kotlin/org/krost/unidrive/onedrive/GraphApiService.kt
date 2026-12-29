@@ -453,17 +453,17 @@ class GraphApiService(
             } catch (e: kotlinx.serialization.SerializationException) {
                 attempt++
                 if (attempt >= maxAttempts) {
-                    log.warn("Graph delta parse failed after {} attempts at {}: {}", attempt, url.substringBefore('?').takeLast(60), e.message)
+                    LogPath.warn(log, "Graph delta parse failed after {} attempts at {}: {}: {}", attempt, url.substringBefore('?').takeLast(60), e.javaClass.simpleName, LogPath.atDebug(e.message))
                     throw e
                 }
                 val backoff = 2000L * (1L shl (attempt - 1)) // 2s, 4s
-                log.warn("Graph delta parse failed (attempt {}/{}), retrying in {}ms: {}", attempt, maxAttempts, backoff, e.message)
+                LogPath.warn(log, "Graph delta parse failed (attempt {}/{}), retrying in {}ms: {}: {}", attempt, maxAttempts, backoff, e.javaClass.simpleName, LogPath.atDebug(e.message))
                 delay(backoff)
             } catch (e: java.io.IOException) {
                 attempt++
                 if (attempt >= maxAttempts) throw e
                 val backoff = 2000L * (1L shl (attempt - 1))
-                log.warn("Graph delta I/O failed (attempt {}/{}), retrying in {}ms: {}", attempt, maxAttempts, backoff, e.message)
+                LogPath.warn(log, "Graph delta I/O failed (attempt {}/{}), retrying in {}ms: {}: {}", attempt, maxAttempts, backoff, e.javaClass.simpleName, LogPath.atDebug(e.message))
                 delay(backoff)
             }
         }
@@ -718,11 +718,10 @@ class GraphApiService(
                 // Resolve a fresh URL once. Subsequent HTML failures use the bounded flake retry below.
                 if (isHtmlBodyFailure(e) && !htmlReresolved) {
                     htmlReresolved = true
-                    log.warn(
-                        "Download itemId={} returned an HTML page instead of bytes — re-resolving the " +
-                            "download URL and retrying once: {}",
-                        itemId,
-                        e.message,
+                    LogPath.warn(
+                        log,
+                        "Download itemId={} returned an HTML page instead of bytes — re-resolving the download URL and retrying once: {}: {}",
+                        itemId, e.javaClass.simpleName, LogPath.atDebug(e.message),
                     )
                     item = reresolvedItem(itemId)
                     url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
@@ -731,16 +730,14 @@ class GraphApiService(
                 }
                 flakeAttempts++
                 if (flakeAttempts >= MAX_FLAKE_ATTEMPTS) {
-                    log.warn("Graph download failed after {} attempts for itemId={}: {}", flakeAttempts, itemId, e.message)
+                    LogPath.warn(log, "Graph download failed after {} attempts for itemId={}: {}: {}", flakeAttempts, itemId, e.javaClass.simpleName, LogPath.atDebug(e.message))
                     throw e
                 }
                 val backoff = 2000L * (1L shl (flakeAttempts - 1)) // 2s, 4s
-                log.warn(
-                    "Graph download failed (attempt {}/{}), retrying in {}ms: {}",
-                    flakeAttempts,
-                    MAX_FLAKE_ATTEMPTS,
-                    backoff,
-                    e.message,
+                LogPath.warn(
+                    log,
+                    "Graph download failed (attempt {}/{}), retrying in {}ms: {}: {}",
+                    flakeAttempts, MAX_FLAKE_ATTEMPTS, backoff, e.javaClass.simpleName, LogPath.atDebug(e.message),
                 )
                 delay(backoff)
             }
@@ -986,10 +983,10 @@ class GraphApiService(
                 return uploadLargeFileOnce(source, UploadTarget(remotePath, itemId), fileSize, onProgress, fileSystemInfo, conflictBehavior, ifMatchETag)
             } catch (e: UploadSessionGoneException) {
                 if (attempt == 0) {
-                    log.info(
+                    LogPath.info(
+                        log,
                         "OneDrive upload session for {} was gone (status {}); creating a fresh session and retrying once",
-                        remotePath,
-                        e.statusCode,
+                        LogPath.hashed(remotePath), e.statusCode,
                     )
                     sessionStore.delete(remotePath)
                     lastSessionGone = e
@@ -1121,10 +1118,10 @@ class GraphApiService(
                 return null
             }
         if (localHash != remoteHash) return null
-        log.info(
-            "OneDrive upload of {}: the upload session returned no item, but the item holds these bytes (same size and " +
-                "quickXorHash); the upload is complete",
-            target.remotePath,
+        LogPath.info(
+            log,
+            "OneDrive upload of {}: the upload session returned no item, but the item holds these bytes (same size and quickXorHash); the upload is complete",
+            LogPath.hashed(target.remotePath),
         )
         return item
     }
@@ -1167,10 +1164,10 @@ class GraphApiService(
         // on the remote — silent corruption. Any size/mtime mismatch (or a legacy entry that
         // getSession dropped) discards the stale session and forces a fresh one.
         if (stored.localSize != fileSize || stored.localMtimeMillis != localMtimeMillis) {
-            log.info(
+            LogPath.info(
+                log,
                 "OneDrive upload session for {} was for a different local revision (stored {}B/{}, now {}B/{}); discarding and creating a fresh session",
-                remotePath,
-                stored.localSize,
+                LogPath.hashed(remotePath), stored.localSize,
                 stored.localMtimeMillis,
                 fileSize,
                 localMtimeMillis,
@@ -1185,11 +1182,11 @@ class GraphApiService(
         // when the name is taken, goes on as a guarded replace or a keep-both; the replay of that create takes the same
         // way and must find the session of the second step (archive#1175). A fresh session created now replaces it.
         if (!mayResume(stored, conflictBehavior, ifMatchETag)) {
-            log.info(
+            LogPath.info(
+                log,
                 "OneDrive upload session for {} was created under a different If-Match guard or conflict behaviour " +
                     "(stored={}/{}, now={}/{}); keeping it for an upload that asks for that and creating a fresh session",
-                remotePath,
-                stored.ifMatchETag,
+                LogPath.hashed(remotePath), stored.ifMatchETag,
                 stored.conflictBehavior,
                 ifMatchETag,
                 conflictBehavior,
@@ -1197,11 +1194,11 @@ class GraphApiService(
             return null
         }
         if (stored.conflictBehavior != null && (stored.conflictBehavior != conflictBehavior || stored.ifMatchETag != ifMatchETag)) {
-            log.info(
+            LogPath.info(
+                log,
                 "OneDrive upload of {} resumes its session of conflictBehavior={} (If-Match {}) although this attempt asks for {} (If-Match {}): " +
                     "one session per file revision, its progress is kept",
-                remotePath,
-                stored.conflictBehavior,
+                LogPath.hashed(remotePath), stored.conflictBehavior,
                 stored.ifMatchETag,
                 conflictBehavior,
                 ifMatchETag,
@@ -1223,7 +1220,7 @@ class GraphApiService(
             when (val probe = probeStoredSession(remotePath, stored.uploadUrl)) {
                 is SessionProbe.Alive -> probe.session
                 is SessionProbe.Unusable -> {
-                    log.info("Upload session for {} is gone or unusable ({}); creating new session", remotePath, probe.reason)
+                    LogPath.info(log, "Upload session for {} is gone or unusable ({}); creating new session", LogPath.hashed(remotePath), probe.reason)
                     if (probe.gone) sessionStore.delete(remotePath) else discardSession(remotePath, stored.uploadUrl)
                     return null
                 }
@@ -1236,10 +1233,10 @@ class GraphApiService(
         // #748 finding 2: a live session that names no range expects no more bytes. Starting at 0 would send the whole
         // file into 416s; the end of the file sends nothing and lets the upload check the item instead.
         val committedOffset = parsedSession.nextExpectedRanges.nextExpectedStart() ?: stored.localSize
-        log.info(
+        LogPath.info(
+            log,
             "Upload session resumed: {} at offset {} (server expiry {})",
-            remotePath,
-            committedOffset,
+            LogPath.hashed(remotePath), committedOffset,
             parsedSession.expirationDateTime,
         )
         return stored.uploadUrl to committedOffset
@@ -1256,12 +1253,11 @@ class GraphApiService(
                 is SessionProbe -> return probe
                 is TransientProbe -> {
                     if (attempt == CHUNK_RETRY_DELAYS_MS.lastIndex) throw probe.failure
-                    log.info(
-                        "Upload session status probe for {} failed ({}); keeping the session and asking again (retry {} of {})",
-                        remotePath,
-                        probe.failure.message,
-                        attempt + 1,
-                        CHUNK_RETRY_DELAYS_MS.lastIndex,
+                    LogPath.info(
+                        log,
+                        "Upload session status probe for {} failed ({}: {}); keeping the session and asking again (retry {} of {})",
+                        LogPath.hashed(remotePath), probe.failure.javaClass.simpleName, LogPath.atDebug(probe.failure.message),
+                        attempt + 1, CHUNK_RETRY_DELAYS_MS.lastIndex,
                     )
                     delay(probe.waitMs)
                 }
@@ -1351,7 +1347,7 @@ class GraphApiService(
         sessionStore.getSession(remotePath)?.uploadUrl?.takeIf { it != url }?.let { cancelUploadSession(remotePath, it) }
         sessionStore.put(remotePath, url, expiresAt, fileSize, localMtimeMillis, ifMatchETag, conflictBehavior)
         if (conflictBehavior == "fail" && itemId == null && own == null) recordReservedItem(remotePath, serverTimeOf(sessionResponse.headers[HttpHeaders.Date]))
-        log.info("Upload session created: {} ({} bytes, conflictBehavior={})", remotePath, fileSize, conflictBehavior)
+        LogPath.info(log, "Upload session created: {} ({} bytes, conflictBehavior={})", LogPath.hashed(remotePath), fileSize, conflictBehavior)
         return url to 0L
     }
 
@@ -1384,9 +1380,10 @@ class GraphApiService(
                     putChunk(uploadUrl, source, currentOffset, endByte, fileSize)
                 } catch (e: java.io.IOException) {
                     if (lastTry || !retryableChunkIo(e)) throw e
-                    log.info(
-                        "Chunk upload {}-{}/{} broke off ({}); probing the session and sending the chunk again (retry {} of {})",
-                        currentOffset, endByte, fileSize, e.message, attempt + 1, CHUNK_RETRY_DELAYS_MS.lastIndex,
+                    LogPath.info(
+                        log,
+                        "Chunk upload {}-{}/{} broke off ({}: {}); probing the session and sending the chunk again (retry {} of {})",
+                        currentOffset, endByte, fileSize, e.javaClass.simpleName, LogPath.atDebug(e.message), attempt + 1, CHUNK_RETRY_DELAYS_MS.lastIndex,
                     )
                     null
                 }
@@ -1469,7 +1466,7 @@ class GraphApiService(
                 }
             }
         } catch (e: UploadWatchdogException) {
-            log.warn("{} ({})", e.message, e.reason)
+            log.warn("Chunk upload {}-{} was cut by the upload watchdog ({})", from, endByte, e.reason)
             throw e
         }
     }
@@ -1527,7 +1524,7 @@ class GraphApiService(
             try {
                 httpClient.get(uploadUrl)
             } catch (e: java.io.IOException) {
-                log.info("Upload session status probe at offset {} broke off ({}); retrying the chunk from the offset it had", currentOffset, e.message)
+                LogPath.info(log, "Upload session status probe at offset {} broke off ({}: {}); retrying the chunk from the offset it had", currentOffset, e.javaClass.simpleName, LogPath.atDebug(e.message))
                 return null
             }
         if (statusResponse.status.value == 404 || statusResponse.status.value == 410) {
@@ -1538,7 +1535,7 @@ class GraphApiService(
             try {
                 statusResponse.bodyAsText()
             } catch (e: java.io.IOException) {
-                log.info("Upload session status probe at offset {} broke off ({}); retrying the chunk from the offset it had", currentOffset, e.message)
+                LogPath.info(log, "Upload session status probe at offset {} broke off ({}: {}); retrying the chunk from the offset it had", currentOffset, e.javaClass.simpleName, LogPath.atDebug(e.message))
                 return null
             }
         return runCatching { json.decodeFromString<UploadSession>(body) }.getOrNull()?.nextExpectedRanges.nextExpectedStart()
@@ -1648,7 +1645,7 @@ class GraphApiService(
             serverClock.saw(response.headers[HttpHeaders.Date])
             when {
                 response.status == HttpStatusCode.Unauthorized && !refreshed -> {
-                    log.info("Got 401 on {} — forcing token refresh and retrying once", endpoint.substringBefore('?').takeLast(60))
+                    log.info("Got 401 on {} — forcing token refresh and retrying once", graphEndpointClass(method, endpoint))
                     RetryOutcome.RetryAuth
                 }
                 shouldBackoff(response, throttleAttempts, totalThrottleWaitMs) -> {
@@ -1656,7 +1653,7 @@ class GraphApiService(
                     log.warn(
                         "Got {} on {} — throttled, waiting {}ms (attempt {}/{})",
                         response.status.value,
-                        endpoint.substringBefore('?').takeLast(60),
+                        graphEndpointClass(method, endpoint),
                         waitMs,
                         throttleAttempts + 1,
                         MAX_THROTTLE_ATTEMPTS,
@@ -1809,7 +1806,7 @@ class GraphApiService(
 
         val response = authenticatedRequest(url, HttpMethod("POST"), body)
         if (!response.status.isSuccess()) {
-            log.warn("Failed to create sharing link: {}", response.bodyAsText())
+            LogPath.warn(log, "Failed to create sharing link: {}: {}", response.status, LogPath.atDebug(response.bodyAsText()))
             return null
         }
 
@@ -1817,7 +1814,7 @@ class GraphApiService(
             val linkResponse = json.decodeFromString<SharingLinkResponse>(response.bodyAsText())
             linkResponse.link?.webUrl
         } catch (e: Exception) {
-            log.warn("Failed to parse sharing link response: {}", e.message)
+            LogPath.warn(log, "Failed to parse sharing link response: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
             null
         }
     }
@@ -1874,13 +1871,13 @@ class GraphApiService(
         return try {
             val response = authenticatedRequest(url, HttpMethod("POST"), body)
             if (!response.status.isSuccess()) {
-                log.warn("Failed to create subscription: {}", response.bodyAsText())
+                LogPath.warn(log, "Failed to create subscription: {}: {}", response.status, LogPath.atDebug(response.bodyAsText()))
                 return null
             }
             val respBody = response.bodyAsText()
             json.decodeFromString<SubscriptionResponse>(respBody).toSubscription()
         } catch (e: Exception) {
-            log.warn("Failed to create subscription: {}", e.message)
+            LogPath.warn(log, "Failed to create subscription: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
             null
         }
     }
@@ -1896,7 +1893,7 @@ class GraphApiService(
             val response = authenticatedRequest(url, HttpMethod("PATCH"), body)
             response.status.isSuccess()
         } catch (e: Exception) {
-            log.warn("Failed to renew subscription: {}", e.message)
+            LogPath.warn(log, "Failed to renew subscription: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
             false
         }
     }
@@ -1922,7 +1919,7 @@ class GraphApiService(
             val response = sendThrottled(url, HttpMethod.Delete)
             response.status.isSuccess()
         } catch (e: Exception) {
-            log.warn("Failed to delete subscription: {}", e.message)
+            LogPath.warn(log, "Failed to delete subscription: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
             false
         }
     }

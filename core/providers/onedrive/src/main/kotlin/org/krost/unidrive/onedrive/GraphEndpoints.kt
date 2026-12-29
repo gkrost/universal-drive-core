@@ -6,6 +6,7 @@ import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
 import io.ktor.client.statement.HttpResponse
+import io.ktor.http.HttpMethod
 import org.krost.unidrive.HttpDefaults
 import org.krost.unidrive.http.EndpointClassifier
 import org.krost.unidrive.http.RequestId
@@ -58,6 +59,11 @@ internal fun graphHttpClient(
     }
     return if (engine != null) HttpClient(engine, configure) else unidriveHttpClient(configure = configure)
 }
+
+internal fun graphEndpointClass(
+    method: HttpMethod,
+    endpoint: String,
+): String = java.net.URI(endpoint).let { GraphEndpoints.classifier.classify(method.value, it.host, it.rawPath) }
 
 // Same origin (scheme, host, port) as the service's [GraphApiService.baseUrl], which is the Graph host over https; a
 // test points it at a loopback server. Split out of GraphApiService (gkrost/unidrive-cli#1214): the file sits at its

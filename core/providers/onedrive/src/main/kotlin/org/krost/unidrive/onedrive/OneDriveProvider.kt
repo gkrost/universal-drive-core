@@ -289,10 +289,7 @@ class OneDriveProvider(
                 graphApi.downloadFileResumable(remoteId, destination)
             } catch (e: GraphApiException) {
                 if (e.statusCode != 404) throw e
-                log.info(
-                    "OneDrive download of '{}' by id got 404 (drifted id or stale download URL); re-resolving the item by path once",
-                    remotePath,
-                )
+                LogPath.info(log, "OneDrive download of '{}' by id got 404 (drifted id or stale download URL); re-resolving the item by path once", LogPath.hashed(remotePath))
                 graphApi.downloadFileResumable(itemAt(remotePath).id, destination)
             }
         }
@@ -330,10 +327,11 @@ class OneDriveProvider(
             // genuinely-missing item still surfaces a clean not-found instead of
             // spinning. Any non-404 (403, 410, 5xx) propagates unchanged.
             if (e.statusCode != 404) throw e
-            log.info(
+            LogPath.info(
+                log,
                 "OneDrive download of '{}' got 404 (stale download URL or drifted remoteId); " +
                     "re-resolving the item by path and retrying once",
-                remotePath,
+                LogPath.hashed(remotePath),
             )
             val fresh = itemAt(remotePath)
             graphApi.downloadFileResumable(fresh.id, destination)
@@ -550,10 +548,11 @@ class OneDriveProvider(
                 return null
             }
         if (localHash != remoteHash) return null
-        log.info(
+        LogPath.info(
+            log,
             "Collision on '{}': the remote item at this path has the same size and quickXorHash; " +
                 "adopting it instead of uploading a keep-both copy.",
-            remotePath,
+            LogPath.hashed(remotePath),
         )
         return existing.toCloudItem()
     }
@@ -581,10 +580,11 @@ class OneDriveProvider(
         val emptyFile = !existing.isFolder && existing.file != null && existing.size == 0L
         if (!emptyFile || eTag == null) return null
         if (graphApi.uploadReservations.run { !holds(remotePath, existing.id) && !announced(remotePath, existing) }) return null
-        log.info(
+        LogPath.info(
+            log,
             "Create-collision on '{}': the item at this path is the empty item an earlier upload session of this profile reserved; " +
                 "completing the upload into it instead of keeping a second copy.",
-            remotePath,
+            LogPath.hashed(remotePath),
         )
         return try {
             put("replace", eTag).toCloudItem()
@@ -702,9 +702,8 @@ class OneDriveProvider(
         if (siblings == null || OneDriveNameFolds.hasExact(name, siblings.mapNotNull { it.name })) throw refused
         val serverName = OneDriveServerNames.disambiguate(name)
         val serverPath = (if (parent == "/") "" else parent) + "/" + serverName
-        val folderMessage = "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead (the local name is kept, the mapping is recorded by the engine)."
-        log.warn(folderMessage, LogPath.of(parent), LogPath.of(name), LogPath.of(serverName))
-        log.debug(folderMessage, parent, name, serverName)
+        val message = "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead (the local name is kept, the mapping is recorded by the engine)."
+        LogPath.warn(log, message, LogPath.hashed(parent), LogPath.hashed(name), LogPath.hashed(serverName))
         return try {
             graphApi.createFolder(serverName, parent).toCloudItem().asLanded(serverPath)
         } catch (e: GraphApiException) {
