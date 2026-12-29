@@ -21,8 +21,9 @@ that an exception quotes does not reach the file. Every line carries `[build] [p
 A WARN, ERROR or INFO line names a cloud path or file name by `LogPath` (`core/app/core`): 12 hex characters of an
 HMAC-SHA256 under a random key, `log-path.key`, kept owner-only in the config folder. The same path gives the same text
 within one install, so the lines about one file can be matched; without the key the text cannot be turned back into a
-path. A site that hashes logs the clear path at DEBUG beside it. Not every site hashes yet (#1161;
-`core/app/cli/src/test/resources/log-path-guard-baseline.txt` lists the ones left).
+path. A site that hashes logs the clear path at DEBUG beside it. The OneDrive
+provider is not converted yet (#1161), nor are four INFO lines of the S3 provider before #1698. `core/app/cli/src/test/resources/log-path-guard-baseline.txt` lists what is
+left there, and the local paths, ids and constants that stay in clear on purpose.
 
 An HTTP attempt that ends without an answer logs one WARN, `request abandoned (<kind>): <provider> <endpoint class>
 [<profile>] after <n> ms`, with kind `timeout` or `cancelled` and no request id, path or query (`RequestIdPlugin`). An

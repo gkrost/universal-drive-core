@@ -30,7 +30,7 @@ from `UNIDRIVE_MOUNT_BIN` (no fallback; a missing file is refused with exit 78 n
   `UNIDRIVE_JAVA=/path/to/bin/java` overrides the choice; Java below 25 is refused. Every command warns while a running daemon still uses a Java runtime that a package
   upgrade has since replaced (restart it with `unidrive -p <profile> daemon stop`).
 - `~/.local/bin` on your `$PATH`.
-- For Internxt profiles: `libsecret-tools` (`sudo apt install libsecret-tools` on Debian/Ubuntu) and an unlocked Secret Service collection available to the user's systemd session. Internxt authentication and sync fail closed when it is missing or locked; credentials are not written in plaintext.
+- For Internxt profiles: `libsecret-tools` (`sudo apt install libsecret-tools` on Debian/Ubuntu) and an unlocked Secret Service collection available to the user's systemd session. Internxt authentication and sync fail closed when it is missing or locked; credentials are not written in plaintext. On a host without a Secret Service, `unidrive vault seal-credentials on` keeps them in an owner-only file sealed under a key in the vault instead.
 - For the systemd unit: a systemd-user instance (standard on Ubuntu, Fedora,
   Arch, Debian; absent on minimal containers).
 
@@ -97,8 +97,10 @@ systemd-ask-password 'Vault passphrase:' | \
 `systemd-ask-password` prompts without echoing the passphrase. The unit exposes it only through its credential directory.
 Interactive CLI use still prompts for the passphrase. `UNIDRIVE_VAULT_PASS` remains available for
 other non-interactive launchers, as the weakest option: any process of the same user can read it from the
-environment (ranked list in the root README, "Unattended vault unlock"). If no passphrase is available in headless mode, Universal Drive exits with
-status 78 so the shipped units stop cleanly instead of retrying provider authentication.
+environment (ranked list in the root README, "Unattended vault unlock"). If no passphrase is available in headless mode and the profile
+needs the vault, a mirror profile's `sync --watch` exits with status 78, so the shipped units stop cleanly instead of
+retrying provider authentication. A mount profile's `daemon run` starts locked and waits for `vault.unlock`; with
+`[general] require_vault = true` it exits with 78 too.
 
 The sync units run with `NoNewPrivileges`, a seccomp-based restriction set, and the address families the
 daemon needs (Unix sockets, IPv4/IPv6, netlink). They deliberately leave the filesystem unrestricted: the
@@ -177,7 +179,7 @@ For the local-development install path used today (build + drop under
 Every launcher (the Gradle `deploy` task's `unidrive.ps1` / `unidrive`, `install.sh`, the golden-run launcher,
 `scripts/dev/unidrive-jfr.sh`) is rendered from `dist/launcher/*.tmpl` and reads its fixed JVM flags from
 `dist/launcher/jvm-flags.txt`. Add or remove a flag there, nowhere else (the Windows client mirrors the list in
-`EngineHost.JvmFlags`; change both together).
+`EngineLaunch.JvmFlags`; change both together).
 
 `unidrive --locale=xx_YY ...` (or `UNIDRIVE_LOCALE=xx_YY`) passes `-Duser.language=xx -Duser.country=YY` to the JVM and is
 consumed by the launcher; `--locale=xx` sets only the language. The command line beats the environment; a malformed value

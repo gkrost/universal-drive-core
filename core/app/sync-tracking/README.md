@@ -8,7 +8,8 @@ delete-cascade class of bug structurally impossible.
 **Experimental and frozen.** Wired into the CLI as `unidrive ts {sync,claim,unclaim,status}`
 and exercised end-to-end against live Internxt and OneDrive profiles. It is frozen until
 after the MVP: the legacy engine in `:app:sync` (`unidrive sync`) ships the MVP and is the
-only engine behind `sync`, the daemon, the mount and the platform clients. Use `--dry-run` first.
+engine behind `sync` and the mirror daemon; a mount daemon runs on `:app:engine-core` and
+`:app:hydration`. Only `unidrive ts` runs this engine. Use `--dry-run` first.
 
 ## Why it exists
 
@@ -60,11 +61,11 @@ is just "use `unidrive sync` instead of `unidrive ts sync`".
 | Behaviour | `:app:sync` (legacy) | `:app:sync-tracking` |
 |---|---|---|
 | First-sync source of truth | DB rows + sync_root walk | Tracking set is empty; untracked paths invisible to deletion |
-| Adopt-on-content-match | No (engine assumes DB authoritative) | Yes (spec Amendment 2); first-scan over non-empty `sync_root` |
+| Adopt-on-content-match | On equal size, unless the content hash proves a difference | Yes (spec Amendment 2); first-scan over non-empty `sync_root` |
 | Drop a new file into sync_root | Uploaded on next pass | Uploaded on next pass (an upload only; untracked paths never produce a delete) |
-| Crash mid first-sync | Phantom rows can become deletes | Pending* rows re-derive to original intent on resume |
-| Batch-level delete safeguard | Percentage + absolute + per-subtree | `BatchGuard` ratio + absolute; deletes dropped if tripped, uploads still proceed |
-| Identity | path (with rename heuristics) | `(provider_id, remote_file_id)` once known, content-hash for rename (spec Amendment 1) |
+| Crash mid first-sync | A file row that was never downloaded is downloaded again (a guard added since) | Pending* rows re-derive to original intent on resume |
+| Batch-level delete safeguard | Percentage + absolute + per-subtree + majority | `BatchGuard` ratio + absolute; deletes dropped if tripped, uploads still proceed |
+| Identity | path (with rename heuristics) | `(provider_id, remote_file_id)` once known (spec Amendment 1); renames are not detected yet, see below |
 
 ## Reconciliation by scenario
 
@@ -170,8 +171,8 @@ Three columns per scenario:
   └─────────────┘    └───────────────────────┘    └─────────────┘
 
   console:
-    ! /b.txt: untracked path exists on both sides with different content
-    Resolve with: unidrive ts claim /b.txt
+    ! /b.txt: untracked path exists on both sides with different content (hash mismatch)
+    Resolve with: unidrive ts claim <path>
     (/c.txt is uploaded: a pure-local untracked file is never deleted,
      but it is pushed to the remote on the pass that finds it.)
 
@@ -226,10 +227,11 @@ A delete never carries away an edit that the deleting side did not see:
   last sync is not deleted in the cloud. The reconciler reports it as a collision (`ReportCollision`, "tracked path
   deleted locally but changed remotely since last sync"), as it does a path changed on both sides, and the pass
   leaves it alone.
-- **The remote delete is guarded.** A local delete that does propagate passes the row's recorded etag as the delete's
-  `ifMatchETag` guard, except on a provider that reports item versions of its own (`reportsItemVersions`, OneDrive),
-  whose write token is not the content hash: it gets no guard. If the provider refuses the guard
-  (`RemoteConflictException`, the remote changed after the scan), the delete is skipped, the row stays tracked and
+- **The remote write is guarded.** A local delete that does propagate, and an upload that replaces a tracked file, pass
+  the row's recorded etag as the `ifMatchETag` guard. On a provider that reports item versions of its own
+  (`reportsItemVersions`, OneDrive) the guard is the version the scan saw, never the content hash; a row without one
+  sends none. If the provider refuses the guard (`RemoteConflictException` or an HTTP 412, the remote changed after the
+  scan), the write is skipped, the row stays tracked and
   the path is left as a collision.
 - **A remote delete of a hashless row.** A row from a provider that reports no etag (Internxt, LocalFs) is remote-gone
   once its remote id is known, so its remote deletion propagates like any other: guarded by the `BatchGuard`, moved to
@@ -237,11 +239,14 @@ A delete never carries away an edit that the deleting side did not see:
   file is kept and left as a collision).
 - **An edit during an upload.** An upload records the local state it saw before the bytes were sent, so a file saved
   again while its upload is in flight reads as a local change on the next pass, not as synced.
+- **An emptied remote folder is removed.** Only files are tracked, so after its local deletes a pass deletes the remote
+  folders they emptied, deepest first, each only after a listing shows it empty; one that still lists something is tried
+  again on a later pass (`docs/dev/specs/tracking-engine-dir-reap.md`).
 
 ## What is intentionally NOT implemented yet
 
 These are the explicit scope cuts; each is a follow-up worth its own
-BACKLOG entry once `:app:sync-tracking` has provider-integration parity:
+issue once `:app:sync-tracking` has provider-integration parity:
 
 - **Move / rename detection.** A rename today shows up as one delete + one
   download. Real implementation requires the inode/file-id matching
@@ -265,7 +270,8 @@ BACKLOG entry once `:app:sync-tracking` has provider-integration parity:
 - **Pinning rules.** No `pin_rules` table equivalent.
 - **Real-provider verification in routine runs.** The integration tests use
   `FakeTrackingProvider`; the live tests against Internxt and OneDrive run
-  only in the nightly tier (see `LiveTier`).
+  only in the nightly tier (see `LiveTier`), and skip themselves there without
+  `UNIDRIVE_INTEGRATION_TESTS=true` and credentials on disk.
 - **Concurrent IO during apply.** Single-threaded apply loop. Real
   parallelism is where this kind of engine grows new bugs — keeping it
   single-threaded keeps the structural-safety story unambiguous.
@@ -326,12 +332,11 @@ iterations are real bugs; one-off transient flags can be timing artifacts
 download). The loop interval is what lets the operator distinguish.
 
 This tool complements the Gradle live-integration test
-(`TrackingEngineInternxtLiveTest`): the JUnit test is the per-commit
-assertion that the engine doesn't crash against real Internxt; the
+(`TrackingEngineInternxtLiveTest`, `./gradlew :app:sync-tracking:liveTestNightly`):
+the JUnit test asserts that the engine doesn't crash against real Internxt; the
 script is the interactive convergence-watching tool for the harder
-"does it produce the *right* plan" question. Per the "Verify Internxt
-provider end-to-end" BACKLOG entry, BUG-category surfaces should be
-filed as follow-up entries rather than fixed inline.
+"does it produce the *right* plan" question. BUG-category findings should be
+filed as issues rather than fixed inline.
 
 ## Module layout
 
@@ -343,7 +348,7 @@ core/app/sync-tracking/
     TrackingModel.kt        # TrackState, TrackingRecord, observations, ReconcileAction
     TrackingReconciler.kt   # pure per-path reconciliation
     TrackingSet.kt          # interface + SqliteTrackingSet impl (tracking.db)
-    BatchGuard.kt           # max delete ratio (spec Amendment 3)
+    BatchGuard.kt           # max delete ratio and count (spec Amendment 3)
     DeltaAbsence.kt         # which tracked paths an incremental delta marks remote-absent
     TrackingEngine.kt       # orchestrator
   (the `unidrive ts` picocli commands and their CliExtension registration live in :app:cli,
@@ -353,4 +358,7 @@ core/app/sync-tracking/
     TrackingReconcilerTest.kt            # case-table unit tests + BatchGuard
     TrackingEngineIntegrationTest.kt     # .safe/ regression + lemma + happy paths
     TrackingEngineInternxtLiveTest.kt    # lemma + downloads-only invariant against live Internxt
+    TrackingEngineOneDriveLiveTest.kt    # the same against live OneDrive
+    LiveTier.kt                          # routine / nightly gate of the live tests
+    ...                                  # one file per behaviour: cursor, reap, guards, junctions
 ```
