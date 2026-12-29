@@ -120,7 +120,7 @@ class SimilarNameGraph(
     private fun itemJson(node: Node): String {
         val parentPath = node.parent?.let { if (it === root) "/drive/root:" else "/drive/root:" + pathOf(it) } ?: ""
         val facet = if (node.isFolder) """"folder":{"childCount":${node.children.size}}""" else """"file":{"mimeType":"application/octet-stream"}"""
-        return """{"id":"${node.id}","name":${quote(node.name)},"size":${node.bytes.size},$facet,"parentReference":{"path":"$parentPath"}}"""
+        return """{"id":"${node.id}","name":${quote(node.name)},"size":${node.bytes.size},"eTag":"etag-${node.id}",$facet,"parentReference":{"path":"$parentPath"}}"""
     }
 
     private fun quote(s: String): String = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
