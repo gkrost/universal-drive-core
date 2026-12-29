@@ -12,6 +12,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.engine.MountHost
+import org.krost.unidrive.engine.MountWiring
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
@@ -673,6 +675,49 @@ class HydrationCacheBudgetTest {
             assertEquals(before, hydration.cacheHealth().bytes, "no cache file was looked at on the calling thread")
             runCurrent()
             assertEquals(5_000L, hydration.cacheHealth().bytes, "the size is accounted on the upload scope")
+        }
+
+    @Test
+    fun `disconnect accounting stops before the next distinct path when cancelled`() =
+        runTest {
+            val env = freshEnv()
+            val names = listOf("a.bin", "b.bin", "c.bin")
+            env.syncedAndRead(*names.toTypedArray())
+            val reads = mutableListOf<String>()
+            var accounting = false
+            val original = env.engine.mountWiring
+            val host = object : MountHost {
+                override val mountWiring = MountWiring(
+                    provider = original.provider,
+                    db = original.db,
+                    guard = original.guard,
+                    gather = original.gather,
+                    enumeration = original.enumeration,
+                    cachePathOf = { path ->
+                        if (accounting) {
+                            reads += path
+                            backgroundScope.cancel()
+                        }
+                        original.cachePathOf(path)
+                    },
+                    options = original.options,
+                    auditLog = original.auditLog,
+                    onTransferProgress = original.onTransferProgress,
+                    uploadInFlight = original.uploadInFlight,
+                    log = original.log,
+                )
+            }
+            val hydration = HydrationImpl(host, env.db, recoveryUploadScope = backgroundScope, cacheMaxBytes = 1_000_000)
+            for (file in names) assertIs<OpenResult.Ok>(hydration.openForRead("conn", file, "/$file"))
+            runCurrent()
+
+            accounting = true
+            hydration.onConnectionClosed("conn")
+            assertFalse(hydration.holdsHandles("conn"))
+            runCurrent()
+
+            assertEquals(1, reads.size)
+            assertTrue(reads.single().removePrefix("/") in names)
         }
 
     /**
