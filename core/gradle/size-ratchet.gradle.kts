@@ -73,17 +73,41 @@ fun sizeRatchetParse(text: String): Map<String, Int> =
         it.substring(0, at).trim() to it.substring(at + 1).toInt()
     }
 
-// An entry of [base] that [old] holds under another directory for the same file name and function key, at a path
-// [base] no longer has: a file moved between modules. Maps the new key to the ref's value; an ambiguous suffix is no move.
+// Carries the reference size forward only for a one-to-one move of a file or function.
 fun sizeRatchetMoved(old: Map<String, Int>, base: Map<String, Int>): Map<String, Int> {
-    val gone = old.keys - base.keys
-    return (base.keys - old.keys).mapNotNull { key ->
-        val before = gone.filter { it.substringAfterLast('/') == key.substringAfterLast('/') }
-        if (before.size == 1) key to old.getValue(before.single()) else null
+    val removed = (old.keys - base.keys).groupBy { it.substringAfterLast('/') }
+    val added = (base.keys - old.keys).groupBy { it.substringAfterLast('/') }
+    return added.mapNotNull { (suffix, keys) ->
+        val from = removed[suffix]?.singleOrNull() ?: return@mapNotNull null
+        val to = keys.singleOrNull() ?: return@mapNotNull null
+        to to old.getValue(from)
     }.toMap()
 }
 
+val sizeRatchetMoveTest = tasks.register("sizeRatchetMoveTest") {
+    group = "verification"
+    doLast {
+        for ((prefix, suffix) in listOf("file:" to "A.kt", "fun:" to "A.kt::large#1")) {
+            fun key(module: String) = "${prefix}app/$module/src/main/kotlin/test/$suffix"
+            val old = key("old")
+            val moved = key("moved")
+            val copy = key("copy")
+
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(moved to 1200)) == mapOf(moved to 1200))
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(moved to 1201)) == mapOf(moved to 1200))
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(old to 1200, copy to 1200)).isEmpty())
+            check(sizeRatchetMoved(mapOf(old to 1200), mapOf(moved to 1200, copy to 1200)).isEmpty()) {
+                "One removed $suffix must not authorize two added entries"
+            }
+            check(sizeRatchetMoved(mapOf(old to 1200, copy to 1200), mapOf(moved to 1200)).isEmpty()) {
+                "Two removed entries must not authorize one moved $suffix"
+            }
+        }
+    }
+}
+
 tasks.register("sizeRatchet") {
+    dependsOn(sizeRatchetMoveTest)
     group = "verification"
     description = "Fails when a baselined file or function grows, or a new one crosses the size thresholds."
     doLast {
