@@ -210,11 +210,11 @@ jobs:
           #  - runtime-image: the shadow jar of :app:cli (every module of core/), the launcher templates it boots and the
           #    notices bundled into the jar.
           #  - s3-minio: :providers:s3 and :app:core, its only project dependency.
-          #  - ignore-oracle: the matcher and tests in :app:sync, its dependencies :app:core and :app:engine-core, and the
+          #  - ignore-oracle: the matcher and tests in :app:engine-core, its only project dependency :app:core, and the
           #    pinned-git action that builds the oracle.
           runtime_image_files='^core/|^dist/launcher/|^(LICENSE|NOTICE|THIRD-PARTY-NOTICES[^/]*)$'
           s3_files='^core/providers/s3/|^core/app/core/'
-          ignore_oracle_files='^core/app/(sync|core|engine-core)/|^\.github/actions/pinned-git/'
+          ignore_oracle_files='^core/app/(core|engine-core)/|^\.github/actions/pinned-git/'
           build_files='(^|/)[^/]*\.gradle\.kts$|^core/gradle\.properties$|^core/[^/]*\.lockfile$|^core/gradle/|^core/gradlew|^\.github/workflows/build\.yml$'
           for leg in runtime_image:"$runtime_image_files" s3:"$s3_files" ignore_oracle:"$ignore_oracle_files"; do
             name=${leg%%:*}; pattern=${leg#*:}
@@ -767,7 +767,7 @@ jobs:
 
       - name: Ignore matcher oracle
         working-directory: core
-        run: ./gradlew :app:sync:test --tests 'org.krost.unidrive.sync.ignore.*' --no-daemon
+        run: ./gradlew :app:engine-core:test --tests 'org.krost.unidrive.sync.ignore.*' --no-daemon
 
       # Runs in core, which always exists: when the build never ran (a dependency download failed, #458) the reports
       # directory is missing, and a working-directory that does not exist fails the step before its fallback can run.
@@ -775,7 +775,7 @@ jobs:
         if: always()
         working-directory: core
         run: |
-          reports=app/sync/build/reports
+          reports=app/engine-core/build/reports
           {
             echo "### Ignore matcher against git ${{ matrix.git }}"
             echo '```'
