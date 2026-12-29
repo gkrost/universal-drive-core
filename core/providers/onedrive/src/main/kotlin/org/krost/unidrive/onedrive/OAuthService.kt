@@ -358,7 +358,7 @@ class OAuthService(
             } catch (e: Exception) {
                 attempt++
                 if (attempt >= MAX_AUTH_FLAKE_ATTEMPTS) {
-                    LogPath.warn(log, "$label: auth POST failed after {} attempts: {}: {}", attempt, e.javaClass.simpleName, LogPath.atDebug(e.message))
+                    LogPath.warn(log, "$label: auth POST failed after {} attempts: {}: {}", attempt, e.nameAndStatus(), LogPath.atDebug(e.message))
                     throw e
                 }
                 val backoffMs = 2_000L * (1L shl (attempt - 1)) // 2s, 4s
@@ -368,7 +368,7 @@ class OAuthService(
                     attempt,
                     MAX_AUTH_FLAKE_ATTEMPTS,
                     backoffMs,
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                 )
                 delay(backoffMs)

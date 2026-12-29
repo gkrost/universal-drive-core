@@ -355,6 +355,25 @@ class OneDriveLogLineTest {
         }
 
     @Test
+    fun `an answer with a status is named by the exception's class and that status`() =
+        runTest {
+            val service = graph { respond("""{"error":{"code":"accessDenied","message":"no $SECRET"}}""", HttpStatusCode.Forbidden, json) }
+
+            assertNull(service.createSubscription("https://hook.example/x", "2030-01-01T00:00:00Z"))
+
+            assertEquals(listOf("Failed to create subscription: GraphApiException 403: (at DEBUG)"), texts("Failed to create subscription", debug = false))
+            assertDetailAtDebug("Failed to create subscription", shown = "GraphApiException 403")
+        }
+
+    @Test
+    fun `an exception without a status is named by its class alone`() =
+        runTest {
+            graph { throw IOException("no route for $SECRET") }.deleteSubscription("s")
+
+            assertEquals(listOf("Failed to delete subscription: IOException: (at DEBUG)"), texts("Failed to delete subscription", debug = false))
+        }
+
+    @Test
     fun `a token request that breaks off`() =
         runTest {
             val oauth = OAuthService(config(), httpClient = HttpClient(MockEngine { throw IOException("no route for $SECRET") }))
@@ -385,6 +404,13 @@ class OneDriveLogLineTest {
             assertContains(texts("Got 401 on", debug = false).single(), "GET /v1.0/me/drive/root:{path}")
             assertContains(texts("throttled, waiting", debug = false).single(), "GET /v1.0/me/drive/root:{path}")
         }
+
+    @Test
+    fun `an endpoint that is no usable URL is named without anything of it`() {
+        for (url in listOf("https://graph.microsoft.com/v1.0/me/drive/root:/$SECRET plan.bin", "https://graph.microsoft.com/%zz$SECRET", "mailto:$SECRET", "/$SECRET", "https://graph.microsoft.com")) {
+            assertEquals("GET (unparsable URL)", graphEndpointClass(HttpMethod.Get, url), url)
+        }
+    }
 
     private companion object {
         const val SECRET = "geheim"
