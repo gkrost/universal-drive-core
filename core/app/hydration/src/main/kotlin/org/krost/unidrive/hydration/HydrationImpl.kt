@@ -4292,20 +4292,20 @@ class HydrationImpl(
         return current.takeIf { mount.adoptLandedAfterRename(landed, it) }
     }
 
-    // archive#610: the path [slot] is keyed under now when a rename moved it away from [path], else null.
-    private fun renamedTo(
-        slot: UploadSlot,
-        path: String,
-    ): String? = uploadSlots.entries.firstOrNull { it.value === slot }?.key?.takeIf { PathNormalizer.nfc(it) != PathNormalizer.nfc(path) }
+    private fun renamedTo(slot: UploadSlot, path: String): String? =
+        uploadSlots.entries.firstOrNull { it.value === slot }?.key?.takeIf { PathNormalizer.nfc(it) != PathNormalizer.nfc(path) }
 
     override fun holdsHandles(connectionId: String): Boolean = handles.paths[connectionId]?.isNotEmpty() == true
 
     override fun onConnectionClosed(connectionId: String) {
-        // gkrost/unidrive-cli#23: its reads and hydrates stop waiting; a download nobody else waits for stops.
         downloads.cancelConnection(connectionId)
-        // archive#728: a client that wrote through the mount and died without closing its handles never
-        // reaches closeHandle: pick the sizes up here, while the paths are still known.
-        val released = handles.disconnect(connectionId) ?: return
-        released.values.forEach { accountCacheFileOnDisk(it) }
+        val paths = handles.disconnect(connectionId)?.values?.takeIf { it.isNotEmpty() } ?: return
+        // Abandoned writes never reach closeHandle, so their sizes are picked up off the IPC thread.
+        recoveryUploadScope.launch {
+            for (path in paths.toSet()) {
+                ensureActive()
+                accountCacheFileOnDisk(path)
+            }
+        }
     }
 }

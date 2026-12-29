@@ -8,6 +8,7 @@ import java.nio.file.InvalidPathException
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -24,27 +25,54 @@ object CachePaths {
     /**
      * The cache file of [logicalPath] below [cacheDir], normalised. Throws [SecurityException] when the result is
      * not [cacheDir] itself or inside it: a `..` segment that climbs out, or (on Windows) a segment the platform
-     * reads as a drive, a share or a parent folder, or a link whose target lies outside the cache. Existing
-     * ancestors are resolved through their real paths before a new file is accepted. A segment the platform cannot name at all still throws
-     * [InvalidPathException], as before.
+     * reads as a drive, a share or a parent folder, or a link whose target lies outside the cache. A path with a link
+     * on its way is resolved through real paths; without one the spelling decides ([plainlyInside]). A segment the
+     * platform cannot name at all throws [InvalidPathException].
      */
     fun resolveInside(
         cacheDir: Path,
         logicalPath: String,
-    ): Path = Pass(cacheDir).resolveInside(logicalPath)
+    ): Path {
+        val root = cacheDir.toAbsolutePath().normalize()
+        val resolved = root.resolve(logicalPath.trimStart('/')).normalize()
+        return if (plainlyInside(root, resolved)) resolved else Pass(cacheDir).resolveInside(logicalPath)
+    }
 
     /**
      * Whether [candidate] (a cache path a client hands back) names a file strictly inside [cacheDir]. A spelling
      * that does not lead into the folder on normalised absolute paths does not count, however the tree resolves —
-     * the same first check [resolveInside] makes. Inside it, the path is compared as far as it exists on real
-     * paths: a link that leads out of the folder does not count, another spelling of a file inside does (letter
-     * case on Windows, a redundant `.`). When [cacheDir] does not exist yet, nothing below it can either, and the
-     * spelling decides.
+     * the same first check [resolveInside] makes. A link that leads out of the folder does not count, another spelling
+     * of a file inside does (letter case on Windows, a redundant `.`). When [cacheDir] does not exist yet, the spelling decides.
      */
     fun isInside(
         cacheDir: Path,
         candidate: Path,
-    ): Boolean = Pass(cacheDir).isInside(candidate)
+    ): Boolean = plainlyInside(cacheDir.toAbsolutePath().normalize(), candidate) || Pass(cacheDir).isInside(candidate)
+
+    internal val realPathObserver = ThreadLocal<() -> Unit>()
+
+    // True when no entry between [root] and [path] is a link or another reparse point: the spelling is the place then. False is
+    // "not known", and the full walk answers: a `..` (it may follow a link), a name the platform rewrites, an unreadable entry.
+    private fun plainlyInside(
+        root: Path,
+        path: Path,
+    ): Boolean {
+        if (path == root || !path.startsWith(root) || path != path.normalize()) return false
+        var current = root
+        for (name in root.relativize(path)) {
+            if (localNameIssue(name.toString()) != null) return false
+            current = current.resolve(name)
+            val entry =
+                try {
+                    current.fileSystem.provider().readAttributesIfExists(current, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                } catch (_: IOException) {
+                    return false
+                }
+            if (entry == null) return true
+            if (entry.isSymbolicLink || entry.isOther) return false
+        }
+        return true
+    }
 
     /**
      * The containment answers of one pass over the cache folder: the rules and the results of [isInside] and
@@ -224,13 +252,18 @@ object CachePaths {
             }
             val real =
                 try {
-                    realPathCalls++
-                    path.toRealPath()
+                    resolveRealPath(path)
                 } catch (_: IOException) {
                     return Probe.UNRESOLVED
                 }
             present[path] = real
             return Probe.EXISTS
+        }
+
+        private fun resolveRealPath(path: Path): Path {
+            realPathCalls++
+            realPathObserver.get()?.invoke()
+            return path.toRealPath()
         }
 
         // The folder's real path, or null when it is absent ([folderMissing] decides the lexical answer) or cannot
@@ -241,8 +274,7 @@ object CachePaths {
                 var real: Path? = null
                 var missing = false
                 try {
-                    realPathCalls++
-                    real = root.toRealPath()
+                    real = resolveRealPath(root)
                 } catch (_: NoSuchFileException) {
                     missing = true
                 } catch (_: IOException) {
