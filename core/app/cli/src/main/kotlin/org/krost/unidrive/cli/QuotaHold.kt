@@ -9,6 +9,7 @@ import org.krost.unidrive.hydration.HydrationError
 import org.krost.unidrive.hydration.HydrationEvent
 import org.krost.unidrive.hydration.PauseGate
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicReference
 
@@ -72,7 +73,7 @@ internal class QuotaHold(
                     } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
                         // The rounds themselves survive a failed refresh; a crashed round must not leave the
                         // hold with no watcher. The next refusal re-arms.
-                        LogPath.warn(log, "the quota hold's release watcher crashed: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
+                        LogPath.warn(log, "the quota hold's release watcher crashed: {}: {}", e.nameAndStatus(), LogPath.atDebug(e.message))
                     }
                 },
             )

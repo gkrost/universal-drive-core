@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import org.krost.unidrive.auth.CredentialProtector
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.ConfigSecretSeal
 import org.krost.unidrive.sync.ConfigSecrets
 import org.slf4j.LoggerFactory
@@ -65,7 +66,7 @@ internal object ConfigSecretMigration {
         LogPath.warn(
             log,
             "Could not protect config.toml secret fields at start (retrying on the next start): {}: {}",
-            e.javaClass.simpleName,
+            e.nameAndStatus(),
             LogPath.atDebug(e.message),
         )
     }

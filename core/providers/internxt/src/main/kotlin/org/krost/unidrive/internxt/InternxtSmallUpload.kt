@@ -10,6 +10,7 @@ import org.krost.unidrive.engine.FileEvents
 import org.krost.unidrive.internxt.model.BucketEntry
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.withLocalIoRetry
+import org.krost.unidrive.nameAndStatus
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -204,7 +205,7 @@ internal class InternxtSmallUpload(
                 log,
                 "could not record the finished commit of {} ({}: {}); continuing, the upload does not depend on it",
                 LogPath.hashed(job.remotePath),
-                e.javaClass.simpleName,
+                e.nameAndStatus(),
                 LogPath.atDebug(e.message),
             )
         }

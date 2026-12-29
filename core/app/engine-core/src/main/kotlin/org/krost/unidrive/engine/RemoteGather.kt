@@ -9,6 +9,7 @@ import org.krost.unidrive.DeltaCursorExpiredException
 import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.http.Priority
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
@@ -889,7 +890,7 @@ class RemoteGather(
             LogPath.warn(
                 log,
                 "#110: delta cursor expired ({}: {}); clearing it and re-enumerating the full inventory.",
-                e.javaClass.simpleName,
+                e.nameAndStatus(),
                 LogPath.atDebug(e.message),
             )
             cursorState.setDeltaCursor("")

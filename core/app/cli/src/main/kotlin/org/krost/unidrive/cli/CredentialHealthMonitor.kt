@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.krost.unidrive.CredentialHealth
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -135,7 +136,7 @@ internal class CredentialHealthMonitor(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            LogPath.warn(log, "credential health check failed: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
+            LogPath.warn(log, "credential health check failed: {}: {}", e.nameAndStatus(), LogPath.atDebug(e.message))
             Reading(State.UNKNOWN, expiresAtMs = null, checkedAtMs = startedAt)
         }
     }

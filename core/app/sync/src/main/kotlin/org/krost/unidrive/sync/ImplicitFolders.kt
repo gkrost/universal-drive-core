@@ -5,6 +5,7 @@ import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.LoggerFactory
@@ -81,7 +82,7 @@ class ImplicitFolders {
                     log,
                     "#575: folder {} not recorded, the next pass plans it again: {}: {}",
                     LogPath.hashed(remote),
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                 )
             }
@@ -125,7 +126,7 @@ class ImplicitFolders {
                     log,
                     "#575: could not keep the emptied folder {}: {}: {}",
                     LogPath.hashed(remote),
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                 )
             }

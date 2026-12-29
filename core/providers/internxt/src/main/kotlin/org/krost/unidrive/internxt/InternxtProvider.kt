@@ -30,6 +30,7 @@ import org.krost.unidrive.internxt.model.tryParseInternxtInstant
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.fileSha256Hex
 import org.krost.unidrive.io.withLocalIoRetry
+import org.krost.unidrive.nameAndStatus
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -1116,7 +1117,7 @@ class InternxtProvider(
                     "shard-commit attempt {}/{} not repeated: {}: {}",
                     attempt + 1,
                     maxAttempts,
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                 )
                 throw e
@@ -1129,7 +1130,7 @@ class InternxtProvider(
                     "shard-commit attempt {}/{} hit IOException ({}: {}), sleeping {}ms before retry",
                     attempt,
                     maxAttempts,
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                     backoffMs,
                 )
@@ -1195,7 +1196,7 @@ class InternxtProvider(
                     log,
                     "keep_overwritten: getFileMeta({}) failed ({}: {}); falling through to destructive replace",
                     existingRemoteId,
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                 )
                 return false
@@ -3271,7 +3272,7 @@ class InternxtProvider(
                 "#417: re-reading {} {} after write failed ({}: {}); keeping the last known modified time",
                 kind,
                 uuid,
-                e.javaClass.simpleName,
+                e.nameAndStatus(),
                 LogPath.atDebug(e.message),
             )
             return latest ?: fallback
@@ -3320,7 +3321,7 @@ class InternxtProvider(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            LogPath.warn(log, "No server time for the cursor ({}: {}), using the client clock", e.javaClass.simpleName, LogPath.atDebug(e.message))
+            LogPath.warn(log, "No server time for the cursor ({}: {}), using the client clock", e.nameAndStatus(), LogPath.atDebug(e.message))
         }
         return api.serverNowOrNull() ?: Instant.now()
     }
@@ -4673,7 +4674,7 @@ class InternxtProvider(
             } catch (e: InternxtApiException) {
                 if (!isServerSideListingFailure(e.statusCode)) throw e
                 heavyListingsUnavailableUntil.set(Instant.now().plus(LISTING_UNAVAILABLE_TTL))
-                LogPath.warn(log, "The cursor listing failed server-side ({} {}: {}), falling back to the folder tree walk; " + "skipping the account-wide listings until {}", e.javaClass.simpleName, e.statusCode, LogPath.atDebug(e.message), heavyListingsUnavailableUntil.get())
+                LogPath.warn(log, "The cursor listing failed server-side ({} {}: {}), falling back to the folder tree walk; " + "skipping the account-wide listings until {}", e.nameAndStatus(), e.statusCode, LogPath.atDebug(e.message), heavyListingsUnavailableUntil.get())
                 // The walk stores its own progress, so a walk that is stopped resumes. Its marker replaces the cursor
                 // listing's and carries it as it stands, see [TreeMarker.takenOverFrom]; the cursor listing's rows stay.
                 return scopedFullDelta(
@@ -6000,7 +6001,7 @@ internal suspend fun commitWithRetry(
                         finishUploadLog,
                         "finishUpload-lost-response reconcile listing failed for {}: {}: {}; propagating original failure",
                         folderUuid,
-                        listingErr.javaClass.simpleName,
+                        listingErr.nameAndStatus(),
                         LogPath.atDebug(listingErr.message),
                     )
                     throw ioe
@@ -6050,7 +6051,7 @@ internal suspend fun commitWithRetry(
                         finishUploadLog,
                         "finishUpload-409 reconcile listing failed for {}: {}: {}; propagating original 409{}",
                         folderUuid,
-                        listingErr.javaClass.simpleName,
+                        listingErr.nameAndStatus(),
                         LogPath.atDebug(listingErr.message),
                         e.requestId?.let { " requestId=$it" } ?: "",
                     )

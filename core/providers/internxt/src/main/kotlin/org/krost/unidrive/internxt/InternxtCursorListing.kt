@@ -17,6 +17,7 @@ import org.krost.unidrive.internxt.model.InternxtFolder
 import org.krost.unidrive.internxt.model.InternxtJson
 import org.krost.unidrive.internxt.model.SyncPage
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -467,7 +468,7 @@ private suspend fun leaveCursorAfter(
                 instantOfCursor(cursor),
                 if (kind == "408") "HTTP 408" else "a server-side failure (HTTP ${e.statusCode})",
                 fallback.since,
-                e.javaClass.simpleName,
+                e.nameAndStatus(),
                 LogPath.atDebug(e.message),
             )
             onPosition(fallback)

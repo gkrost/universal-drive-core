@@ -11,6 +11,7 @@ import org.krost.unidrive.ViewKind
 import org.krost.unidrive.ViewList
 import org.krost.unidrive.ViewRef
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
@@ -302,7 +303,7 @@ class ViewCache(
                 log,
                 "The {} view could not be refreshed: {}: {}",
                 ViewNamespaces.wireName(kind),
-                cause.javaClass.simpleName,
+                cause.nameAndStatus(),
                 LogPath.atDebug(cause.message),
             )
         } else {

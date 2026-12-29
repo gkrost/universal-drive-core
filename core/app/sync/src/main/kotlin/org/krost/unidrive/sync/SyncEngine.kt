@@ -43,6 +43,7 @@ import org.krost.unidrive.engine.localNameIssue
 import org.krost.unidrive.engine.idIndex
 import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.model.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -1545,7 +1546,7 @@ open class SyncEngine(
                         // UD-203: append `requestId=<id>` when the provider's exception
                         // carries one, so the ERROR log line points at a Graph / S3 /
                         // Internxt support trace.
-                        LogPath.error(log, "Authentication failed, stopping sync: {}: {}{}", e.javaClass.simpleName, LogPath.atDebug(e.message), org.krost.unidrive.requestIdSuffix(e), LogPath.atDebug(e))
+                        LogPath.error(log, "Authentication failed, stopping sync: {}: {}{}", e.nameAndStatus(), LogPath.atDebug(e.message), org.krost.unidrive.requestIdSuffix(e), LogPath.atDebug(e))
                         throw e
                     } catch (e: CancellationException) {
                         // A stop is not a failure of this action: no failure count, log line or failure-log entry.
@@ -2011,7 +2012,7 @@ open class SyncEngine(
         val text = what.replaceFirstChar { it.uppercaseChar() } + " failed for {}: {}: {}"
         val standIn = action is SyncAction.DownloadContent && restoreToPlaceholder(action.path, action.remoteItem)
         // archive#530: one WARN line, the stack trace at DEBUG. #1161: the cloud path is named only as its LogPath hash.
-        LogPath.warn(log, if (standIn) "$text — left a 0-byte stand-in at the path; the next pass retries" else text, LogPath.hashed(action.path), e.javaClass.simpleName, LogPath.atDebug(e.message), LogPath.atDebug(e))
+        LogPath.warn(log, if (standIn) "$text — left a 0-byte stand-in at the path; the next pass retries" else text, LogPath.hashed(action.path), e.nameAndStatus(), LogPath.atDebug(e.message), LogPath.atDebug(e))
         reporter.onWarning("Failed: ${action.path} - ${e.message}")
         logFailure(action, e)
     }
@@ -2298,7 +2299,7 @@ open class SyncEngine(
                     "#115: preliminary root-children listing failed ({}: {}); " +
                         "XDG aliasing may not fire for streaming pages whose canonical " +
                         "folder entry falls on a later page.",
-                    e.javaClass.simpleName,
+                    e.nameAndStatus(),
                     LogPath.atDebug(e.message),
                 )
                 emptySet()
@@ -3038,7 +3039,7 @@ open class SyncEngine(
         } catch (e: AuthenticationException) {
             throw e
         } catch (e: Exception) {
-            LogPath.warn(log, "Conflict copy {} was kept locally but not uploaded yet: {}: {}", LogPath.hashed(keptLocalEdit), e.javaClass.simpleName, LogPath.atDebug(e.message))
+            LogPath.warn(log, "Conflict copy {} was kept locally but not uploaded yet: {}: {}", LogPath.hashed(keptLocalEdit), e.nameAndStatus(), LogPath.atDebug(e.message))
         }
     }
 
@@ -4021,7 +4022,7 @@ open class SyncEngine(
                         log,
                         "#116 fast-bootstrap: root-children listing failed ({}: {}); " +
                             "matching top-level folders will fall back to mkdir (may 409).",
-                        e.javaClass.simpleName,
+                        e.nameAndStatus(),
                         LogPath.atDebug(e.message),
                     )
                     emptyMap()
@@ -4184,7 +4185,7 @@ open class SyncEngine(
                         try {
                             semaphore.withPermit { applyCreateRemoteFolder(action) }
                         } catch (e: AuthenticationException) {
-                            LogPath.error(log, "Authentication failed, stopping sync: {}: {}{}", e.javaClass.simpleName, LogPath.atDebug(e.message), org.krost.unidrive.requestIdSuffix(e), LogPath.atDebug(e))
+                            LogPath.error(log, "Authentication failed, stopping sync: {}: {}{}", e.nameAndStatus(), LogPath.atDebug(e.message), org.krost.unidrive.requestIdSuffix(e), LogPath.atDebug(e))
                             throw e
                         } catch (e: CancellationException) {
                             // A sibling's auth failure or a stop cancels this create; it did not fail.

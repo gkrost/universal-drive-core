@@ -11,6 +11,7 @@ import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.engineKey
 import org.krost.unidrive.io.fileSha256Hex
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.ConflictLog
 import org.krost.unidrive.sync.HashVerifier
 import org.krost.unidrive.sync.Reconciler
@@ -700,7 +701,7 @@ class TrackingEngine(
             LogPath.warn(
                 log,
                 "Delta cursor expired ({}: {}); clearing it and re-enumerating the full inventory.",
-                e.javaClass.simpleName,
+                e.nameAndStatus(),
                 LogPath.atDebug(e.message),
             )
             if (!dryRun) trackingSet.saveDeltaCursor(null)
@@ -710,7 +711,7 @@ class TrackingEngine(
                 LogPath.warn(
                     log,
                     "Full re-enumeration after cursor expiry failed; marking pass incomplete: {}: {}",
-                    e2.javaClass.simpleName,
+                    e2.nameAndStatus(),
                     LogPath.atDebug(e2.message),
                 )
                 RemoteEnumResult(emptyMap(), complete = false, incremental = false)
@@ -776,7 +777,7 @@ class TrackingEngine(
             LogPath.warn(
                 log,
                 "Remote enumeration failed mid-loop; marking pass incomplete: {}: {}",
-                e.javaClass.simpleName,
+                e.nameAndStatus(),
                 LogPath.atDebug(e.message),
             )
             complete = false

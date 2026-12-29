@@ -340,6 +340,9 @@ fun requestIdSuffix(t: Throwable?): String {
     return " requestId=$id"
 }
 
+/** The class name, with a [ProviderException]'s HTTP status after it; never the message or the cause. */
+fun Throwable.nameAndStatus(): String = javaClass.simpleName + (this as? ProviderException)?.httpStatus?.let { " $it" }.orEmpty()
+
 /**
  * No credentials are stored for the profile, so there is nothing to prove ([CloudProvider.checkCredentials]).
  */
