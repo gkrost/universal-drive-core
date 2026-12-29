@@ -14,31 +14,20 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Folds concurrent loads for the same key into one: the first caller's loader runs, later callers await the
- * same `Deferred<V>`. Not a cache: the entry is removed when the load completes, success or failure (no
- * negative caching), so the next call runs the loader again.
- *
- * - The shared deferred is `LAZY` and a child of the winner's `coroutineScope`; cancelling the winner cancels
- *   the load. A joiner that is still active then takes the key again and runs or joins a fresh load.
- *   Cancelling a joiner never touches the load.
- * - A joiner waits at most [joinPatienceMs] and then fails with a [SocketTimeoutException]; the shared load
- *   keeps running for its other waiters. The winner's own wait is bounded by its loader's timeouts instead.
- * - Keys must be stable and collision-free, e.g. `"<provider>:<operation>:<argument>"`; two different
- *   operations sharing a key would swap return values.
- * - `K : Any` because `ConcurrentHashMap` rejects null keys.
- *
- * ```
- * private val folderContentsDedup = InFlightDedup<String, FolderContentResponse>()
- *
- * suspend fun getFolderContents(uuid: String): FolderContentResponse =
- *     folderContentsDedup.load(uuid) { fetchFolderContentsFromServer(uuid) }
- * ```
+ * Folds concurrent loads for one key: the first caller's loader runs, later callers await the same `Deferred`. Not a
+ * cache: the entry is removed when the load completes, failure included.
+ * - The deferred is `LAZY` and a child of the winner's scope: cancelling the winner cancels the load, and an active
+ *   joiner then takes the key again. Cancelling a joiner never touches the load.
+ * - A joiner fails with [SocketTimeoutException] after [joinPatienceMs]; the load runs on for the others. The winner's
+ *   wait is bounded by its loader's timeouts.
+ * - Keys must be collision-free (e.g. `"<provider>:<operation>:<argument>"`): two operations sharing a key would swap
+ *   return values.
  */
 class InFlightDedup<K : Any, V>(
     private val joinPatienceMs: Long = DEFAULT_JOIN_PATIENCE_MS,
 ) {
     companion object {
-        /** Generous on purpose: a winner's paged listing may legitimately run long; this only frees joiners from a hang. */
+        /** Generous: a paged listing may run long; this only frees joiners from a hang. */
         const val DEFAULT_JOIN_PATIENCE_MS: Long = 300_000L
     }
 
@@ -51,16 +40,14 @@ class InFlightDedup<K : Any, V>(
 
     private val inFlight = ConcurrentHashMap<K, Entry<V>>()
 
-    /** Runs [loader] under [key], deduplicated against any outstanding call for the same key. */
     suspend fun load(
         key: K,
         loader: suspend () -> V,
     ): V = load(key, Priority.Background, loader)
 
     /**
-     * Priority-aware variant of [load]. A later caller with a higher priority promotes the in-flight entry
-     * (only Background to Foreground, never back); the winner's loader sees it on the next yield of
-     * [HttpRetryBudget.awaitSlot] through the [Priority.Promotable] element on its scope.
+     * [load] with a priority. A later, higher-priority caller promotes the in-flight entry (never demotes); the loader sees
+     * it at the next [HttpRetryBudget.awaitSlot] through [Priority.Promotable].
      */
     suspend fun load(
         key: K,
@@ -76,9 +63,8 @@ class InFlightDedup<K : Any, V>(
         }
     }
 
-    // One attempt. Returns [SharedLoadCancelled] when this caller joined another caller's load and that caller was
-    // cancelled while the load ran: the joiner's own job is still active then, so it takes the key again instead of
-    // failing with somebody else's cancellation.
+    // Returns [SharedLoadCancelled] when the joined load's starter was cancelled: this joiner is still active and takes the
+    // key again.
     private suspend fun loadOnce(
         key: K,
         priority: Priority,
@@ -90,8 +76,7 @@ class InFlightDedup<K : Any, V>(
                 return@coroutineScope join(key, entry)
             }
 
-            // LAZY, so the loser does not leak a started coroutine. The Promotable priority on the loader's context
-            // makes a later caller's promotion visible inside the loader.
+            // LAZY, so the loser leaks no started coroutine.
             val sharedPriority = Priority.Promotable(AtomicReference(priority))
             val deferred =
                 async(
@@ -103,26 +88,22 @@ class InFlightDedup<K : Any, V>(
             val entry = Entry(deferred, sharedPriority)
             val winner = inFlight.putIfAbsent(key, entry) ?: entry
             if (winner !== entry) {
-                // Lost the race. The deferred is a child of this coroutineScope, and the scope does not return
-                // while a child is unfinished: an unstarted LAZY child never finishes, so it is cancelled.
+                // Lost the race: an unstarted LAZY child never finishes and would keep the scope from returning.
                 deferred.cancel()
                 promote(winner.priority, priority)
                 return@coroutineScope join(key, winner)
             }
             try {
-                // Not bounded by the joiner's patience: a timeout here would fail this coroutineScope and so cancel
-                // the shared load, failing every joiner that still waits for it.
+                // No patience here: a timeout would cancel the shared load for every joiner.
                 winner.deferred.await()
             } finally {
-                // Conditional remove: a later load() for the same key may already have installed a new entry.
+                // Conditional: a later load() may already have installed a new entry.
                 inFlight.remove(key, winner)
             }
         }
 
-    // Awaits the load another caller started, for at most [joinPatienceMs]. The load is a child of the starter's
-    // scope, so the starter's cancellation reaches it with a CancellationException that is not ours. On timeout the
-    // entry stays (the winner's finally removes it) and the deferred is not cancelled; a [SocketTimeoutException]
-    // is a real failure that callers already handle, unlike a cancellation or a null for a nullable [V].
+    // The load is a child of the starter's scope, so its cancellation arrives as a CancellationException that is not ours.
+    // On timeout the entry stays and the load runs on; a [SocketTimeoutException] is a failure callers already handle.
     private suspend fun join(
         key: K,
         entry: Entry<V>,
@@ -143,7 +124,7 @@ class InFlightDedup<K : Any, V>(
             SharedLoadCancelled
         }
 
-    /** Number of outstanding keys, for tests. */
+    /** For tests. */
     internal fun inFlightCount(): Int = inFlight.size
 
     private fun promote(

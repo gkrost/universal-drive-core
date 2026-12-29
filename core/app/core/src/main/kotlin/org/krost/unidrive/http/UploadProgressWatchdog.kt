@@ -22,18 +22,15 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Write-progress watchdog for data-plane PUTs. The engine's socket timeout is read-idle and the server is silent
- * until the whole body arrived, so it measures the whole upload and cuts slow-but-moving uploads (and every retry
- * restarts at byte 0).
- *
- * The body is sent in chunks by [progressTrackingBody] / [progressTrackingFileBody], each recorded in an
- * [UploadProgress]. [withUploadWatchdog] cuts the request in two cases only: no body byte written for the idle
- * window (a stuck upload stops writing once the socket buffers are full), or no answer within the response wait
- * after the last body byte. The engine's own timeouts are raised above both (see
- * [UploadTimeoutPolicy.computeWatchedOuterLimitMs]).
+ * Write-progress watchdog for data-plane PUTs. The engine's socket timeout is read-idle and the server is silent until
+ * the whole body arrived, so it would cut slow but moving uploads (which restart at byte 0).
+ * The body is sent through [progressTrackingBody] / [progressTrackingFileBody], recording into [UploadProgress].
+ * [withUploadWatchdog] cuts only when no body byte was written for the idle window, or no answer came within the
+ * response wait after the last one. The engine's own timeouts are raised above both
+ * ([UploadTimeoutPolicy.computeWatchedOuterLimitMs]).
  */
 public class UploadProgress(
-    /** The size of the body, for the failure text. */
+    /** For the failure text. */
     public val totalBytes: Long,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
@@ -44,7 +41,7 @@ public class UploadProgress(
     private val bodySentAt = AtomicLong(NOT_YET)
     private val lastTickAt = AtomicLong(startedAt)
 
-    // Nanoseconds of whole-process pauses since the last progress (or body completion); see noteTick.
+    // Process pauses since the last progress or body completion (see noteTick).
     private val pausedCredit = AtomicLong(0)
 
     public val bytesWritten: Long get() = written.get()
@@ -88,9 +85,8 @@ public class UploadProgress(
             "(average ${formatRate(averageBytesPerSecond())})"
 
     /**
-     * Called on every tick, before [check]. Verdicts are wall-clock, so a paused process (stop-the-world GC,
-     * suspended VM) would look like a stalled upload. A tick later than [PAUSE_TICKS] intervals is credited back
-     * as a process pause, not as idle or waiting; ordinary jitter is not.
+     * Call every tick before [check]. A tick later than [PAUSE_TICKS] intervals (GC, suspended VM) is credited back, or a
+     * paused process would look like a stalled upload.
      */
     internal fun noteTick(tickMs: Long) {
         val now = nanoTime()
@@ -145,7 +141,7 @@ public class UploadProgress(
     }
 }
 
-/** The watchdog cut an upload. An [IOException], so retry ladders for a broken connection retry it too. */
+/** An [IOException], so retry ladders for a broken connection retry it. */
 public class UploadWatchdogException(
     public val reason: Reason,
     message: String,
@@ -172,9 +168,8 @@ public data class UploadWatchdogLimits(
 }
 
 /**
- * Runs [block] (the request whose body records into [progress]), cutting it with [UploadWatchdogException] when the
- * body made no progress for [idleWindowMs] or the server did not answer within [responseWaitMs] after the last body
- * byte. [what] names the upload in the text. Cancelling the caller throws its CancellationException, never a verdict.
+ * Runs [block], whose body records into [progress], cutting it with [UploadWatchdogException] on either limit. [what]
+ * names the upload in the text. A cancelled caller gets its CancellationException, never a verdict.
  */
 public suspend fun <T> withUploadWatchdog(
     progress: UploadProgress,
@@ -186,8 +181,7 @@ public suspend fun <T> withUploadWatchdog(
 ): T =
     coroutineScope {
         val verdict = AtomicReference<UploadWatchdogException?>(null)
-        // The request's failure is caught inside the child: a failing child cancels this scope, and coroutineScope
-        // would rethrow that (e.g. "Socket closed") instead of the verdict.
+        // Caught inside the child: a failing child would cancel this scope and replace the verdict with e.g. "Socket closed".
         val work = async { runCatching { block() } }
         // Dispatchers.Default keeps the ticks wall-clock even under a test dispatcher.
         val watchdog =
@@ -223,7 +217,7 @@ public fun progressTrackingBody(
     contentType: ContentType = ContentType.Application.OctetStream,
 ): OutgoingContent = ProgressTrackingContent(data.size.toLong(), contentType, progress) { ByteArrayInputStream(data) }
 
-/** A request body streamed from [localPath] ([fileSize] bytes) that records its progress. The engine runs [open] late, when it writes the body, so a caller whose file can be locked retries the open itself. */
+/** The engine runs [open] late, when it writes the body, so a caller whose file can be locked retries the open itself. */
 public fun progressTrackingFileBody(
     localPath: Path,
     fileSize: Long,
@@ -232,7 +226,7 @@ public fun progressTrackingFileBody(
     open: () -> InputStream = { Files.newInputStream(localPath) },
 ): OutgoingContent = ProgressTrackingContent(fileSize, contentType, progress, open)
 
-/** A request body of [size] bytes of [localPath] at [offset] that records its progress; the range is bounded at the stream, since the content writes until EOF. */
+/** The range is bounded at the stream, since the content writes until EOF. */
 public fun progressTrackingFileRangeBody(
     localPath: Path,
     offset: Long,
@@ -285,7 +279,7 @@ public fun progressTrackingFileRangeBody(
         }
     }
 
-/** The [org.krost.unidrive.UploadSource] form of [progressTrackingFileBody]; every write opens the source afresh, so a retry re-reads from the start. */
+/** [progressTrackingFileBody] for an [org.krost.unidrive.UploadSource]; every write opens it afresh, so a retry re-reads. */
 public fun progressTrackingSourceBody(
     source: org.krost.unidrive.UploadSource,
     progress: UploadProgress,
@@ -293,7 +287,6 @@ public fun progressTrackingSourceBody(
     open: () -> InputStream = { source.open(0) },
 ): OutgoingContent = ProgressTrackingContent(source.length, contentType, progress, open)
 
-/** The [org.krost.unidrive.UploadSource] form of [progressTrackingFileRangeBody]. */
 public fun progressTrackingSourceRangeBody(
     source: org.krost.unidrive.UploadSource,
     offset: Long,
@@ -337,9 +330,9 @@ public fun boundedStream(
         override fun available(): Int = minOf(super.available().toLong(), remaining).toInt()
     }
 
-// The streamingFileBody loop plus a progress record per chunk. writeFully suspends while the transport's buffers
-// are full, so the record stops when the network does, in steps of up to the channel's 1 MiB buffer.
-// Contract as [streamingFileBody]: exactly contentLength bytes go out; any failure aborts the channel with that cause.
+// writeFully suspends while the transport's buffers are full, so the record stops when the network does, in steps of up
+// to the channel's 1 MiB buffer. Contract as [streamingFileBody]: exactly contentLength bytes go out; any failure aborts
+// the channel with that cause.
 internal class ProgressTrackingContent(
     override val contentLength: Long,
     override val contentType: ContentType,
@@ -354,8 +347,8 @@ internal class ProgressTrackingContent(
                 open().use { input ->
                     val buf = ByteArray(CHUNK_BYTES)
                     var sent = 0L
-                    // Exactly the declared length: the file may change while it uploads, and a mismatch would leave the
-                    // server waiting or put bytes past the Content-Length.
+                    // Exactly the declared length: the file may change meanwhile, and a mismatch would hang the server or exceed
+                    // Content-Length.
                     while (sent < contentLength) {
                         val n = input.read(buf, 0, minOf(buf.size.toLong(), contentLength - sent).toInt())
                         if (n < 0) throw IOException("file changed during upload: read $sent of $contentLength bytes")
