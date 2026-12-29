@@ -74,7 +74,7 @@ class RefreshRoutingCurrentBehaviourTest {
                 db,
                 CoroutineScope(coroutineContext + SupervisorJob()),
                 mirror = engine.mirror,
-                mountClientConnected = { mounted },
+                mountProfile = { mounted },
                 emit = {},
             )
         handler.handle("conn-1", request)

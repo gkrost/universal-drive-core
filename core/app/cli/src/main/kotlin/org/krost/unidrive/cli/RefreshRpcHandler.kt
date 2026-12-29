@@ -53,11 +53,9 @@ class RefreshRpcHandler(
     private val scope: CoroutineScope,
     // The reconcile of a mirror profile; null on a mount profile, which has no mirror engine (#265 E4).
     private val mirror: MirrorRefresh? = null,
-    // When this returns true a mount client is serving the profile's view from
-    // state.db, so refresh must take the one-way enumerate path (no sync_root
-    // scan, no deletion guards) instead of the legacy bidirectional reconcile.
-    // See docs/dev/specs/mount-view-refresh-design.md §4.
-    private val mountClientConnected: () -> Boolean = { false },
+    // True for a mount profile: its view is served from state.db, so refresh takes the one-way enumerate path (no
+    // sync_root scan, no deletion guards), not the reconcile. See docs/dev/specs/mount-view-refresh-design.md §4.
+    private val mountProfile: () -> Boolean = { false },
     // Whether a hydration upload of the path is queued or in flight (HydrationImpl.hasUploadSlot, late-bound
     // by the daemon wiring). A reset keeps the row of such a path.
     private val uploadInFlight: (path: String) -> Boolean = { false },
@@ -100,7 +98,7 @@ class RefreshRpcHandler(
         // only a top-level field counts, and it is a boolean (see [Flags]); the daemon RPC
         // contract is append-only, so other fields are ignored.
         val (reset, forceDelete) = Flags.of(jsonRequest)
-        val mounted = mountClientConnected()
+        val mounted = mountProfile()
         val launched =
             try {
                 scope.launch {
