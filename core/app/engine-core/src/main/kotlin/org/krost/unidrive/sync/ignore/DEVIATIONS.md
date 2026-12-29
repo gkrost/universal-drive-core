@@ -27,9 +27,9 @@ are themselves ignored, re-includes across files.
   `UNIDRIVE_ORACLE_GIT_VERSION` fails the run unless it reports exactly that version, `UNIDRIVE_ORACLE_REQUIRED=1`
   turns "no git" from a skip into a failure. With no git the test is skipped and says so on stdout.
 - On CI only the `ignore-oracle` jobs (pinned git) are meant to run the oracle; the other legs skip it, because the
-  runner's own git moves with the runner image. Today those jobs do not reach it: they call `:app:sync:test`, and the
-  oracle test is in `:app:engine-core`. They are also off while the repository variable `SECONDARY_CHECKS` is `off`.
-  Until that is corrected, run it locally: `./gradlew :app:engine-core:test --tests '*IgnoreOracleTest'`.
+  runner's own git moves with the runner image. Before #1699 those jobs do not reach it: they call `:app:sync:test`,
+  and the oracle test is in `:app:engine-core`. They are off while the repository variable `SECONDARY_CHECKS` is `off`.
+  Until they run, run it locally: `./gradlew :app:engine-core:test --tests '*IgnoreOracleTest'`.
 - Names git cannot be asked about on Windows (backslash and colon in a pathspec, directory names the file system
   cannot spell) are counted in the summary and covered by the Linux job.
 
