@@ -25,10 +25,13 @@ import org.krost.unidrive.sync.SyncScope
 import org.krost.unidrive.sync.editProfileKey
 import org.krost.unidrive.sync.escapeTomlValue
 import org.krost.unidrive.sync.isValidProfileName
+import picocli.CommandLine
 import picocli.CommandLine.Command
+import picocli.CommandLine.Model.CommandSpec
 import picocli.CommandLine.Option
 import picocli.CommandLine.Parameters
 import picocli.CommandLine.ParentCommand
+import picocli.CommandLine.Spec
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -41,7 +44,8 @@ import java.util.concurrent.Callable
 internal class ProfileCommandError(
     val token: String,
     message: String,
-) : Exception(message)
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /**
  * The profile keys `profile set` may change: the documented, non-secret ones. Everything else in a
@@ -675,25 +679,41 @@ internal fun writeConfigAtomically(
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
             "max_pending_attempts caps total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. A value of 1 allows zero retries. " +
             "A running daemon does not reload the config: restart it.",
+        "--all instead of a profile name changes every configured profile in one write: all of them or none. It refuses " +
+            "xtra_encryption, xtra_algorithm and xtra_name_encryption, and it sets authority_url and application_id only when every profile is a OneDrive one; --unset removes them from any mix.",
         "verify_integrity checks downloaded files against the provider's recorded hash when available. " +
             "An unset profile inherits [general].verify_integrity, which defaults to false.",
         "require_presence (off, destructive, admin) wins over [general].require_presence for this profile, off included; " +
             "--unset makes the profile inherit [general] again.",
     ],
     mixinStandardHelpOptions = true,
+    customSynopsis = [
+        "unidrive profile set [--unset] [--force] [--json] <name> <key> [<value>]",
+        "unidrive profile set --all [--unset] [--json] <key> [<value>]",
+    ],
 )
 class ProfileSetCommand : Callable<Int> {
     @ParentCommand
     lateinit var profileCmd: ProfileCommand
 
-    @Parameters(index = "0", description = ["Profile name (the immutable id)"])
-    lateinit var name: String
+    @Parameters(index = "0", paramLabel = "<name>", description = ["Profile name (the immutable id); not with --all"])
+    lateinit var first: String
 
-    @Parameters(index = "1", description = ["Key to change"])
-    lateinit var key: String
+    @Parameters(index = "1", arity = "0..1", paramLabel = "<key>", description = ["Key to change"])
+    var second: String? = null
 
-    @Parameters(index = "2", arity = "0..1", description = ["New value (omit with --unset; ignore_rules reads standard input)"])
-    var value: String? = null
+    @Parameters(index = "2", arity = "0..1", paramLabel = "<value>", description = ["New value (omit with --unset; ignore_rules reads standard input)"])
+    var third: String? = null
+
+    @Spec
+    lateinit var command: CommandSpec
+
+    @Option(names = ["--all"], description = ["Change the key in every configured profile, all or none; takes no profile name"])
+    var all: Boolean = false
+
+    private val key: String get() = if (all) first else second!!
+
+    private val value: String? get() = if (all) second else third
 
     @Option(names = ["--unset"], description = ["Remove the key instead of setting it"])
     var unset: Boolean = false
@@ -716,19 +736,22 @@ class ProfileSetCommand : Callable<Int> {
     @Option(names = ["--json"], description = ["Print the result (or the refusal) as one JSON object on stdout"])
     var json: Boolean = false
 
-    override fun call(): Int =
-        try {
+    override fun call(): Int {
+        if (!all && second == null) throw CommandLine.ParameterException(command.commandLine(), "Missing required parameter: '<key>'")
+        return try {
             val result = applyChange()
             if (json) {
                 printJson(result)
             } else {
-                println("Profile '$name': ${if (unset) "unset" else "set"} $key. ${result.getValue("message").jsonPrimitive.content}")
+                val target = if (all) "All profiles" else "Profile '$first'"
+                println("$target: ${if (unset) "unset" else "set"} $key. ${result.getValue("message").jsonPrimitive.content}")
             }
             0
         } catch (e: ProfileCommandError) {
             if (json) printJson(errorJson(e)) else System.err.println("Error: ${e.message}")
             1
         }
+    }
 
     private fun readStdinText(): String =
         System.`in`.readNBytes(ProfileSettings.IGNORE_RULES_MAX_CHARS * 4 + 1).toString(Charsets.UTF_8)
@@ -736,9 +759,11 @@ class ProfileSetCommand : Callable<Int> {
     private fun applyChange(): JsonObject {
         val configPath = profileCmd.parent.configBaseDir().resolve("config.toml")
         return ConfigFileTransaction.withLock(configPath) {
+        if (all) ProfileSetAll.refuseProfileName(first, third, configPath)
         val spec = ProfileSettings.specFor(key)
-        if (!isValidProfileName(name)) {
-            throw ProfileCommandError("invalid_profile_name", "'$name' is not a valid profile name")
+        if (all) ProfileSetAll.refuseOptions(key, force, acknowledgeDisclaimer)
+        if (!all && !isValidProfileName(first)) {
+            throw ProfileCommandError("invalid_profile_name", "'$first' is not a valid profile name")
         }
         if (spec.fromStdin && value != null) {
             throw ProfileCommandError("invalid_value", "$key is read from standard input, one rule per line; pass no value")
@@ -760,66 +785,33 @@ class ProfileSetCommand : Callable<Int> {
                 // The parser's message can quote the offending config line, which may hold a credential.
                 throw ProfileCommandError("config_invalid", "config.toml could not be parsed")
             }
-        val current = raw.providers[name] ?: throw ProfileCommandError("profile_not_found", "profile '$name' is not configured")
 
         val input = if (spec.fromStdin && !unset) readStdinText() else value
         if (spec.fromStdin && input != null && ProfileSettings.ignoreRuleLines(input).isEmpty()) unset = true
-        val line = if (unset) null else input?.let { "$key = ${spec.toToml(name, it)}" }
-        val edited =
-            when (val r = editProfileKey(text, name, key, line)) {
-                is ProfileKeyEdit.Edited ->
-                    XtraNameEncryption.withAcknowledgement(
-                        key,
-                        current,
-                        ProfileSettings.withNewProfileAlgorithm(key, current, r.text, name, configPath.parent),
-                        name,
-                        acknowledgeDisclaimer,
-                    )
-                ProfileKeyEdit.NoSuchProfile -> throw ProfileCommandError("profile_not_found", "profile '$name' is not configured")
-                ProfileKeyEdit.UnsupportedLayout ->
-                    throw ProfileCommandError("unsupported_layout", "$key spans several lines in config.toml; edit it by hand")
+        val request = ProfileSetRequest(spec, input.takeUnless { unset }, configPath, force, acknowledgeDisclaimer)
+        val main = profileCmd.parent
+        val edits =
+            if (all) {
+                ProfileSetAll.plan(main, request, text, raw)
+            } else {
+                val current = raw.providers[first] ?: throw ProfileCommandError("profile_not_found", "profile '$first' is not configured")
+                listOf(planProfileEdit(main, request, text, first, current))
             }
-        // The edit must leave a config that still parses and reads back as asked.
-        val reread =
-            try {
-                SyncConfig.parseRaw(edited, configPath.toString()).providers[name]
-            } catch (_: Exception) {
-                null
-            } ?: throw ProfileCommandError("invalid_value", "the value for $key does not produce a valid config")
-        ProfileSettings.refuseSharedVirtualRoot(key, reread)
-        ProfileSettings.checkXtraEdit(key, spec, current, reread, configPath.parent, name, force)
-        XtraNameEncryption.checkEdit(key, current, reread, acknowledgeDisclaimer, configPath.parent, name, force)
-        XtraNameEncryption.probeOnTurnOn(key, current, reread, name) { XtraEnableProbe.check(profileCmd.parent, name) }
-        XtraEnableProbe.guard(profileCmd.parent, name, key, force, current, reread, configPath.parent)
         try {
-            writeConfigAtomically(configPath, edited)
+            writeConfigAtomically(configPath, edits.last().text)
         } catch (e: IOException) {
             throw ProfileCommandError("write_failed", "config.toml could not be written: ${e.javaClass.simpleName}")
         }
-        // #1041: the deliberate way on or off, so the profile's marker follows it (a hand edit of config.toml does not).
-        if (key == ProfileSettings.XTRA_ENCRYPTION) {
-            val profileDir = configPath.parent.resolve(name)
-            if (reread.xtra_encryption == true) XtraEncryptionMarker.set(profileDir) else XtraEncryptionMarker.clear(profileDir)
+        for (edit in edits) {
+            val profileDir = configPath.parent.resolve(edit.profile)
+            // #1041: the deliberate way on or off, so the profile's marker follows it (a hand edit of config.toml does not).
+            if (key == ProfileSettings.XTRA_ENCRYPTION) {
+                if (edit.edited.xtra_encryption == true) XtraEncryptionMarker.set(profileDir) else XtraEncryptionMarker.clear(profileDir)
+            }
+            XtraNamesMarker.follow(key, edit.edited, profileDir)
         }
-        XtraNamesMarker.follow(key, reread, configPath.parent.resolve(name))
 
-        val restart = spec.needsDaemonRestart
-        buildJsonObject {
-            put("ok", true)
-            put("profile", name)
-            put("key", key)
-            put("value", spec.read(reread))
-            put("previous", spec.read(current))
-            put("restart_required", restart)
-            put(
-                "message",
-                if (restart) {
-                    "Restart the daemon for the change to take effect (the config is not reloaded live)."
-                } else {
-                    "Saved. This key is display-only; no daemon restart is needed."
-                },
-            )
-        }
+        profileSetReply(spec, edits, all)
         }
     }
 }

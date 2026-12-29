@@ -115,9 +115,14 @@ const val MAX_TOMBSTONE_RETENTION_DAYS: Int = 3650
 fun SyncConfig.tombstoneRetentionDays(profileName: String): Int =
     providers[profileName]?.tombstoneRetentionDays ?: DEFAULT_TOMBSTONE_RETENTION_DAYS
 
-/** Whether this profile verifies downloaded files with a comparable provider hash, inherited from [SyncConfig.verifyIntegrity] when unset. */
 fun SyncConfig.verifyIntegritySetting(profileName: String): Boolean =
-    providers[profileName]?.verifyIntegrityOverride ?: verifyIntegrity
+    verifyIntegrityEffective(providers[profileName]?.verifyIntegrityOverride, verifyIntegrity)
+
+/** `verify_integrity` (check downloads against the provider's hash): the profile's own value, else `[general]`'s, else off. */
+fun verifyIntegrityEffective(
+    own: Boolean?,
+    general: Boolean?,
+): Boolean = own ?: general ?: false
 
 /** issue#72: an out-of-range daemon-limit key is refused naming the section, key and range (the CLI exits 78). */
 internal fun validateDaemonLimit(

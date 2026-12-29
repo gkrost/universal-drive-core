@@ -202,10 +202,7 @@ class EngineCoreHost(
     // caller that leaves providerId blank), which then runs at the conservative 4.
     private val providerMetadata = org.krost.unidrive.ProviderRegistry.getMetadata(providerId)
 
-    // issue#72: the transfer budget the guard runs at: the profile's `max_concurrent_transfers` narrowed to the
-    // provider's audited cap (a profile may lower the budget, never widen it past the audit), else the audited cap.
-    private val effectiveTransferBudget: Int =
-        minOf(maxConcurrentTransfersOverride?.coerceAtLeast(1) ?: Int.MAX_VALUE, providerMetadata?.maxConcurrentTransfers ?: 4)
+    private val effectiveTransferBudget: Int = effectiveTransferBudget(maxConcurrentTransfersOverride, providerMetadata)
 
     /**
      * archive#560 U2: scope, excludes and the transfer budget live here, shared by the sync pass and the mount
