@@ -4,6 +4,7 @@ import org.krost.unidrive.testing.TestScratch
 import java.nio.charset.StandardCharsets
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
@@ -12,7 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * Keeps a written source path pointing at a file that exists. Every `core/app/<module>/src/…` and
+ * Keeps a written source path in a tracked file pointing at a file that exists. Every `core/app/<module>/src/…` and
  * `core/providers/<provider>/src/…` literal, with or without the `core/`, in a document outside `docs/archive/`, a
  * Kotlin source, a baseline, a workflow or a script names a file of the tree; a path with `...` is an abbreviation and
  * no path. A file that moves between modules takes these references with it: one left behind reads as if the code were
@@ -23,7 +24,7 @@ class SourcePathGuardTest {
 
     @Test
     fun `every source path the tree names exists`() {
-        val stale = stalePaths(repositoryRoot()) { !it.startsWith("docs/archive/") }
+        val stale = stalePaths(repositoryRoot(), trackedOnly = true) { !it.startsWith("docs/archive/") }
         assertTrue(
             stale.isEmpty(),
             "Source paths that name no file; move them with the file or name the file that exists:\n" + stale.joinToString("\n"),
@@ -82,6 +83,26 @@ class SourcePathGuardTest {
         assertEquals(emptyList(), stalePaths(root) { !it.startsWith("docs/archive/") })
     }
 
+    @Test
+    fun `the repository scan ignores untracked notes and reads tracked working files`() {
+        val root = fixture(
+            "tracked note.md" to "Moved: `app/$gone/src/main/kotlin/p/A.kt`",
+            "local draft.md" to "Old: `app/$gone/src/main/kotlin/p/B.kt`",
+        )
+        git(root, "init", "-q")
+        git(root, "add", "--", "tracked note.md")
+        Files.writeString(root.resolve("tracked note.md"), "Moved: `app/$gone/src/main/kotlin/p/C.kt`")
+
+        assertEquals(listOf("tracked note.md:1: app/$gone/src/main/kotlin/p/C.kt"), stalePaths(root, trackedOnly = true))
+    }
+
+    private fun git(root: Path, vararg args: String): String {
+        val command = ProcessBuilder("git", *args).directory(root.toFile()).redirectError(ProcessBuilder.Redirect.INHERIT).start()
+        val output = String(command.inputStream.readAllBytes(), StandardCharsets.UTF_8)
+        check(command.waitFor() == 0) { "git ${args.joinToString(" ")} failed in $root" }
+        return output
+    }
+
     private fun fixture(vararg files: Pair<String, String>): Path {
         val root = Files.createTempDirectory(scratch, "fixture")
         files.forEach { (relative, text) ->
@@ -105,33 +126,44 @@ class SourcePathGuardTest {
     // in a fixed order whatever the file system's.
     private fun stalePaths(
         root: Path,
+        trackedOnly: Boolean = false,
         read: (String) -> Boolean = { true },
     ): List<String> {
         val stale = mutableListOf<String>()
-        Files.walkFileTree(
-            root,
-            object : SimpleFileVisitor<Path>() {
-                override fun preVisitDirectory(
-                    dir: Path,
-                    attrs: BasicFileAttributes,
-                ): FileVisitResult =
-                    if (dir != root && dir.fileName.toString() in skippedDirectories) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
 
-                override fun visitFile(
-                    file: Path,
-                    attrs: BasicFileAttributes,
-                ): FileVisitResult {
-                    val relative = root.relativize(file).toString().replace('\\', '/')
-                    if (file.fileName.toString().substringAfterLast('.') !in readExtensions || !read(relative)) return FileVisitResult.CONTINUE
-                    String(Files.readAllBytes(file), StandardCharsets.UTF_8).lineSequence().forEachIndexed { index, line ->
-                        sourcePath.findAll(line).map { it.value }.filterNot { "..." in it }.filterNot { names(root, it) }.forEach {
-                            stale += "$relative:${index + 1}: $it"
-                        }
-                    }
-                    return FileVisitResult.CONTINUE
+        fun inspect(relative: String) {
+            if (relative.substringAfterLast('.') !in readExtensions || !read(relative)) return
+            val file = root.resolve(relative)
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return
+            String(Files.readAllBytes(file), StandardCharsets.UTF_8).lineSequence().forEachIndexed { index, line ->
+                sourcePath.findAll(line).map { it.value }.filterNot { "..." in it }.filterNot { names(root, it) }.forEach {
+                    stale += "$relative:${index + 1}: $it"
                 }
-            },
-                )
+            }
+        }
+
+        if (trackedOnly) {
+            git(root, "ls-files", "-z").split('\u0000').filter { it.isNotEmpty() }.forEach(::inspect)
+        } else {
+            Files.walkFileTree(
+                root,
+                object : SimpleFileVisitor<Path>() {
+                    override fun preVisitDirectory(
+                        dir: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult =
+                        if (dir != root && dir.fileName.toString() in skippedDirectories) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
+
+                    override fun visitFile(
+                        file: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult {
+                        inspect(root.relativize(file).toString().replace('\\', '/'))
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+        }
         return stale.sorted()
     }
 
