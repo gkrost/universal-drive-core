@@ -169,6 +169,7 @@ one, wherever the scan and the plan ask the `exclude_patterns`.
   itself synced like any file.
 - An upload-only pass never downloads a rule file, so there the one in the sync root applies, also while its row
   waits for newer cloud content: the local side leads. A file that only the cloud's newer rules exclude is uploaded.
+  The pass warns once per rule file that it applies an older version, and `ignore check` says it on stderr.
   A rule file that is not here, or is here as a stub (empty or all zeros), still holds its folder back.
 
 **Never silent.** A held-back folder is logged as a WARN (at most once per rule file every 15 minutes), counted in
