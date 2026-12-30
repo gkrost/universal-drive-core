@@ -1693,18 +1693,6 @@ class Reconciler(
         }
     }
 
-    // A hash on both sides decides whether the bytes changed; without one the size and the modified time do. A
-    // folder has no content of its own.
-    private fun renamedContentChanged(
-        item: CloudItem,
-        old: SyncEntry,
-    ): Boolean =
-        when {
-            item.isFolder || old.isFolder -> false
-            item.hash != null && old.remoteHash != null -> item.hash != old.remoteHash
-            else -> item.size != old.remoteSize || item.modified != old.remoteModified
-        }
-
     private fun resolveLocal(remotePath: String): java.nio.file.Path = safeResolveLocal(syncRoot, remotePath)
 
     // archive#419: true only when [path] is provably absent on disk (a dangling symlink still counts as
@@ -1727,6 +1715,17 @@ class Reconciler(
         // archive#316: paths per state-database lookup; each call holds the database monitor, so keep it short
         // and far below SQLite's bound-parameter ceiling.
         const val ENTRY_LOOKUP_CHUNK = 500
+
+        // A hash on both sides decides whether the bytes changed; without one the size and the modified time do. A folder has no content.
+        internal fun renamedContentChanged(
+            item: CloudItem,
+            old: SyncEntry,
+        ): Boolean =
+            when {
+                item.isFolder || old.isFolder -> false
+                item.hash != null && old.remoteHash != null -> item.hash != old.remoteHash
+                else -> item.size != old.remoteSize || item.modified != old.remoteModified
+            }
 
         internal fun entriesByPathsChunked(
             db: StateDatabase,

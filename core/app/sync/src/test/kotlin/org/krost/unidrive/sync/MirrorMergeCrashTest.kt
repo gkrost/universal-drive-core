@@ -285,6 +285,42 @@ class MirrorMergeCrashTest {
             }
         }
 
+    /** [before] is synced; the row of /a's item after the merge of [after] must say whether its file here, still the old one, is the cloud's. */
+    private suspend fun assertHydratedAfterMerge(
+        expected: Boolean,
+        before: World.() -> Unit,
+        after: World.() -> List<CloudItem>,
+    ) {
+        for (chunk in listOf(1, 1_000)) {
+            val w = World(streaming = false).also(worlds::add)
+            w.deliver("cursor-1", w.file("/a", "a1"), w.file("/b", "b1"), w.file("/q", "q1"))
+            w.engine().syncOnce()
+            w.before()
+            w.deliver("cursor-2", *w.after().toTypedArray(), w.file("/q", "q1"))
+            val engine = w.engine(chunk)
+            var merged: Boolean? = null
+            engine.mirrorMerge.afterCommit = { merged = w.db.getEntryByRemoteId("id-/a")?.isHydrated }
+            engine.syncOnce()
+            assertEquals(expected, merged, "chunk of $chunk")
+        }
+    }
+
+    @Test
+    fun `a renamed and edited file waits for its content also when its new name had a file that reads the same`() =
+        runTest { assertHydratedAfterMerge(false, {}) { listOf(file("/b", "b1", id = "id-/a"), file("/c", "b1", id = "id-/b")) } }
+
+    @Test
+    fun `a renamed and edited file waits for its content also when the file that had its new name waits as well`() =
+        runTest {
+            assertHydratedAfterMerge(false, { db.upsertEntry(checkNotNull(db.getEntry("/b")).copy(isHydrated = false)) }) {
+                listOf(file("/b", "a2", 2, id = "id-/a"), file("/c", "b1", id = "id-/b"))
+            }
+        }
+
+    @Test
+    fun `guard - a renamed file whose content stayed does not wait for it`() =
+        runTest { assertHydratedAfterMerge(true, {}) { listOf(file("/b", "a1", 2, id = "id-/a"), file("/c", "b1", id = "id-/b")) } }
+
     @Test
     fun `an edit saved after the crash is kept beside the newer cloud version, not sent over it`() =
         runTest {
