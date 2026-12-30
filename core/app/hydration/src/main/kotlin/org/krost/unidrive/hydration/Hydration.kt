@@ -99,6 +99,12 @@ interface Hydration {
     suspend fun lastSynced(path: String): LastSyncedResult
     suspend fun list(prefix: String): ListResult
 
+    /** [list] for one page: with a [window] it may leave out entries, but none of the window's. */
+    suspend fun list(
+        prefix: String,
+        window: ListWindow?,
+    ): ListResult = list(prefix)
+
     /**
      * The one row [path] names (`hydration.stat`, gkrost/unidrive-cli#415), exactly as [list] answers it — the same
      * field names and shapes, so a client reads one row without listing its folder. [StatResult.Unknown] when there

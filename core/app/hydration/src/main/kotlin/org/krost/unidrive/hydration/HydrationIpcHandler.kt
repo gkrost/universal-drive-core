@@ -948,8 +948,9 @@ class HydrationIpcHandler(
         val prefix = request.string("prefix")?.let { requireLogicalPath(it) } ?: return reply(ok = false, error = "missing_prefix")
         val paging = ListPaging.of(request, prefix)
         if (paging is ListPaging.Refused) return reply(ok = false, error = paging.token)
-        return when (val r = hydration.list(prefix)) {
-            is ListResult.Ok -> (paging as? ListPaging.Page)?.reply(r) ?: serialiseListEntries(r.entries, r.complete, r.listedAtMs)
+        val page = paging as? ListPaging.Page
+        return when (val r = hydration.list(prefix, page?.window)) {
+            is ListResult.Ok -> page?.reply(r) ?: serialiseListEntries(r.entries, r.complete, r.listedAtMs)
             is ListResult.Failed -> reply(ok = false, error = r.error)
         }
     }

@@ -52,6 +52,7 @@ import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.changeStamp
+import org.krost.unidrive.sync.directChildrenPage
 import org.krost.unidrive.sync.model.RenameIntent
 import org.krost.unidrive.sync.model.ReplaceIntent
 import org.krost.unidrive.sync.model.replayWatermark
@@ -2707,7 +2708,9 @@ class HydrationImpl(
         return mount.contentMatchesLocal(real, localPath)
     }
 
-    override suspend fun list(prefix: String): ListResult {
+    override suspend fun list(prefix: String): ListResult = list(prefix, null)
+
+    override suspend fun list(prefix: String, window: ListWindow?): ListResult {
         // Normalise: "/" and "" both mean root; trailing slash equiv to no trailing slash.
         val normalised = prefix.trimEnd('/').let { if (it == "") "" else it }
         return try {
@@ -2715,7 +2718,10 @@ class HydrationImpl(
             // A path in a view lists the view (its references joined to the rows); the top level lists the views' roots too.
             views.listing(normalised, entryOf)?.let { return ListResult.Ok(it) }
             // gkrost/unidrive-cli#27: a folder the first scan has not brought in yet is read from the provider.
-            val rows = mount.listFolderLive(normalised) ?: stateDb.listDirectChildren(normalised)
+            val rows =
+                mount.listFolderLive(normalised)
+                    ?: window?.let { stateDb.directChildrenPage(normalised, it.after, it.atMost) }
+                    ?: stateDb.listDirectChildren(normalised)
             // gkrost/unidrive-cli#445: whether these rows are the whole folder, asked after the live listing above.
             val coverage = mount.listingCoverage(normalised)
             ListResult.Ok(
