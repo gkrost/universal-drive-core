@@ -308,7 +308,7 @@ class FolderRenameOrderTest {
     }
 
     @Test
-    fun `remote move out of a folder that is deleted too plans the local delete after the move`() {
+    fun `remote move out of a folder that is deleted too is planned with the delete, which runs once the file is out`() {
         // the mirror case: another device moved d1/x.txt into d3 and trashed d1. The delta carries the
         // file at its new path (same id) and a tombstone for d1; d1 itself is not matched to a move.
         trackedFolder("/d1")
@@ -350,7 +350,7 @@ class FolderRenameOrderTest {
                 localChanges = emptyMap(),
             )
 
-        assertEquals(listOf("move-local /d1/x.txt -> /d3/x.txt", "del-local /d1"), plan(actions))
+        assertEquals(listOf("del-local /d1", "move-local /d1/x.txt -> /d3/x.txt"), plan(actions))
     }
 
     // ---- engine level: a fake remote that trashes folders like the real one ------------------------------

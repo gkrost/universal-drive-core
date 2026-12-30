@@ -5,16 +5,12 @@ import org.krost.unidrive.sync.model.SyncAction
 internal fun sortReconcileActions(actions: List<SyncAction>): List<SyncAction> {
     // gkrost/unidrive-cli#723: a file replaced by a folder is a delete and a create at one path; the delete runs first.
     val foldersCreated = actions.filterIsInstance<SyncAction.CreateRemoteFolder>().mapTo(HashSet()) { it.path }
-    val sorted = actions.sortedWith(
+    return actions.sortedWith(
         compareBy(
             { if (it is SyncAction.DeleteRemote && it.path in foldersCreated) -1 else actionPriority(it) },
-            // archive#421: moves and deletes share a priority, and the depth key below is negative for a
-            // delete and positive for everything else, so every delete used to sort ahead of every
-            // move. A folder delete trashes the folder with whatever is still inside it, so a folder
-            // renamed d1 -> d2 (mkdir d2, del d1, move d1/x -> d2/x) lost the files its own moves
-            // still had to take out of d1 ("Folder not found: d1"), on every later sync too. Put all
-            // moves first; the deletes then run deepest first, children before their parent folder.
-            { if (it is SyncAction.DeleteLocal || it is SyncAction.DeleteRemote) 1 else 0 },
+            // archive#421: a folder delete takes what is still inside along, so the remote moves out of the folder run first, and the deletes deepest
+            // first. #1753: the local deletes run before the local moves; [LocalMoves] has taken out what stays by then.
+            ::orderInPriority,
             {
                 if (it is SyncAction.DeleteLocal || it is SyncAction.DeleteRemote) {
                     -it.path.count { c ->
@@ -27,27 +23,21 @@ internal fun sortReconcileActions(actions: List<SyncAction>): List<SyncAction> {
             { it.path },
         ),
     )
-    // #1758: a folder's local move needs its target free, so the folder creates below that target wait for it (for the deepest one).
-    return createsAfterFolderMoves(sorted)
 }
 
-private fun createsAfterFolderMoves(sorted: List<SyncAction>): List<SyncAction> {
-    val moveTo = sorted.filterIsInstance<SyncAction.MoveLocal>().filter { it.remoteItem.isFolder }.associateBy { it.path }
-    if (moveTo.isEmpty()) return sorted
-
-    fun targetAbove(action: SyncAction): String? {
-        if (action !is SyncAction.CreatePlaceholder || !action.remoteItem.isFolder) return null
-        return generateSequence(parentPath(action.path)) { parentPath(it) }.takeWhile { it.isNotEmpty() }.firstOrNull { it in moveTo }
+private fun orderInPriority(action: SyncAction): Int =
+    when (action) {
+        is SyncAction.DeleteLocal -> 1
+        is SyncAction.MoveLocal -> 2
+        is SyncAction.DeleteRemote -> 3
+        is SyncAction.CreatePlaceholder -> if (action.remoteItem.isFolder) 0 else 1
+        is SyncAction.CreateRemoteFolder, is SyncAction.MoveRemote -> 0
+        else -> 1
     }
-    val byTarget = sorted.groupBy(::targetAbove)
-    return byTarget[null].orEmpty().flatMap { action ->
-        if (moveTo[action.path] === action) listOf(action) + byTarget[action.path].orEmpty() else listOf(action)
-    }
-}
 
 private fun actionPriority(action: SyncAction): Int =
     when (action) {
-        is SyncAction.CreatePlaceholder -> if (action.remoteItem.isFolder) 0 else 2
+        is SyncAction.CreatePlaceholder -> 2
         is SyncAction.CreateRemoteFolder -> 0
         is SyncAction.UpdatePlaceholder -> 2
         is SyncAction.TouchMetadata -> 2

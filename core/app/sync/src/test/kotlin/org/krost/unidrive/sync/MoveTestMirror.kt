@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.testing.TestScratch
 import java.io.IOException
@@ -37,10 +38,20 @@ internal class MoveTestMirror(
     val db = StateDatabase(dbFile).also { it.initialize() }
     val cloud = java.util.TreeMap<String, String>()
     val sent = mutableListOf<String>()
+
+    /** Every upload the engine asked for, also one whose file was gone. */
+    val tried = mutableListOf<String>()
     private var passes = 0
+    private var held = emptyList<CloudItem>()
+
+    var forceDelete = false
+    var reason = SyncReason.MANUAL
 
     /** Counts the renames on disk that go through the engine's one primitive for them; [onMove] may throw before or after one. */
     var onMove: (from: String, to: String, done: Boolean) -> Unit = { _, _, _ -> }
+
+    /** The same for the deletes of what the cloud deleted, which then do not go to the trash. */
+    var onDelete: ((path: String, done: Boolean) -> Unit)? = null
 
     // Stands in for a process that dies: an Error passes every `catch (e: Exception)` of the engine, and the open batch is lost.
     class ProcessDied : Error("simulated process death")
@@ -55,6 +66,12 @@ internal class MoveTestMirror(
                 onMove(logical(source), logical(target), false)
                 super.moveLocal(source, target, replaceExisting)
                 onMove(logical(source), logical(target), true)
+            }
+
+            override fun deleteLocal(remotePath: String) {
+                onDelete?.invoke(remotePath, false)
+                super.deleteLocal(remotePath)
+                onDelete?.invoke(remotePath, true)
             }
         }
 
@@ -87,11 +104,13 @@ internal class MoveTestMirror(
                 syncPaths = scope,
                 excludePatterns = exclude,
                 propagateDeletes = true,
-            ).also(engine).syncOnce(dryRun = dryRun)
+                useTrash = onDelete == null,
+            ).also(engine).syncOnce(dryRun = dryRun, forceDelete = forceDelete, reason = reason)
         } finally {
             if (dryRun) state.close()
             cloud.clear()
             provider.files.forEach { (path, content) -> cloud[path] = String(content) }
+            tried += provider.uploadedPaths
             sent += provider.uploadedPaths.filter { it in provider.files }.map { "up $it" } + provider.deletedPaths.map { "del $it" } +
                 provider.movedPaths.map { "mv $it" } + provider.createdFolders.map { "mk $it" }
         }
@@ -104,10 +123,11 @@ internal class MoveTestMirror(
         assertEquals(emptyList(), sent, "the first sync sends nothing")
     }
 
-    /** The merge of [delta] is committed, and the pass dies before its first action. */
+    /** The merge of [delta] is committed, and the pass dies before its first action; with [rowsFollow] false, before the rows below a renamed folder follow it. */
     suspend fun passKilledAfterTheMerge(
         delta: List<CloudItem>,
         direction: SyncDirection = SyncDirection.BIDIRECTIONAL,
+        rowsFollow: Boolean = true,
         engine: SyncEngine.() -> Unit = {},
     ) {
         val dying =
@@ -119,7 +139,10 @@ internal class MoveTestMirror(
                 ) = throw ProcessDied()
             }
         try {
-            pass(delta, direction = direction, reporter = dying, engine = engine)
+            pass(delta, direction = direction, reporter = dying) {
+                engine()
+                if (!rowsFollow) mirrorMerge.afterCommit = { if (this@MoveTestMirror.db.pendingLocalMarks().isNotEmpty()) throw ProcessDied() }
+            }
         } catch (_: ProcessDied) {
             return
         }
@@ -128,11 +151,24 @@ internal class MoveTestMirror(
 
     /** From now on the cloud holds [items] and nothing else. */
     fun hold(items: List<CloudItem>) {
+        held = items.filterNot { it.deleted }
         cloud.clear()
         items.filter { !it.isFolder && !it.deleted }.forEach { cloud[it.path] = checkNotNull(it.hash).removePrefix("hash-") }
     }
 
-    suspend fun quietPasses(count: Int = 10) = repeat(count) { pass(emptyList()) }
+    suspend fun quietPasses(count: Int = 10) = repeat(count) { nextPass(emptyList()) }
+
+    /** After a delete the mirror could not place (#743) it asks for the whole cloud once, not for the [delta]. */
+    suspend fun nextPass(delta: List<CloudItem>) = pass(if (db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY) == "true") listing() else delta)
+
+    // What the cloud was given, and what the engine sent since: the fake makes an id of the path.
+    private fun listing(): List<CloudItem> {
+        val given = held.filter { it.isFolder || cloud[it.path] == checkNotNull(it.hash).removePrefix("hash-") }
+        val paths = given.mapTo(HashSet()) { it.path }
+        val sentSince = cloud.filterKeys { it !in paths }
+        val folders = sentSince.keys.flatMap { ancestors(it) }.distinct().filter { it !in paths }
+        return given + folders.map { cloudFolder(it, "id-$it") } + sentSince.map { (path, content) -> cloudFile(path, content, "id-$path") }
+    }
 
     fun write(
         path: String,

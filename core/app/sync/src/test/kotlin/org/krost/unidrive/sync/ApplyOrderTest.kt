@@ -92,7 +92,7 @@ class ApplyOrderTest {
     ) = SyncAction.MoveLocal(path = to, fromPath = from, remoteItem = item(to, isFolder))
 
     @Test
-    fun `only the folder creates below a folder move's target wait, each for the deepest move above it`() {
+    fun `local deletes come first, then the local moves, then every folder create, parents first`() {
         val plan =
             listOf(
                 create("/n/sub"), create("/n/sub/p/q"), create("/new"), create("/nn"), moveLocal("/z", "/a"),
@@ -100,16 +100,16 @@ class ApplyOrderTest {
             )
         val expected =
             listOf(
-                create("/new"), create("/nn"), moveLocal("/z", "/a"), moveLocal("/o", "/n"), create("/n/sub"),
-                moveLocal("/p", "/n/sub/p"), create("/n/sub/p/q"), SyncAction.DeleteLocal("/gone"),
+                SyncAction.DeleteLocal("/gone"), moveLocal("/z", "/a"), moveLocal("/o", "/n"), moveLocal("/p", "/n/sub/p"),
+                create("/new"), create("/nn"), create("/n/sub"), create("/n/sub/p/q"),
             )
         assertEquals(expected, sortReconcileActions(plan.shuffled(Random(1758))))
     }
 
     @Test
-    fun `a file move leaves the folder creates first`() {
+    fun `a file move comes before the folder it moves into is created`() {
         val plan = listOf(moveLocal("/x", "/new/x", isFolder = false), create("/new"), create("/new/x"))
-        assertEquals(listOf(create("/new"), create("/new/x"), moveLocal("/x", "/new/x", isFolder = false)), sortReconcileActions(plan))
+        assertEquals(listOf(moveLocal("/x", "/new/x", isFolder = false), create("/new"), create("/new/x")), sortReconcileActions(plan))
     }
 
     // archive#123: createFolderBatches feeds the bounded-concurrency create-folder run.

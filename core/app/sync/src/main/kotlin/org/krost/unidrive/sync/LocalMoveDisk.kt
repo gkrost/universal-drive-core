@@ -14,6 +14,7 @@ internal class LocalMoveDisk(
     private val syncRoot: Path,
     private val quietly: (from: String, to: String, move: () -> Unit) -> Unit,
     private val keepAside: (path: String, occupant: Path) -> Unit,
+    private val discard: (path: String) -> Unit,
 ) {
     private val changed = LinkedHashSet<Path>()
     var force: (Path) -> Unit = ::forceFolder
@@ -24,6 +25,16 @@ internal class LocalMoveDisk(
         row: SyncEntry,
         path: String,
     ): Boolean = !row.isFolder && Transfers.statBeforeUpload(resolved(path)) == (row.localMtime to row.localSize)
+
+    /** The unchanged file of a deleted item goes as by any other delete; one that was changed since is the user's. */
+    fun discardUnchanged(file: ReplacedFile) {
+        if (file.isFolder) removeEmptied(file.at) else if (isPresent(file.at) && Transfers.statBeforeUpload(resolved(file.at)) == (file.mtime to file.size)) discard(file.at)
+    }
+
+    private fun removeEmptied(path: String) {
+        val folder = resolved(path)
+        if (isRealFolder(folder) && Files.newDirectoryStream(folder).use { !it.iterator().hasNext() }) quietly(path, path) { Files.delete(folder) }
+    }
 
     /** Puts [from] at [to]: two folders are merged, and a file that is at [to] is kept beside it. */
     fun place(

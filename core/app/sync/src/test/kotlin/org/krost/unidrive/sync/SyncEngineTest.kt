@@ -418,8 +418,8 @@ class SyncEngineTest {
             assertEquals("cursor-2", db.getSyncState("delta_cursor"), "the cursor still advances")
             assertEquals("/new.txt", db.getEntryByRemoteId("id-doc")?.path)
             assertEquals(
-                PendingLocal.move("/old.txt"),
-                db.pendingLocalMarks().single { it.first.path == "/new.txt" }.second,
+                PendingLocal.move("/old.txt") to 1,
+                db.pendingLocalMarks().single { it.first.path == "/new.txt" }.second.let { PendingLocal.base(it) to PendingLocal.attempts(it) },
             )
 
             // Empty delta: the rename is not delivered again. The mark retries the local move.

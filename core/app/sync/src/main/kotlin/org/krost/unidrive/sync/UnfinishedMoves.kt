@@ -36,7 +36,7 @@ internal class UnfinishedMoves(
         row: SyncEntry,
         at: String,
         mark: String,
-    ) = hold(checkNotNull(row.remoteId), PendingLocal.attempts(mark), row.isFolder, at, row.path)
+    ) = hold(checkNotNull(row.remoteId), tries[row.remoteId] ?: PendingLocal.attempts(mark), row.isFolder, at, row.path)
 
     fun failed(
         row: SyncEntry,
@@ -164,12 +164,25 @@ internal fun StateDatabase.clearDeleteMark(path: String) {
     }
 }
 
+/** [leftOut]: no try failed, an exclude pattern or an ignore rule matches the new name. */
 class UnfinishedLocalMove(
     val from: String,
     val to: String,
     val attempts: Int,
+    val leftOut: Boolean = false,
 )
 
-fun StateDatabase.unfinishedLocalMoves(): List<UnfinishedLocalMove> =
-    pendingLocalMarks().mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.let { UnfinishedLocalMove(it, row.path, PendingLocal.attempts(mark)) } }
-        .filter { it.attempts > 0 }.sortedWith(compareBy({ -it.attempts }, { it.to }))
+fun StateDatabase.unfinishedLocalMoves(): List<UnfinishedLocalMove> {
+    val leftOut = leftOutMoves()
+    return openLocalMoves(leftOut).filter { it.attempts > 0 || it.leftOut }.sortedWith(compareBy({ -it.attempts }, { it.to }))
+}
+
+/** A renamed item that is at or below [path], or above it, and is not moved here yet: a command that goes by the path would meet another file there, or none. */
+fun StateDatabase.openLocalMoveAt(path: String): UnfinishedLocalMove? {
+    val at = path.trimEnd('/')
+    val covers = { one: String -> one == at || one.startsWith("$at/") || at.startsWith("$one/") }
+    return openLocalMoves(emptySet()).firstOrNull { covers(it.from) || covers(it.to) }
+}
+
+private fun StateDatabase.openLocalMoves(leftOut: Set<String>): List<UnfinishedLocalMove> =
+    pendingLocalMarks().mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.let { UnfinishedLocalMove(it, row.path, PendingLocal.attempts(mark), row.remoteId in leftOut) } }

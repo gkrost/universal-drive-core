@@ -63,7 +63,7 @@ class StreamedOldNameTakenTest {
         }
 
         private fun assertNoneCrossed(state: State) {
-            for ((path, id) in state.rows) contentOf[id]?.let { assertEquals(it, state.local[path], "streaming=$streaming: $path is in sync as $id; $state") }
+            for ((path, id) in state.rows) if (state.local[path] != "my edit") contentOf[id]?.let { assertEquals(it, state.local[path], "streaming=$streaming: $path is in sync as $id; $state") }
         }
 
         private fun state(sent: List<String>) =
@@ -111,8 +111,7 @@ class StreamedOldNameTakenTest {
     ) {
         val states = follow(synced, *pages, direction = direction, beforePage = beforePage)
         assertEquals(local.toSortedMap(), states.last().local)
-        // A new folder at an old name is created in the cloud once more, by both gathers: not the streaming's doing.
-        assertEquals(emptyList(), states.flatMap { it.sent }.filterNot { it == "mk /o" })
+        assertEquals(emptyList(), states.flatMap { it.sent })
     }
 
     private suspend fun Mirror.awaitLanded(
@@ -276,6 +275,7 @@ class StreamedOldNameTakenTest {
                     val states = follow(a, *pages.toTypedArray(), beforeDelta = { it.root.resolve("a").writeText("my edit"); mirror = it })
                     assertEquals(taker.hash!!.removePrefix("hash-"), String(mirror.cloud.getValue("/a")), "the cloud's /a")
                     assertEquals(1, states.last().local.values.count { it == "my edit" }, "${states.last()}")
+                    assertEquals("my edit", String(mirror.cloud.getValue("/b")), "it went up as the edit of its own file")
                 }
             }
         }
