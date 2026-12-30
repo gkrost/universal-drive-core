@@ -7,9 +7,9 @@ import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
- * Merges a gather into state.db, a large one in chunks with pauses for other writers ([ScanWriteBatch]), #1715. A chunk marks
- * its waiting rows itself: a row committed as in sync over old bytes sends the next local edit over the newer cloud version.
- * Items that move or replace another row share the last chunk: half a renamed folder reads as a deletion of the rest.
+ * Merges a gather into state.db, a large one in several transactions with pauses for other writers ([ScanWriteBatch]), #1715. Each
+ * marks its own waiting rows: a row committed as in sync over old bytes sends the next local edit over the newer cloud version.
+ * Items that move or replace another row share the last one: half a renamed folder reads as a deletion of the rest.
  */
 internal class MirrorMerge(
     private val db: StateDatabase,
@@ -36,21 +36,22 @@ internal class MirrorMerge(
         val aliases = gather.canonicalToLocalTop(changes)
         val waiting = awaiting.groupByTo(HashMap()) { it.second.id }
         val together = HashSet<String>()
-        var pausedAt = clock()
-        val parentsFirst = changes.entries.filterNot { it.value.deleted }.sortedBy { (path, _) -> path.count { it == '/' } }
-        for (chunk in parentsFirst.chunked(chunkRows)) {
+        val chunks = changes.entries.filterNot { it.value.deleted }.sortedBy { (path, _) -> path.count { it == '/' } }.chunked(chunkRows)
+        var next = 0
+        while (next < chunks.size) {
             db.batch {
-                val rows = db.getEntriesByRemoteIds(chunk.map { it.value.id })
-                val (alone, others) = chunk.partition { (path, item) -> touchesOnlyItsRow(path, item, rows[item.id]) }
-                others.mapTo(together) { it.key }
-                gather.updateRemoteEntries(alone.associate { it.key to it.value }, aliases, changes)
-                markAwaiting(alone.flatMap { waiting.remove(it.value.id).orEmpty() })
+                val since = clock()
+                do {
+                    val chunk = chunks[next++]
+                    val rows = db.getEntriesByRemoteIds(chunk.map { it.value.id })
+                    val (alone, others) = chunk.partition { (path, item) -> touchesOnlyItsRow(path, item, rows[item.id]) }
+                    others.mapTo(together) { it.key }
+                    gather.updateRemoteEntries(alone.associate { it.key to it.value }, aliases, changes)
+                    markAwaiting(alone.flatMap { waiting.remove(it.value.id).orEmpty() })
+                } while (next < chunks.size && clock() - since < holdMs)
             }
             afterCommit()
-            if (clock() - pausedAt >= holdMs) {
-                delay(ScanWriteBatch.YIELD_MS)
-                pausedAt = clock()
-            }
+            delay(ScanWriteBatch.YIELD_MS)
         }
         db.batch {
             gather.updateRemoteEntries(changes.filterKeys { it in together }, aliases, changes)

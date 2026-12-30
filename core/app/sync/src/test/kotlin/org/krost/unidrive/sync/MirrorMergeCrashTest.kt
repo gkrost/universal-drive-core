@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 /**
  * #1715: the mirror merges a large listing in several transactions, so a process can die with a part of it committed. The
  * delta cursor moves only at the end of a pass, so the next pass is delivered the same changes again: it must end where
- * an undisturbed pass ends. Every test runs with one row per chunk, so that every boundary between two rows is a crash point.
+ * an undisturbed pass ends. Every test runs with one row per transaction, so that every boundary between two rows is a crash point.
  *
  * Dying after the LAST transaction with a rename pending is not covered: that is the single transaction's own old gap (the
  * rows stand at the new path, the files at the old one, and the next pass reads the user moving them back).
@@ -48,7 +48,10 @@ class MirrorMergeCrashTest {
                 conflictPolicy = ConflictPolicy.KEEP_BOTH,
                 reporter = ProgressReporter.Silent,
                 streamingReconciliation = streaming,
-            ).also { it.mirrorMerge.chunkRows = chunk }
+            ).also {
+                it.mirrorMerge.chunkRows = chunk
+                it.mirrorMerge.holdMs = 0
+            }
 
         fun deliver(
             cursor: String,

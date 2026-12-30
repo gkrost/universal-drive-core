@@ -42,6 +42,7 @@ class MirrorMergeTest {
                 reporter = ProgressReporter.Silent,
             )
         engine.mirrorMerge.chunkRows = 10
+        engine.mirrorMerge.holdMs = 0
     }
 
     @AfterTest
@@ -85,16 +86,19 @@ class MirrorMergeTest {
         }
 
     @Test
-    fun `the merge stays out of the lock for a while once it has held it for the hold time`() =
+    fun `a transaction ends with the chunk that reaches the hold time, and a pause follows it`() =
         runTest {
             var now = 0L
-            engine.mirrorMerge.clock = { now }
+            val merged = mutableListOf<Pair<Long, Int>>()
             engine.mirrorMerge.holdMs = 1_000
-            engine.mirrorMerge.afterCommit = { now += 500 }
+            // Read at the start of a transaction and after each of its chunks.
+            engine.mirrorMerge.clock = { now.also { now += 500 } }
+            engine.mirrorMerge.afterCommit = { merged += currentTime to db.getEntryCount() }
 
-            engine.mirrorMerge.run(items(40), emptyList())
+            engine.mirrorMerge.run(items(50), emptyList())
 
-            assertEquals(2 * ScanWriteBatch.YIELD_MS, currentTime, "a pause after the second and the fourth chunk of 500 ms")
+            val pause = ScanWriteBatch.YIELD_MS
+            assertEquals(listOf(0L to 20, pause to 40, 2 * pause to 50, 3 * pause to 50), merged)
         }
 
     @Test
@@ -142,6 +146,7 @@ class MirrorMergeTest {
             try {
                 val merge = SyncEngine(provider, impatient, TestScratch.directory("mirror-merge-busy"), conflictPolicy = ConflictPolicy.KEEP_BOTH, reporter = ProgressReporter.Silent).mirrorMerge
                 merge.chunkRows = 10
+                merge.holdMs = 0
                 var commits = 0
                 merge.afterCommit = { if (++commits == 2) other.beginBatch() }
 
