@@ -33,6 +33,7 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFileAttributeView
 import java.security.DigestInputStream
+import java.security.DigestOutputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.HexFormat
@@ -150,10 +151,12 @@ class XtraEncryptedProvider(
         val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
             inner.download(remotePath, tmp)
-            decrypt(strategy, tmp, destination)
-            Files.size(destination)
+            withContext(Dispatchers.IO) {
+                decrypt(strategy, tmp, destination)
+                Files.size(destination)
+            }
         } finally {
-            Files.deleteIfExists(tmp)
+            withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(tmp) }
         }
     }
 
@@ -165,10 +168,12 @@ class XtraEncryptedProvider(
         val tmp = withContext(Dispatchers.IO) { XtraStaging.newFile() }
         try {
             inner.downloadById(remoteId, remotePath, tmp)
-            decrypt(strategy, tmp, destination)
-            Files.size(destination)
+            withContext(Dispatchers.IO) {
+                decrypt(strategy, tmp, destination)
+                Files.size(destination)
+            }
         } finally {
-            Files.deleteIfExists(tmp)
+            withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(tmp) }
         }
     }
 
@@ -186,7 +191,7 @@ class XtraEncryptedProvider(
             val receipt = withContext(PlaintextDigestUnused) { inner.downloadWithHash(remotePath, tmp, targetMtimeMillis) }
             decryptToDestination(strategy, tmp, destination, receipt, targetMtimeMillis)
         } finally {
-            Files.deleteIfExists(tmp)
+            withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(tmp) }
         }
     }
 
@@ -201,7 +206,7 @@ class XtraEncryptedProvider(
             val receipt = withContext(PlaintextDigestUnused) { inner.downloadByIdWithHash(remoteId, remotePath, tmp, targetMtimeMillis) }
             decryptToDestination(strategy, tmp, destination, receipt, targetMtimeMillis)
         } finally {
-            Files.deleteIfExists(tmp)
+            withContext(NonCancellable + Dispatchers.IO) { Files.deleteIfExists(tmp) }
         }
     }
 }
@@ -256,32 +261,34 @@ private suspend fun decryptToDestination(
     destination: Path,
     receipt: DownloadReceipt,
     targetMtimeMillis: Long?,
-): DownloadReceipt {
-    decrypt(strategy, encryptedFile, destination)
-    // The mtime the inner provider applied to its staged ciphertext does not survive the decryption (the plaintext lands
-    // in a fresh file), so the wrapper applies the target itself; the mirror restores it only if the receipt says it
-    // was not.
+): DownloadReceipt = withContext(Dispatchers.IO) {
+    val digest = MessageDigest.getInstance("SHA-256")
+    decrypt(strategy, encryptedFile, destination, digest)
+    // The mtime the inner provider applied to its staged ciphertext does not survive the decryption (a fresh file), so the
+    // wrapper applies the target itself; the mirror restores it only if the receipt says it was not.
     if (targetMtimeMillis != null) Files.setLastModifiedTime(destination, FileTime.fromMillis(targetMtimeMillis))
     val size = Files.size(destination)
-    return receipt.copy(
+    receipt.copy(
         bytesWritten = size,
-        plaintextSha256 = sha256Of(destination),
+        plaintextSha256 = HexFormat.of().formatHex(digest.digest()),
         stagedSize = size,
         stagedMtimeMillis = Files.getLastModifiedTime(destination).toMillis(),
         mtimeAppliedBeforePlacement = true,
     )
 }
 
+// Reads, decrypts, writes and syncs the whole file: call it on Dispatchers.IO (#1713). [digest] takes the plaintext as it is written.
 private suspend fun decrypt(
     strategy: XtraEncryptionStrategy,
     encryptedFile: Path,
     destination: Path,
+    digest: MessageDigest? = null,
 ) {
     FileInputStream(encryptedFile.toFile()).use { input ->
         val header = validHeaderFor(strategy, XtraHeader.read(input), encryptedFile.toString())
         val fileKey = unwrapOrRefuse(strategy, header, encryptedFile)
         try {
-            decryptStaged(strategy, input, fileKey, header, destination, encryptedFile)
+            decryptStaged(strategy, input, fileKey, header, destination, encryptedFile, digest)
         } finally {
             // The key's last use is the decrypt (the AES-GCM strategy hands it to SecretKeySpec, which copies).
             fileKey.fill(0)
@@ -362,6 +369,7 @@ private suspend fun decryptStaged(
     header: XtraHeader.ReadResult.Valid,
     destination: Path,
     encryptedFile: Path,
+    digest: MessageDigest?,
 ) {
     val absolute = destination.toAbsolutePath()
     Files.createDirectories(absolute.parent)
@@ -369,7 +377,7 @@ private suspend fun decryptStaged(
     try {
         createOwnerOnlyStagingFile(staging)
         FileOutputStream(staging.toFile()).use { out ->
-            strategy.decrypt(input, out, fileKey, header.iv, header.bytes)
+            strategy.decrypt(input, if (digest == null) out else DigestOutputStream(out, digest), fileKey, header.iv, header.bytes)
             out.fd.sync()
         }
         takePreviousPermissions(absolute, staging)
@@ -418,16 +426,6 @@ private fun dropStaging(
     val held = runCatching { Files.size(staging) > 0L }.getOrDefault(false)
     runCatching { Files.deleteIfExists(staging) }.exceptionOrNull()?.let(failure::addSuppressed)
     if (held) StagingDrops.dropped(destination) // a streamed read may hold plaintext of this attempt
-}
-
-private fun sha256Of(file: Path): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    FileInputStream(file.toFile()).use { input ->
-        val buf = ByteArray(65536)
-        var n: Int
-        while (input.read(buf).also { n = it } != -1) digest.update(buf, 0, n)
-    }
-    return HexFormat.of().formatHex(digest.digest())
 }
 
 // A plain file under X-tra: the same bytes answer the same on every attempt, so it is a content refusal the engines
