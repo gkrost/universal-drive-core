@@ -191,6 +191,46 @@ class FreedFileSizeChangeTest {
     @Test
     fun `an already freed stub is not sent by apply after refresh`() = applyAfterRefresh(streaming = false, ::freedByAnOlderFree)
 
+    // The cloud's size was not the local one when the older `free` ran (a provider that stores another size than was sent).
+    private fun freedByAnOlderFreeAtTheCloudsSize() {
+        freedByAnOlderFree()
+        db.upsertEntry(db.getEntry("/f.txt")!!.copy(localSize = 5L))
+    }
+
+    @Test
+    fun `an already freed stub of the cloud's size is not sent over the cloud's file`() =
+        uploadOnlyAfterChange(streaming = false, ::freedByAnOlderFreeAtTheCloudsSize)
+
+    @Test
+    fun `an already freed stub of the cloud's size is not sent over the cloud's file with the streaming listing`() =
+        uploadOnlyAfterChange(streaming = true, ::freedByAnOlderFreeAtTheCloudsSize)
+
+    @Test
+    fun `an already freed stub of the cloud's size is not sent by apply after refresh`() =
+        applyAfterRefresh(streaming = false, ::freedByAnOlderFreeAtTheCloudsSize)
+
+    @Test
+    fun `guard - free leaves a file alone that waits for a changed cloud version`() {
+        for (refresh in listOf(true, false)) {
+            tearDown()
+            setUp()
+            Files.writeString(root.resolve("f.txt"), "original bytes")
+            pass()
+            cloudChanges()
+            pass(if (refresh) SyncDirection.BIDIRECTIONAL else SyncDirection.UPLOAD, refresh = refresh)
+            free()
+            assertEquals("original bytes", Files.readString(root.resolve("f.txt")))
+        }
+    }
+
+    @Test
+    fun `guard - status --pending records nothing about an already freed stub`() {
+        freedByAnOlderFree()
+        val row = db.getEntry("/f.txt")
+        assertEquals(0, CommandLine(Main()).execute("-c", config.toString(), "-p", "test", "status", "--pending"))
+        assertEquals(row, db.getEntry("/f.txt"))
+    }
+
     @Test
     fun `free records the stub's own time and size`() {
         uploadedThenFreed()

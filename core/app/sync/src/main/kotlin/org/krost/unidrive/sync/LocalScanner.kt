@@ -140,6 +140,21 @@ class LocalScanner(
         return size == 0L || attrs.size() != size || attrs.lastModifiedTime().toMillis() != entry.localMtime
     }
 
+    private fun hasRecordedStats(
+        attrs: BasicFileAttributes,
+        entry: SyncEntry,
+    ): Boolean = attrs.size() == entry.localSize && attrs.lastModifiedTime().toMillis() == entry.localMtime
+
+    // The size of the zeros an older `free` left under the stats of the file they replaced. A row without stats gets none (#742).
+    private fun mayBeUnrecordedStub(
+        attrs: BasicFileAttributes,
+        entry: SyncEntry,
+    ): Boolean {
+        val size = attrs.size()
+        if (size == 0L || entry.localMtime == null || entry.localSize == null || hasRecordedStats(attrs, entry)) return false
+        return size == entry.localSize || size == entry.remoteSize
+    }
+
     // Files.exists is false also when the answer is "permission denied" or an I/O error. Only a path that is provably
     // not there is deleted; when the file system cannot tell, the row is left as it is.
     private fun provablyMissing(
@@ -392,6 +407,16 @@ class LocalScanner(
                         }
                     } else if (entry.remoteId != null &&
                         !entry.isFolder &&
+                        mayBeUnrecordedStub(fileAttrs, entry) &&
+                        isAllZero(file.also { writes.release() }) // a read of the whole stub: not with the write lock held
+                    ) {
+                        // #1801: recorded once, so that later scans judge it by its stats and do not read it again.
+                        writes.upsertIfCurrent(relativePath, entry) {
+                            it!!.copy(localMtime = fileAttrs.lastModifiedTime().toMillis(), localSize = fileAttrs.size())
+                        }
+                    } else if (entry.remoteId != null &&
+                        !entry.isFolder &&
+                        !hasRecordedStats(fileAttrs, entry) &&
                         holdsUserBytes(file, fileAttrs, entry)
                     ) {
                         // Not hydrated, yet the file holds real bytes: the user saved into the
