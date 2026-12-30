@@ -23,7 +23,8 @@ internal class OneWayMirror(private val streaming: Boolean, private val policy: 
     val root: Path = TestScratch.directory("one-way")
     private val data = TestScratch.directory("one-way-data")
     val db = StateDatabase(data.resolve("state.db")).also { it.initialize() }
-    val log = ConflictLog(data.resolve("conflicts.jsonl"), data.resolve("backups"))
+    /** A new one for every pass, as after a restart. */
+    val log get() = ConflictLog(data.resolve("conflicts.jsonl"), data.resolve("backups"))
     val trash = TrashManager(root)
     val cloud = sortedMapOf<String, String>()
     var exclude = emptyList<String>()

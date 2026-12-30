@@ -28,6 +28,7 @@ internal class WaitingConflicts(
         val left = kept.filterIsInstance<SyncAction.Conflict>().filterNot(settles)
         val now = if (left.isEmpty()) kept else kept - left.toSet()
         val done = if (refresh) now.filterNotTo(HashSet()) { it is SyncAction.Conflict } else now.toHashSet()
+        lastEntries(left) // reads the log before the write transaction, not in it
         db.batch {
             for (action in plan) if (action !in done) rememberDelete(action, delivered)
             leave(left, dryRun)
@@ -40,7 +41,7 @@ internal class WaitingConflicts(
         dryRun: Boolean = false,
     ) {
         if (conflicts.isEmpty()) return
-        val reported = conflictLog?.recent(Int.MAX_VALUE)?.asReversed()?.associateBy { it.path }.orEmpty()
+        val reported = lastEntries(conflicts)
         for (conflict in conflicts) {
             val item = checkNotNull(conflict.remoteItem)
             if (item.deleted) rememberDelete(conflict, emptyMap()) else markWaiting(conflict.path, item)
@@ -49,6 +50,8 @@ internal class WaitingConflicts(
             warn(textFor(conflict, item))
         }
     }
+
+    private fun lastEntries(conflicts: List<SyncAction.Conflict>) = conflictLog?.latest(conflicts.map { it.path }).orEmpty()
 
     // A delete is delivered once. Another item may have taken the path, and its row must not get the mark.
     private fun rememberDelete(
