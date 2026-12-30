@@ -29,6 +29,8 @@ internal class PlannedMoves(
 
     /** The paths whose file, as the scan saw it, belongs to an item that is not there any more. */
     val left = HashSet<String>()
+
+    val goneWithFolder = HashSet<String>()
     var movedRows = false
         private set
 
@@ -40,6 +42,7 @@ internal class PlannedMoves(
     ) {
         deleted.clear()
         left.clear()
+        goneWithFolder.clear()
         val before = db.getEntriesByRemoteIds(moving.values.map { it.id })
         val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
         movedRows = renames
@@ -72,6 +75,7 @@ internal class PlannedMoves(
             marks[id]?.takeIf { PendingLocal.placeOf(it) == null }?.let { db.setPendingLocal(row.path, it) }
         }
         markPlaces(now, was, marks, roots)
+        if (renames) disown(replaced, affected.keys, alive)
     }
 
     private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
@@ -91,6 +95,20 @@ internal class PlannedMoves(
             }
             db.upsertEntry(row.copy(path = path), keepMarks = true)
             marks[row.remoteId]?.let { db.setPendingLocal(path, it) }
+        }
+    }
+
+    private fun disown(
+        replaced: Collection<SyncEntry>,
+        known: Set<String>,
+        alive: Set<String>,
+    ) {
+        for (folder in replaced) {
+            if (!folder.isFolder || db.getEntry(folder.path)?.remoteId !in known || db.getEntryByRemoteId(checkNotNull(folder.remoteId)) != null) continue
+            for (row in db.getEntriesByPrefix(folder.path + "/")) if (row.remoteId in known && row.remoteId !in alive && db.pendingLocalMarkAt(row.path)?.let(PendingLocal::isDelete) != true) {
+                goneWithFolder += checkNotNull(row.remoteId)
+                db.oweDelete(row)
+            }
         }
     }
 
