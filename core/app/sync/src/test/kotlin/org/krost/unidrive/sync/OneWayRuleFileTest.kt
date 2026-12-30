@@ -38,6 +38,7 @@ class OneWayRuleFileTest {
         vararg items: CloudItem,
         content: Map<String, String> = emptyMap(),
         downloadsFail: Boolean = false,
+        policy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
         times: Int = 1,
     ): Pass =
         runBlocking {
@@ -56,7 +57,7 @@ class OneWayRuleFileTest {
                     provider = provider,
                     db = db,
                     syncRoot = root,
-                    conflictPolicy = ConflictPolicy.KEEP_BOTH,
+                    conflictPolicy = policy,
                     reporter = reporter,
                     syncDirection = direction,
                     mirrorIgnore = settings,
@@ -182,6 +183,60 @@ class OneWayRuleFileTest {
     @Test
     fun `a download-only pass still holds the folder back until the changed rule file is downloaded`() =
         assertStillWaits(SyncDirection.DOWNLOAD)
+
+    private fun downloadedAfterBothEdited(rule: String = "/.unidrive.ignore"): List<String> {
+        val policy = ConflictPolicy.LAST_WRITER_WINS
+        val dir = rule.substringBeforeLast('/')
+        if (dir.isNotEmpty()) {
+            Files.createDirectories(root.resolve(dir.drop(1)))
+            pass(SyncDirection.BIDIRECTIONAL, folder(dir))
+        }
+        sync(rule, "*.tmp\n", 0, SyncDirection.BIDIRECTIONAL)
+        write(rule.drop(1), "*.mine\n")
+        val names = listOf("$dir/new.mine", "$dir/new.other", "$dir/new.txt")
+        val content = names.associateWith { "new" } + (rule to "*.other\n")
+        pass(SyncDirection.DOWNLOAD, file(rule, "*.other\n", 60), content = content, policy = policy)
+        val later =
+            pass(
+                SyncDirection.DOWNLOAD,
+                *names.map { file(it, "new", 90) }.toTypedArray(),
+                content = content,
+                policy = policy,
+            )
+        assertEquals(emptyList(), later.heldBack)
+        assertEquals("*.mine\n", Files.readString(root.resolve(rule.drop(1))))
+        return names.filter { Files.exists(root.resolve(it.drop(1))) }
+    }
+
+    @Test
+    fun `a download-only pass applies a waiting rule file that was edited here`() =
+        assertEquals(listOf("/new.other", "/new.txt"), downloadedAfterBothEdited())
+
+    @Test
+    fun `a download-only pass applies a waiting gitignore that was edited here`() {
+        settings = IgnoreSettings(honorGitignore = true)
+        assertEquals(listOf("/new.other", "/new.txt"), downloadedAfterBothEdited("/.gitignore"))
+    }
+
+    @Test
+    fun `a download-only pass applies a subfolder's waiting rule file that was edited here`() =
+        assertEquals(listOf("/sub/new.other", "/sub/new.txt"), downloadedAfterBothEdited("/sub/.unidrive.ignore"))
+
+    private fun assertDownloadOnlyHeldWithStub(stub: ByteArray) {
+        sync("/.unidrive.ignore", "*.tmp\n", 0, SyncDirection.BIDIRECTIONAL)
+        sync("/.unidrive.ignore", "*.other\n", 60, SyncDirection.UPLOAD)
+        Files.write(root.resolve(".unidrive.ignore"), stub)
+        val result = pass(SyncDirection.DOWNLOAD, file("/new.txt", "new", 90), content = mapOf("/new.txt" to "new"), downloadsFail = true)
+        assertEquals(listOf("/"), result.heldBack)
+        assertTrue(!Files.exists(root.resolve("new.txt")))
+    }
+
+    @Test
+    fun `a download-only pass holds the folder back for a waiting rule file that is an empty stub`() = assertDownloadOnlyHeldWithStub(ByteArray(0))
+
+    @Test
+    fun `a download-only pass holds the folder back for a waiting rule file that is a zero-filled stub`() =
+        assertDownloadOnlyHeldWithStub(ByteArray(6))
 
     private fun rulesEditedInTheCloud(times: Int): Pass {
         sync("/.unidrive.ignore", "*.tmp\n", 0, SyncDirection.BIDIRECTIONAL)

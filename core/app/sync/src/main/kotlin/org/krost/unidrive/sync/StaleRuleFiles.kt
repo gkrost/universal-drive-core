@@ -45,6 +45,13 @@ fun olderRulesText(path: String): String =
     "The ignore file $path has a newer version in the cloud. An upload-only sync does not download it and applies the older one here, " +
         "so files that only the newer rules exclude are uploaded. Run a normal sync to get it."
 
+internal fun holdsRuleEdit(
+    row: SyncEntry?,
+    local: Path?,
+): Boolean =
+    row != null && local != null && holdsRules(local) &&
+        holdsUserBytes(local, Files.readAttributes(local, java.nio.file.attribute.BasicFileAttributes::class.java), row)
+
 // The file still has the mtime and size the row recorded: what the scan reads as unchanged.
 private fun localIsRowBaseline(
     local: Path,
