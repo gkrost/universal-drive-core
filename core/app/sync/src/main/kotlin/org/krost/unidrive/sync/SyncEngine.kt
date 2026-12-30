@@ -267,7 +267,8 @@ open class SyncEngine(
         ExcludePatterns.accepted(
             (SyncConfig.DEFAULT_EXCLUDE_PATTERNS + excludePatterns).distinct(),
         )
-    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, ::markAwaitingContent) }
+    private val plannedMoves by lazy { PlannedMoves(db, placeholder, syncRoot) }
+    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
     // reports deleted, or whose path is now a folder, does not count as being in the cloud.
     @Volatile
@@ -792,6 +793,14 @@ open class SyncEngine(
         }
     }
 
+    private fun finishPlannedMoves(scope: List<String>): Boolean {
+        plannedMoves.held = isSyncRootEffectivelyEmpty()
+        if (plannedMoves.held) return false
+        return plannedMoves.finish({ reconciler.unappliedRemoteChanges.skip(it, scope) }) { from, to, move ->
+            withEchoSuppression(from) { withEchoSuppression(to, move) }
+        }
+    }
+
     private suspend fun doSyncOnce(
         dryRun: Boolean,
         forceDelete: Boolean,
@@ -992,6 +1001,7 @@ open class SyncEngine(
         } else {
             java.nio.file.Files.createDirectories(syncRoot)
         }
+        val movesLeft = !dryRun && syncDirection != SyncDirection.UPLOAD && finishPlannedMoves(runScope)
 
         applyScopeTransition()
 
@@ -1045,7 +1055,7 @@ open class SyncEngine(
         val allRemoteChanges: Map<String, CloudItem>
         // A dry-run always takes the accumulate-then-reconcile path: streaming dispatches transfers from
         // inside the gather, which a preview must never do.
-        val streamingViable = streamingReconciliation && !skipRemoteGather && !shrinkGateMayApply
+        val streamingViable = streamingReconciliation && !skipRemoteGather && !shrinkGateMayApply && !movesLeft
         // The mirror's rules ask whether the cloud holds a rule file this computer does not. On a streaming
         // pass that question is asked by the local scan, which otherwise runs before the listing exists and
         // would cache "no rule file" for the whole pass. Hold the scan until the listing is published.
@@ -2749,7 +2759,7 @@ open class SyncEngine(
         } else {
             db.upsertEntry(entry)
         }
-        if (item.isFolder) db.clearPendingLocal(action.path)
+        if (item.isFolder) plannedMoves.landed(action.path)
         // The kept edit of a download goes up in this pass, as applyDownload's does; the next scan uploads any other.
         keptLocalEdit?.takeIf { syncDirection != SyncDirection.DOWNLOAD }?.let { uploadKeptLocalEdit(it, item.path.substringBeforeLast('/')) }
     }
@@ -2975,8 +2985,7 @@ open class SyncEngine(
             // #567: the row is committed off the event loop, with the commits of the transfers beside it; this call
             // returns only once it is durable, as the plain upsert did. The placement's statistics row shares that commit (#1714).
             transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)) { db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) }
-            // The bytes of a renamed item are at the row's path: the failed local move this mark remembers is made up.
-            if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) db.clearPendingLocal(action.path)
+            if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) plannedMoves.landed(action.path)
             auditLog?.emit(
                 action = "Download",
                 path = action.path,
@@ -3460,6 +3469,7 @@ open class SyncEngine(
     }
 
     private fun applyMoveLocal(action: SyncAction.MoveLocal) {
+        if (plannedMoves.keeps(action.path)) return
         val oldLocal = placeholder.resolveLocal(action.fromPath)
         val newLocal = placeholder.resolveLocal(action.path)
         // archive#424: updateRemoteEntries re-keys a renamed item's row to its new path (by remote id) before
