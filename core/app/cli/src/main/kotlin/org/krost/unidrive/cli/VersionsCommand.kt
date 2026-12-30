@@ -85,8 +85,10 @@ class VersionsRestoreCommand : Callable<Int> {
         val config = parent.parent.loadSyncConfig()
         val manager = VersionManager(config.syncRoot)
         val instant = Instant.parse(timestamp)
-        if (manager.restore(path, instant)) {
+        var kept: Instant? = null
+        if (manager.restore(path, instant) { kept = it }) {
             println("Restored: $path (version $timestamp)")
+            kept?.let { println("  The file that was there is kept as version $it") }
             return 0
         }
         System.err.println("Version not found: $path @ $timestamp")

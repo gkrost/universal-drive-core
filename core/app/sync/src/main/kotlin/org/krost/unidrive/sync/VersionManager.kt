@@ -85,6 +85,7 @@ class VersionManager(
     fun restore(
         relativePath: String,
         timestamp: Instant,
+        onKept: (Instant) -> Unit = {},
     ): Boolean {
         val normalized = engineRelative(relativePath)
         val dest = safeResolveLocal(syncRoot, normalized)
@@ -92,7 +93,9 @@ class VersionManager(
         val versionFile = versionFolder(dest).resolve(tsDir)
         if (!versionFile.exists()) return false
         dest.parent.createDirectories()
-        Files.copy(versionFile, dest, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        placeKeepingCurrent(versionFile, dest) {
+            onKept(checkNotNull(UtcSecondStamp.decode(checkNotNull(snapshot(normalized)).name)))
+        }
         return true
     }
 

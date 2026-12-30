@@ -106,10 +106,12 @@ class ConflictsRestoreCommand : Runnable {
 
         val entry = backups.first() // most recent
         val profile = conflictsCmd.parent.resolveCurrentProfile()
-        val target = log.restore(entry, profile.syncRoot)
+        var kept: ConflictLog.Entry? = null
+        val target = log.restore(entry, profile.syncRoot) { kept = it }
         println("Restored: $path")
         println("  From backup: ${entry.backupFile} (${entry.timestamp.take(19)})")
         println("  Written to: $target")
+        kept?.let { println("  The file that was there is kept as backup: ${it.backupFile}") }
     }
 }
 
