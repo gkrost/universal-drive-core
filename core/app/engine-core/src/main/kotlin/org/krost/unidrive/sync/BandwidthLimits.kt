@@ -18,7 +18,6 @@ data class BandwidthLimits(
     /** The cap the downloads run at, their own or the shared one; null = none. */
     val download: Int? get() = capOf(downloadKib ?: sharedKib)
 
-    /** [download] for the uploads. */
     val upload: Int? get() = capOf(uploadKib ?: sharedKib)
 
     fun pacers(): BandwidthPacers {
