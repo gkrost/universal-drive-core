@@ -1671,10 +1671,9 @@ class InternxtProvider(
         suspend fun singlePartUploadEntry(): org.krost.unidrive.internxt.model.BucketEntry =
             retryShardCommit(
                 onMissingUploadSession = {
-                    // A 409 plus a successful Drive listing with no matching entry proves this
-                    // Bridge session cannot be finished. Preserve the pinned ciphertext/index,
-                    // but forget the shard session so the one bounded recovery starts and PUTs a
-                    // fresh shard instead of replaying finish against the missing UUID.
+                    // A 409 plus a successful Drive listing with no matching entry proves this Bridge session cannot be finished. Preserve the pinned
+                    // ciphertext/index, but forget the shard session so the one bounded recovery starts and PUTs a fresh shard instead of replaying
+                    // finish against the missing UUID.
                     // The shard is PUT from the staged file again: the record resumed at PUT_DONE is hashed here, not up front (#1776).
                     if (currentTomb === hashWhereRead && !withContext(Dispatchers.IO) { currentTomb.vouchesFor(tempFile) }) {
                         LogPath.info(log, "discarding upload tombstone for {} (re-encrypt required: the staged .enc is not the record's where the lost session PUTs the shard again — rotating indexBytes)", LogPath.hashed(tombKey))
