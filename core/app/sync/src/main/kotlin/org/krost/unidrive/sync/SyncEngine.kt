@@ -2366,6 +2366,7 @@ open class SyncEngine(
                 // safeAccumulator for the engine's final Pass 1 / Pass 2 sweep.
                 val consumerJob =
                     launch {
+                        val movedFolders = HashSet<String>()
                         for (pageSlice in pageChannel) {
                             withdrawals.apply(pageSlice.withdrawn, pageSlice.slice, safeAccumulator, accumulatedOnce, sentToExecutor, buffer) { reconciler.remoteToLocal(it, pageSlice.stableRemoteTopLevelNames) }
                             if (pageSlice.slice.isEmpty()) continue
@@ -2381,7 +2382,7 @@ open class SyncEngine(
                                 )
                             val safeNow = buffer.classify(pageActions)
                             safeNow.filterTo(safeAccumulator) { accumulatedOnce.add(it) }
-                            for (action in streamableNow(safeNow)) {
+                            for (action in streamableNow(safeNow, movedFolders)) {
                                 if (action is SyncAction.DownloadContent || action is SyncAction.Upload) {
                                     // archive#200(b): a NEW-local upload must NOT dispatch mid-gather —
                                     // enumeration completeness isn't known until scan-end. It stays in

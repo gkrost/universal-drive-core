@@ -1,6 +1,8 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.model.SyncAction
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -74,6 +76,40 @@ class ApplyOrderTest {
     fun `a stable list with no dependencies is returned unchanged`() {
         val input = listOf(mkdir("/a"), mkdir("/b"), mkdir("/c"))
         assertEquals(input, topologicalApplyOrder(input), "independent mkdirs keep input order")
+    }
+
+    private fun item(
+        path: String,
+        isFolder: Boolean = true,
+    ) = CloudItem("id-$path", path.substringAfterLast('/'), path, 0, isFolder, null, null, null, null)
+
+    private fun create(path: String) = SyncAction.CreatePlaceholder(path, item(path), shouldHydrate = false)
+
+    private fun moveLocal(
+        from: String,
+        to: String,
+        isFolder: Boolean = true,
+    ) = SyncAction.MoveLocal(path = to, fromPath = from, remoteItem = item(to, isFolder))
+
+    @Test
+    fun `only the folder creates below a folder move's target wait, each for the deepest move above it`() {
+        val plan =
+            listOf(
+                create("/n/sub"), create("/n/sub/p/q"), create("/new"), create("/nn"), moveLocal("/z", "/a"),
+                moveLocal("/o", "/n"), moveLocal("/p", "/n/sub/p"), SyncAction.DeleteLocal("/gone"),
+            )
+        val expected =
+            listOf(
+                create("/new"), create("/nn"), moveLocal("/z", "/a"), moveLocal("/o", "/n"), create("/n/sub"),
+                moveLocal("/p", "/n/sub/p"), create("/n/sub/p/q"), SyncAction.DeleteLocal("/gone"),
+            )
+        assertEquals(expected, sortReconcileActions(plan.shuffled(Random(1758))))
+    }
+
+    @Test
+    fun `a file move leaves the folder creates first`() {
+        val plan = listOf(moveLocal("/x", "/new/x", isFolder = false), create("/new"), create("/new/x"))
+        assertEquals(listOf(create("/new"), create("/new/x"), moveLocal("/x", "/new/x", isFolder = false)), sortReconcileActions(plan))
     }
 
     // archive#123: createFolderBatches feeds the bounded-concurrency create-folder run.

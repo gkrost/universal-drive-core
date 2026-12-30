@@ -10,12 +10,18 @@ import org.krost.unidrive.sync.model.SyncEntry
  * content at the new name, as the buffered gather plans it. The move runs in Pass 1, after the gather: a download
  * streamed now would land first, and the move would find its destination taken. A download to a name a move of the
  * same slice fills, or to a name below a folder such a move fills (the folder's move carries its children), is left
- * for Pass 2, which runs after the moves.
+ * for Pass 2, which runs after the moves. [movedFolders] carries the folder moves' targets over to the gather's later
+ * slices (#1758): a new file below one may come pages after the rename.
  */
-internal fun streamableNow(safeNow: List<SyncAction>): List<SyncAction> {
-    val moveTargets = safeNow.mapNotNullTo(HashSet()) { (it as? SyncAction.MoveLocal)?.path }
-    if (moveTargets.isEmpty()) return safeNow
-    return safeNow.filterNot { it is SyncAction.DownloadContent && fillsOrBelow(it.path, moveTargets) }
+internal fun streamableNow(
+    safeNow: List<SyncAction>,
+    movedFolders: MutableSet<String>,
+): List<SyncAction> {
+    val moves = safeNow.filterIsInstance<SyncAction.MoveLocal>()
+    moves.filter { it.remoteItem.isFolder }.mapTo(movedFolders) { it.path }
+    val moveTargets = moves.mapTo(HashSet()) { it.path }
+    if (moveTargets.isEmpty() && movedFolders.isEmpty()) return safeNow
+    return safeNow.filterNot { it is SyncAction.DownloadContent && (fillsOrBelow(it.path, moveTargets) || fillsOrBelow(it.path, movedFolders)) }
 }
 
 private fun fillsOrBelow(
