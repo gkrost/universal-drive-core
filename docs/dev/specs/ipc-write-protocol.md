@@ -128,6 +128,14 @@ code. Request/reply byte shapes are pinned by the golden corpus under
   dropping) until no connection holds it, so a repeated close from the
   client whose handle is already gone cannot find the other one. A close
   that finds nothing anywhere still answers ok.
+- A file another device renames while a handle is open on it stays that handle's
+  file (#1759). An `open_write` with the handle's id that still names an earlier
+  path of the file writes to the file where it is now; the reply's `cache_path` and
+  the events name the new path, and a file that has the old name by then is not
+  touched. When the cache copy could not follow the rename (something else is at its
+  new place), the write answers `unknown_path` and the bytes stay in the old cache
+  copy. Without a handle an old path is `unknown_path`, as for any verb, or names
+  the file that is there now. `open_write_begin` opens by name, so it always does.
 - Daemon-issued ids. `hydration.open_write` and `hydration.create` sent
   WITHOUT `handle_id` make the daemon issue the id, and the ok reply carries
   it: `{"ok":true,"cache_path":...,"handle_id":"dh-<run>-<n>"}`. `<run>` is

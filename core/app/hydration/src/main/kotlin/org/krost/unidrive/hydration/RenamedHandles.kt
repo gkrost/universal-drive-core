@@ -1,34 +1,67 @@
 package org.krost.unidrive.hydration
 
-// #1754: where the file of a handle is now, for the handles whose file was renamed since it was opened under the name
-// [ConnectionHandles.paths] keeps. An entry goes with its handle. Guarded by the monitor of the [ConnectionHandles] that owns it.
+private typealias Handle = Pair<String, String>
+
+// #1754, #1759: where the file of a handle is now, once it was renamed while open. Guarded by the monitor of [ConnectionHandles].
 internal class RenamedHandles {
-    private val now = HashMap<Pair<String, String>, String>()
+    private class Entry(val now: String, val before: Set<String>, val rowGone: Boolean = false)
 
-    val size: Int get() = now.size
+    private val entries = HashMap<Handle, Entry>()
 
-    fun nameOf(connection: String, id: String, opened: String): String =
-        if (now.isEmpty()) opened else now[connection to id] ?: opened
+    private val leaving = ArrayList<Set<String>>()
 
-    fun forget(connection: String, id: String): String? = now.remove(connection to id)
+    val size: Int get() = entries.size
 
-    /** Answers what was known of the moved ones before, for [restore]. */
-    fun move(from: String, to: String, open: Map<String, Map<String, String>>): Map<Pair<String, String>, String?> {
-        val before = HashMap<Pair<String, String>, String?>()
-        for ((connection, held) in open) {
-            for ((id, opened) in held) {
-                val name = nameOf(connection, id, opened)
-                if (name != from && !name.startsWith("$from/")) continue
-                before[connection to id] = now[connection to id]
-                now[connection to id] = to + name.removePrefix(from)
-            }
-        }
-        return before
+    fun nameOf(connection: String, id: String, opened: String): String = if (entries.isEmpty()) opened else entries[connection to id]?.now ?: opened
+
+    fun isLeaving(path: String): Boolean = leaving.any { path in it }
+
+    fun forget(connection: String, id: String): String? = entries.remove(connection to id)?.now
+
+    fun registered(connection: String, id: String, path: String) {
+        if (entries[connection to id]?.let { it.now == path && !it.rowGone } != true) forget(connection, id)
     }
 
-    fun restore(before: Map<Pair<String, String>, String?>) {
-        for ((handle, name) in before) {
-            if (handle in now) if (name == null) now.remove(handle) else now[handle] = name
+    /** The file the handle means by [path], a name it may have had before; null when the row went on without its copy. */
+    fun resolve(connection: String, id: String, path: String): String? {
+        val entry = entries[connection to id] ?: return path
+        return if (path != entry.now && path !in entry.before) path else entry.now.takeUnless { entry.rowGone }
+    }
+
+    /** One move of the files of [open] at or below [from]. Until [arrived], [stayed] or [undo] both names are in use. */
+    inner class Move(from: String, to: String, open: Map<String, Map<String, String>>) {
+        private val old = HashMap<Handle, String>()
+        private val known = HashMap<Handle, Entry?>()
+
+        init {
+            for ((connection, held) in open) {
+                for ((id, opened) in held) {
+                    val handle = connection to id
+                    val entry = entries[handle]
+                    val name = entry?.now ?: opened
+                    if (entry?.rowGone == true || (name != from && !name.startsWith("$from/"))) continue
+                    old[handle] = name
+                    known[handle] = entry
+                    entries[handle] = Entry(to + name.removePrefix(from), entry?.before.orEmpty() + name)
+                }
+            }
+            leaving += names()
+        }
+
+        private fun names() = old.values.toSet()
+
+        fun arrived() {
+            leaving -= names()
+        }
+
+        fun stayed() {
+            for ((handle, name) in old) entries.computeIfPresent(handle) { _, entry -> Entry(name, entry.before + entry.now, rowGone = true) }
+            leaving -= names()
+        }
+
+        fun undo() {
+            for ((handle, entry) in known) if (handle in entries) if (entry == null) entries.remove(handle) else entries[handle] = entry
+            leaving -= names()
         }
     }
 }

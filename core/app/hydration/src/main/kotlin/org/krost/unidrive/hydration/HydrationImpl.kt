@@ -466,9 +466,9 @@ class HydrationImpl(
     private val cacheReclaims: Boolean = cacheMaxBytes != 0L
 
     init {
-        // gkrost/unidrive-cli#391: a cache copy the enumeration's reap removes (a delete seen in the cloud, a gone folder) leaves the
-        // running total at once; before, it stayed in `cache.bytes` until the next walk, up to EVICTION_RECONCILE_INTERVAL_MS later.
+        // gkrost/unidrive-cli#391: a cache copy the enumeration's reap removes leaves the running total at once.
         mount.onReapedCacheCopy { path -> forgetCacheFile(path) }
+        mount.onMovingCacheCopy { from, to, move -> if (handles.following(from, to, move)) moveCacheAccounting(from, to) }
         mount.onEnumeratedPaths { parentBackOffers.onEnumerated(it) } // gkrost/unidrive-cli#951: evidence that a gone folder exists again
         mount.onFolderListed { parentBackOffers.onFolderListed(it) }
         pause.onResume { recoveryUploadScope.launch { offerFailedPendingUploadsAgain() } } // test drive 2 E3
@@ -761,7 +761,9 @@ class HydrationImpl(
         mtimeMillis: Long?,
     ): OpenResult =
         handles.admit(connectionId, handleId, { OpenResult.Failed(it) }) {
-            openForWriteAdmitted(connectionId, handleId, path, cachePath, baseEtag, mtimeMillis)
+            // #1759: another device may have renamed the file since; the edit is in the copy the handle uses, wherever that is now.
+            val at = handles.resolve(connectionId, handleId, path) ?: return@admit OpenResult.Failed(HydrationError.UnknownPath)
+            openForWriteAdmitted(connectionId, handleId, at, if (at == path) cachePath else mount.resolveCachePath(at), baseEtag, mtimeMillis)
         }
 
     private suspend fun openForWriteAdmitted(
@@ -3337,7 +3339,7 @@ class HydrationImpl(
         stateDb.getEntry(path)?.let { !it.isFolder && (it.remoteId == null || holdsUnsyncedBytes(it) || hasUploadSlot(it.path)) } == true
 
     // archive#1040 M4: the renames whose cache copy still has to follow them (see [RenameRollForward]).
-    private val renames = RenameRollForward(stateDb, mount) { oldNorm, newNorm -> handles.following(oldNorm, newNorm) { moveCacheFile(oldNorm, newNorm) } }
+    private val renames = RenameRollForward(stateDb, mount) { oldNorm, newNorm -> moveCacheFile(oldNorm, newNorm) }
 
     // Follow a renamed file's hydration cache from old to new path. A missing
     // cache file is tolerated (a zero-byte temp that was never written, or an
@@ -3345,6 +3347,10 @@ class HydrationImpl(
     private fun moveCacheFile(oldNorm: String, newNorm: String) {
         val oldCache = mount.resolveCachePath(oldNorm)
         val newCache = mount.resolveCachePath(newNorm)
+        handles.following(oldNorm, newNorm) { moveCopy(oldNorm, newNorm, oldCache, newCache).let { true } }
+    }
+
+    private fun moveCopy(oldNorm: String, newNorm: String, oldCache: Path, newCache: Path) {
         try {
             org.krost.unidrive.io.ensureDirectory(newCache.parent)
             // archive#1086: a rename that only changes the case needs a name in between on a case-insensitive file system.
@@ -4022,7 +4028,7 @@ class HydrationImpl(
             val intent = renames.begin(oldNorm, newNorm, null, ghost = false)
             if (!sourceEntry.isFolder && oldNorm.equals(newNorm, ignoreCase = true)) rememberCaseRename(oldNorm, newNorm)
             return runCatching {
-                handles.following(oldNorm, newNorm) { moveCacheFile(oldNorm, newNorm) }
+                moveCacheFile(oldNorm, newNorm)
                 rekeyUploadSlot(oldNorm, newNorm)
                 stateDb.renamePrefix(oldNorm, newNorm)
                 // gkrost/unidrive-cli#584: the row was read as never uploaded, and the upload that was running may have landed its
