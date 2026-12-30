@@ -23,6 +23,13 @@ internal fun staleLocalRuleFile(
 
 internal fun holdsRules(local: Path?): Boolean = local != null && Files.isRegularFile(local) && !isAllZero(local)
 
+internal fun holdsRuleEdit(
+    row: SyncEntry?,
+    local: Path?,
+): Boolean =
+    row != null && local != null && holdsRules(local) &&
+        holdsUserBytes(local, Files.readAttributes(local, java.nio.file.attribute.BasicFileAttributes::class.java), row)
+
 // The file still has the mtime and size the row recorded: what the scan reads as unchanged.
 private fun localIsRowBaseline(
     local: Path,
