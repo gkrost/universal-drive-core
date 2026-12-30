@@ -5,6 +5,10 @@ Golden request/reply fixtures for the daemon's IPC wire, replayed by `IpcContrac
 directory, sorted bytewise). `IpcContractManifestTest` fails when a fixture changes, appears or
 disappears without the manifest being updated.
 
+`default-exclude-patterns.json` is data, not a wire fixture: `patterns` is the list every profile excludes before
+the user's own `exclude_patterns` (syntax: `docs/config-schema/config.example.toml`), and
+`DefaultExcludePatternsCorpusTest` keeps it equal to the engine's list.
+
 ## Vendoring (consumers)
 
 1. Copy this directory (every fixture plus `MANIFEST.sha256`) into your repo at a pinned

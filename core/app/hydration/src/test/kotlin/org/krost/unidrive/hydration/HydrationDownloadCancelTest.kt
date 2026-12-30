@@ -111,6 +111,7 @@ class HydrationDownloadCancelTest {
         env.hydration.onConnectionClosed("conn1")
 
         assertEquals(HydrationError.CANCELLED_TOKEN, (read.await() as OpenResult.Failed).error.message)
+        assertTrue(stall.cancelled, "the provider's transfer ended")
         assertNothingLeft(env)
     }
 
@@ -124,6 +125,7 @@ class HydrationDownloadCancelTest {
 
         env.hydration.onConnectionClosed("conn1")
         assertIs<OpenResult.Failed>(gone.await())
+        assertFalse(stall.cancelled, "the transfer goes on for the other client")
         stall.gate.complete(Unit)
 
         assertEquals(HydrateResult.Ok, staying.await())

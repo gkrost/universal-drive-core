@@ -312,6 +312,9 @@ internal class MinimalFakeProvider(
 
         // The mount's staging path the download was given (a writer's StagingDrops name it, #1407).
         @Volatile var destination: Path? = null
+
+        // The transfer itself ended by cancellation, not merely the wait of its caller (#1723 S4).
+        @Volatile var cancelled = false
     }
 
     @Volatile var downloadStall: DownloadStall? = null
@@ -332,6 +335,9 @@ internal class MinimalFakeProvider(
             stall.reached.complete(Unit)
             try {
                 stall.gate.await()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                stall.cancelled = true
+                throw e
             } finally {
                 if (staging != destination) Files.deleteIfExists(staging)
             }
