@@ -1257,34 +1257,7 @@ open class SyncEngine(
                 applyTopLevelHydrationGuard(reconciledActionsWritable, dryRun)
             }
 
-        var actions =
-            when (syncDirection) {
-                SyncDirection.UPLOAD ->
-                    allActions.filter {
-                        // UD-737: DeleteRemote only flows in upload-direction
-                        // when --propagate-deletes is explicitly set. The flag
-                        // name `--upload-only` reads as a one-way uploader,
-                        // and the default is push-additive: only Upload /
-                        // CreateRemoteFolder / MoveRemote land on remote.
-                        it is SyncAction.Upload ||
-                            (propagateDeletes && it is SyncAction.DeleteRemote) ||
-                            it is SyncAction.CreateRemoteFolder ||
-                            it is SyncAction.MoveRemote ||
-                            it is SyncAction.Conflict ||
-                            it is SyncAction.RemoveEntry
-                    }
-                SyncDirection.DOWNLOAD ->
-                    allActions.filter {
-                        it is SyncAction.CreatePlaceholder ||
-                            it is SyncAction.UpdatePlaceholder ||
-                            it is SyncAction.DownloadContent ||
-                            it is SyncAction.DeleteLocal ||
-                            it is SyncAction.MoveLocal ||
-                            it is SyncAction.Conflict ||
-                            it is SyncAction.RemoveEntry
-                    }
-                SyncDirection.BIDIRECTIONAL -> allActions
-            }
+        var actions = if (syncDirection == SyncDirection.BIDIRECTIONAL) allActions else allActions.filter { syncDirection.applies(it, propagateDeletes) }
 
         // UD-201: pass both pre-filter (reconciler verdict) and post-filter
         // (executor input) counts so reporters can distinguish "reconciler
@@ -2378,7 +2351,7 @@ open class SyncEngine(
                             val safeNow = buffer.classify(pageActions)
                             safeNow.filterTo(safeAccumulator) { accumulatedOnce.add(it) }
                             for (action in streamableNow(safeNow, movedFolders, buffer.taken)) {
-                                if (action is SyncAction.DownloadContent || action is SyncAction.Upload) {
+                                if ((action is SyncAction.DownloadContent || action is SyncAction.Upload) && syncDirection.applies(action, propagateDeletes)) {
                                     // archive#200(b): a NEW-local upload must NOT dispatch mid-gather —
                                     // enumeration completeness isn't known until scan-end. It stays in
                                     // safeAccumulator, so finalizeStreaming's gate either keeps it
