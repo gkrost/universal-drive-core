@@ -112,6 +112,39 @@ class InternxtStagedCiphertextTest {
         }
 
     @Test
+    fun `a resume after the PUT finishes without the staged file while the bridge still knows the session`() =
+        runTest {
+            drive.finishFault = { HttpStatusCode.InternalServerError }
+            val record = failedUpload { it }
+            assertEquals(UploadTombstone.Stage.PUT_DONE, record.stage)
+            zeroStagedFile(record)
+
+            upload { it }
+
+            assertEquals(0, drive.shardPutBodies.size, "nothing is sent again: the object is in the bucket")
+            assertEquals(1, drive.finishBodies.size, "the finish is asked once")
+            assertEquals(1, drive.files.size, "and the file lands")
+            assertEquals(record.indexBytesHex, finishedIndex(), "under the index the object was PUT with")
+        }
+
+    @Test
+    fun `a resume after the PUT whose session is lost PUTs an intact staged file again, as it is`() =
+        runTest {
+            drive.finishFault = { HttpStatusCode.InternalServerError }
+            val record = failedUpload { it }
+            val staged = Files.readAllBytes(store.ciphertextPath(key))
+            // The bridge forgot the session: the first finish is refused, and the shard is PUT again in a new one.
+            drive.finishFaultMessage = "MissingUploadsError: shard upload missing for finish"
+            drive.finishFault = { HttpStatusCode.Conflict.takeIf { drive.finishBodies.size == 1 } }
+
+            upload { it }
+
+            assertEquals(1, drive.shardPutBodies.size, "the shard is PUT again")
+            assertContentEquals(staged, drive.shardPutBodies.single(), "as it is, not encrypted again")
+            assertEquals(record.indexBytesHex, finishedIndex(), "under the index it was encrypted with")
+        }
+
+    @Test
     fun `a resume in parts does not add parts of a damaged staged file to those that landed`() =
         runTest {
             drive.shardPutFault = { call -> HttpStatusCode.InternalServerError.takeIf { call > 1 } }

@@ -342,11 +342,28 @@ internal class UploadTombstoneStore(
 }
 
 // Whether [staged] holds the ciphertext this record pins (#1719). Once the finish answered nothing reads it again, so it is not hashed.
-internal fun UploadTombstone.vouchesFor(staged: Path): Boolean {
+// A resume at PUT_DONE is hashed where the lost session PUTs the shard again (#1776): [hash] false asks the size alone.
+internal fun UploadTombstone.vouchesFor(
+    staged: Path,
+    hash: Boolean = true,
+): Boolean {
     val finished = stage == UploadTombstone.Stage.FINISH_DONE && (bridgeFileId != null || multipart?.bucketEntryId != null)
     val sizeMatches = hashHex != null && Files.exists(staged) && Files.size(staged) == encryptedSize
-    return sizeMatches && (finished || UploadTombstoneStore.contentFingerprint(staged) == hashHex)
+    return sizeMatches && (finished || !hash || UploadTombstoneStore.contentFingerprint(staged) == hashHex)
 }
+
+/** A resume at PUT_DONE found other bytes than the record's where the lost session PUTs the shard again. The record is gone. */
+internal class StagedCiphertextUnusable : RuntimeException("the staged ciphertext is not the record's where it is read again")
+
+// [staged] once more from a cold start when the staged bytes of a resumed record fail their check where they are read again (#1776):
+// the record is discarded before [StagedCiphertextUnusable] is thrown, so the second run encrypts under fresh index bytes.
+@Suppress("SwallowedException") // the exception says only what the line above does; the second run is the answer
+internal suspend fun <T> restartingColdOnce(staged: suspend () -> T): T =
+    try {
+        staged()
+    } catch (e: StagedCiphertextUnusable) {
+        staged()
+    }
 
 /**
  * What a read of a tombstone sidecar found. "Unreadable" — the file is there

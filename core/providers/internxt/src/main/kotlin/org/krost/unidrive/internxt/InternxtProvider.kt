@@ -1341,7 +1341,7 @@ class InternxtProvider(
         inFlightUploadHashes.add(pathHash)
         try {
             return try {
-                val item = uploadUnclassified(source, tombKey, remotePath, existingRemoteId, ifMatchETag, onProgress, sourceSha256)
+                val item = restartingColdOnce { uploadUnclassified(source, tombKey, remotePath, existingRemoteId, ifMatchETag, onProgress, sourceSha256) }
                 sourceSha256.get()?.let { item.copy(sentSha256 = it) } ?: item
             } catch (e: InternxtApiException) {
                 if (isParentFolderNotFound(e)) refuseOrRetryAfterParentNotFound(e, remotePath, folderCache, authService.getValidCredentials().rootFolderId, ::resolveFolderAfresh)
@@ -1499,17 +1499,16 @@ class InternxtProvider(
             tomb = existingTomb
         }
 
-        // archive#311 backstop: beyond ENCRYPTING the prior ciphertext may already
-        // sit on the storage backend (partial or complete PUT). If the pinned
-        // ciphertext state can't be byte-validated on disk (.enc missing, or other
-        // bytes than the record's: #1719), the fall-through would re-encrypt *current* bytes
-        // under the pinned keystream — a second use of the same (key, IV) if
-        // content changed after its fingerprint was read. Discard and
-        // cold-restart with fresh indexBytes instead. At ENCRYPTING no shard
-        // was ever started, so a re-encrypt there stays first-use. A small upload's finished record sends nothing again.
+        // archive#311 backstop: beyond ENCRYPTING the prior ciphertext may already sit on the storage backend. If the pinned
+        // ciphertext can't be byte-validated on disk (.enc missing, or other bytes than the record's: #1719), the fall-through
+        // would re-encrypt *current* bytes under the pinned keystream — a second use of the same (key, IV) if content changed
+        // after its fingerprint was read. Discard and cold-restart with fresh indexBytes instead. At ENCRYPTING no shard was
+        // ever started, so a re-encrypt there stays first-use. A small upload's finished record sends nothing again. At PUT_DONE
+        // the object is in the bucket: the size is asked here and the hash where the lost session PUTs the shard again (#1776).
+        val resumedAtPutDone = tomb?.takeIf { it.stage == UploadTombstone.Stage.PUT_DONE && it.multipart == null }
         if (tomb != null && tomb.stage != UploadTombstone.Stage.ENCRYPTING && !tomb.finishedWithoutCiphertext()) {
             val record = tomb
-            if (!withContext(Dispatchers.IO) { record.vouchesFor(tempFile) }) {
+            if (!withContext(Dispatchers.IO) { record.vouchesFor(tempFile, hash = resumedAtPutDone == null) }) {
                 LogPath.info(log,
                     "discarding upload tombstone for {} (re-encrypt required at stage {} with unverifiable .enc — " +
                         "backend may hold prior ciphertext; rotating indexBytes)",
@@ -1531,6 +1530,8 @@ class InternxtProvider(
             withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
             tomb = null
         }
+        // The record that owes its hash where its staged file is read again (#1776): the one resumed at PUT_DONE, when it is still the record.
+        val hashWhereRead = resumedAtPutDone?.takeIf { tomb === it }
         val smallFast = tomb == null && smallSize
 
         // 2. indexBytes — RESUMED from the tombstone when present (the server-
@@ -1659,12 +1660,6 @@ class InternxtProvider(
             hashHex = currentTomb.hashHex ?: ""
         }
 
-        // Temp file deletion brackets stages 5-7 (plus the retry loop wrapping
-        // them); on success it's removed by tombstoneStore.discard at the
-        // bottom of the method. The finally below only fires on a thrown
-        // exception that wasn't already handled by the tombstone discard path
-        // — in that case we leave the .enc alone so the next upload() call
-        // can resume cleanly.
         // archive#578: a file above the upload cutoff goes out in parts, up to
         // uploadConcurrency at a time, each part its own presigned URL from the
         // one multipart session. A single-part session already in flight (the
@@ -1680,6 +1675,12 @@ class InternxtProvider(
                     // Bridge session cannot be finished. Preserve the pinned ciphertext/index,
                     // but forget the shard session so the one bounded recovery starts and PUTs a
                     // fresh shard instead of replaying finish against the missing UUID.
+                    // The shard is PUT from the staged file again: the record resumed at PUT_DONE is hashed here, not up front (#1776).
+                    if (currentTomb === hashWhereRead && !withContext(Dispatchers.IO) { currentTomb.vouchesFor(tempFile) }) {
+                        LogPath.info(log, "discarding upload tombstone for {} (re-encrypt required: the staged .enc is not the record's where the lost session PUTs the shard again — rotating indexBytes)", LogPath.hashed(tombKey))
+                        withContext(Dispatchers.IO) { tombstoneStore.discard(pathHashStr) }
+                        throw StagedCiphertextUnusable()
+                    }
                     currentTomb =
                         currentTomb.copy(
                             stage = UploadTombstone.Stage.PUT_PENDING,
