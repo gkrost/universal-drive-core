@@ -65,7 +65,7 @@ internal class WaitingConflicts(
         action: SyncAction,
         delivered: Map<String, CloudItem>,
     ) {
-        if (action !is SyncAction.Conflict && action !is SyncAction.CreateRemoteFolder) return
+        if (action !is SyncAction.Conflict && action !is SyncAction.CreateRemoteFolder && action !is SyncAction.DeleteLocal) return
         val row = db.getEntry(action.path)?.takeIf { it.remoteId != null } ?: return
         val item = (action as? SyncAction.Conflict)?.remoteItem ?: delivered[row.remotePath ?: row.path] ?: return
         if (!item.deleted || isTombstoneOfOtherItem(item, row)) return
