@@ -27,7 +27,7 @@ internal fun sortReconcileActions(actions: List<SyncAction>): List<SyncAction> {
             { it.path },
         ),
     )
-    // #1758: a folder's local move needs its target free, so the folder creates below that target wait for it.
+    // #1758: a folder's local move needs its target free, so the folder creates below that target wait for it (for the deepest one).
     return createsAfterFolderMoves(sorted)
 }
 
@@ -35,7 +35,6 @@ private fun createsAfterFolderMoves(sorted: List<SyncAction>): List<SyncAction> 
     val moveTo = sorted.filterIsInstance<SyncAction.MoveLocal>().filter { it.remoteItem.isFolder }.associateBy { it.path }
     if (moveTo.isEmpty()) return sorted
 
-    // The deepest target above a create is the last of them to be moved.
     fun targetAbove(action: SyncAction): String? {
         if (action !is SyncAction.CreatePlaceholder || !action.remoteItem.isFolder) return null
         return generateSequence(parentPath(action.path)) { parentPath(it) }.takeWhile { it.isNotEmpty() }.firstOrNull { it in moveTo }

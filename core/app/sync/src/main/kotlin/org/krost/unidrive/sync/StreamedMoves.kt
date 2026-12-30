@@ -6,12 +6,10 @@ import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
- * A tracked item the cloud renamed and edited is planned by its streamed slice as a move and a download of the new
- * content at the new name, as the buffered gather plans it. The move runs in Pass 1, after the gather: a download
- * streamed now would land first, and the move would find its destination taken. A download to a name a move of the
- * same slice fills, or to a name below a folder such a move fills (the folder's move carries its children), is left
- * for Pass 2, which runs after the moves. [movedFolders] carries the folder moves' targets over to the gather's later
- * slices (#1758): a new file below one may come pages after the rename.
+ * A tracked item the cloud renamed and edited is planned by its streamed slice as a move and a download of the new content,
+ * as the buffered gather plans it. The move runs in Pass 1, after the gather, and needs its destination free. So a download
+ * to a name a move of the same slice fills, or to one below a folder that this or an earlier slice moves ([movedFolders],
+ * #1758), is left for Pass 2.
  */
 internal fun streamableNow(
     safeNow: List<SyncAction>,
