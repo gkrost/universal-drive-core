@@ -1,7 +1,19 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.SyncAction
+import org.krost.unidrive.sync.model.SyncEntry
+
+fun interface LandedIds {
+    fun landedIdAt(path: String): String?
+
+    fun noteTaken(
+        path: String,
+        item: CloudItem?,
+        row: SyncEntry?,
+    ) = Unit
+}
 
 /**
  * Streaming reconciliation: classifier + deferred-action accumulator.
@@ -38,7 +50,7 @@ import org.krost.unidrive.sync.model.SyncAction
  * `coroutineScope { ... }` gives the gather loop a single coroutine
  * driving the reconciler and this buffer.
  */
-internal class StreamingReconcileBuffer {
+internal class StreamingReconcileBuffer : LandedIds {
     private val deleteLocalClass = SyncAction.DeleteLocal::class.java.simpleName
     private val deferred = LinkedHashMap<String, MutableMap<String, SyncAction>>()
     private val safePaths = mutableSetOf<String>()
@@ -52,6 +64,14 @@ internal class StreamingReconcileBuffer {
 
     /** #1768: path -> id of the item the cloud has there now, where the row is another item's; "" where a file's local move leaves. */
     val taken = HashMap<String, String>()
+
+    override fun noteTaken(
+        path: String,
+        item: CloudItem?,
+        row: SyncEntry?,
+    ) {
+        if (item?.deleted == false && row?.remoteId != null && row.remoteId != item.id) taken[path] = item.id
+    }
 
     /**
      * Split a reconciler verdict into (safe-now, deferred). The safe-now
@@ -110,7 +130,7 @@ internal class StreamingReconcileBuffer {
     }
 
     /** Remote id of the content last landed at [path] this gather, null when none (a local push lands none). */
-    fun landedIdAt(path: String): String? = remoteContentIds[path]
+    override fun landedIdAt(path: String): String? = remoteContentIds[path]
 
     /** The item [id] delivered at [path] was superseded by a later page: it no longer counts as landed content there. */
     fun forgetLanded(
