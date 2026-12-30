@@ -1501,19 +1501,15 @@ class InternxtProvider(
 
         // archive#311 backstop: beyond ENCRYPTING the prior ciphertext may already
         // sit on the storage backend (partial or complete PUT). If the pinned
-        // ciphertext state can't be byte-validated on disk (.enc missing or
-        // size-mismatched), the fall-through would re-encrypt *current* bytes
+        // ciphertext state can't be byte-validated on disk (.enc missing, or other
+        // bytes than the record's: #1719), the fall-through would re-encrypt *current* bytes
         // under the pinned keystream — a second use of the same (key, IV) if
         // content changed after its fingerprint was read. Discard and
         // cold-restart with fresh indexBytes instead. At ENCRYPTING no shard
         // was ever started, so a re-encrypt there stays first-use. A small upload's finished record sends nothing again.
         if (tomb != null && tomb.stage != UploadTombstone.Stage.ENCRYPTING && !tomb.finishedWithoutCiphertext()) {
-            val pinnedCiphertextVerifiable =
-                tomb.encryptedSize != null &&
-                    tomb.hashHex != null &&
-                    withContext(Dispatchers.IO) { Files.exists(tempFile) } &&
-                    withContext(Dispatchers.IO) { Files.size(tempFile) } == tomb.encryptedSize
-            if (!pinnedCiphertextVerifiable) {
+            val record = tomb
+            if (!withContext(Dispatchers.IO) { record.vouchesFor(tempFile) }) {
                 LogPath.info(log,
                     "discarding upload tombstone for {} (re-encrypt required at stage {} with unverifiable .enc — " +
                         "backend may hold prior ciphertext; rotating indexBytes)",
@@ -1586,8 +1582,7 @@ class InternxtProvider(
 
         // Encrypt to deterministic .enc temp file. Skipped on resume from
         // PUT_PENDING or later (the ciphertext + hash + size are already pinned
-        // in the tombstone, and the .enc on disk must round-trip the recorded
-        // encryptedSize — a tombstone that can't honour that was already
+        // in the tombstone; one whose .enc does not match them was
         // discarded by the archive#311 backstop above).
         val needsEncrypt =
             !smallFast && !currentTomb.finishedWithoutCiphertext() && (currentTomb.stage == UploadTombstone.Stage.ENCRYPTING ||
