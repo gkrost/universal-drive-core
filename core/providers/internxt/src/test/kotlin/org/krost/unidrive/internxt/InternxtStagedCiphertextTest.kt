@@ -126,6 +126,27 @@ class InternxtStagedCiphertextTest {
         }
 
     @Test
+    fun `a resume at FINISH_DONE without the bridge file id does not send a staged file of the right size and the wrong content`() =
+        runTest {
+            drive.finishFault = { HttpStatusCode.InternalServerError }
+            val record = failedUpload { it }
+            assertEquals(UploadTombstone.Stage.PUT_DONE, record.stage)
+            // archive#1203: an older build wrote FINISH_DONE without the file id, in the crash window between the
+            // finish's answer and its write. Such a record stays hashed: its lost session leads to a re-PUT.
+            store.write(key, record.copy(stage = UploadTombstone.Stage.FINISH_DONE))
+            zeroStagedFile(record)
+            // The bridge forgot the record's session: the first finish is refused, and the shard is PUT again in a new one.
+            drive.finishFaultMessage = "MissingUploadsError: shard upload missing for finish"
+            drive.finishFault = { HttpStatusCode.Conflict.takeIf { drive.finishBodies.size == 1 } }
+
+            upload { it }
+
+            assertTrue(drive.shardPutBodies.none { sent -> sent.all { it == 0.toByte() } }, "the damaged file is never sent")
+            assertNotEquals(record.indexBytesHex, finishedIndex(), "a fresh key stream, not the pinned one a second time")
+            assertContentEquals(content, decrypt(drive.shardPutBodies.last(), finishedIndex()), "the cloud holds the file")
+        }
+
+    @Test
     fun `a resume with an intact staged file sends it as it is`() =
         runTest {
             drive.shardPutFault = { HttpStatusCode.InternalServerError }
