@@ -317,22 +317,16 @@ class HydrationImpl(
     override val events: Flow<HydrationEvent> = stampingEvents.flow.asSharedFlow()
     override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { stampingEvents.emit(event) } // #445 item 7
 
-    private val handles = ConnectionHandles()
+    internal val handles = ConnectionHandles()
     internal val openSets = handles.paths
+    internal val deletedOpen = DeletedWhileOpen(this) // #1767
 
     override fun hasRegisteredWriteHandle(connectionId: String, handleId: String, path: String): Boolean =
         handles.hasWrite(connectionId, handleId, path)
 
-    // Per-path mutex for `create`. Without this, two concurrent
-    // `hydration.create(samePath)` callers can both pass the
-    // `stateDb.getEntry == null` existence check before either has
-    // upserted its row, then both proceed to TRUNCATE_EXISTING the
-    // same cache file (clobbering one writer's content) and both
-    // return Ok. The mutex serialises the check+materialise+upsert
-    // tuple per-path; the second caller wakes after the first's
-    // upsert and correctly returns PathExists. gkrost/unidrive-cli#438: a
-    // path's entry lives only while somebody holds or waits for it.
-    private val createLocks = PathLocks()
+    // Per-path mutex for a new row: the check that the path is free, the cache file and the
+    // upsert are one step, or two callers would truncate one cache file and both answer Ok.
+    internal val createLocks = PathLocks()
 
     // Per-path serialization for background uploads.
     //
@@ -342,18 +336,8 @@ class HydrationImpl(
     // a newer one, overwriting the remote with stale bytes and marking
     // the row synced with the wrong mtime.
     //
-    // A single ConcurrentHashMap<String, UploadSlot> replaces the former
-    // two-map design (uploadMutexes + uploadPendingCounts). The
-    // increment-or-create runs in ConcurrentHashMap.compute(), and the
-    // decrement-and-remove re-decides the removal under the same bin lock
-    // (removeDyingSlot): a submit that joins a dying slot between its
-    // decrementAndGet()→0 and the removal keeps the entry in the map, and its
-    // own release removes it at zero. This closes the race in the old design
-    // where the decrement and the remove were NOT atomic and the removal did
-    // not re-read the count: a concurrent submitter B could bump the count and
-    // join the same mutex between A's decrement and A's remove, leaving B holding a
-    // mutex that A then deleted, causing a later submitter C to create a fresh
-    // mutex — so B and C would run concurrently for the same path.
+    // The increment-or-create runs in ConcurrentHashMap.compute(), the removal
+    // re-reads the count under the same bin lock (removeDyingSlot).
     private data class UploadSlot(
         val mutex: Mutex,
         val pending: AtomicInteger,
@@ -762,9 +746,7 @@ class HydrationImpl(
         mtimeMillis: Long?,
     ): OpenResult =
         handles.admit(connectionId, handleId, { OpenResult.Failed(it) }) {
-            // #1759: another device may have renamed the file since; the edit is in the copy the handle uses, wherever that is now.
-            val at = handles.resolve(connectionId, handleId, path) ?: return@admit OpenResult.Failed(HydrationError.UnknownPath)
-            openForWriteAdmitted(connectionId, handleId, at, if (at == path) cachePath else mount.resolveCachePath(at), baseEtag, mtimeMillis)
+            deletedOpen.writing(connectionId, handleId, path, cachePath, baseEtag) { at, copy, base -> openForWriteAdmitted(connectionId, handleId, at, copy, base, mtimeMillis) }
         }
 
     private suspend fun openForWriteAdmitted(
@@ -1640,7 +1622,7 @@ class HydrationImpl(
         } catch (e: Exception) {
             LogPath.warn(log, "retry of the blocked folders failed: {}: {}", e.javaClass.simpleName, LogPath.atDebug(e.message))
         }
-        // Before the replay walks the rows: the ones whose file is gone leave state.db (#86).
+        deletedOpen.recover() // before the rows whose file is gone leave state.db (#86), which the walk below no longer sees
         dropGonePendingRows()
         // gkrost/unidrive-cli#437: client handles of uploads whose row went while no daemon ran have nothing left to report.
         try {
@@ -1974,6 +1956,7 @@ class HydrationImpl(
             accountCacheFileOnDisk(it)
             if (cacheReclaims) reclaimOnLastClose(it)
             releasedCopies.release(it)
+            deletedOpen.closed(it)
         }
         requestEviction()
     }
@@ -3390,7 +3373,7 @@ class HydrationImpl(
     private val staleRows = RmdirStaleRowSettle(stateDb, mount, log, ::evictCacheFile, { evictCacheTree(it) }) { row ->
         holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || handles.isOpen(row.path)
     }
-    private val conflictCopies = ConflictCopies(stateDb, mount, log) // test drive 2: a lost edit is kept as a conflict copy
+    internal val conflictCopies = ConflictCopies(stateDb, mount, log) // test drive 2: a lost edit is kept as a conflict copy
     private val refusals = UploadRefusals(this) // archive#493: the refusal checks, beside this file
 
     private suspend fun remakeFolderOfKeptRow(gone: String): Boolean =
@@ -4300,6 +4283,7 @@ class HydrationImpl(
                 ensureActive()
                 accountCacheFileOnDisk(path)
                 releasedCopies.release(path)
+                deletedOpen.closed(path)
             }
         }
     }

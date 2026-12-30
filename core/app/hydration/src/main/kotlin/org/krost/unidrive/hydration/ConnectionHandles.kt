@@ -56,6 +56,13 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
     fun isOpen(path: String): Boolean =
         renamed.isLeaving(path) || paths.any { (connection, held) -> held.any { (id, opened) -> renamed.nameOf(connection, id, opened) == path } }
 
+    /** The files of the open handles, under their names now; not a copy whose row went on without it. */
+    @Synchronized
+    fun openPaths(): Set<String> =
+        paths.flatMapTo(HashSet()) { (connection, held) ->
+            held.filterKeys { !renamed.followsCopyOnly(connection, it) }.map { (id, opened) -> renamed.nameOf(connection, id, opened) }
+        }
+
     @Synchronized
     fun resolve(connection: String, id: String, path: String): String? {
         val owner = ownerOf(connection, id) ?: return path

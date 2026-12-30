@@ -73,6 +73,13 @@ class RemoteEnumeration(
         @Volatile
         var aroundCopyMove: (from: String, to: String, move: () -> Boolean) -> Unit = { _, _, move -> move() }
 
+        @Volatile
+        var openPaths: () -> Set<String> = { emptySet() }
+
+        /** #1767: asked with a row whose file is gone from the cloud, before the row or its copy is judged. */
+        @Volatile
+        var setOpenCopyAside: (row: SyncEntry) -> OpenCopy = { OpenCopy.NOT_OPEN }
+
         /**
          * gkrost/unidrive-cli#951: told the paths a listing's merge or reap changed in state.db (the set the view is invalidated
          * with), once per enumeration that changed any. A folder among them that is alive is a folder the listing has just seen
@@ -436,6 +443,7 @@ class RemoteEnumeration(
         // chunk on its own may not contain the top-level folder an aliased path needs.
         // A folder the cloud renamed takes its subtree's rows along first, outside the chunks' transactions: a delta
         // names the folder alone, and the merge moves only the rows it carries.
+        val open = OpenFiles(db, reapGuards)
         val folderMoves = gather.moveRenamedFolders(remoteChanges, canonicalToLocalTop)
         val merges =
             spill.sortedChunks(mergeChunkRows).map { chunkMap ->
@@ -457,6 +465,7 @@ class RemoteEnumeration(
         // is found by path: left behind it would be an orphan, and an edit in it (a file moved into the trash
         // namespace while it held unsent changes) would no longer belong to any row. A folder's copy is its directory,
         // with the copies of the rows below it.
+        open.setAsideAfterMerge()
         for (move in allMoves) carryCacheCopy(move.from, move.to, reapGuards, log)
         for (old in merges.flatMap { it.replaced }) dropReplacedCacheCopy(old, reapGuards, log)
         // The reap needs the merge committed and runs as its own transaction; a crash
@@ -480,19 +489,18 @@ class RemoteEnumeration(
             val snapshots = mutableMapOf<String, CacheEviction>()
             for (path in corroborated) {
                 val row = pairedRow(db, path, remoteChanges.getValue(path)).row ?: continue
+                val opened = reapGuards.setOpenCopyAside(row)
+                if (opened == OpenCopy.SET_ASIDE) {
+                    deferredReapWarned.remove(path)
+                    reapedViewPaths.add(applyReverseTop(row.path, canonicalToLocalTop))
+                    reaped++
+                    continue
+                }
                 val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
-                // archive#301: refuse to reap a path whose hydration cache may hold the
-                // only copy of user bytes. A queued or in-flight upload means an
-                // edit written through the mount has not landed yet; a cache file
-                // the recovery scanner would replay means the same for an edit whose
-                // upload crashed or failed (see holdsUnsyncedEdit). Deleting the cache in
-                // that window destroyed the bytes everywhere — the upload then hit a
-                // missing cache path, and the remote copy (if any) was stale.
-                // Defer the whole reap: the row stays alive and the next complete
-                // enumeration re-evaluates once the upload has landed (or failed).
-                // A row whose path does not resolve inside the cache has no cache copy to
-                // protect or evict: its cache side is skipped (logged once), the row is reaped.
-                if (reapGuards.holdsUnsyncedEdit(row.path, row)) {
+                // archive#301: refuse to reap a path whose hydration cache may hold the only copy of user bytes
+                // (see holdsUnsyncedEdit). The row stays alive and the next complete enumeration re-evaluates.
+                // A row whose path does not resolve inside the cache has no copy to protect or evict: it is reaped.
+                if (opened == OpenCopy.HELD || reapGuards.holdsUnsyncedEdit(row.path, row)) {
                     // The daemon enumerates every poll interval: warn once per path, not once per poll.
                     val msg = "enumerate: deferring reap of {} — its hydration cache may hold the only copy of an un-uploaded edit"
                     log.debug(msg, path)

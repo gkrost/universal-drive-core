@@ -61,7 +61,7 @@ internal class ConflictCopies(
         return copy
     }
 
-    private fun freePathFor(path: String): String {
+    fun freePathFor(path: String): String {
         val dir = path.substringBeforeLast('/', "")
         val leaf = path.substringAfterLast('/')
         val now = Instant.now()
