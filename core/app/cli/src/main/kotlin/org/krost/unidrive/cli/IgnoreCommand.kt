@@ -293,7 +293,6 @@ private fun verdictFromLocalRules(
                     profile.syncRoot,
                     notDownloaded = { path ->
                         val waits = db?.getEntry(path)?.let { !it.isFolder && it.remoteId != null && !it.isHydrated } == true
-                        // #1782: an upload-only profile applies the rule file that is here.
                         val applies = waits && config.syncDirection == SyncDirection.UPLOAD && holdsRules(profile.syncRoot.resolve(path.trimStart('/')))
                         if (applies && told.add(path)) System.err.println(olderRulesText(path))
                         waits && !applies
