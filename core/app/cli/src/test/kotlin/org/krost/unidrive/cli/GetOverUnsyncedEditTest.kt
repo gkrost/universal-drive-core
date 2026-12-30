@@ -235,12 +235,13 @@ class GetOverUnsyncedEditTest {
         val remote = LocalFsProvider(configDir.resolve("remote"))
         val provider =
             object : CloudProvider by remote {
-                override suspend fun download(
+                override suspend fun downloadById(
+                    remoteId: String,
                     remotePath: String,
                     destination: Path,
                 ): Long = download(destination)
             }
-        return runBlocking { fetchKeepingEdits(provider, row.path, null, target, row, row.remoteSize, null) }
+        return runBlocking { fetchKeepingEdits(provider, row.path, target, row) }
     }
 
     @Test

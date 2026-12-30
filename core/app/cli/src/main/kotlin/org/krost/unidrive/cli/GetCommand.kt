@@ -127,7 +127,7 @@ class GetCommand : Callable<Int> {
                                     val localPath = placeholder.resolveLocal(child.path)
                                     val bytes =
                                         try {
-                                            fetchKeepingEdits(provider, child.path, child.remoteId, localPath, child, child.remoteSize, child.remoteHash)
+                                            fetchKeepingEdits(provider, child.path, localPath, child)
                                                 ?: run { exitCode = SKIPPED_EXIT; return@withPermit }
                                         } catch (e: Exception) {
                                             println("  ${child.path}... skipped (${e.message})")
@@ -208,10 +208,8 @@ class GetCommand : Callable<Int> {
 
         val unlisted = if (entry == null) provider.getMetadata(normalizedPath) else null
         val bytes =
-            fetchKeepingEdits(
-                provider, normalizedPath, entry?.remoteId, localPath, entry,
-                unlisted?.size ?: entry!!.remoteSize, unlisted?.hash ?: entry?.remoteHash,
-            ) { println("Downloading $normalizedPath...") } ?: return SKIPPED_EXIT
+            fetchKeepingEdits(provider, normalizedPath, localPath, entry, unlisted) { println("Downloading $normalizedPath...") }
+                ?: return SKIPPED_EXIT
         val modified = entry?.remoteModified ?: unlisted?.modified
         placeholder.restoreMtime(normalizedPath, modified)
 
@@ -274,13 +272,14 @@ private fun refuseOccupied(
 internal suspend fun fetchKeepingEdits(
     provider: CloudProvider,
     path: String,
-    remoteId: String?,
     local: java.nio.file.Path,
     row: org.krost.unidrive.sync.model.SyncEntry?,
-    remoteSize: Long,
-    remoteHash: String?,
+    unlisted: org.krost.unidrive.CloudItem? = null,
     announce: () -> Unit = {},
 ): Long? {
+    val remoteId = row?.remoteId
+    val remoteSize = row?.remoteSize ?: checkNotNull(unlisted).size
+    val remoteHash = row?.remoteHash ?: unlisted?.hash
     suspend fun refused(): Boolean {
         val edited = holdsUnsyncedBytes(local, row, remoteSize) { HashVerifier.compare(local, remoteHash, provider.hashAlgorithm()) }
         if (edited) System.err.println("get: $path has local changes that were never synced; nothing was downloaded.")
