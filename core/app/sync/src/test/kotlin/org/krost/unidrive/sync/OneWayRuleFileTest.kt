@@ -31,7 +31,7 @@ class OneWayRuleFileTest {
     @AfterTest
     fun tearDown() = db.close()
 
-    private class Pass(val sent: List<String>, val heldBack: List<String>)
+    private class Pass(val sent: List<String>, val heldBack: List<String>, val warnings: List<String>)
 
     private fun pass(
         direction: SyncDirection,
@@ -39,8 +39,14 @@ class OneWayRuleFileTest {
         content: Map<String, String> = emptyMap(),
         downloadsFail: Boolean = false,
         policy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
+        times: Int = 1,
     ): Pass =
         runBlocking {
+            val warnings = ArrayList<String>()
+            val reporter =
+                object : ProgressReporter by ProgressReporter.Silent {
+                    override fun onWarning(message: String) { warnings += message }
+                }
             val provider = FakeCloudProvider()
             items.filterNot { it.isFolder }.forEach { provider.files[it.path] = content.getValue(it.path).toByteArray() }
             provider.deltaItems = items.toList()
@@ -52,12 +58,12 @@ class OneWayRuleFileTest {
                     db = db,
                     syncRoot = root,
                     conflictPolicy = policy,
-                    reporter = ProgressReporter.Silent,
+                    reporter = reporter,
                     syncDirection = direction,
                     mirrorIgnore = settings,
                 )
-            runCatching { engine.syncOnce() }.onFailure { if (!downloadsFail) throw it }
-            Pass(provider.uploadedPaths.filterNot { "conflict" in it }.sorted(), engine.uploadIgnore!!.heldBack().map { it.dir })
+            runCatching { repeat(times) { engine.syncOnce() } }.onFailure { if (!downloadsFail) throw it }
+            Pass(provider.uploadedPaths.filterNot { "conflict" in it }.sorted(), engine.uploadIgnore!!.heldBack().map { it.dir }, warnings)
         }
 
     private fun file(
@@ -231,4 +237,30 @@ class OneWayRuleFileTest {
     @Test
     fun `a download-only pass holds the folder back for a waiting rule file that is a zero-filled stub`() =
         assertDownloadOnlyHeldWithStub(ByteArray(6))
+
+    private fun rulesEditedInTheCloud(times: Int): Pass {
+        sync("/.unidrive.ignore", "*.tmp\n", 0, SyncDirection.BIDIRECTIONAL)
+        return pass(SyncDirection.UPLOAD, file("/.unidrive.ignore", "*.other\n", 60), content = mapOf("/.unidrive.ignore" to "*.other\n"), times = times)
+    }
+
+    @Test
+    fun `an upload-only pass says once that it applies older rules than the cloud's`() {
+        val warnings = rulesEditedInTheCloud(times = 3).warnings
+        assertEquals(1, warnings.size, "$warnings")
+        assertTrue("/.unidrive.ignore" in warnings.single(), warnings.single())
+    }
+
+    @Test
+    fun `a later upload-only run says again that the cloud's rules are newer`() {
+        rulesEditedInTheCloud(times = 1)
+        assertEquals(1, pass(SyncDirection.UPLOAD).warnings.size)
+    }
+
+    @Test
+    fun `an upload-only pass says nothing while the rule file here is the cloud's or was edited here`() {
+        sync("/.unidrive.ignore", "*.tmp\n", 0, SyncDirection.BIDIRECTIONAL)
+        assertEquals(emptyList(), pass(SyncDirection.UPLOAD).warnings)
+        write(".unidrive.ignore", "*.mine and more\n")
+        assertEquals(emptyList(), pass(SyncDirection.UPLOAD).warnings)
+    }
 }

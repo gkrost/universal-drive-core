@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import org.krost.unidrive.io.NameLimit
 import org.krost.unidrive.io.engineRelative
 import kotlinx.serialization.json.Json
+import java.nio.channels.Channels
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -82,6 +83,7 @@ open class ConflictLog(
         // its side effect done, and the retry would make a second conflict copy. The backup above is data: its error
         // still fails the caller, which records before it replaces the loser.
         appendJournalLine(logFile, json.encodeToString(Entry.serializer(), entry), "conflict journal")
+        synchronized(latestByPath) { if (path in latestByPath) latestByPath[path] = entry }
         return entry
     }
 
@@ -121,19 +123,61 @@ open class ConflictLog(
      * Return the most recent [limit] entries in reverse-chronological order.
      */
     fun recent(limit: Int = 20): List<Entry> {
-        if (!Files.exists(logFile)) return emptyList()
-        return Files
-            .readAllLines(logFile)
-            .filter { it.isNotBlank() }
-            .mapNotNull { line ->
-                try {
-                    json.decodeFromString(Entry.serializer(), line)
-                } catch (_: Exception) {
-                    null
-                }
-            }.reversed()
-            .take(limit)
+        val entries = ArrayList<Entry>()
+        if (limit > 0) {
+            newestFirst {
+                entries += it
+                entries.size < limit
+            }
+        }
+        return entries
     }
+
+    // #1798: the last entry of each path [latest] was asked for, null for none; [record] keeps it current.
+    private val latestByPath = HashMap<String, Entry?>()
+
+    /** The last entry of each of [paths] that has one. The journal is read only for a path not asked for before. */
+    fun latest(paths: Collection<String>): Map<String, Entry> =
+        synchronized(latestByPath) {
+            val missing = paths.filterNotTo(HashSet()) { it in latestByPath }
+            if (missing.isNotEmpty()) {
+                newestFirst {
+                    if (missing.remove(it.path)) latestByPath[it.path] = it
+                    missing.isNotEmpty()
+                }
+                missing.forEach { latestByPath[it] = null }
+            }
+            buildMap { for (path in paths) latestByPath[path]?.let { put(path, it) } }
+        }
+
+    /** Reads the journal from its end, block by block, until [more] is false. A line that is no entry is passed over. */
+    private fun newestFirst(more: (Entry) -> Boolean) {
+        if (!Files.exists(logFile)) return
+        Files.newByteChannel(logFile).use { channel ->
+            var start = channel.size()
+            var tail = ByteArray(0)
+            while (start > 0) {
+                val size = minOf(start, BLOCK_BYTES).toInt()
+                start -= size
+                val block = Channels.newInputStream(channel.position(start)).readNBytes(size)
+                val bytes = block + tail
+                var end = bytes.size
+                for (i in block.indices.reversed()) {
+                    if (bytes[i] != '\n'.code.toByte()) continue
+                    if (entryOf(bytes, i + 1, end)?.let(more) == false) return
+                    end = i
+                }
+                tail = bytes.copyOf(end)
+            }
+            entryOf(tail, 0, tail.size)?.let(more)
+        }
+    }
+
+    private fun entryOf(
+        bytes: ByteArray,
+        from: Int,
+        to: Int,
+    ): Entry? = runCatching { json.decodeFromString(Entry.serializer(), String(bytes, from, to - from, Charsets.UTF_8)) }.getOrNull()
 
     /**
      * Find all backup entries matching a given [path].
@@ -191,5 +235,10 @@ open class ConflictLog(
                 .forEach { Files.deleteIfExists(it) }
         }
         Files.deleteIfExists(logFile)
+        synchronized(latestByPath) { latestByPath.clear() }
+    }
+
+    private companion object {
+        const val BLOCK_BYTES = 64L * 1024
     }
 }

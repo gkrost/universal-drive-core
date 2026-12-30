@@ -6,6 +6,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * gkrost/unidrive-cli#642: on a mirror, a rule file this computer holds unchanged (the bytes [row] recorded) while this pass's
@@ -21,7 +22,29 @@ internal fun staleLocalRuleFile(
     item != null && local != null && row.isHydrated && !row.isFolder && !item.deleted && !item.isFolder &&
         remoteMetadataChanged(item, row) && !remoteContentUnchanged(item, row) && localIsRowBaseline(local, row)
 
-internal fun holdsRules(local: Path?): Boolean = local != null && Files.isRegularFile(local) && !isAllZero(local)
+fun holdsRules(local: Path?): Boolean = local != null && Files.isRegularFile(local) && !isAllZero(local)
+
+/** #1782: an upload-only pass applies the rule file here although the cloud's is newer; it says so once per file. */
+internal class OlderRulesWarning(
+    private val warn: (String) -> Unit,
+) {
+    private val warned = ConcurrentHashMap.newKeySet<String>()
+
+    fun check(
+        path: String,
+        row: SyncEntry?,
+        item: CloudItem?,
+        local: Path,
+    ) {
+        if (row?.remoteId == null) return
+        val older = staleLocalRuleFile(row, item, local) || (!row.isHydrated && localIsRowBaseline(local, row))
+        if (older && warned.add(path)) warn(olderRulesText(path))
+    }
+}
+
+fun olderRulesText(path: String): String =
+    "The ignore file $path has a newer version in the cloud. An upload-only sync does not download it and applies the older one here, " +
+        "so files that only the newer rules exclude are uploaded. Run a normal sync to get it."
 
 internal fun holdsRuleEdit(
     row: SyncEntry?,
