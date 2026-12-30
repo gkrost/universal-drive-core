@@ -40,8 +40,12 @@ internal class LocalMoveDisk(
     fun place(
         from: String,
         to: String,
+        isItem: (String) -> Boolean,
     ) {
-        for (path in ancestors(to).toList().asReversed()) if (Files.exists(resolved(path), NOFOLLOW_LINKS) && !Files.isDirectory(resolved(path))) keepAside(path, resolved(path))
+        for (path in ancestors(to).toList().asReversed()) if (Files.exists(resolved(path), NOFOLLOW_LINKS) && !Files.isDirectory(resolved(path))) {
+            if (isItem(path)) throw IOException("$path is a file in the cloud too, as far as was listed")
+            keepAside(path, resolved(path))
+        }
         placeOver(from, to)
     }
 

@@ -27,7 +27,7 @@ internal class LocalMoveRows(
         for (folder in innerFirst) {
             val from = folder.markedAt
             if (db.getEntry(from)?.remoteId.let { it != null && it != folder.id }) continue
-            val rows = db.getEntriesByPrefix("$from/").filter { it.remoteId != null }
+            val rows = db.getEntriesByPrefix("$from/").filter { row -> row.remoteId != null && row.isHydrated && marks[row.path]?.let(PendingLocal::placeOf) == null }
             if (rows.isEmpty()) continue
             val to = db.getEntryByRemoteId(folder.id)?.path ?: continue
             inSteps(rows) { row -> follow(row, to, to + row.path.substring(from.length), marks) }
@@ -45,8 +45,8 @@ internal class LocalMoveRows(
         if (occupant != null) {
             val stays = !isGoneAt(path, marks[path]) || mark?.let(PendingLocal::isDelete) == true
             val (gone, itsMark) = if (stays) row to mark else occupant to marks.remove(path)
-            replaced.add(listOf(gone to (itsMark?.let(PendingLocal::placeOf) ?: gone.path)))
-            db.setStatusTrashed(checkNotNull(gone.remoteId))
+            if (gone.isFolder || itsMark?.let(PendingLocal::isDelete) == true) replaced.add(listOf(gone to (itsMark?.let(PendingLocal::placeOf) ?: gone.path)))
+            db.dropRowOf(gone)
             if (stays) return
         }
         db.upsertEntry(row.copy(path = path), keepMarks = true)
@@ -72,13 +72,15 @@ internal class LocalMoveRows(
         val movesChanged = all.any { it.done || it.at != it.markedAt || it.problem != null }
         if (!filesChanged && !movesChanged) return
         db.batch {
-            for (one in all) if (one.done) settle(one) else if (one.isOpen) db.setPendingLocal(one.to, markOf(one))
+            for (one in all) if (one.done) settle(one) else if (one.isOpen || (one.fixed && one.at != one.markedAt)) db.setPendingLocal(one.to, markOf(one))
             if (filesChanged) replaced.write(gone)
         }
     }
 
     /** What is at [path] is what the row there describes, if that row waits for no move of its own. */
     fun describes(file: ReplacedFile): Boolean = db.getEntry(file.at)?.takeIf { it.remoteId != null && it.isFolder == file.isFolder }?.let(::hasBytes) == true
+
+    fun isFile(path: String): Boolean = db.getEntry(path)?.let { it.remoteId != null && !it.isFolder && hasBytes(it) } == true
 
     private suspend fun inSteps(
         rows: List<SyncEntry>,
@@ -104,8 +106,8 @@ internal class LocalMoveRows(
             val taker = db.getEntry(left)
             if (taker != null && taker.remoteId == null) db.deleteEntry(left)
             if (!one.row.isFolder) continue
-            db.getEntriesByPrefix("$left/").filter { it.remoteId == null }.forEach { db.deleteEntry(it.path) }
-            // The folder another item has there now went away with this one.
+            // The folders other items have there now went away with this one.
+            for (row in db.getEntriesByPrefix("$left/")) if (row.remoteId == null) db.deleteEntry(row.path) else if (!row.isHydrated) oweFolder(row)
             if (taker?.remoteId != null && taker.remoteId != one.id) oweFolder(taker)
         }
     }

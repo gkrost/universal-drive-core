@@ -28,10 +28,11 @@ internal class MirrorMerge(
         changes: Map<String, CloudItem>,
         awaiting: List<Pair<SyncEntry, CloudItem>>,
         plan: List<SyncAction> = emptyList(),
+        provenGone: (Collection<SyncEntry>) -> Set<String> = { emptySet() },
     ) {
         if (changes.size <= chunkRows) {
             db.batch {
-                moves.record(changes, changes, plan) { gather.updateRemoteEntries(changes) }
+                moves.record(changes, changes, plan, provenGone) { gather.updateRemoteEntries(changes) }
                 markAwaiting(awaiting)
                 forgetDeletesOf(changes)
             }
@@ -61,7 +62,7 @@ internal class MirrorMerge(
         }
         db.batch {
             val moving = changes.filterKeys { it in together }
-            moves.record(moving, changes, plan) { gather.updateRemoteEntries(moving, aliases, changes) }
+            moves.record(moving, changes, plan, provenGone) { gather.updateRemoteEntries(moving, aliases, changes) }
             markAwaiting(waiting.values.flatten())
             forgetDeletesOf(changes)
         }

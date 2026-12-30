@@ -1,7 +1,9 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.DeltaPage
+import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
+import java.time.Instant
 
 /**
  * What the pages of one gather named unreachable ([DeltaPage.unreachableIds]): every id whose row the sweep holds, and
@@ -9,6 +11,10 @@ import org.krost.unidrive.sync.StateDatabase
  * folders. The engine holds all their rows alike; the status counts the two kinds apart.
  */
 class GatheredUnreachable {
+    val startedAt: Instant = Instant.now()
+    val deletedIds = HashSet<String>()
+    val deletedPaths = HashSet<String>()
+    var twins: Set<String> = emptySet()
     val ids = HashSet<String>()
     val outsideRoot = HashSet<String>()
     val outsideRootFolders = HashSet<String>()
@@ -34,6 +40,7 @@ class GatheredUnreachable {
         outsideRoot.addAll(page.outsideRootIds)
         outsideRootFolders.addAll(page.outsideRootFolders)
         heldPrefixes.addAll(page.heldIdPrefixes)
+        for (item in page.items) if (item.deleted) if (item.id.isEmpty()) deletedPaths += PathNormalizer.nfc(item.path) else deletedIds += item.id
     }
 
     fun clear() {
@@ -41,6 +48,8 @@ class GatheredUnreachable {
         outsideRoot.clear()
         outsideRootFolders.clear()
         heldPrefixes.clear()
+        deletedIds.clear()
+        deletedPaths.clear()
     }
 }
 
@@ -59,6 +68,10 @@ class OutsideRoot(
     var heldRows: Int = 0
         private set
 
+    @Volatile
+    var lastListing: GatheredUnreachable? = null
+        private set
+
     /**
      * The tracked rows the remote-shrink guard judges the placed listing against: [tracked] without the held rows of the
      * trees outside the root. Those rows are neither among the placed live items nor missing, so they leave both sides of
@@ -71,6 +84,7 @@ class OutsideRoot(
         unreachable: GatheredUnreachable,
         fullListing: Boolean,
     ) {
+        lastListing = unreachable
         if (!fullListing) {
             heldRows = 0
             return

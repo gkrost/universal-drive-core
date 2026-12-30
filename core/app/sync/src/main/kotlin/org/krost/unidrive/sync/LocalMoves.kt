@@ -83,8 +83,9 @@ internal class LocalMoves(
     }
 
     fun placeAll() {
-        for (file in gone.sortedByDescending { depthOf(it.at) }) if (file.isFolder) file.discard(places, rows, disk)
+        gone.discardFolders(places, rows, disk)
         for (one in open.sortedWith(compareBy({ depthOf(it.to) }, { it.to }))) if (one.isOpen && one.problem == null) attempt(one) { place(one) }
+        gone.discardFolders(places, rows, disk)
         report()
         commit()
         holdLeft()
@@ -139,7 +140,7 @@ internal class LocalMoves(
         if (!disk.isPresent(one.at)) return settleAbsent(one)
         if (places.blocksTargetOf(one)) throw IOException("another item is still at ${one.to}")
         places.replacedAt(one.to)?.problem?.let { throw IOException("a file deleted in the cloud is still at ${one.to}", it) }
-        disk.place(one.at, one.to)
+        disk.place(one.at, one.to, rows::isFile)
         places.finish(one)
     }
 
@@ -162,6 +163,12 @@ private fun attempt(
         one.problem = e
     }
 }
+
+private fun List<ReplacedFile>.discardFolders(
+    places: MovePlaces,
+    rows: LocalMoveRows,
+    disk: LocalMoveDisk,
+) = filter { it.isFolder }.sortedByDescending { depthOf(it.at) }.forEach { it.discard(places, rows, disk) }
 
 // The row at its path is that of the item which took the name: once that one's file is here, the file is not the deleted item's any more.
 private fun ReplacedFile.discard(

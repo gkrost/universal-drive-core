@@ -218,12 +218,11 @@ class RemoteGather(
     fun isCollided(path: String): Boolean = path in collidedPaths
 
     // Paths the engine itself uploaded, mapped to the upload instant. Consulted by
-    // detectMissingAfterFullSync to defer the absence-implies-deletion verdict for a
-    // path whose remote write the eventually-consistent delta feed hasn't reflected
-    // yet — the re-upload churn class. Daemon-scoped in-memory state (same lifetime as
-    // RemoteEnumeration.deferredMissing); pruned past RECENT_UPLOAD_REAP_GRACE so a genuinely-deleted
-    // path is reaped once the window lapses and the map can't grow unbounded.
-    private val recentlyUploaded = java.util.concurrent.ConcurrentHashMap<String, Instant>()
+    // detectMissingAfterFullSync and [provenGone] to defer the absence-implies-deletion verdict for a path whose
+    // remote write the eventually-consistent delta feed hasn't reflected yet — the re-upload churn class.
+    // Daemon-scoped in-memory state (same lifetime as RemoteEnumeration.deferredMissing); pruned past
+    // RECENT_UPLOAD_REAP_GRACE so a genuinely-deleted path is reaped later and the map can't grow unbounded.
+    internal val recentlyUploaded = java.util.concurrent.ConcurrentHashMap<String, Instant>()
 
     fun markRecentlyUploaded(path: String) {
         recentlyUploaded[path] = Instant.now()
@@ -255,7 +254,7 @@ class RemoteGather(
 
     // The remote ids of the items [resolveItemPath] refused for their path (remotePathIssue). The provider still holds
     // them: the absence sweep keeps their rows alive, as for the unreachable items. Replaced on every delivery.
-    private val refusedPathIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    internal val refusedPathIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
      * archive#491: [item]'s path as the provider spells it: its [CloudItem.path] is the NFC key. The spelling of its last
@@ -954,7 +953,7 @@ class RemoteGather(
         // archive#401: report suppressed twins BEFORE the absence sweep so their ids are
         // excluded from reaping.
         placeTwins(changes, collisions, isFullSync)
-        val collisionLoserIds = reportCollisions(collisions, readOnly)
+        val collisionLoserIds = reportCollisions(collisions, readOnly).also { unreachable.twins = it }
 
         if (isFullSync && allComplete) {
             detectMissingAfterFullSync(changes, collisionLoserIds, listingStartedAt(gatherStartedAt, activeScan), unreachable.held)

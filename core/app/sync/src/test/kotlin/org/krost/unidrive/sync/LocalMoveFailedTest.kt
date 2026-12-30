@@ -72,6 +72,24 @@ class LocalMoveFailedTest {
         }
     }
 
+    @Test
+    fun `an item that cannot leave a folder is still known after that folder moved with it`() = runTest {
+        withBothGathers {
+            sync(listOf(o, ox, a))
+            hold(listOf(o, ox.at("/b"), a))
+            failMovesTo("/b")
+            pass(listOf(ox.at("/b")))
+            val after = listOf(o.at("/n"), ox.at("/b"), a)
+            hold(after)
+            pass(listOf(o.at("/n")))
+            quietPasses(2)
+            assertEquals(emptyList(), sent, state())
+            onMove = { _, _, _ -> }
+            quietPasses(3)
+            assertSettled(after)
+        }
+    }
+
     // ---- what the user does meanwhile ----
 
     @Test

@@ -74,6 +74,35 @@ class LocalMovePassTest {
         follow(listOf(o, ox, oy), listOf(o.at("/n"), ox.at("/n/x")), listOf(oy.copy(id = "", deleted = true), o.at("/n")))
 
     @Test
+    fun `the files of a subfolder deleted in a renamed folder go with it when the cloud names only the folders`() {
+        val inside = listOf(cloudFolder("/o/s", "S"), cloudFile("/o/s/w", "w1", "W"), cloudFolder("/o/s/t", "T"), cloudFile("/o/s/t/v", "v1", "V"))
+        follow(listOf(o, ox) + inside, listOf(o.at("/n"), ox.at("/n/x")), gone(inside.first()) + o.at("/n"))
+    }
+
+    @Test
+    fun `the files of such a subfolder go after a kill too`() = runTest {
+        val (s, w) = cloudFolder("/o/s", "S") to cloudFile("/o/s/w", "w1", "W")
+        withBothGathers {
+            sync(stays + o + ox + s + w)
+            val after = stays + o.at("/n") + ox.at("/n/x")
+            hold(after)
+            passKilledAfterTheMerge(gone(s) + o.at("/n"))
+            quietPasses(3)
+            assertSettled(after)
+        }
+    }
+
+    @Test
+    fun `a folder made again for an unsent edit is not wanted at a name that a file takes`() {
+        val s = cloudFolder("/o/s", "S")
+        val w = cloudFile("/o/s/w", "w1", "W")
+        follow(listOf(o, s, w, a), listOf(o.at("/a"), a.at("/o")), listOf(a.at("/o"), o.at("/a")) + gone(s, w), edit = { write("/o/s/w", "my edit") }) {
+            assertEquals(emptyList(), marks(), state())
+            assertEquals("a1" to "my edit", cloud["/o"] to cloud["/a/s/w"], state())
+        }
+    }
+
+    @Test
     fun `an unsent edit of a file deleted in a renamed folder is kept and sent`() =
         follow(listOf(o, ox, oy), listOf(o.at("/n"), ox.at("/n/x")), gone(oy) + o.at("/n"), edit = { write("/o/y", "my edit") }) { after ->
             assertSettled(after, sent = listOf("up /n/y"), extra = mapOf("/n/y" to "my edit"))

@@ -43,6 +43,7 @@ import org.krost.unidrive.engine.localNameIssue
 import org.krost.unidrive.engine.idIndex
 import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
+import org.krost.unidrive.engine.provenGone
 import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.audit.asSink
 import org.krost.unidrive.sync.model.*
@@ -1292,7 +1293,7 @@ open class SyncEngine(
             allRemoteChanges.filterKeys { isTracked(it) && loneSurrogatePathIssue(it) == null },
             rowsAwaitingContent(reconciledActionsWritable),
             reconciledActionsWritable,
-        )
+        ) { rows -> remoteGather.provenGone(db, rows, allRemoteChanges, complete = cursorState.pendingComplete.strict == true) }
         val movesHere = syncDirection != SyncDirection.UPLOAD && !plannedMoves.held
         if (movesHere && !dryRun) localMoves.begin { unfinishedMoves.holds(it) || reconciler.unappliedRemoteChanges.skip(it, runScope) }
         val reconciledActionsFollowed = if (movesHere && plannedMoves.movedRows) db.followRows(reconciledActionsWritable, plannedMoves, remoteChanges) { scanner.isUnderRefusedLocalEntry(it.path) || reconciler.unappliedRemoteChanges.skip(it, runScope) } else reconciledActionsWritable
@@ -2649,7 +2650,7 @@ open class SyncEngine(
 
         // archive#401: report suppressed twins BEFORE the absence sweep so their ids are
         // excluded from reaping (same ordering as the buffered gather).
-        val collisionLoserIds = reportGatheredCollisions(collisions, dryRun = false)
+        val collisionLoserIds = reportGatheredCollisions(collisions, dryRun = false).also { unreachable.twins = it }
 
         if (isFullSync && allComplete) {
             val listedKeys = HashSet(changes.keys)
