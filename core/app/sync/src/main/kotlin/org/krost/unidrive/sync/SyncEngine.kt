@@ -4637,7 +4637,7 @@ open class SyncEngine(
             uploaded = 0,
             conflicts = conflicts,
             durationMs = System.currentTimeMillis() - startTime,
-            actionCounts = actions.groupingBy { actionLabel(it) }.eachCount(),
+            actionCounts = waitingConflicts.addTo(actions.groupingBy { actionLabel(it) }.eachCount()),
             failed = failed,
         )
     }

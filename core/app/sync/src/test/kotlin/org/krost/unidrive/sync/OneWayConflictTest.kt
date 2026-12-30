@@ -409,6 +409,16 @@ class OneWayConflictTest {
     }
 
     @Test
+    fun `a waiting conflict is counted in a refresh that leaves transfers for later`() =
+        each(a) {
+            edit("/a", "mine")
+            edit("/new", "new")
+            val refresh = pass(UP, older, how = How(refresh = true))
+            assertEquals(emptyList(), refresh.sent)
+            assertEquals(1, refresh.counts["waiting"], "${refresh.counts}")
+        }
+
+    @Test
     fun `a file that was deleted here is not counted as waiting`() =
         each(a) {
             delete("/a")
