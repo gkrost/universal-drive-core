@@ -565,4 +565,89 @@ class InterruptedRenameTest {
             assertEquals(mapOf("a2" to "a1"), tree())
             assertEquals(emptyList(), db.pendingLocalMarks())
         }
+
+    // ---- a sync root that is there but empty: a disk that is not mounted, or a folder the user emptied ----
+
+    private fun rootEntries(dir: Path) = Files.list(dir).use { it.toList() }
+
+    /** Runs [pass] on an empty root and puts the content back afterwards; what the pass wrote is hidden by the mount again. */
+    private suspend fun withoutTheDisk(pass: suspend () -> Unit) {
+        val disk = TestScratch.directory("interrupted-pass-disk")
+        for (entry in rootEntries(root)) Files.move(entry, disk.resolve(entry.fileName))
+        pass()
+        for (entry in rootEntries(root)) entry.toFile().deleteRecursively()
+        for (entry in rootEntries(disk)) Files.move(entry, root.resolve(entry.fileName))
+    }
+
+    private suspend fun downloadOnlyPass() = engine(direction = SyncDirection.DOWNLOAD).syncOnce()
+
+    @Test
+    fun `a rename survives a download-only pass on an unmounted disk`() =
+        runTest {
+            folderRenamedThenKilled()
+            // The rows below the folder still name the old path, and the fake finds content by path only.
+            file("/o/x", "x1")
+            file("/o/y", "y1")
+            withoutTheDisk { downloadOnlyPass() }
+            passesWithNothingNew()
+
+            nothingSent()
+            assertEquals(renamedFolder, tree())
+            assertEquals(emptyList(), db.pendingLocalMarks())
+        }
+
+    @Test
+    fun `a file rename survives a download-only pass that fetches it on an unmounted disk`() =
+        runTest {
+            fileRenamedThenKilled()
+            withoutTheDisk { downloadOnlyPass() }
+            passesWithNothingNew()
+
+            nothingSent()
+            assertEquals(mapOf("a2" to "a1"), tree())
+        }
+
+    @Test
+    fun `a rename survives a pass over few rows on an unmounted disk`() =
+        runTest {
+            folderRenamedThenKilled()
+            withoutTheDisk { assertFailsWith<SafeguardTrippedException> { engine().syncOnce() } }
+            passesWithNothingNew()
+
+            nothingSent()
+            assertEquals(renamedFolder, tree())
+        }
+
+    @Test
+    fun `a second folder rename that arrives while the disk is not mounted keeps the first name`() =
+        runTest {
+            folderRenamedThenKilled()
+            for (path in listOf("/o/x", "/m/x")) file(path, "x1")
+            for (path in listOf("/o/y", "/m/y")) file(path, "y1")
+            deliver("cursor-3", folder("/m", "id-/o"))
+            withoutTheDisk { downloadOnlyPass() }
+            passesWithNothingNew()
+
+            nothingSent()
+            assertEquals(mapOf("m/x" to "x1", "m/y" to "y1"), tree())
+            assertEquals(emptyList(), db.pendingLocalMarks())
+        }
+
+    @Test
+    fun `the marks of a sync root the user really emptied go with the next pass that finds content, or with the rows`() =
+        runTest {
+            for (forceDelete in listOf(false, true)) {
+                tearDown()
+                setUp()
+                fileRenamedThenKilled()
+                Files.delete(root.resolve("a"))
+                if (forceDelete) engine().syncOnce(forceDelete = true) else downloadOnlyPass()
+                deliver("cursor-3")
+                passesWithNothingNew()
+
+                assertEquals(emptyList(), db.pendingLocalMarks(), "forceDelete=$forceDelete")
+                assertEquals(if (forceDelete) emptyMap() else mapOf("a2" to "a1"), tree(), "forceDelete=$forceDelete")
+                assertEquals(if (forceDelete) listOf("/a2") else emptyList(), provider.deletedPaths.toList(), "forceDelete=$forceDelete")
+            }
+        }
 }

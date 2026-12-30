@@ -793,10 +793,13 @@ open class SyncEngine(
         }
     }
 
-    private fun finishPlannedMoves(scope: List<String>): Boolean =
-        plannedMoves.finish({ reconciler.unappliedRemoteChanges.skip(it, scope) }) { from, to, move ->
+    private fun finishPlannedMoves(scope: List<String>): Boolean {
+        plannedMoves.held = isSyncRootEffectivelyEmpty()
+        if (plannedMoves.held) return false
+        return plannedMoves.finish({ reconciler.unappliedRemoteChanges.skip(it, scope) }) { from, to, move ->
             withEchoSuppression(from) { withEchoSuppression(to, move) }
         }
+    }
 
     private suspend fun doSyncOnce(
         dryRun: Boolean,
@@ -2755,7 +2758,7 @@ open class SyncEngine(
         } else {
             db.upsertEntry(entry)
         }
-        if (item.isFolder) db.clearPendingLocal(action.path)
+        if (item.isFolder) plannedMoves.landed(action.path)
         // The kept edit of a download goes up in this pass, as applyDownload's does; the next scan uploads any other.
         keptLocalEdit?.takeIf { syncDirection != SyncDirection.DOWNLOAD }?.let { uploadKeptLocalEdit(it, item.path.substringBeforeLast('/')) }
     }
@@ -2981,8 +2984,7 @@ open class SyncEngine(
             // #567: the row is committed off the event loop, with the commits of the transfers beside it; this call
             // returns only once it is durable, as the plain upsert did. The placement's statistics row shares that commit (#1714).
             transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)) { db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) }
-            // The bytes of a renamed item are at the row's path: the failed local move this mark remembers is made up.
-            if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) db.clearPendingLocal(action.path)
+            if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) plannedMoves.landed(action.path)
             auditLog?.emit(
                 action = "Download",
                 path = action.path,
@@ -3466,6 +3468,7 @@ open class SyncEngine(
     }
 
     private fun applyMoveLocal(action: SyncAction.MoveLocal) {
+        if (plannedMoves.keeps(action.path)) return
         val oldLocal = placeholder.resolveLocal(action.fromPath)
         val newLocal = placeholder.resolveLocal(action.path)
         // archive#424: updateRemoteEntries re-keys a renamed item's row to its new path (by remote id) before

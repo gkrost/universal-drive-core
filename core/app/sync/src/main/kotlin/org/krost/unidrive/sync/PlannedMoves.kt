@@ -21,12 +21,21 @@ internal class PlannedMoves(
 ) {
     private val log = LoggerFactory.getLogger(PlannedMoves::class.java)
 
+    /** This pass found the sync root empty, maybe a disk that is not mounted: what it finds or writes there settles no planned move. */
+    @Volatile var held = false
+
+    fun keeps(path: String): Boolean = held && db.pendingLocalMarkAt(path)?.let(PendingLocal::isPlanned) == true
+
+    fun landed(path: String) {
+        if (!keeps(path)) db.clearPendingLocal(path)
+    }
+
     fun record(
         ids: Collection<String>,
         merge: () -> Unit,
     ) {
         val before = db.getEntriesByRemoteIds(ids)
-        val marks = db.pendingLocalMarks().associate { (row, mark) -> row.remoteId to PendingLocal.moveFrom(mark) }
+        val marks = db.pendingLocalMarks().associate { (row, mark) -> row.remoteId to mark }
         merge()
         if (before.isEmpty()) return
         val moved = db.getEntriesByRemoteIds(before.keys).filter { (id, row) -> row.path != before.getValue(id).path && !PlacedNamespace.isRootId(id) }
@@ -34,8 +43,10 @@ internal class PlannedMoves(
         for ((id, row) in moved) {
             val old = before.getValue(id)
             if (movesWithAFolder(old.path, row.path, folders)) continue
-            val from = marks[id] ?: old.path
-            if (from != row.path && isPresent(from)) db.setPendingLocal(row.path, PendingLocal.planned(from))
+            val mark = marks[id]
+            val from = mark?.let(PendingLocal::moveFrom) ?: old.path
+            val keep = held && mark?.let(PendingLocal::isPlanned) == true
+            if (from != row.path && (keep || isPresent(from))) db.setPendingLocal(row.path, PendingLocal.planned(from))
         }
     }
 
