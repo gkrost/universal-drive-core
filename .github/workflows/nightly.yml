@@ -143,6 +143,227 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # gkrost/universal-drive-core#1721: the packages ship a JDK 27 image, and build.yml's jobs that test it are skipped
+  # while SECONDARY_CHECKS is `off`, like its s3-minio and ignore-oracle. The next four jobs run the same steps once a
+  # day, whatever the variable says; keep them in step with build.yml's. Like check-windows they are deliberately not
+  # `continue-on-error`. A red check-runtime-jdk or runtime-image blocks a release tag: release.yml's header has the rule.
+  check-runtime-jdk:
+    runs-on: ubuntu-24.04
+    # `check` alone took 17 to 21 minutes on this runner at the end of December 2026; the advisory step may add 15.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Set up runtime JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: '27'
+
+      - name: Gradle check (runtime JDK)
+        working-directory: core
+        run: ./gradlew check --continue --no-daemon -PunidriveTestJvm=27
+
+      - name: Upload test reports on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-runtime-jdk
+          path: |
+            core/app/*/build/reports/tests/test
+            core/app/*/build/test-results/test
+            core/providers/*/build/reports/tests/test
+            core/providers/*/build/test-results/test
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # Advisory, as in check-windows above: it runs after a red check too and cannot fail the job.
+      - name: Flaky tests (advisory)
+        id: flaky
+        if: ${{ !cancelled() }}
+        working-directory: core
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          if [ -f build/flaky/quarantine.tsv ] && [ ! -s build/flaky/quarantine.tsv ]; then echo "No test is quarantined."; exit 0; fi
+          ./gradlew flakyTest --continue --no-daemon -PunidriveTestJvm=27
+
+      - name: Upload flaky test reports
+        if: ${{ !cancelled() && steps.flaky.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaky-test-reports-runtime-jdk
+          path: |
+            core/app/*/build/reports/tests/flakyTest
+            core/app/*/build/test-results/flakyTest
+            core/providers/*/build/reports/tests/flakyTest
+            core/providers/*/build/test-results/flakyTest
+          if-no-files-found: ignore
+          retention-days: 14
+
+  runtime-image:
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      # The compile toolchain (25) and the runtime toolchain the image is jlinked from (27,
+      # the current release train). Gradle itself ends up on the 27, as in check-runtime-jdk.
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up runtime JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: '27'
+
+      - name: Build the runtime image
+        working-directory: core
+        run: ./gradlew :app:cli:runtimeImage --no-daemon
+
+      # build.yml's render of the launcher templates. The boot differs in one point: a bare `--version` returns before
+      # logging and the command tree are loaded (VersionFastPath), `-c <dir> --version` takes the normal start.
+      - name: Boot the packaged launcher against the image (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=$(ls core/app/cli/build/libs/unidrive-*.jar)
+          mkdir -p boot/bin
+          cp "$jar" boot/lib.jar
+          flags=$(sed 's/#.*//;s/^[[:space:]]*//;s/[[:space:]]*$//' dist/launcher/jvm-flags.txt | grep -v '^$' | sed 's/.*/"&"/' | tr '\n' ' ')
+          sed -e "s|@STATIC_FLAGS_SH@|$flags|" \
+              -e "s|@JAR@|$PWD/boot/lib.jar|" \
+              -e "s|@COROUTINES_DEBUG_AGENT@||" \
+              dist/launcher/unidrive.sh.tmpl > boot/bin/unidrive
+          chmod +x boot/bin/unidrive
+          UNIDRIVE_JAVA="$PWD/core/app/cli/build/runtime-image/bin/java" boot/bin/unidrive -c "$PWD/boot/config" --version
+
+      - name: Boot the packaged launcher against the image (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $jar = (Get-ChildItem 'core/app/cli/build/libs/unidrive-*.jar' | Select-Object -First 1).FullName
+          $boot = Join-Path $PWD 'boot'
+          New-Item -ItemType Directory -Force -Path $boot | Out-Null
+          Copy-Item $jar (Join-Path $boot (Split-Path -Leaf $jar))
+          Copy-Item 'core/app/cli/build/runtime-image' (Join-Path $boot 'runtime-image') -Recurse
+          # The same render as the Gradle deploy: flags from jvm-flags.txt, CRLF line endings.
+          $flags = Get-Content 'dist/launcher/jvm-flags.txt' | ForEach-Object { ($_ -replace '#.*$', '').Trim() } | Where-Object { $_ }
+          $flagLine = '$javaArgs += @(' + (($flags | ForEach-Object { "'$_'" }) -join ', ') + ')'
+          $jarBoot = Join-Path $boot (Split-Path -Leaf $jar)
+          $text = (Get-Content 'dist/launcher/unidrive.ps1.tmpl' -Raw).Replace("`r`n", "`n").Replace('@STATIC_FLAGS_PS@', $flagLine).Replace('@COROUTINES_DEBUG_AGENT@', '').Replace('@JAR@', $jarBoot)
+          [IO.File]::WriteAllText((Join-Path $boot 'unidrive.ps1'), $text.Replace("`n", "`r`n"), [Text.UTF8Encoding]::new($false))
+          # No other Java on PATH: the bundled image is the only runtime the launcher can pick.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+          powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $boot 'unidrive.ps1') -c (Join-Path $boot 'config') --version
+          if ($LASTEXITCODE -ne 0) { throw "the packaged launcher exited $LASTEXITCODE against the bundled runtime image" }
+
+  s3-minio:
+    name: s3-minio
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: S3 provider against MinIO
+        working-directory: core
+        # A runner without Docker fails the job instead of skipping every case.
+        env:
+          UNIDRIVE_S3_MINIO_REQUIRED: "true"
+        run: ./gradlew :providers:s3:minioTest --no-daemon
+
+  # Both legs can turn the night red, the older git included, which build.yml treats as informational: a red leg there
+  # means git changed semantics.
+  ignore-oracle:
+    name: ignore-oracle (git ${{ matrix.git }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - git: 2.55.0
+            commit: e9019fcafe0040228b8631c30f97ae1adb61bcdc
+          - git: 2.43.0
+            commit: 564d0252ca632e0264ed670534a51d18a689ef5d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pinned git
+        uses: ./.github/actions/pinned-git
+        with:
+          version: ${{ matrix.git }}
+          commit: ${{ matrix.commit }}
+
+      - name: Set up Gradle dependency cache
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          cache-read-only: true
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Ignore matcher oracle
+        working-directory: core
+        run: ./gradlew :app:engine-core:test --tests 'org.krost.unidrive.sync.ignore.*' --no-daemon
+
+      # The package filter still selects the other ignore tests when the oracle test is skipped or has moved, so a green
+      # Gradle step proves nothing about it. The test writes this report; the checkout is fresh and no cache holds it.
+      - name: Require the oracle report
+        working-directory: core
+        run: |
+          report=app/engine-core/build/reports/ignore-oracle.txt
+          if [ ! -s "$report" ]; then
+            echo "::error::no oracle report at core/$report: the oracle test did not run"
+            exit 1
+          fi
+
+      - name: Oracle and benchmark report
+        if: always()
+        working-directory: core
+        run: |
+          reports=app/engine-core/build/reports
+          {
+            echo "### Ignore matcher against git ${{ matrix.git }}"
+            echo '```'
+            cat "$reports/ignore-oracle.txt" "$reports/ignore-benchmark.txt" "$reports/ignore-discovery-benchmark.txt" 2>/dev/null || echo "no report written"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # gkrost/unidrive-cli#189 (owner decisions 2026-11-09, 2026-11-21 B): the OneDrive and Internxt live tests, nightly, with
   # test-account secrets. Schedule and manual dispatch only: this workflow has no pull_request trigger, so a fork's PR never
   # reaches a secret. Advisory like the other nightly jobs: it gates nothing. No write-back of a refreshed token; when

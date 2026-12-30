@@ -10,6 +10,12 @@ name: release
 #   - the 127.0.0.1 redirect URI is registered in the Entra app before tagging
 #     v0.0.5 (#1240). OneDrive browser sign-in and the admin-consent redirect
 #     require this registration. Device-code sign-in uses no redirect URI.
+#   - a red JDK 27 night blocks the tag (#1721): the packages ship that runtime.
+#     Look at the latest finished nightly run on main (it names the commit it
+#     tested) and do not tag while its `check-runtime-jdk` or one of its
+#     `runtime-image` jobs is red, or was cancelled by its time limit:
+#       gh run list --workflow nightly.yml --branch main --status completed --limit 1
+#       gh run view <run id>
 #
 # Tagging a release (check it before pushing a v* tag):
 #   1. Bump `version` in core/build.gradle.kts (inside `allprojects {}`) in a
@@ -130,6 +136,24 @@ jobs:
             exit 1
           }
           echo "JAR present: $jar"
+
+      # Everything above ran on JDK 25; the packages run this jar on 27 (#1721).
+      # After the Gradle steps, because setup-java makes the 27 the default.
+      - name: Set up runtime JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: '27'
+
+      # With the launchers' flags. `-c <dir>` keeps the boot off the fast path
+      # of a bare `--version`, which loads neither logging nor the commands.
+      - name: Boot the release jar on the runtime JDK
+        run: |
+          set -euo pipefail
+          mapfile -t flags < <(sed 's/#.*//;s/^[[:space:]]*//;s/[[:space:]]*$//' dist/launcher/jvm-flags.txt | grep -v '^$')
+          "$JAVA_HOME/bin/java" -version
+          "$JAVA_HOME/bin/java" "${flags[@]}" -jar "core/app/cli/build/libs/unidrive-${GITHUB_REF_NAME#v}.jar" \
+            -c "$RUNNER_TEMP/boot-config" --version
 
       - name: Stage release artefacts
         run: |
