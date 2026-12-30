@@ -23,7 +23,6 @@ internal class TransferWithdrawn : CancellationException("the item was supersede
  * - [apply] (consumer): the actions planned for the occurrence leave the accumulator, its claim leaves
  *   the claim set, and its transfer is withdrawn.
  * - [run] (executor): a withdrawn transfer that has not started does not start; one that has is cancelled.
- *
  * Memory is bounded by the withdrawn (path, id) pairs, no items.
  */
 internal class StreamingWithdrawals {
@@ -84,6 +83,21 @@ internal class StreamingWithdrawals {
             if (hasRow(path) || (landed != null && landed != id)) continue
             executedPaths.remove(path)
             delete(path)
+        }
+    }
+
+    /** Leaves to Pass 2 what was held back at a [taken] path, and, [drop]ped here, a download that ended below one before that was known. */
+    fun repeatBelowTaken(
+        taken: Set<String>,
+        executedPaths: MutableSet<String>,
+        drop: (String) -> Unit,
+    ) {
+        if (taken.isEmpty()) return
+        executedPaths.removeAll(taken)
+        for (key in completed) {
+            if (key in withdrawn || !fillsOrBelow(key.first.substringBeforeLast('/'), taken)) continue
+            executedPaths.remove(key.first)
+            drop(key.first)
         }
     }
 

@@ -9,20 +9,25 @@ import org.krost.unidrive.sync.model.SyncEntry
  * A tracked item the cloud renamed and edited is planned by its streamed slice as a move and a download of the new content,
  * as the buffered gather plans it. The move runs in Pass 1, after the gather, and needs its destination free. So a download
  * to a name a move of the same slice fills, or to one below a folder that this or an earlier slice moves ([movedFolders],
- * #1758), is left for Pass 2.
+ * #1758), is left for Pass 2. So is any transfer at or below a [taken] path (#1768): what is there is another item's.
  */
 internal fun streamableNow(
     safeNow: List<SyncAction>,
     movedFolders: MutableSet<String>,
+    taken: MutableMap<String, String>,
 ): List<SyncAction> {
     val moves = safeNow.filterIsInstance<SyncAction.MoveLocal>()
     moves.filter { it.remoteItem.isFolder }.mapTo(movedFolders) { it.path }
+    moves.filterNot { it.remoteItem.isFolder }.forEach { taken.putIfAbsent(it.fromPath, "") }
     val moveTargets = moves.mapTo(HashSet()) { it.path }
-    if (moveTargets.isEmpty() && movedFolders.isEmpty()) return safeNow
-    return safeNow.filterNot { it is SyncAction.DownloadContent && (fillsOrBelow(it.path, moveTargets) || fillsOrBelow(it.path, movedFolders)) }
+    if (moveTargets.isEmpty() && movedFolders.isEmpty() && taken.isEmpty()) return safeNow
+    return safeNow.filterNot {
+        fillsOrBelow(it.path, taken.keys) ||
+            it is SyncAction.DownloadContent && (fillsOrBelow(it.path, moveTargets) || fillsOrBelow(it.path, movedFolders))
+    }
 }
 
-private fun fillsOrBelow(
+internal fun fillsOrBelow(
     path: String,
     targets: Set<String>,
 ): Boolean {
