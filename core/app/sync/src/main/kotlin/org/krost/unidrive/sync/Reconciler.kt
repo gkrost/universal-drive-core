@@ -1623,9 +1623,8 @@ class Reconciler(
         }
         if (candidates.isEmpty()) return
 
-        // Taken out of the plan after the loop in one pass, not by a linear scan of the plan per rename: the candidates
-        // a move replaces (removed by identity), and what is planned for the moved item at its old path: a delete, or the
-        // download of a download-only pass (#1760). The loop neither adds nor reads those, so they can go later.
+        // Taken out of the plan after the loop, in one pass: the candidates a move replaces (by identity), and what is planned for the
+        // moved item at its old path: a delete, or a download-only pass's download (#1760). The loop neither adds nor reads those.
         val replacedCandidates = identitySet<SyncAction>()
         val carried = CarriedRenameChildren() // #743 finding 7: below the renamed folders' old paths, one pass
         val movedFromPaths = HashMap<String, String>()
