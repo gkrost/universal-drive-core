@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import org.krost.unidrive.engine.PlacedNamespace
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.PendingLocal
+import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -79,6 +80,27 @@ internal class PlannedMoves(
         }
         for ((row, from) in open.sortedBy { (row, _) -> row.path.count { it == '/' } }) finishOne(row, from)
         return left
+    }
+
+    fun warnOfUndoneRenames(
+        plan: List<SyncAction>,
+        warn: (String) -> Unit,
+    ) {
+        val open = db.pendingLocalMarks().filter { (_, mark) -> PendingLocal.isPlanned(mark) }
+        if (open.isEmpty()) return
+        val restored = plan.filter { it is SyncAction.MoveRemote || it is SyncAction.Upload || it is SyncAction.CreateRemoteFolder }.mapTo(HashSet()) { it.path }
+        val movedOn = plan.filterIsInstance<SyncAction.MoveRemote>().associate { it.fromPath to it.path }
+        val deleted = plan.filterIsInstance<SyncAction.DeleteRemote>().mapTo(HashSet()) { it.path }
+        for ((row, mark) in open) {
+            val from = checkNotNull(PendingLocal.moveFrom(mark))
+            if (from !in restored || movedOn.getOrDefault(row.path, from) != from) continue
+            LogPath.warn(log, "Upload-only pass: the cloud renamed {} to {} and gets the old name back", LogPath.hashed(from), LogPath.hashed(row.path))
+            val gone = if (row.path in deleted) " and ${row.path} is deleted there" else ""
+            warn(
+                "$from was renamed to ${row.path} in the cloud. An upload-only pass keeps this computer's names, so the cloud gets $from back$gone. " +
+                    "To keep a new name from the cloud, run a normal sync before the next upload-only one.",
+            )
+        }
     }
 
     // The prefix rename first drops the rows at and below its target: what the merge put there comes back, with its marks.

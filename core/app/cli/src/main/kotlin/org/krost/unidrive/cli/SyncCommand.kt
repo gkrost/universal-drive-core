@@ -144,7 +144,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     var direction: Direction? = null
 
     class Direction {
-        @Option(names = ["--upload-only"], description = ["Only sync local changes to remote (skip downloads)"])
+        @Option(names = ["--upload-only"], description = ["Only sync local changes to remote (skip downloads). An item renamed in the cloud gets its local name back."])
         var uploadOnly: Boolean = false
 
         @Option(names = ["--download-only"], description = ["Only sync remote changes to local (skip uploads)"])

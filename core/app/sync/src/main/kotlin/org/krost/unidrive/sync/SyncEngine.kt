@@ -1365,6 +1365,7 @@ open class SyncEngine(
         // `actions`, so removing them here keeps uploads/downloads/creates
         // flowing; the deletes are re-evaluated on the next sync.
         if (deferDeletes) actions = withoutDeferredDeletes(actions)
+        if (syncDirection == SyncDirection.UPLOAD) plannedMoves.warnOfUndoneRenames(actions, reporter::onWarning)
 
         if (dryRun) {
             val counts =
