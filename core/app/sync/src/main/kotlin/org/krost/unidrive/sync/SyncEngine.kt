@@ -267,6 +267,7 @@ open class SyncEngine(
         ExcludePatterns.accepted(
             (SyncConfig.DEFAULT_EXCLUDE_PATTERNS + excludePatterns).distinct(),
         )
+    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
     // reports deleted, or whose path is now a folder, does not count as being in the cloud.
     @Volatile
@@ -1230,18 +1231,12 @@ open class SyncEngine(
         logUnhydratedFolderSkips(dryRun)
         val reconciledActionsWritable = dropWritesToTrash(reconciledActions)
 
-        // archive#1043: the merge records the cloud's new hash, size and modified time on the row before any action runs.
-        // A hydrated row whose file still holds the old bytes must not say "in sync" with them: a download that
-        // is skipped (refresh), cancelled, refused or cut short by the process dying is not planned again (the
-        // delta is not delivered twice), and the next local edit would go up over the newer cloud version.
-        // Such a row waits for its content, as a failed download leaves it; the download that completes writes
-        // the row hydrated again.
-        val awaitingContent = rowsAwaitingContent(reconciledActionsWritable)
-        db.batch {
-            // #582: a lone-surrogate name would be stored as another name ('?'), so no row is kept for it.
-            updateRemoteEntries(allRemoteChanges.filterKeys { isTracked(it) && loneSurrogatePathIssue(it) == null })
-            markAwaitingContent(awaitingContent)
-        }
+        // archive#1043: a download that is skipped (refresh), cancelled, refused or cut short may not be planned again, so its
+        // row waits for the content. #582: a lone-surrogate name would be stored as another name ('?'): no row for it.
+        mirrorMerge.run(
+            allRemoteChanges.filterKeys { isTracked(it) && loneSurrogatePathIssue(it) == null },
+            rowsAwaitingContent(reconciledActionsWritable),
+        )
 
         // UD-264: top-level-never-hydrated guard. For every DeleteRemote action,
         // check whether *any* descendant under the action's top-level cloud
@@ -4544,8 +4539,6 @@ open class SyncEngine(
                 extra = listOf("via" to if (fromProvider) "provider" else "file"),
             )
         }
-
-    private fun updateRemoteEntries(remoteChanges: Map<String, CloudItem>) = remoteGather.updateRemoteEntries(remoteChanges)
 
     // archive#1043: the hydrated file rows whose bytes a planned action is about to replace with the cloud's: a download,
     // or a conflict the cloud side may win. Read before the merge. A renamed file is found by its remote id: the
