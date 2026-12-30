@@ -1316,7 +1316,7 @@ open class SyncEngine(
             // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
             promotePendingCursor(applying = skipRemoteGather)
             val duration = System.currentTimeMillis() - startTime
-            reporter.onSyncComplete(0, 0, 0, duration)
+            reporter.onSyncComplete(0, 0, 0, duration, waitingConflicts.addTo(emptyMap()))
             return
         }
 
@@ -1372,7 +1372,7 @@ open class SyncEngine(
             // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
             promotePendingCursor(applying = skipRemoteGather)
             val duration = System.currentTimeMillis() - startTime
-            reporter.onSyncComplete(downloaded.get(), uploaded.get(), conflicts.get(), duration, counts)
+            reporter.onSyncComplete(downloaded.get(), uploaded.get(), conflicts.get(), duration, waitingConflicts.addTo(counts))
             return
         }
 
@@ -1768,7 +1768,7 @@ open class SyncEngine(
             uploaded.get(),
             conflicts.get(),
             duration,
-            actionCounts = appliedCounts,
+            actionCounts = waitingConflicts.addTo(appliedCounts),
             failed = passOneFailures.get() + transferFailures.get(),
         )
     }
@@ -4601,7 +4601,7 @@ open class SyncEngine(
             uploaded = 0,
             conflicts = conflicts,
             durationMs = System.currentTimeMillis() - startTime,
-            actionCounts = actions.groupingBy { actionLabel(it) }.eachCount(),
+            actionCounts = waitingConflicts.addTo(actions.groupingBy { actionLabel(it) }.eachCount()),
             failed = failed,
         )
     }

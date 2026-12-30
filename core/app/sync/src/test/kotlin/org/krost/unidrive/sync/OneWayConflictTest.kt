@@ -393,4 +393,56 @@ class OneWayConflictTest {
             }
         }
     }
+
+    @Test
+    fun `a waiting conflict is counted in every pass, also in a dry run`() {
+        for ((direction, change) in listOf(UP to older, DOWN to gone(a))) {
+            each(a, file("/b", "b")) {
+                edit("/a", "mine")
+                assertEquals(1, pass(direction, change, how = How(dryRun = true)).counts["waiting"])
+                assertEquals(listOf(1, 1), listOf(pass(direction, change), pass(direction)).map { it.counts["waiting"] })
+                edit("/new", "new")
+                assertEquals(1, pass(direction).counts["waiting"], "beside other work")
+                assertEquals(null, pass(BOTH).counts["waiting"])
+            }
+        }
+    }
+
+    @Test
+    fun `a waiting conflict is counted in a refresh that leaves transfers for later`() =
+        each(a) {
+            edit("/a", "mine")
+            edit("/new", "new")
+            val refresh = pass(UP, older, how = How(refresh = true))
+            assertEquals(emptyList(), refresh.sent)
+            assertEquals(1, refresh.counts["waiting"], "${refresh.counts}")
+        }
+
+    @Test
+    fun `a file that was deleted here is not counted as waiting`() =
+        each(a) {
+            delete("/a")
+            assertEquals(listOf(null, null), listOf(pass(UP, older), pass(UP)).map { it.counts["waiting"] })
+        }
+
+    @Test
+    fun `the count from the rows finds a waiting conflict and no other file`() {
+        fun OneWayMirror.count() = WaitingConflictCount(db, root).also { counted -> db.getAllEntries().forEach(counted::add) }.count
+        val b = file("/b", "b")
+        for ((direction, change) in listOf(UP to older, DOWN to gone(a))) {
+            each(a, b, file("/c", "c")) {
+                edit("/a", "mine")
+                assertEquals(0, count(), "an edit that nothing holds up")
+                pass(direction, change, file("/b", "b2", 60), file("/new", "new", 60))
+                assertEquals(1, count(), "$direction")
+                pass(BOTH)
+                assertEquals(0, count())
+            }
+        }
+        each(b) {
+            delete("/b")
+            pass(UP, file("/b", "b2", 60))
+            assertEquals(0, count(), "deleted here")
+        }
+    }
 }

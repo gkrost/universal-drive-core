@@ -34,6 +34,7 @@ Without `--json`, `status --pending` keeps its human report (pending downloads a
 | `failed` | how many of `count` failed an earlier attempt |
 | `kept_local` | rows the exclude patterns, ignore rules or the standing scope keep here for good: never uploaded, not counted in `count` |
 | `gone` | rows whose local file is gone: nothing can upload them, not counted in `count` |
+| `conflicts` | mirror profiles: files changed here and in the cloud that a one-way sync left for a normal sync, not counted in `count`; always 0 for a mount |
 
 `count` is the rule `profile remove` gates on, so a client and the CLI never disagree.
 
@@ -46,7 +47,7 @@ Without `--json`, `status --pending` keeps its human report (pending downloads a
 | `locked` | false | another process holds `state.db` past the busy timeout | try again later |
 | `newer_schema` | false | written by a newer unidrive; `state_schema` is its stamp | do not act; upgrade |
 | `unreadable` | false | damaged, not a database, or no schema stamp | do not act |
-| `daemon_running` | false | a daemon holds the profile; its database is not read, so the answer is never raced | ask the daemon (`daemon.status`, `uploads.pending`) |
+| `daemon_running` | false | a daemon holds the profile; its database is not read, so the answer is never raced | ask the daemon (`daemon.status`, `uploads.pending`); a mirror daemon has no `uploads` there, and plain `status --pending` counts from `state.db` |
 | `profile_in_use` | false | another process (a sync watcher) holds the profile | try again later |
 
 ## What it does not cover

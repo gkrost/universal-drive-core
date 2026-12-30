@@ -6,6 +6,7 @@ import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 
 /** #1777: conflicts a one-way pass leaves alone. The row of each says so, and every later pass plans the conflict again from it. */
 internal class WaitingConflicts(
@@ -15,6 +16,10 @@ internal class WaitingConflicts(
     private val rowOf: (CloudItem, String) -> SyncEntry,
     private val warn: (String) -> Unit,
 ) {
+    private val left = AtomicInteger()
+
+    fun addTo(counts: Map<String, Int>): Map<String, Int> = left.get().let { if (it == 0) counts else counts + (COUNT to it) }
+
     /** What this pass does of its [plan], of which the direction dropped a part already: the conflicts it may not settle wait. */
     fun leaveFrom(
         plan: List<SyncAction>,
@@ -24,14 +29,15 @@ internal class WaitingConflicts(
         refresh: Boolean,
         dryRun: Boolean,
     ): List<SyncAction> {
+        left.set(0)
         if (direction == SyncDirection.BIDIRECTIONAL && !refresh) return kept
-        val left = kept.filterIsInstance<SyncAction.Conflict>().filterNot(settles)
-        val now = if (left.isEmpty()) kept else kept - left.toSet()
+        val waiting = kept.filterIsInstance<SyncAction.Conflict>().filterNot(settles)
+        val now = if (waiting.isEmpty()) kept else kept - waiting.toSet()
         val done = if (refresh) now.filterNotTo(HashSet()) { it is SyncAction.Conflict } else now.toHashSet()
-        lastEntries(left) // reads the log before the write transaction, not in it
+        lastEntries(waiting) // reads the log before the write transaction, not in it
         db.batch {
             for (action in plan) if (action !in done) rememberDelete(action, delivered)
-            leave(left, dryRun)
+            leave(waiting, dryRun)
         }
         return now
     }
@@ -41,6 +47,7 @@ internal class WaitingConflicts(
         dryRun: Boolean = false,
     ) {
         if (conflicts.isEmpty()) return
+        left.addAndGet(conflicts.count { it.localState != ChangeState.DELETED })
         val reported = lastEntries(conflicts)
         for (conflict in conflicts) {
             val item = checkNotNull(conflict.remoteItem)
@@ -111,6 +118,7 @@ internal class WaitingConflicts(
 
     companion object {
         const val WAITING = "WAITING"
+        private const val COUNT = "waiting"
     }
 }
 

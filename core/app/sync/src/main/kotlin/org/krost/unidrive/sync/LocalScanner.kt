@@ -128,18 +128,6 @@ class LocalScanner(
         }
     }
 
-    // Real bytes in the place of a placeholder that the row was not synced with. archive#1043: a row that waits for newer
-    // cloud content still describes its file; a file that matches that baseline is unedited, the download replaces it.
-    private fun holdsUserBytes(
-        file: Path,
-        attrs: BasicFileAttributes,
-        entry: SyncEntry,
-    ): Boolean {
-        if (looksLikePlaceholder(file, entry, shorterIsPartialDownload = false)) return false
-        val size = entry.localSize ?: return true
-        return size == 0L || attrs.size() != size || attrs.lastModifiedTime().toMillis() != entry.localMtime
-    }
-
     // Files.exists is false also when the answer is "permission denied" or an I/O error. Only a path that is provably
     // not there is deleted; when the file system cannot tell, the row is left as it is.
     private fun provablyMissing(
@@ -501,3 +489,18 @@ class LocalScanner(
         }
     }
 }
+
+// For a row that waits for its content: a file that is still the one it was last synced with is unedited, a download replaces it.
+internal fun holdsUserBytes(
+    file: Path,
+    attrs: BasicFileAttributes,
+    entry: SyncEntry,
+): Boolean {
+    if (looksLikePlaceholder(file, entry, shorterIsPartialDownload = false)) return false
+    return entry.localSize == null || entry.localSize == 0L || differsFromBaseline(attrs, entry)
+}
+
+internal fun differsFromBaseline(
+    attrs: BasicFileAttributes,
+    entry: SyncEntry,
+): Boolean = attrs.size() != entry.localSize || attrs.lastModifiedTime().toMillis() != entry.localMtime
