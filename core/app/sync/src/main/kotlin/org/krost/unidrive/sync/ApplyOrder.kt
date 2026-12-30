@@ -5,7 +5,7 @@ import org.krost.unidrive.sync.model.SyncAction
 internal fun sortReconcileActions(actions: List<SyncAction>): List<SyncAction> {
     // gkrost/unidrive-cli#723: a file replaced by a folder is a delete and a create at one path; the delete runs first.
     val foldersCreated = actions.filterIsInstance<SyncAction.CreateRemoteFolder>().mapTo(HashSet()) { it.path }
-    return actions.sortedWith(
+    val sorted = actions.sortedWith(
         compareBy(
             { if (it is SyncAction.DeleteRemote && it.path in foldersCreated) -1 else actionPriority(it) },
             // archive#421: moves and deletes share a priority, and the depth key below is negative for a
@@ -27,6 +27,22 @@ internal fun sortReconcileActions(actions: List<SyncAction>): List<SyncAction> {
             { it.path },
         ),
     )
+    // #1758: a folder's local move needs its target free, so the folder creates below that target wait for it (for the deepest one).
+    return createsAfterFolderMoves(sorted)
+}
+
+private fun createsAfterFolderMoves(sorted: List<SyncAction>): List<SyncAction> {
+    val moveTo = sorted.filterIsInstance<SyncAction.MoveLocal>().filter { it.remoteItem.isFolder }.associateBy { it.path }
+    if (moveTo.isEmpty()) return sorted
+
+    fun targetAbove(action: SyncAction): String? {
+        if (action !is SyncAction.CreatePlaceholder || !action.remoteItem.isFolder) return null
+        return generateSequence(parentPath(action.path)) { parentPath(it) }.takeWhile { it.isNotEmpty() }.firstOrNull { it in moveTo }
+    }
+    val byTarget = sorted.groupBy(::targetAbove)
+    return byTarget[null].orEmpty().flatMap { action ->
+        if (moveTo[action.path] === action) listOf(action) + byTarget[action.path].orEmpty() else listOf(action)
+    }
 }
 
 private fun actionPriority(action: SyncAction): Int =

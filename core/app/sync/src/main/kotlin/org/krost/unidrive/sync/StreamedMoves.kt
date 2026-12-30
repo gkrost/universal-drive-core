@@ -6,16 +6,20 @@ import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
- * A tracked item the cloud renamed and edited is planned by its streamed slice as a move and a download of the new
- * content at the new name, as the buffered gather plans it. The move runs in Pass 1, after the gather: a download
- * streamed now would land first, and the move would find its destination taken. A download to a name a move of the
- * same slice fills, or to a name below a folder such a move fills (the folder's move carries its children), is left
- * for Pass 2, which runs after the moves.
+ * A tracked item the cloud renamed and edited is planned by its streamed slice as a move and a download of the new content,
+ * as the buffered gather plans it. The move runs in Pass 1, after the gather, and needs its destination free. So a download
+ * to a name a move of the same slice fills, or to one below a folder that this or an earlier slice moves ([movedFolders],
+ * #1758), is left for Pass 2.
  */
-internal fun streamableNow(safeNow: List<SyncAction>): List<SyncAction> {
-    val moveTargets = safeNow.mapNotNullTo(HashSet()) { (it as? SyncAction.MoveLocal)?.path }
-    if (moveTargets.isEmpty()) return safeNow
-    return safeNow.filterNot { it is SyncAction.DownloadContent && fillsOrBelow(it.path, moveTargets) }
+internal fun streamableNow(
+    safeNow: List<SyncAction>,
+    movedFolders: MutableSet<String>,
+): List<SyncAction> {
+    val moves = safeNow.filterIsInstance<SyncAction.MoveLocal>()
+    moves.filter { it.remoteItem.isFolder }.mapTo(movedFolders) { it.path }
+    val moveTargets = moves.mapTo(HashSet()) { it.path }
+    if (moveTargets.isEmpty() && movedFolders.isEmpty()) return safeNow
+    return safeNow.filterNot { it is SyncAction.DownloadContent && (fillsOrBelow(it.path, moveTargets) || fillsOrBelow(it.path, movedFolders)) }
 }
 
 private fun fillsOrBelow(
