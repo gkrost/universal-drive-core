@@ -14,6 +14,8 @@ internal class RenamedHandles {
 
     fun nameOf(connection: String, id: String, opened: String): String = if (entries.isEmpty()) opened else entries[connection to id]?.now ?: opened
 
+    fun followsCopyOnly(connection: String, id: String): Boolean = entries[connection to id]?.rowGone == true
+
     fun isLeaving(path: String): Boolean = leaving.any { path in it }
 
     fun forget(connection: String, id: String): String? = entries.remove(connection to id)?.now

@@ -136,6 +136,13 @@ code. Request/reply byte shapes are pinned by the golden corpus under
   new place), the write answers `unknown_path` and the bytes stay in the old cache
   copy. Without a handle an old path is `unknown_path`, as for any verb, or names
   the file that is there now. `open_write_begin` opens by name, so it always does.
+- A file another device deletes while a handle is open on it is gone for every verb
+  that names it, and the handle keeps its copy (#1767). An `open_write` with the
+  handle's id uploads that copy as a new file; the reply's `cache_path` and the
+  events name it: the old path, or a conflict copy beside it when another item has
+  the name by then. A `view.invalidated` names it too. When the last handle closes
+  without an `open_write`, an unchanged copy is deleted and a changed one uploaded in
+  the same way.
 - Daemon-issued ids. `hydration.open_write` and `hydration.create` sent
   WITHOUT `handle_id` make the daemon issue the id, and the ok reply carries
   it: `{"ok":true,"cache_path":...,"handle_id":"dh-<run>-<n>"}`. `<run>` is

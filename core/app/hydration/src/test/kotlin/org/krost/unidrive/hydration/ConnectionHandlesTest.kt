@@ -188,6 +188,8 @@ class ConnectionHandlesTest {
 
         assertEquals(listOf(true, false), listOf("/a", "/b").map(handles::isOpen))
         assertEquals(listOf(null, null), listOf("/a", "/b").map { handles.resolve("c", "h", it) })
+        handles.hold("c", "h2", "/d")
+        assertEquals(setOf("/d"), handles.openPaths(), "what happens to the row that went on is not about this copy")
         handles.following("/a", "/c") { true } // another file that has the old name now
         assertEquals("/a", handles.close("c", "h", ownReadOnly = false))
         assertEquals(0, handles.renamedCount)

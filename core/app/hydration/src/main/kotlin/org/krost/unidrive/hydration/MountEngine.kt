@@ -103,7 +103,7 @@ import java.time.Instant
  */
 @Suppress("LargeClass") // the mount verbs share one set of per-path locks and the row/provider rules; see the notes above
 class MountEngine private constructor(
-    private val wiring: MountWiring,
+    internal val wiring: MountWiring,
 ) : EnumerationEntryPoint {
     private val provider: CloudProvider = wiring.provider
     private val db: StateDatabase = wiring.db
