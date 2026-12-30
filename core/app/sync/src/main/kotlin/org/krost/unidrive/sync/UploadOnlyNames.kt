@@ -107,7 +107,7 @@ internal class UploadOnlyNames(
         listOfNotNull(path, (this as? SyncAction.MoveRemote)?.fromPath).any { at -> at in names || ancestors(at).any { it in names } }
 
     private fun marked(keepsCloudName: (SyncEntry) -> Boolean): List<Pair<SyncEntry, String>> =
-        db.pendingLocalMarks().filter { (row, mark) -> PendingLocal.isPlanned(mark) && !keepsCloudName(row) }.map { (row, mark) -> row to checkNotNull(PendingLocal.moveFrom(mark)) }.filterNot { (_, from) -> isParkedPath(from) }
+        db.pendingLocalMarks().filter { (row, mark) -> PendingLocal.isPlanned(mark) && !keepsCloudName(row) }.map { (row, mark) -> row to checkNotNull(PendingLocal.moveFrom(mark)) }.filterNot { (row, from) -> isParkedPath(from) || from == row.path }
 
     private fun isPresent(path: String): Boolean = safeResolveLocalOrNull(syncRoot, path)?.let { Files.exists(it, NOFOLLOW_LINKS) } == true
 

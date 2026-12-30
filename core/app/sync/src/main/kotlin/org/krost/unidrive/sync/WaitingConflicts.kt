@@ -60,22 +60,11 @@ internal class WaitingConflicts(
 
     private fun lastEntries(conflicts: List<SyncAction.Conflict>) = conflictLog?.latest(conflicts.map { it.path }).orEmpty()
 
-    // A delete is delivered once. Another item may have taken the path, and its row must not get the mark.
     fun rememberDelete(
         action: SyncAction,
         delivered: Map<String, CloudItem>,
     ) {
-        when (action) {
-            is SyncAction.Conflict, is SyncAction.CreateRemoteFolder, is SyncAction.DeleteLocal, is SyncAction.RemoveEntry -> Unit
-            else -> return
-        }
-        val own = (action as? SyncAction.DeleteLocal)?.remoteId?.takeIf { it.isNotEmpty() }?.let(db::getEntryByRemoteId)
-        val row = (own ?: db.getEntry(action.path))?.takeIf { it.remoteId != null } ?: return
-        val item = (action as? SyncAction.Conflict)?.remoteItem ?: delivered[row.remotePath ?: row.path] ?: delivered[action.path] ?: return
-        if (!item.deleted || isTombstoneOfOtherItem(item, row)) return
-        // last_writer_wins compares this time again when the conflict is settled.
-        if (action is SyncAction.Conflict && item.modified != null) db.upsertEntry(row.copy(remoteModified = item.modified))
-        db.oweDelete(row)
+        db.rememberDelete(action, delivered)
     }
 
     // The merge has marked a file already, unless the conflict came up later, from a write the provider refused.
@@ -124,4 +113,23 @@ internal class WaitingConflicts(
         const val WAITING = "WAITING"
         private const val COUNT = "waiting"
     }
+}
+
+/** A delete is delivered once. Another item may have taken the path, and its row must not get the mark. Returns the id of the row that has it. */
+internal fun StateDatabase.rememberDelete(
+    action: SyncAction,
+    delivered: Map<String, CloudItem>,
+): String? {
+    when (action) {
+        is SyncAction.Conflict, is SyncAction.CreateRemoteFolder, is SyncAction.DeleteLocal, is SyncAction.RemoveEntry -> Unit
+        else -> return null
+    }
+    val own = (action as? SyncAction.DeleteLocal)?.remoteId?.takeIf { it.isNotEmpty() }?.let(::getEntryByRemoteId)
+    val row = (own ?: getEntry(action.path))?.takeIf { it.remoteId != null } ?: return null
+    val item = (action as? SyncAction.Conflict)?.remoteItem ?: delivered[row.remotePath ?: row.path] ?: delivered[action.path] ?: return null
+    if (!item.deleted || isTombstoneOfOtherItem(item, row)) return null
+    // last_writer_wins compares this time again when the conflict is settled.
+    if (action is SyncAction.Conflict && item.modified != null) upsertEntry(row.copy(remoteModified = item.modified))
+    oweDelete(row)
+    return row.remoteId
 }

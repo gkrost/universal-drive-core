@@ -5,6 +5,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.engine.DuplicateNames
 import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.model.PendingLocal
+import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
@@ -26,10 +27,11 @@ internal class MirrorMerge(
     suspend fun run(
         changes: Map<String, CloudItem>,
         awaiting: List<Pair<SyncEntry, CloudItem>>,
+        plan: List<SyncAction> = emptyList(),
     ) {
         if (changes.size <= chunkRows) {
             db.batch {
-                moves.record(changes, changes) { gather.updateRemoteEntries(changes) }
+                moves.record(changes, changes, plan) { gather.updateRemoteEntries(changes) }
                 markAwaiting(awaiting)
                 forgetDeletesOf(changes)
             }
@@ -59,7 +61,7 @@ internal class MirrorMerge(
         }
         db.batch {
             val moving = changes.filterKeys { it in together }
-            moves.record(moving, changes) { gather.updateRemoteEntries(moving, aliases, changes) }
+            moves.record(moving, changes, plan) { gather.updateRemoteEntries(moving, aliases, changes) }
             markAwaiting(waiting.values.flatten())
             forgetDeletesOf(changes)
         }

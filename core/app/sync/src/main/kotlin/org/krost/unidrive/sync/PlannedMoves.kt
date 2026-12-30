@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.engine.PlacedNamespace
 import org.krost.unidrive.sync.model.PendingLocal
+import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -15,6 +16,7 @@ internal class PlannedMoves(
 ) {
     /** This pass found the sync root empty, maybe a disk that is not mounted: what it finds or writes there settles no planned move. */
     @Volatile var held = false
+    private val replacedFiles = ReplacedFiles(db)
 
     fun keeps(path: String): Boolean = held && db.pendingLocalMarkAt(path)?.let(PendingLocal::isPlanned) == true
 
@@ -22,44 +24,129 @@ internal class PlannedMoves(
         if (!keeps(path)) db.clearPendingLocal(path)
     }
 
+    /** Rows of deleted items of this delivery that moves something, by the path the plan has for them. */
+    val deleted = HashMap<String, String>()
+
+    /** The paths whose file, as the scan saw it, belongs to an item that is not there any more. */
+    val left = HashSet<String>()
+    var movedRows = false
+        private set
+
     fun record(
         moving: Map<String, CloudItem>,
         delivered: Map<String, CloudItem>,
+        plan: List<SyncAction>,
         merge: () -> Unit,
     ) {
+        deleted.clear()
+        left.clear()
         val before = db.getEntriesByRemoteIds(moving.values.map { it.id })
+        val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
+        movedRows = renames
+        if (!renames && db.pendingLocalMarks().isEmpty()) return merge()
+        if (renames) for (action in plan) if (isDelete(action)) db.rememberDelete(action, delivered)?.let { deleted[action.path] = it }
         val marked = db.pendingLocalMarks()
         val marks = marked.associate { (row, mark) -> row.remoteId to mark }
         val places = marked.mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.let { row.path to it } }.toMap()
         val overtaken = marked.filter { (row, _) -> row.isFolder }.mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.takeIf { place -> moving[place]?.let { !it.deleted && it.id != row.remoteId } == true }?.let { row to it } }
-        val left =
-            undeliveredBelow(before.values.filter { it.isFolder }, moving.values.associateBy { it.id }, delivered) { it.path in places } +
-                overtaken.flatMap { (_, place) -> db.getEntriesByPrefix("$place/").filter { row -> row.remoteId != null && delivered.values.none { it.id == row.remoteId } } }
+        val alive = delivered.values.filterNot { it.deleted }.mapTo(HashSet()) { it.id }
+        val undelivered =
+            undeliveredBelow(before.values.filter { it.isFolder }, moving.values.associateBy { it.id }, delivered, alive) { it.path in places } +
+                overtaken.flatMap { (_, place) -> db.getEntriesByPrefix("$place/").filter { it.remoteId != null && it.remoteId !in alive } }
+        val replaced = db.getEntriesByPaths(moving.filterValues { !it.deleted }.keys).filter { (path, row) -> row.remoteId != moving.getValue(path).id }.values
+        val below = replaced.filter { it.isFolder }.flatMap { db.getEntriesByPrefix(it.path + "/") }
+        val affected = (before.values + undelivered + replaced + below + marked.map { it.first }).filter { it.remoteId != null }.associateBy { checkNotNull(it.remoteId) }
+        val was = affected.mapValues { (_, row) -> placeOf(row.path, places) }
         merge()
-        if (before.isEmpty() && overtaken.isEmpty()) return
-        val moved = db.getEntriesByRemoteIds(before.keys).filter { (id, row) -> row.path != before.getValue(id).path && !PlacedNamespace.isRootId(id) }
-        val folders =
-            overtaken.mapNotNull { (row, place) -> db.getEntryByRemoteId(checkNotNull(row.remoteId))?.let { place to it.path } }.toMap() +
-                moved.filterValues { it.isFolder }.entries.associate { (id, row) -> before.getValue(id).path to row.path }
+        val merged = db.getEntriesByRemoteIds(affected.keys)
+        val folders = affected.filter { (id, row) -> row.isFolder && !PlacedNamespace.isRootId(id) && merged[id].let { it != null && it.path != row.path } }.entries.associate { (id, row) -> row.path to merged.getValue(id).path } +
+            overtaken.mapNotNull { (row, place) -> merged[row.remoteId]?.let { place to it.path } }
+        follow(undelivered, folders, marks, alive)
+        retire(affected, was)
+        val items = moving.values.associateBy { it.id }
+        val (roots, now) = db.getEntriesByRemoteIds(affected.keys).entries.partition { PlacedNamespace.isRootId(it.key) }.let { (roots, others) -> roots.associate { was.getValue(it.key) to it.value.path } to others.associate { it.key to it.value } }
+        for ((id, row) in now) {
+            if (row.path == affected.getValue(id).path) continue
+            // #1796: the bytes are the old ones, also when the plan fetches nothing because the item at the new name read the same.
+            if (row.isHydrated && items[id]?.let { Reconciler.renamedContentChanged(it, affected.getValue(id)) } == true) db.upsertEntry(row.copy(isHydrated = false), keepMarks = true)
+            marks[id]?.takeIf { PendingLocal.placeOf(it) == null }?.let { db.setPendingLocal(row.path, it) }
+        }
+        markPlaces(now, was, marks, roots)
+    }
+
+    private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
+
+    private fun follow(
+        left: List<SyncEntry>,
+        folders: Map<String, String>,
+        marks: Map<String?, String>,
+        alive: Set<String>,
+    ) {
         for (row in left) {
             val folder = ancestors(row.path).firstOrNull { it in folders } ?: continue
             val path = folders.getValue(folder) + row.path.removePrefix(folder)
+            if (db.getEntry(path)?.remoteId in alive) {
+                db.setStatusTrashed(checkNotNull(row.remoteId))
+                continue
+            }
             db.upsertEntry(row.copy(path = path), keepMarks = true)
             marks[row.remoteId]?.let { db.setPendingLocal(path, it) }
         }
-        val items = moving.values.associateBy { it.id }
-        for ((id, row) in moved) {
-            val old = before.getValue(id)
-            // #1796: the bytes are the old ones, also when the plan fetches nothing because the item at the new name read the same.
-            if (row.isHydrated && Reconciler.renamedContentChanged(items.getValue(id), old)) db.upsertEntry(row.copy(isHydrated = false), keepMarks = true)
-            marks[id]?.takeIf { PendingLocal.placeOf(it) == null }?.let { db.setPendingLocal(row.path, it) }
-            if (old.path !in places && movesWithAFolder(old.path, row.path, folders)) continue
+    }
+
+    // #1792: an item whose row is gone now is not in the cloud any more. Its file is still here, unless a new item goes on in its row.
+    private fun retire(
+        affected: Map<String, SyncEntry>,
+        was: Map<String, String>,
+    ) {
+        val alive = db.getEntriesByRemoteIds(affected.keys)
+        val takers = db.getEntriesByPaths(affected.values.map { it.path }).filterValues { it.remoteId != null && it.remoteId !in affected }
+        val gone = mutableListOf<Pair<SyncEntry, String>>()
+        for ((id, row) in affected) {
+            if (alive[id]?.path == row.path) continue
+            val place = was.getValue(id)
+            val taker = takers[row.path]
+            if (id !in alive && place == row.path && taker?.isFolder == row.isFolder) continue
+            left += row.path
+            if (id !in alive) gone += row to place
+            // What is here at the new item's path is this one's. The plan compared the two and may have found nothing to do.
+            if (taker?.isFolder == false) db.upsertEntry(taker.copy(isHydrated = false, localMtime = null, localSize = null), keepMarks = true)
+            if (taker?.isFolder == true && db.pendingLocalMarkAt(row.path) == null) db.setPendingLocal(row.path, PendingLocal.untried(PendingLocal.MKDIR))
+        }
+        replacedFiles.add(gone)
+    }
+
+    // A row needs a mark when its bytes are not where its path and the marks of the folders above it say, or when a moving folder would take them along.
+    private fun markPlaces(
+        now: Map<String, SyncEntry>,
+        was: Map<String, String>,
+        marks: Map<String?, String>,
+        roots: Map<String, String>,
+    ) {
+        val open = db.pendingLocalMarks().mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.let { row to it } }
+        val own = open.associateTo(HashMap()) { (row, place) -> row.path to place }
+        val folderAt = open.filter { it.first.isFolder }.associateTo(HashMap()) { (row, place) -> row.path to place }
+        for ((place, path) in roots) if (place != path) folderAt[path] = place // moves without a mark, see [LocalMoveRows]
+        val goesTo = folderAt.entries.associateTo(HashMap()) { (path, place) -> place to path }
+        val byDepth = now.entries.sortedBy { (_, row) -> depthOf(row.path) }
+        val (folders, files) = byDepth.partition { (_, row) -> row.isFolder }
+        // Twice for the folders: one that stays can be below the old place of one that goes deeper.
+        for ((id, row) in folders + folders + files) {
+            val place = was.getValue(id)
+            if (own[row.path] == place || (placeBelow(row.path, folderAt) == place && placeBelow(place, goesTo) == row.path)) continue
             val mark = marks[id]
-            val from = placeOf(old.path, places)
             val keep = held && mark?.let(PendingLocal::isPlanned) == true
-            if (from != row.path && (keep || isPresent(from))) db.setPendingLocal(row.path, PendingLocal.planned(from))
+            if (!keep && !(hasBytes(row) && isPresent(place))) continue
+            db.setPendingLocal(row.path, if (mark != null && PendingLocal.isDelete(mark)) PendingLocal.placedAt(mark, place, PendingLocal.attempts(mark)) else PendingLocal.planned(place))
+            own[row.path] = place
+            if (row.isFolder) { folderAt[row.path] = place; goesTo[place] = row.path }
         }
     }
+
+    private fun placeBelow(
+        path: String,
+        folders: Map<String, String>,
+    ): String = ancestors(path).firstOrNull { it in folders }?.let { folders.getValue(it) + path.removePrefix(it) } ?: path
 
     // Only the merge can tell the rows of a folder that is renamed without them from those of a new item that takes its name. A row
     // without its bytes follows the folder in any case: [LocalMoves] could not tell it later.
@@ -67,14 +154,14 @@ internal class PlannedMoves(
         folders: List<SyncEntry>,
         moving: Map<String, CloudItem>,
         delivered: Map<String, CloudItem>,
+        alive: Set<String>,
         isElsewhere: (SyncEntry) -> Boolean,
     ): List<SyncEntry> {
-        val renamed = folders.filter { row -> (row.remotePath ?: row.path) != moving.getValue(checkNotNull(row.remoteId)).path }
+        val renamed = folders.filter { row -> !moving.getValue(checkNotNull(row.remoteId)).deleted && (row.remotePath ?: row.path) != moving.getValue(checkNotNull(row.remoteId)).path }
         if (renamed.isEmpty()) return emptyList()
-        val ids = delivered.values.mapTo(HashSet()) { it.id }
         return renamed.flatMap { folder ->
             val taken = isElsewhere(folder) || delivered[folder.remotePath ?: folder.path]?.let { !it.deleted && it.id != folder.remoteId } == true
-            db.getEntriesByPrefix(folder.path + "/").filter { (taken || !it.isHydrated) && it.remoteId != null && it.remotePath == null && it.remoteId !in ids }
+            db.getEntriesByPrefix(folder.path + "/").filter { (taken || !it.isHydrated) && it.remoteId != null && it.remotePath == null && it.remoteId !in alive }
         }
     }
 
@@ -87,21 +174,6 @@ internal class PlannedMoves(
     private fun isPresent(path: String): Boolean = resolved(path)?.let { Files.exists(it, NOFOLLOW_LINKS) } == true
 
     private fun resolved(path: String): Path? = safeResolveLocalOrNull(syncRoot, path)
-
-    private fun movesWithAFolder(
-        from: String,
-        to: String,
-        folders: Map<String, String>,
-    ): Boolean {
-        if (folders.isEmpty()) return false
-        var cut = from.lastIndexOf('/')
-        while (cut > 0) {
-            val folder = folders[from.substring(0, cut)]
-            if (folder != null && to == folder + from.substring(cut)) return true
-            cut = from.lastIndexOf('/', cut - 1)
-        }
-        return false
-    }
 }
 
 internal fun ancestors(path: String): Sequence<String> = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }

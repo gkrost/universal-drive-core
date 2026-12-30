@@ -29,10 +29,15 @@ class LocalMoveRecoveryTest {
 
     private class Case(
         val name: String,
-        val before: List<CloudItem>,
-        val after: List<CloudItem>,
+        before: List<CloudItem>,
+        after: List<CloudItem>,
         val delta: List<CloudItem> = after,
-    )
+    ) {
+        // Files nothing happens to, or the delete safeguard stops the small tree.
+        private val stays = (1..3).map { cloudFile("/stays$it", "s$it", "S$it") }
+        val before = before + stays
+        val after = after + stays
+    }
 
     private val foldersSwapped = listOf(o.at("/n"), ox.at("/n/x"), n.at("/o"), ny.at("/o/y"))
 
@@ -62,6 +67,16 @@ class LocalMoveRecoveryTest {
                 "a folder that takes the name of a deleted one something moved out of", listOf(o, ox, n, ny.at("/n/x")), listOf(o.at("/n"), ox.at("/n/x"), ny.at("/z")),
                 gone(n) + listOf(o.at("/n"), ox.at("/n/x"), ny.at("/z")),
             ),
+            Case("a file and a folder deleted in a renamed folder", listOf(o, ox, sub, sw), listOf(o.at("/n"), ox.at("/n/x")), gone(sw, sub) + o.at("/n")),
+            Case("a file deleted in a renamed folder whose name another one takes", listOf(o, ox, a), listOf(o.at("/n"), a.at("/n/x")), gone(ox) + listOf(o.at("/n"), a.at("/n/x"))),
+            Case("a file that takes the name of a deleted one", listOf(a, b), listOf(a.at("/b")), gone(b) + a.at("/b")),
+            Case("a file that takes the name of a deleted one that reads the same", listOf(a, cloudFile("/b", "a1", "B")), listOf(a.at("/b")), gone(cloudFile("/b", "a1", "B")) + a.at("/b")),
+            Case("a file that takes the name of its deleted folder", listOf(o, ox), listOf(ox.at("/o")), gone(o) + ox.at("/o")),
+            Case(
+                "a folder delivered alone that takes the name of a deleted one with a file of the same name", listOf(o, ox, n, ny.at("/n/x")), listOf(o.at("/n"), ox.at("/n/x")),
+                gone(ny.at("/n/x"), n) + o.at("/n"),
+            ),
+            Case("a file that keeps its path while the folder around it is another one", listOf(n, ny), listOf(n.at("/z"), cloudFolder("/n", "G"), ny)),
         )
 
     /** Runs [scenario] for every case and both gathers, and reports all that fail. */
@@ -83,10 +98,11 @@ class LocalMoveRecoveryTest {
     private suspend fun MoveTestMirror.start(
         case: Case,
         chunk: Int = MirrorMerge.CHUNK_ROWS,
+        rowsFollow: Boolean = true,
     ) {
         sync(case.before)
         hold(case.after)
-        passKilledAfterTheMerge(case.delta) { mirrorMerge.chunkRows = chunk; mirrorMerge.holdMs = 0 }
+        passKilledAfterTheMerge(case.delta, rowsFollow = rowsFollow) { mirrorMerge.chunkRows = chunk; mirrorMerge.holdMs = 0 }
     }
 
     /** The cursor did not move, so a provider delivers the same changes again. */
@@ -94,7 +110,7 @@ class LocalMoveRecoveryTest {
         case: Case,
         what: String,
     ) {
-        pass(case.delta)
+        nextPass(case.delta)
         quietPasses(3)
         try {
             assertSettled(case.after)
@@ -105,7 +121,12 @@ class LocalMoveRecoveryTest {
 
     @Test
     fun `after a merge in one transaction or in many the next pass follows every rename`() =
-        forEveryCase { case -> for (chunk in listOf(1, 2, 1_000)) MoveTestMirror(streaming).use { it.start(case, chunk); it.assertFinished(case, "chunk of $chunk") } }
+        forEveryCase { case ->
+            for (chunk in listOf(1, 2, 1_000)) for (rowsFollow in listOf(true, false)) MoveTestMirror(streaming).use {
+                it.start(case, chunk, rowsFollow)
+                it.assertFinished(case, "chunk of $chunk, rows follow: $rowsFollow")
+            }
+        }
 
     @Test
     fun `the moves alone put everything in its place, without a second delivery`() =
@@ -148,6 +169,43 @@ class LocalMoveRecoveryTest {
             }
             assertTrue(at > 1, "nothing died")
         }
+
+    /** The same for a pass that nothing went before: it follows the delta itself, deletes included. */
+    private fun assertPassSurvivesADeathAtEveryStep(
+        which: List<Case> = cases,
+        arm: MoveTestMirror.(die: () -> Unit) -> Unit,
+    ) =
+        forEveryCase(which) { case ->
+            var at = 0
+            var died = true
+            while (died) {
+                at++
+                MoveTestMirror(streaming).use { mirror ->
+                    mirror.sync(case.before)
+                    mirror.hold(case.after)
+                    var steps = 0
+                    mirror.arm { if (++steps == at) throw MoveTestMirror.ProcessDied() }
+                    died = runCatching { mirror.pass(case.delta) }.exceptionOrNull().let { if (it == null) false else if (it is MoveTestMirror.ProcessDied) true else throw it }
+                    mirror.onMove = { _, _, _ -> }
+                    mirror.onDelete = null
+                    mirror.db.batchCommitHook = null
+                    mirror.assertFinished(case, "died at step $at")
+                }
+            }
+            assertTrue(at > 1, "nothing died")
+        }
+
+    @Test
+    fun `a pass killed before any of its renames is finished by the next one`() = assertPassSurvivesADeathAtEveryStep { die -> onMove = { _, _, done -> if (!done) die() } }
+
+    @Test
+    fun `a pass killed after any of its renames is finished by the next one`() = assertPassSurvivesADeathAtEveryStep { die -> onMove = { _, _, done -> if (done) die() } }
+
+    @Test
+    fun `a pass killed after any of its commits is finished by the next one`() = assertPassSurvivesADeathAtEveryStep { die -> db.batchCommitHook = die }
+
+    @Test
+    fun `a pass killed before or after any of its deletes is finished by the next one`() = assertPassSurvivesADeathAtEveryStep(cases.filter { case -> "deleted" in case.name && case.before.any { !it.isFolder && it.id !in case.after.map(CloudItem::id) } }) { die -> onDelete = { _, _ -> die() } }
 
     @Test
     fun `a recovery killed before any of its renames is finished by the next pass`() = assertSurvivesADeathAtEveryStep { die -> onMove = { _, _, done -> if (!done) die() } }
@@ -223,7 +281,7 @@ class LocalMoveRecoveryTest {
             for (at in 1..4) withBothGathers {
                 sync(listOf(o) + files)
                 hold(after)
-                passKilledAfterTheMerge(listOf(o.at("/n")))
+                passKilledAfterTheMerge(listOf(o.at("/n")), rowsFollow = false)
                 var steps = 0
                 val halfway = runCatching {
                     pass(listOf(o.at("/n"))) {
@@ -292,6 +350,19 @@ class LocalMoveRecoveryTest {
     fun `a pass limited to one folder sends nothing of a move that crosses its border`() {
         for (folder in listOf("/d", "/e")) assertNothingSentBy { case, _ -> repeat(2) { pass(case.delta, scope = listOf(folder)) } }
     }
+
+    @Test
+    fun `a pass limited to one folder leaves a deleted file outside it alone, whose name another one takes`() =
+        runTest {
+            withBothGathers {
+                val case = Case("", listOf(d, e, a.at("/e/a"), b.at("/e/b")), listOf(d, e, a.at("/e/b")), gone(b.at("/e/b")) + a.at("/e/b"))
+                start(case)
+                pass(case.delta, scope = listOf("/d"))
+                assertEquals(listOf("a1", "b1"), listOf("/e/a", "/e/b").map { local()[it] }, state())
+                pass(case.delta, direction = SyncDirection.DOWNLOAD)
+                assertSettled(case.after)
+            }
+        }
 
     @Test
     fun `a pass whose patterns exclude one end of a move sends nothing of it`() {
@@ -382,11 +453,11 @@ class LocalMoveRecoveryTest {
                 write(parking.first(), "the user's")
                 quietPasses(2)
                 assertEquals("the user's", local()[parking.first()])
-                assertEquals(setOf("a1", "b1", "the user's"), local().values.toSet())
+                assertEquals(setOf("a1", "b1", "the user's"), local().values.toSet() - setOf("s1", "s2", "s3"))
                 assertEquals(emptyList(), sent, state())
                 Files.delete(root.resolve(parking.first().drop(1)))
                 quietPasses(3)
-                assertEquals(mapOf("/a" to "b1", "/b" to "a1"), local().toMap())
+                assertEquals(mapOf("/a" to "b1", "/b" to "a1"), local().filterKeys { !it.startsWith("/stays") })
             }
         }
 
@@ -401,7 +472,7 @@ class LocalMoveRecoveryTest {
                 val moved = mutableListOf<String>()
                 onMove = { from, _, _ -> moved += from }
                 val unfinished = UnfinishedMoves(db, { it }, 8) {}
-                val disk = LocalMoveDisk(PlaceholderManager(root), root, { from, _, move -> moved += from; move() }, { _, _ -> error("kept aside") })
+                val disk = LocalMoveDisk(PlaceholderManager(root), root, { from, _, move -> moved += from; move() }, { _, _ -> error("kept aside") }, { error("discarded") })
                 LocalMoves(LocalMoveRows(db, disk::isPresent), disk, MovePlaces { it }, unfinished).run(LocalMoves.Mode.ALL) { it.remoteId == "B" }
                 assertEquals(mapOf("/a" to "a1", "/b" to "b1"), local().toMap())
                 assertEquals(PendingLocal.planned("/b"), db.pendingLocalMarkAt(row.path))

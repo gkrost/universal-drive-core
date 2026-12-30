@@ -208,9 +208,10 @@ internal class UnappliedRemoteChanges(
         syncPaths: List<String>,
     ): Boolean {
         if (!SyncScope.contains(entry.path, syncPaths)) return true
-        if (excludePatterns.any { Reconciler.matchesGlob(entry.path, it) }) return true
-        return isIgnored(entry.path, entry.isFolder)
+        return isLeftOut(entry)
     }
+
+    fun isLeftOut(entry: SyncEntry): Boolean = excludePatterns.any { Reconciler.matchesGlob(entry.path, it) } || isIgnored(entry.path, entry.isFolder)
 
     private fun deleteOrConflictPlanned(
         actions: List<SyncAction>,
