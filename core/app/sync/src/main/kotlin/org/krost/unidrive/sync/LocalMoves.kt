@@ -7,10 +7,8 @@ import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.nio.file.DirectoryIteratorException
 
-/**
- * #1753: a row says where its item belongs, the mark on it where the bytes still are (its place). This moves the disk until no mark
- * is left: what is in the way of another item goes to a parking name first, and one commit names those places before a name is taken again.
- */
+/** #1753: a row says where its item belongs, the mark on it where the bytes still are (its place). This moves the disk until no mark
+ * is left: what is in the way of another item goes to a parking name first, and one commit names those places before a name is taken again. */
 internal class LocalMoves(
     val rows: LocalMoveRows,
     val disk: LocalMoveDisk,
