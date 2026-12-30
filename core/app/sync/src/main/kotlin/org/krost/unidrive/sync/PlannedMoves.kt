@@ -70,8 +70,6 @@ internal class PlannedMoves(
         }
     }
 
-    private fun ancestors(path: String): Sequence<String> = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }
-
     /** Moves what earlier passes left. True when some moves are left to the plan's retry: nothing may be transferred before that plan. */
     fun finish(
         skip: (SyncEntry) -> Boolean,
@@ -116,11 +114,7 @@ internal class PlannedMoves(
             val kept = (merged + staying).associateWith { db.pendingLocalMarkAt(it.path) }
             for (entry in staying) db.deleteEntry(entry.path)
             db.renamePrefix(from, row.path)
-            for ((entry, mark) in kept) {
-                if (db.getEntry(entry.path) != null) continue
-                db.upsertEntry(entry)
-                if (mark != null) db.setPendingLocal(entry.path, mark)
-            }
+            db.putBack(kept)
         }
         db.clearPendingLocal(row.path)
     }
@@ -163,5 +157,16 @@ internal class PlannedMoves(
             cut = from.lastIndexOf('/', cut - 1)
         }
         return false
+    }
+}
+
+internal fun ancestors(path: String): Sequence<String> = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }
+
+/** Writes back the [rows] whose path a prefix rename left free, each with its mark. */
+internal fun StateDatabase.putBack(rows: Map<SyncEntry, String?>) {
+    for ((entry, mark) in rows) {
+        if (getEntry(entry.path) != null) continue
+        upsertEntry(entry)
+        if (mark != null) setPendingLocal(entry.path, mark)
     }
 }
