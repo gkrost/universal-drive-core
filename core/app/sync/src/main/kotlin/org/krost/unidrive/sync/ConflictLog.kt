@@ -119,9 +119,7 @@ open class ConflictLog(
         return prefix + NameLimit.fitStem(stem, prefix.length + ext.length) + ext
     }
 
-    /**
-     * Return the most recent [limit] entries in reverse-chronological order.
-     */
+    /** The most recent [limit] entries in reverse-chronological order. */
     fun recent(limit: Int = 20): List<Entry> {
         val entries = ArrayList<Entry>()
         if (limit > 0) {
@@ -150,7 +148,6 @@ open class ConflictLog(
             buildMap { for (path in paths) latestByPath[path]?.let { put(path, it) } }
         }
 
-    // From the end of the journal, block by block, until [more] is false. A line that is no entry is passed over.
     private fun newestFirst(more: (Entry) -> Boolean) {
         if (!Files.exists(logFile)) return
         Files.newByteChannel(logFile).use { channel ->
@@ -187,9 +184,7 @@ open class ConflictLog(
         to: Int,
     ): Entry? = runCatching { json.decodeFromString(Entry.serializer(), String(bytes, from, to - from, Charsets.UTF_8)) }.getOrNull()
 
-    /**
-     * Find all backup entries matching a given [path].
-     */
+    /** All backup entries of [path], newest first. */
     fun findBackups(path: String): List<Entry> {
         if (!Files.exists(logFile)) return emptyList()
         return Files
