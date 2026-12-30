@@ -880,6 +880,48 @@ val testProjectEdges: () -> Map<String, Set<String>> = {
     }
 }
 
+// The transitive test-runtime reach of a project's tests, from the declared dependencies: follow every project
+// dependency out of the test configurations; through a project reached by a test-fixture dependency (the requested
+// capability `*-test-fixtures`, what `testFixtures(project(...))` declares) or out of a test-fixture configuration,
+// follow its test-fixture configurations too, because the fixture variants carry the main artifacts and the fixtures
+// of the fixture producer (#265 E7). A plain project dependency gives the main artifact only, never the tests of the
+// target. Returns every reachable project with the route that reaches it; `(fixtures)` marks a hop through the
+// project's test fixtures.
+val testRuntimeReach: (String) -> Map<String, List<String>> = { start ->
+    val mainConfigs = listOf("api", "implementation", "compileOnly", "runtimeOnly")
+    val fixtureConfigs = listOf(
+        "testFixturesApi", "testFixturesImplementation", "testFixturesCompileOnly", "testFixturesRuntimeOnly",
+    )
+    val seedConfigs = listOf(
+        "testImplementation", "testApi", "testCompileOnly", "testRuntimeOnly",
+        "testFixturesApi", "testFixturesImplementation", "testFixturesCompileOnly", "testFixturesRuntimeOnly",
+    )
+    val routes = mutableMapOf<String, List<String>>()
+    // (project, entered through its test fixtures, route so far); a project reached both ways is walked twice.
+    val queue = ArrayDeque<Triple<Project, Boolean, List<String>>>()
+    val visited = mutableSetOf<String>()
+    queue.add(Triple(subprojects.first { it.path == start }, false, listOf(start)))
+    while (queue.isNotEmpty()) {
+        val (project, throughFixtures, route) = queue.removeFirst()
+        if (!visited.add("${project.path}:$throughFixtures")) continue
+        val configs = when {
+            project.path == start && !throughFixtures -> seedConfigs
+            throughFixtures -> mainConfigs + fixtureConfigs
+            else -> mainConfigs
+        }
+        project.configurations.filter { it.name in configs }.forEach { c ->
+            c.dependencies.withType<ProjectDependency>().forEach { dep ->
+                val fixtures =
+                    dep.requestedCapabilities.any { it.name.endsWith("-test-fixtures") } || c.name in fixtureConfigs
+                val next = route + if (fixtures) "${dep.path} (fixtures)" else dep.path
+                if (dep.path !in routes) routes[dep.path] = next
+                queue.add(Triple(subprojects.first { it.path == dep.path }, fixtures, next))
+            }
+        }
+    }
+    routes
+}
+
 tasks.register("checkModuleEdges") {
     group = "verification"
     description = "Fails on a forbidden module dependency edge (#560) or a cycle between modules."
@@ -890,6 +932,13 @@ tasks.register("checkModuleEdges") {
         val testEdges = testProjectEdges()
         edges.toSortedMap().forEach { (from, to) ->
             if (to.isNotEmpty()) logger.info("module edge: $from -> ${to.joinToString(", ")}")
+        }
+        // The mirror engine must stay off the hydration test runtime even when no test edge declares it: a shared
+        // test fixture chain would put :app:sync back without any declared test edge — :app:hydration consumes the
+        // :app:engine-core fixtures, and whatever those fixtures declare rides along (#265 E7).
+        val hydrationTestRuntime = testRuntimeReach(":app:hydration")
+        hydrationTestRuntime.forEach { (_, route) ->
+            logger.info("test runtime edge: ${route.joinToString(" -> ")}")
         }
         val violations = mutableListOf<String>()
         edges.forEach { (from, to) ->
@@ -927,8 +976,13 @@ tasks.register("checkModuleEdges") {
         if (":app:hydration" in testEdges[":app:sync"].orEmpty()) {
             violations += ":app:sync (test) -> :app:hydration (mount-operation tests belong in :app:hydration)"
         }
-        if (":app:sync" in testEdges[":app:hydration"].orEmpty()) {
-            violations += ":app:hydration (test) -> :app:sync (the mount's tests run on mountCoreHost, not on the mirror engine)"
+        if (":app:sync" in hydrationTestRuntime) {
+            val route = hydrationTestRuntime.getValue(":app:sync")
+            val viaFixtures = route.any { it.endsWith(" (fixtures)") }
+            val path = route.dropLast(1) + route.last().removeSuffix(" (fixtures)")
+            violations +=
+                ":app:hydration (test) -> :app:sync (the mount's tests run on mountCoreHost, not on the mirror engine)" +
+                    (if (viaFixtures) ", through test fixtures: ${path.joinToString(" -> ")}" else "")
         }
         // #265 E5: :app:sync's tests depend on :app:daemon for the progress reporter; the reverse test edge would make the
         // two test scopes mutually dependent, as archive#560 U3 did for the front-ends. The CLI is out as for :app:sync-tracking.
