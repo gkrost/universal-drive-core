@@ -86,7 +86,7 @@ class ConnectionHandlesTest {
         val handles = ConnectionHandles()
         handles.hold("c", "h", "/dir/a", read = false)
         handles.hold("c", "near", "/dir2/a")
-        handles.following("/dir", "/new") {}
+        handles.following("/dir", "/new") { true }
 
         assertEquals(listOf(true, false, true), listOf("/new/a", "/dir/a", "/dir2/a").map(handles::isOpen))
         assertEquals(listOf(true, false), listOf("/dir/a", "/new/a").map { handles.hasWrite("c", "h", it) })
@@ -98,7 +98,7 @@ class ConnectionHandlesTest {
     fun `a move that fails puts the names back as they were`() = runBlocking {
         val handles = ConnectionHandles()
         handles.hold("c", "once", "/a")
-        handles.following("/a", "/b") {}
+        handles.following("/a", "/b") { true }
         handles.hold("c", "never", "/b")
 
         assertFailsWith<IllegalStateException> { handles.following("/b", "/c") { error("the copy is held") } }
@@ -112,9 +112,9 @@ class ConnectionHandlesTest {
     fun `a handle that names its file anew follows that name`() = runBlocking {
         val handles = ConnectionHandles()
         handles.hold("c", "h", "/a")
-        handles.following("/a", "/b") {}
+        handles.following("/a", "/b") { true }
         handles.hold("c", "h", "/b", read = false) // the open_write of the release, under the same id
-        handles.following("/b", "/c") {}
+        handles.following("/b", "/c") { true }
 
         assertEquals(listOf(false, false, true), listOf("/a", "/b", "/c").map(handles::isOpen))
     }
@@ -122,12 +122,12 @@ class ConnectionHandlesTest {
     @Test
     fun `no name outlives the handle it belongs to`() = runBlocking {
         val handles = ConnectionHandles()
-        handles.following("/closed", "/moved") {}
+        handles.following("/closed", "/moved") { true }
         assertEquals(0, handles.renamedCount)
         handles.hold("c", "h1", "/dir/a")
         handles.hold("c", "h2", "/dir/b")
         handles.hold("gone", "h3", "/dir/a")
-        handles.following("/dir", "/new") {}
+        handles.following("/dir", "/new") { true }
         assertEquals(3, handles.renamedCount)
 
         handles.close("c", "h1", ownReadOnly = false)
@@ -135,6 +135,61 @@ class ConnectionHandlesTest {
         assertEquals(mapOf("h3" to "/new/a"), handles.disconnect("gone"))
         handles.disconnect("c")
 
+        assertEquals(0, handles.renamedCount)
+    }
+
+    @Test
+    fun `while a copy moves, the name it leaves and the name it goes to are both in use`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c", "h", "/a")
+
+        handles.following("/a", "/b") {
+            assertEquals(listOf(true, true), listOf("/a", "/b").map(handles::isOpen))
+            true
+        }
+
+        assertEquals(listOf(false, true), listOf("/a", "/b").map(handles::isOpen))
+    }
+
+    @Test
+    fun `a handle finds its file under every name it had, and only its own`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c", "h", "/a")
+        handles.following("/a", "/b") { true }
+        handles.following("/b", "/c") { true }
+
+        assertEquals(listOf("/c", "/c", "/c", "/else"), listOf("/a", "/b", "/c", "/else").map { handles.resolve("c", "h", it) })
+        assertEquals("/a", handles.resolve("c", "unknown", "/a"))
+        handles.hold("c", "h", "/c", read = false) // the write it handed over
+        assertEquals("/c", handles.resolve("c", "h", "/a"), "a second hand-over still names the first path")
+        handles.hold("c", "h", "/a") // the id opens the file that is at the old name now
+        assertEquals("/a", handles.resolve("c", "h", "/a"))
+    }
+
+    @Test
+    fun `an id two connections hold is resolved on its own connection only`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c1", "wh-1", "/a")
+        handles.following("/a", "/b") { true }
+        assertEquals("/b", handles.resolve("pooled", "wh-1", "/a"), "a pooled client may use another connection")
+
+        handles.hold("c2", "wh-1", "/x")
+
+        assertEquals("/a", handles.resolve("pooled", "wh-1", "/a"))
+        assertEquals("/a", handles.resolve("c2", "wh-1", "/a"))
+        assertEquals("/b", handles.resolve("c1", "wh-1", "/a"))
+    }
+
+    @Test
+    fun `a copy its row left behind stays in use, and no name leads to the row`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c", "h", "/a")
+        assertEquals(false, handles.following("/a", "/b") { false })
+
+        assertEquals(listOf(true, false), listOf("/a", "/b").map(handles::isOpen))
+        assertEquals(listOf(null, null), listOf("/a", "/b").map { handles.resolve("c", "h", it) })
+        handles.following("/a", "/c") { true } // another file that has the old name now
+        assertEquals("/a", handles.close("c", "h", ownReadOnly = false))
         assertEquals(0, handles.renamedCount)
     }
 }

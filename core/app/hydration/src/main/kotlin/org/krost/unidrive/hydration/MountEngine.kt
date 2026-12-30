@@ -384,6 +384,7 @@ class MountEngine private constructor(
     fun onReapedCacheCopy(listener: (path: String) -> Unit) {
         wiring.enumeration.reapGuards.onCacheCopyDropped = listener
     }
+    fun onMovingCacheCopy(around: (from: String, to: String, move: () -> Boolean) -> Unit) { wiring.enumeration.reapGuards.aroundCopyMove = around }
 
     // gkrost/unidrive-cli#951: told the remote path of every folder the provider listed successfully (set by the hydration layer).
     @Volatile

@@ -195,7 +195,7 @@ internal class MemProvider : CloudProvider {
         version++
         val at = Instant.parse("2026-03-28T12:00:00Z").plusSeconds(version.toLong())
         return CloudItem(
-            id = "id-$landsAt",
+            id = existingRemoteId?.takeIf { keepIdsOnMove && keepsBothAs == null } ?: "id-$landsAt",
             name = landsAt.substringAfterLast("/"),
             path = landsAt,
             size = bytes.size.toLong(),
@@ -270,7 +270,7 @@ internal class MemProvider : CloudProvider {
     // after it can name an MD5 that a listing does not).
     @Volatile var moveLanded: ((CloudItem) -> Pair<CloudItem, CloudItem>)? = null
 
-    // When set, a move keeps every id (OneDrive, Internxt); unset, an item takes its new path's id, as S3 keys it.
+    // When set, a move and a replace keep every id (OneDrive, Internxt); unset, an item takes its new path's id, as S3 keys it.
     @Volatile var keepIdsOnMove = false
 
     // When set, the daemon stops right after the cloud moved the item: the call never returns.
