@@ -44,8 +44,11 @@ internal class PlannedMoves(
             val folder = ancestors(row.path).firstOrNull { it in folders } ?: continue
             db.upsertEntry(row.copy(path = folders.getValue(folder) + row.path.removePrefix(folder)), keepMarks = true)
         }
+        val items = moving.values.associateBy { it.id }
         for ((id, row) in moved) {
             val old = before.getValue(id)
+            // #1796: the bytes are the old ones, also when the plan fetches nothing because the item at the new name read the same.
+            if (row.isHydrated && Reconciler.renamedContentChanged(items.getValue(id), old)) db.upsertEntry(row.copy(isHydrated = false), keepMarks = true)
             if (movesWithAFolder(old.path, row.path, folders)) continue
             val mark = marks[id]
             val from = mark?.let(PendingLocal::moveFrom) ?: old.path
