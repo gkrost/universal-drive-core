@@ -107,7 +107,7 @@ A file up to 16 MiB that starts cold (no tombstone to resume) skips the temp fil
 - pin `indexBytes` (and therefore the derived `iv` and `fileKey`) across the entire retry window, holding the temp file and hash steady; or
 - restart the full pipeline including a fresh `indexBytes` and re-encryption.
 
-Mixing stages 1–3 (old IV) with stages 4–5 (new IV) is **silent corruption** — the bridge accepts the ciphertext but downloads decrypt against the new IV and produce garbage. A staged upload retries stages 4–5 (`retryShardCommit`) with `indexBytes`, the staged ciphertext and its hash pinned in the upload tombstone; a small upload takes the second way and re-encrypts for every PUT. Any new retry path must do one or the other.
+Mixing stages 1–3 (old IV) with stages 4–5 (new IV) is **silent corruption** — the bridge accepts the ciphertext but downloads decrypt against the new IV and produce garbage. A staged upload retries stages 4–5 (`retryShardCommit`) with `indexBytes`, the staged ciphertext and its hash pinned in the upload tombstone. A resume in a later run sends the staged file only when it still has that hash; a power loss can leave other bytes there, and then the tombstone is dropped and the upload starts again with a fresh `indexBytes` (#1719). A small upload takes the second way and re-encrypts for every PUT. Any new retry path must do one or the other.
 
 ## Robustness design record
 

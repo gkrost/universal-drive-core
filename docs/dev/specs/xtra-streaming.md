@@ -1,6 +1,8 @@
 # X-tra without a shared-TEMP staging file (GHSA-2gr6 item 2)
 
-Status: implemented (2026-12-03; `UploadSource`, `XtraCiphertextSource`, `XtraStaging`; commits 20ca3dab and 934ba6cb, merged with the advisory fix a6349b98). Design of 2026-12-03. Owner decisions of 2026-11-27 (streaming, never re-seal changed bytes under a used nonce) and
+Status: phases 1 to 3, the uploads, are implemented; phase 4, the streaming download, is not built. There is no `DownloadSink` or
+`XtraDecryptingSink`: a download writes the ciphertext to a staging file in the per-process owner-only folder and decrypts it from
+there, off the sync loop and with the plaintext hashed as it is written (#1713). Uploads (2026-12-03; `UploadSource`, `XtraCiphertextSource`, `XtraStaging`; commits 20ca3dab and 934ba6cb, merged with the advisory fix a6349b98). Design of 2026-12-03. Owner decisions of 2026-11-27 (streaming, never re-seal changed bytes under a used nonce) and
 2026-12-03 (scope below). Branch `fix/xtra-streaming` of the advisory's private fork.
 
 ## The problem
