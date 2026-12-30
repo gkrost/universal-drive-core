@@ -15,6 +15,7 @@ import org.krost.unidrive.sync.WaitingConflictCount
 import org.krost.unidrive.sync.newerSchemaOf
 import org.krost.unidrive.sync.pendingSnapshot
 import org.krost.unidrive.sync.scanAliveRowsOncePerPath
+import org.krost.unidrive.sync.unfinishedLocalMoves
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.SQLException
@@ -109,6 +110,18 @@ internal object PendingWritesReport {
 }
 
 private fun mirrorRootOf(profile: ProfileInfo): Path? = profile.syncRoot.takeIf { profile.mode == ProfileMode.MIRROR }
+
+internal fun waitingText(
+    profile: ProfileInfo,
+    db: StateDatabase,
+    conflicts: Int,
+): List<String> {
+    val changedOnBothSides = if (conflicts == 0) emptyList() else listOf("Changed here and in the cloud, waiting for a normal sync: $conflicts file(s)")
+    val moves = if (mirrorRootOf(profile) == null) emptyList() else db.unfinishedLocalMoves()
+    if (moves.isEmpty()) return changedOnBothSides
+    return changedOnBothSides + listOf("Renamed in the cloud, but could not be moved here yet, and changes to them wait: ${moves.size}") +
+        moves.take(5).map { "  ${it.from} -> ${it.to} (tried ${it.attempts} ${if (it.attempts == 1) "time" else "times"})" } + if (moves.size > 5) listOf("  and ${moves.size - 5} more") else emptyList()
+}
 
 internal fun waitingConflictsOf(
     profile: ProfileInfo,

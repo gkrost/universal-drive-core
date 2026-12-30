@@ -101,6 +101,7 @@ sync_root = "~/Internxt"
 
 # How many times the engine tries a remote delete, folder creation or move it could not apply on disk
 # before it gives up, the first attempt included: 1 allows no retry. Range 1 to 100. Default 8.
+# A file or folder renamed in the cloud is never given up: every sync tries to move it here, and it warns once at this limit.
 # max_pending_attempts = 8
 
 # `unidrive daemon run` polls the cloud for changes made elsewhere (web UI, another device, another
