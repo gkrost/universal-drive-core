@@ -120,7 +120,7 @@ internal fun waitingText(
     val moves = if (mirrorRootOf(profile) == null) emptyList() else db.unfinishedLocalMoves()
     if (moves.isEmpty()) return changedOnBothSides
     return changedOnBothSides + listOf("Renamed in the cloud, but could not be moved here yet, and changes to them wait: ${moves.size}") +
-        moves.take(5).map { "  ${it.from} -> ${it.to} (tried ${it.attempts} ${if (it.attempts == 1) "time" else "times"})" } + if (moves.size > 5) listOf("  and ${moves.size - 5} more") else emptyList()
+        moves.take(5).map { "  ${it.from} -> ${it.to} (${if (it.leftOut) "an exclude pattern or an ignore rule matches the new name" else "tried ${it.attempts} ${if (it.attempts == 1) "time" else "times"}"})" } + if (moves.size > 5) listOf("  and ${moves.size - 5} more") else emptyList()
 }
 
 internal fun waitingConflictsOf(

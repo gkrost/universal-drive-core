@@ -60,8 +60,7 @@ class GetCommand : Callable<Int> {
         val provider = parent.createProvider()
         val config = parent.loadSyncConfig()
         val profile = parent.resolveCurrentProfile()
-        val dbPath = parent.providerConfigDir().resolve("state.db")
-        val db = StateDatabase(dbPath)
+        val db = StateDatabase(parent.providerConfigDir().resolve("state.db"))
         db.initialize()
         // The daemon's own guard, so get leaves alone what the profile excludes.
         val guard =
@@ -74,6 +73,7 @@ class GetCommand : Callable<Int> {
         val placeholder = PlaceholderManager(config.syncRoot)
 
         try {
+            if (refusesForOpenMove("get", db, normalizedPath)) return 1
             runBlocking(Priority.Foreground) {
                 val isFolder =
                     entry?.isFolder ?: java.nio.file.Files

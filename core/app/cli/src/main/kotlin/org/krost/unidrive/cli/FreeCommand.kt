@@ -29,6 +29,11 @@ class FreeCommand : Callable<Int> {
             val normalizedPath = if (path.startsWith("/")) path else "/$path"
             val entry = db.getEntry(normalizedPath)
 
+            if (refusesForOpenMove("free", db, normalizedPath)) {
+                db.close()
+                return 1
+            }
+
             if (entry == null) {
                 System.err.println("Not tracked: $normalizedPath")
                 db.close()
