@@ -3615,7 +3615,7 @@ class StateDatabase(
         entry.changedAtMs?.let { setLong(29, it) } ?: setNull(29, java.sql.Types.BIGINT)
     }
 
-    private fun ResultSet.toSyncEntry(): SyncEntry {
+    internal fun ResultSet.toSyncEntry(): SyncEntry {
         val storedId = getString("remote_id")
         // The storage-layer synthetic key reads back as Kotlin's null `remoteId`: the column says pending, not the key's
         // spelling (an S3 key may start with `local:`).

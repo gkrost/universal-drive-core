@@ -6,6 +6,12 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 
+/** The entries of a folder a page needs: the first [atMost] in path order (String order) after the path [after], null from the start. */
+data class ListWindow(
+    val after: String?,
+    val atMost: Int,
+)
+
 /**
  * `hydration.list` one page at a time (gkrost/unidrive-cli#445 item 14; ipc-write-protocol.md, `hydration.list_paging`).
  * A request that names neither `limit` nor `cursor` (or names them null) is not paged: [of] is null and the reply is the
@@ -31,6 +37,9 @@ internal sealed interface ListPaging {
         private val after: String?,
         private val limit: Int,
     ) : ListPaging {
+        // One more than the page, to know whether another follows.
+        val window get() = ListWindow(after, limit + 1)
+
         fun reply(r: ListResult.Ok): String {
             val rest = r.entries.sortedBy { it.path }.let { all -> if (after == null) all else all.filter { it.path > after } }
             val page = rest.take(limit)
