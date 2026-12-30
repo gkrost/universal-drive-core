@@ -74,15 +74,20 @@ class GoneFolderTombstone internal constructor(
         val snapshots = mutableMapOf<String, CacheEviction>()
         for (path in changes.keys) {
             val row = rowOfTombstone(db, path) ?: continue
+            val opened = if (row.path in keep) OpenCopy.HELD else reapGuards.setOpenCopyAside(row)
+            if (opened == OpenCopy.SET_ASIDE) {
+                changed += row.path
+                continue
+            }
             val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
-            if (row.path in keep || reapGuards.holdsUnsyncedEdit(row.path, row)) {
+            if (opened == OpenCopy.HELD || reapGuards.holdsUnsyncedEdit(row.path, row)) {
                 LogPath.info(log, "#580: keeping {} below the folder gone in the cloud: it may hold the only copy of an unsent edit", LogPath.hashed(row.path))
                 continue
             }
             rows += row
             if (snapshot != null) snapshots[row.path] = snapshot
         }
-        changed += db.markDeletedChunked(rows.map { it.path }, expectedRows = rows.associateBy { it.path }).toSet()
+        changed += db.markDeletedChunked(rows.map { it.path }, expectedRows = rows.associateBy { it.path })
         for (path in changed) snapshots[path]?.let(cacheEvictions::add)
         evictCacheCopies(cacheEvictions, reapGuards)
         // As after a reap: a row it tombstoned may have been the trash root's.

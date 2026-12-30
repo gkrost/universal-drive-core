@@ -42,7 +42,7 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
         if (pending[connection]?.containsKey(id) != true) return // disconnected during IO
         val held = paths.computeIfAbsent(connection) { ConcurrentHashMap() }
         val wasOpen = held.put(id, path) != null
-        renamed.forget(connection, id)
+        renamed.registered(connection, id, path)
         val key = connection to id
         if (!read) reads.remove(key) else if (!wasOpen) reads.add(key)
         if (paths.any { (other, entries) -> other != connection && entries.containsKey(id) }) ambiguous.add(id)
@@ -53,28 +53,44 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
         paths[connection]?.get(id) == path && (connection to id) !in reads
 
     @Synchronized
-    fun isOpen(path: String): Boolean = paths.any { (connection, held) -> held.any { (id, opened) -> renamed.nameOf(connection, id, opened) == path } }
+    fun isOpen(path: String): Boolean =
+        renamed.isLeaving(path) || paths.any { (connection, held) -> held.any { (id, opened) -> renamed.nameOf(connection, id, opened) == path } }
 
-    /** Runs the [move] of a cache copy or tree; the handles at or below [from] follow it, unless it fails. */
-    fun following(from: String, to: String, move: () -> Unit) {
-        val before = synchronized(this) { renamed.move(from, to, paths) }
-        var moved = false
+    /** The files of the open handles, under their names now; not a copy whose row went on without it. */
+    @Synchronized
+    fun openPaths(): Set<String> =
+        paths.flatMapTo(HashSet()) { (connection, held) ->
+            held.filterKeys { !renamed.followsCopyOnly(connection, it) }.map { (id, opened) -> renamed.nameOf(connection, id, opened) }
+        }
+
+    @Synchronized
+    fun resolve(connection: String, id: String, path: String): String? {
+        val owner = ownerOf(connection, id) ?: return path
+        return renamed.resolve(owner, id, path)
+    }
+
+    /** Runs the [move] of a cache copy or tree; the handles at or below [from] follow it, unless it answers false or throws. */
+    fun following(from: String, to: String, move: () -> Boolean): Boolean {
+        val handles = synchronized(this) { renamed.Move(from, to, paths) }
+        var end = handles::undo
         try {
-            move()
-            moved = true
+            return move().also { end = if (it) handles::arrived else handles::stayed }
         } finally {
-            if (!moved) synchronized(this) { renamed.restore(before) }
+            synchronized(this) { end() }
         }
     }
+
+    private fun ownerOf(connection: String, id: String): String? =
+        when {
+            paths[connection]?.containsKey(id) == true -> connection
+            id in ambiguous -> null
+            else -> paths.entries.singleOrNull { it.value.containsKey(id) }?.key
+        }
 
     @Synchronized
     fun close(connection: String, id: String, ownReadOnly: Boolean): String? {
         if (ownReadOnly && (connection to id) !in reads) return null
-        val owner = when {
-            paths[connection]?.containsKey(id) == true -> connection
-            ownReadOnly || id in ambiguous -> return null
-            else -> paths.entries.singleOrNull { it.value.containsKey(id) }?.key ?: return null
-        }
+        val owner = ownerOf(connection, id)?.takeIf { it == connection || !ownReadOnly } ?: return null
         reads.remove(owner to id)
         val path = paths[owner]?.remove(id)?.let { renamed.forget(owner, id) ?: it }
         if (paths.values.none { it.containsKey(id) }) ambiguous.remove(id)

@@ -7,7 +7,6 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.engine.RemoteGather.Companion.applyReverseTop
 import org.krost.unidrive.engine.RemoteGather.RemoteMerge
-import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationStatus
@@ -64,17 +63,27 @@ class RemoteEnumeration(
         val cachePathOf: (path: String) -> Path,
     ) {
         /**
-         * gkrost/unidrive-cli#391: told with the logical path when the reap (a delete seen in the cloud, a gone folder, a
-         * file replaced by a folder) has removed that path's cache copy from the disk, so the hydration layer's running
-         * cache total follows at once instead of at the next walk. Late-bound by the hydration layer; a no-op until then.
+         * gkrost/unidrive-cli#391: told with the logical path when the reap has removed that path's cache copy from the disk.
+         * Late-bound by the hydration layer, as the next two; a no-op until then.
          */
         @Volatile
         var onCacheCopyDropped: (path: String) -> Unit = {}
 
+        /** #1759: runs the move of a copy or a tree of them after its row; `move` answers false when the copy stays where it is. */
+        @Volatile
+        var aroundCopyMove: (from: String, to: String, move: () -> Boolean) -> Unit = { _, _, move -> move() }
+
+        @Volatile
+        var openPaths: () -> Set<String> = { emptySet() }
+
+        /** #1767: asked with a row whose file is gone from the cloud, before the row or its copy is judged. */
+        @Volatile
+        var setOpenCopyAside: (row: SyncEntry) -> OpenCopy = { OpenCopy.NOT_OPEN }
+
         /**
          * gkrost/unidrive-cli#951: told the paths a listing's merge or reap changed in state.db (the set the view is invalidated
          * with), once per enumeration that changed any. A folder among them that is alive is a folder the listing has just seen
-         * (new, or different from the row). Late-bound by the hydration layer; a no-op until then.
+         * (new, or different from the row).
          */
         @Volatile
         var onPathsChanged: (paths: Set<String>) -> Unit = {}
@@ -434,6 +443,7 @@ class RemoteEnumeration(
         // chunk on its own may not contain the top-level folder an aliased path needs.
         // A folder the cloud renamed takes its subtree's rows along first, outside the chunks' transactions: a delta
         // names the folder alone, and the merge moves only the rows it carries.
+        val open = OpenFiles(db, reapGuards)
         val folderMoves = gather.moveRenamedFolders(remoteChanges, canonicalToLocalTop)
         val merges =
             spill.sortedChunks(mergeChunkRows).map { chunkMap ->
@@ -455,7 +465,8 @@ class RemoteEnumeration(
         // is found by path: left behind it would be an orphan, and an edit in it (a file moved into the trash
         // namespace while it held unsent changes) would no longer belong to any row. A folder's copy is its directory,
         // with the copies of the rows below it.
-        for (move in allMoves) carryCacheCopy(move.from, move.to)
+        open.setAsideAfterMerge()
+        for (move in allMoves) carryCacheCopy(move.from, move.to, reapGuards, log)
         for (old in merges.flatMap { it.replaced }) dropReplacedCacheCopy(old, reapGuards, log)
         // The reap needs the merge committed and runs as its own transaction; a crash
         // between the chunks and this batch leaves the reap to the next enumeration.
@@ -478,19 +489,18 @@ class RemoteEnumeration(
             val snapshots = mutableMapOf<String, CacheEviction>()
             for (path in corroborated) {
                 val row = pairedRow(db, path, remoteChanges.getValue(path)).row ?: continue
+                val opened = reapGuards.setOpenCopyAside(row)
+                if (opened == OpenCopy.SET_ASIDE) {
+                    deferredReapWarned.remove(path)
+                    reapedViewPaths.add(applyReverseTop(row.path, canonicalToLocalTop))
+                    reaped++
+                    continue
+                }
                 val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
-                // archive#301: refuse to reap a path whose hydration cache may hold the
-                // only copy of user bytes. A queued or in-flight upload means an
-                // edit written through the mount has not landed yet; a cache file
-                // the recovery scanner would replay means the same for an edit whose
-                // upload crashed or failed (see holdsUnsyncedEdit). Deleting the cache in
-                // that window destroyed the bytes everywhere — the upload then hit a
-                // missing cache path, and the remote copy (if any) was stale.
-                // Defer the whole reap: the row stays alive and the next complete
-                // enumeration re-evaluates once the upload has landed (or failed).
-                // A row whose path does not resolve inside the cache has no cache copy to
-                // protect or evict: its cache side is skipped (logged once), the row is reaped.
-                if (reapGuards.holdsUnsyncedEdit(row.path, row)) {
+                // archive#301: refuse to reap a path whose hydration cache may hold the only copy of user bytes
+                // (see holdsUnsyncedEdit). The row stays alive and the next complete enumeration re-evaluates.
+                // A row whose path does not resolve inside the cache has no copy to protect or evict: it is reaped.
+                if (opened == OpenCopy.HELD || reapGuards.holdsUnsyncedEdit(row.path, row)) {
                     // The daemon enumerates every poll interval: warn once per path, not once per poll.
                     val msg = "enumerate: deferring reap of {} — its hydration cache may hold the only copy of an un-uploaded edit"
                     log.debug(msg, path)
@@ -606,28 +616,6 @@ class RemoteEnumeration(
         }
     }
 
-    // The cache copy of the row that moved from [from] to [to]. A copy already at the destination is never replaced, a
-    // move that fails is logged and leaves the copy where it is: neither loses bytes.
-    private fun carryCacheCopy(
-        from: String,
-        to: String,
-    ) {
-        val source = CachePaths.forRow(from, log, reapGuards.cachePathOf) ?: return
-        val target = CachePaths.forRow(to, log, reapGuards.cachePathOf) ?: return
-        try {
-            if (!Files.exists(source)) return
-            // A folder whose new place already has a cache directory (left by an earlier move of the same folder): its
-            // copies go in one by one, and a copy already at the new path is never replaced.
-            if (Files.isDirectory(source) && Files.isDirectory(target)) return moveCacheCopiesInto(source, target)
-            if (Files.exists(target)) return
-            Files.createDirectories(target.parent)
-            Files.move(source, target)
-        } catch (e: java.io.IOException) {
-            log.warn("enumerate: the cache copy of {} could not follow the row to {}: {}", LogPath.of(from), LogPath.of(to), e.javaClass.simpleName)
-            log.debug("enumerate: the cache copy of {} could not follow the row to {}: {}", from, to, e.message)
-        }
-    }
-
     companion object {
         private const val CAUSE_DEPTH = 8
 
@@ -724,19 +712,3 @@ internal fun rowOfTombstone(
     db: StateDatabase,
     path: String,
 ): SyncEntry? = db.getEntry(path) ?: db.getEntryByRemotePath(path)
-
-// The cache copies below [source] go to the same place below [target], one by one; a copy already there is never replaced.
-private fun moveCacheCopiesInto(
-    source: Path,
-    target: Path,
-) {
-    // Only files inside [source]: a junction or link below it is not entered, so nothing it leads to is moved.
-    val copies = mutableListOf<Path>()
-    LinkedEntries.forEachEntry(source) { entry, attrs -> if (attrs.isRegularFile) copies.add(entry) }
-    for (copy in copies) {
-        val dest = target.resolve(source.relativize(copy).toString())
-        if (Files.exists(dest)) continue
-        Files.createDirectories(dest.parent)
-        Files.move(copy, dest)
-    }
-}
