@@ -1293,9 +1293,9 @@ open class SyncEngine(
             rowsAwaitingContent(reconciledActionsWritable),
             reconciledActionsWritable,
         )
-        val movesHere = !dryRun && syncDirection != SyncDirection.UPLOAD && !plannedMoves.held
-        if (movesHere) localMoves.begin { unfinishedMoves.holds(it) || reconciler.unappliedRemoteChanges.skip(it, runScope) }
-        val reconciledActionsFollowed = if (movesHere && plannedMoves.movedRows) db.followRows(reconciledActionsWritable, plannedMoves.deleted, plannedMoves.left) else reconciledActionsWritable
+        val movesHere = syncDirection != SyncDirection.UPLOAD && !plannedMoves.held
+        if (movesHere && !dryRun) localMoves.begin { unfinishedMoves.holds(it) || reconciler.unappliedRemoteChanges.skip(it, runScope) }
+        val reconciledActionsFollowed = if (movesHere && plannedMoves.movedRows) db.followRows(reconciledActionsWritable, plannedMoves, remoteChanges) { scanner.isUnderRefusedLocalEntry(it.path) || reconciler.unappliedRemoteChanges.skip(it, runScope) } else reconciledActionsWritable
 
         // UD-264: top-level-never-hydrated guard. For every DeleteRemote action,
         // check whether *any* descendant under the action's top-level cloud
@@ -4524,10 +4524,10 @@ open class SyncEngine(
         if (fetching.isEmpty()) return emptyList()
         val byPath = Reconciler.entriesByPathsChunked(db, fetching.map { it.first })
         // A renamed file has no row at its new path yet: its row is the one that carries its id.
-        val missedIds = fetching.mapNotNullTo(LinkedHashSet()) { (path, item) -> item.id.takeIf { it.isNotEmpty() && path !in byPath } }
+        val missedIds = fetching.mapNotNullTo(LinkedHashSet()) { (path, item) -> item.id.takeIf { it.isNotEmpty() && byPath[path]?.remoteId != it } }
         val byId = if (missedIds.isEmpty()) emptyMap() else awaitingContentIdLookup(missedIds)
         return fetching.mapNotNull { (path, item, conflict) ->
-            val row = byPath[path] ?: byId[item.id]
+            val row = byId[item.id] ?: byPath[path]
             if (row != null && holdsBytesTheCloudDoesNot(row, conflict) && differsFromCloud(row, item)) row to item else null
         }
     }

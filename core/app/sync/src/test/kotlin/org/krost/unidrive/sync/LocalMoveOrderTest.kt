@@ -270,6 +270,10 @@ class LocalMoveOrderTest {
     }
 
     @Test
+    fun `a folder renamed onto the name of a deleted one is followed when both are delivered alone`() =
+        assertFollowed(twoFolders, listOf(o.at("/n"), ox.at("/n/x")), delta = gone(n) + o.at("/n"))
+
+    @Test
     fun `a rename onto a deleted name with a new subfolder is followed`() {
         val fresh = listOf(cloudFolder("/n/s", "S"), cloudFile("/n/s/w", "w1", "W"))
         assertFollowed(twoFolders, listOf(o.at("/n"), ox.at("/n/x")) + fresh, delta = gone(ny, n) + listOf(o.at("/n"), ox.at("/n/x")) + fresh)
