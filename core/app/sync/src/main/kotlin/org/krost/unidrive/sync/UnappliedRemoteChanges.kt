@@ -268,7 +268,7 @@ internal class UnappliedRemoteChanges(
             else -> false
         }
 
-    private fun rowItem(entry: SyncEntry): CloudItem =
+    fun rowItem(entry: SyncEntry): CloudItem =
         CloudItem(
             id = entry.remoteId ?: "",
             name = entry.path.substringAfterLast('/'),
