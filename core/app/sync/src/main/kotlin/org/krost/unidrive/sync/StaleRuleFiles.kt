@@ -24,7 +24,6 @@ internal fun staleLocalRuleFile(
 
 fun holdsRules(local: Path?): Boolean = local != null && Files.isRegularFile(local) && !isAllZero(local)
 
-/** #1782: an upload-only pass applies the rule file here although the cloud's is newer; it says so once per file. */
 internal class OlderRulesWarning(
     private val warn: (String) -> Unit,
 ) {
