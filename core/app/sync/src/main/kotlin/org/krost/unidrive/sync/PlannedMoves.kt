@@ -62,6 +62,7 @@ internal class PlannedMoves(
         val affected = (before.values + undelivered + replaced + below + marked.map { it.first }).filter { it.remoteId != null }.associateBy { checkNotNull(it.remoteId) }
         val was = affected.mapValues { (_, row) -> placeOf(row.path, places) }
         val gone = provenGone(affected.values) + marked.filter { (_, mark) -> PendingLocal.isDelete(mark) }.mapNotNull { (row, _) -> row.remoteId }
+        places.values.filter { moving[it]?.deleted == false }.forEach(db::dropScannedRowAt)
         merge()
         val merged = db.getEntriesByRemoteIds(affected.keys)
         val folders = affected.filter { (id, row) -> row.isFolder && !PlacedNamespace.isRootId(id) && merged[id].let { it != null && it.path != row.path } }.entries.associate { (id, row) -> row.path to merged.getValue(id).path } +
@@ -202,6 +203,10 @@ internal fun ancestors(path: String): Sequence<String> = generateSequence(path.s
 
 /** As the merge drops a row whose path another item takes. A trashed one would come back as an item that is here already. */
 internal fun StateDatabase.dropRowOf(row: SyncEntry) = getEntryByRemoteId(checkNotNull(row.remoteId))?.let { deleteEntry(it.path) }
+
+private fun StateDatabase.dropScannedRowAt(place: String) {
+    if (getEntry(place)?.let { it.remoteId == null } == true) deleteEntry(place)
+}
 
 /** Writes back the [rows] whose path a prefix rename left free, each with its mark. */
 internal fun StateDatabase.putBack(rows: Map<SyncEntry, String?>) {

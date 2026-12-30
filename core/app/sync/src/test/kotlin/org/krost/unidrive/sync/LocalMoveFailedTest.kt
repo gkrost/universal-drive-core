@@ -90,6 +90,23 @@ class LocalMoveFailedTest {
         }
     }
 
+    @Test
+    fun `a new folder that comes later at the old name of a file that cannot move is created here and never deleted in the cloud`() = runTest {
+        for (inside in listOf(emptyList(), listOf(cloudFile("/a/k", "k", "K")))) withBothGathers {
+            sync(listOf(a, o, ox))
+            failMovesTo("/b")
+            pass(listOf(a.at("/b")))
+            val new = listOf(cloudFolder("/a", "N")) + inside
+            val after = listOf(a.at("/b"), o, ox) + new
+            hold(after)
+            pass(new)
+            quietPasses(2)
+            onMove = { _, _, _ -> }
+            quietPasses(3)
+            assertSettled(after)
+        }
+    }
+
     // ---- what the user does meanwhile ----
 
     @Test
