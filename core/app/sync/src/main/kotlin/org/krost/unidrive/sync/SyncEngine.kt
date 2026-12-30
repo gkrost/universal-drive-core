@@ -412,10 +412,11 @@ open class SyncEngine(
 
     /**
      * archive#660: true when the cloud holds the rule file [path] and this computer does not have its bytes: a pending download,
-     * a file the listing reports that is not here yet, or (#642) an unchanged local copy older than the listed one (not on UPLOAD).
+     * a file the listing reports that is not here yet, or (#642) an unchanged older copy; on UPLOAD only one with no bytes here.
      */
     private fun ruleFileNotDownloaded(path: String): Boolean {
         val row = db.getEntry(path)
+        if (syncDirection == SyncDirection.UPLOAD && holdsRules(safeResolveLocalOrNull(syncRoot, path))) return false
         val listed = passRemoteChanges[path].takeIf { syncDirection != SyncDirection.UPLOAD }
         if (row != null) return !row.isFolder && row.remoteId != null && (!row.isHydrated || staleLocalRuleFile(row, listed, safeResolveLocalOrNull(syncRoot, path)))
         val item = passRemoteChanges[path] ?: return false
