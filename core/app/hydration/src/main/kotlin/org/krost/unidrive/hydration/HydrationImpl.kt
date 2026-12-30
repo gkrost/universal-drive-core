@@ -400,7 +400,7 @@ class HydrationImpl(
     private val downloads =
         SharedDownloads<SharedRead>(
             recoveryUploadScope.coroutineContext[Job],
-            onUnclaimed = { it.tx.endDownloadFailed(CancellationException("the last caller stopped waiting")).also { _ -> releaseCopy(it.path) } },
+            onUnclaimed = { it.tx.endDownloadFailed(CancellationException("the last caller stopped waiting")).also { _ -> releasedCopies.release(it.path) } },
         )
 
     /**
@@ -1147,7 +1147,7 @@ class HydrationImpl(
         val left = uploadSlots.computeIfPresent(key) { _, s ->
             if (s === slot && s.pending.get() == 0) null else s
         }
-        if (left == null) releaseCopy(key) // under the name a rename gave it, not the one it was submitted for
+        if (left == null) releasedCopies.release(key) // under the name a rename gave it, not the one it was submitted for
     }
 
     /**
@@ -1165,7 +1165,7 @@ class HydrationImpl(
     ): HydrationEvent.Completed {
         val copyPath = outcome.keptBothAs ?: path
         forgetCacheFile(path)
-        if (outcome.copyAdopted) accountCacheFileOnDisk(copyPath).also { releaseCopy(copyPath) }
+        if (outcome.copyAdopted) accountCacheFileOnDisk(copyPath).also { releasedCopies.release(copyPath) }
         tx?.finish(
             TransferResult.CONFLICT,
             bytesDone = outcome.size,
@@ -1970,7 +1970,7 @@ class HydrationImpl(
         path?.let {
             accountCacheFileOnDisk(it)
             if (cacheReclaims) reclaimOnLastClose(it)
-            releaseCopy(it)
+            releasedCopies.release(it)
         }
         requestEviction()
     }
@@ -1997,13 +1997,8 @@ class HydrationImpl(
         if (cacheMaxBytes < 0) cloudOnlyEpoch.incrementAndGet()
     }
 
-    // #1711: nothing holds the copy of [path] any more. Without a content cache it goes when its grace ends, by the same checks.
-    private fun releaseCopy(path: String) {
-        if (cacheMaxBytes < 0) releasedCopies.offer(path, clock() + evictionDelayMs)
-    }
-
     private val releasedCopies =
-        ReleasedCopies(recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::isOpen, ::reclaimOnLastClose)
+        ReleasedCopies(cacheMaxBytes < 0, evictionDelayMs, recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::isOpen, ::reclaimOnLastClose)
 
     // ── archive#450 cache budget ───────────────────────────────────────────────────────────────────────
 
@@ -2176,7 +2171,7 @@ class HydrationImpl(
     // A rename moves the same bytes to the new path.
     private fun moveCacheAccounting(oldPath: String, newPath: String) {
         lastAccess.remove(oldPath)?.let { lastAccess[newPath] = it }
-        if (cacheMaxBytes < 0) releasedCopies.move(oldPath, newPath, openSets.values.flatMap { it.values })
+        releasedCopies.move(oldPath, newPath, openSets.values.flatMap { it.values })
         val bytes = accountedBytes.remove(oldPath) ?: return
         cacheBytes.addAndGet(-bytes)
         accountCacheFile(newPath, bytes)
@@ -2524,7 +2519,7 @@ class HydrationImpl(
                 accountCacheFile(path, bytes)
                 stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
                 // A pin brings bytes in without any handle to close, so the budget pass that a close triggers never came for it.
-                releaseCopy(path)
+                releasedCopies.release(path)
                 requestEviction()
                 return HydrateResult.Ok
             } catch (_: java.io.IOException) {
@@ -2550,7 +2545,7 @@ class HydrationImpl(
             stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
             if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_HYDRATE) // gkrost/unidrive-cli#606: the verb's download placed the content
             // gkrost/unidrive-cli#391: as above; a pin of a big set ran the cache over its budget until some unrelated close.
-            releaseCopy(path)
+            releasedCopies.release(path)
             requestEviction()
             HydrateResult.Ok
         } catch (e: CancellationException) {
@@ -4296,7 +4291,7 @@ class HydrationImpl(
             for (path in paths.toSet()) {
                 ensureActive()
                 accountCacheFileOnDisk(path)
-                releaseCopy(path)
+                releasedCopies.release(path)
             }
         }
     }

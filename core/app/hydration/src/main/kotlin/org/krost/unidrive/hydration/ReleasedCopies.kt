@@ -15,9 +15,12 @@ import java.util.concurrent.ConcurrentHashMap
  * a content cache evicts these instead of walking its cache folder for them. [evict] decides and deletes, one batch at a time
  * under [passes], the lock of the walks. A path it keeps leaves the queue too: whatever ends that use offers it again, and the
  * next walk finds the rest. A handle keeps the name its file was opened under, so a rename notes the new name: the copy stays
- * while [isOpen] knows the old one, and the close of the old name offers the new one.
+ * while [isOpen] knows the old one, and the close of the old name offers the new one. With a content cache ([active] false)
+ * nothing is kept here.
  */
 internal class ReleasedCopies(
+    private val active: Boolean,
+    private val delayMs: Long,
     private val scope: CoroutineScope,
     private val passes: Mutex,
     private val log: Logger,
@@ -32,7 +35,11 @@ internal class ReleasedCopies(
     private val earlier = Channel<Unit>(Channel.CONFLATED)
     private val openedAs = ConcurrentHashMap<String, String>()
 
+    /** Nothing holds the copy of [path] any more: it may go [delayMs] from now, or when its grace ends if that is later. */
+    fun release(path: String) = offer(path, clock() + delayMs)
+
     fun offer(path: String, atMs: Long) {
+        if (!active) return
         for (copy in openedAs.filterValues { it == path }.keys + path) enqueue(copy, atMs)
         if (!isOpen(path)) openedAs.values.removeIf { it == path }
     }
@@ -52,6 +59,7 @@ internal class ReleasedCopies(
     /** A rename of a file or folder; [open] are the names of the open handles. */
     fun move(from: String, to: String, open: Collection<String>) {
         fun renamed(path: String) = if (path == from || path.startsWith("$from/")) to + path.removePrefix(from) else null
+        if (!active) return
         openedAs.values.removeIf { !isOpen(it) }
         for (path in openedAs.keys) renamed(path)?.let { now -> openedAs.remove(path)?.let { openedAs[now] = it } }
         for (path in open) renamed(path)?.let { openedAs[it] = path }

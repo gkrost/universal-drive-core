@@ -21,8 +21,8 @@ class ReleasedCopiesTest {
     private val open = mutableSetOf<String>()
     private var fails: String? = null
 
-    private fun TestScope.queue() =
-        ReleasedCopies(this, Mutex(), LoggerFactory.getLogger("test"), { currentTime }, { usedUntil[it] ?: Long.MIN_VALUE }, { it in open }) {
+    private fun TestScope.queue(active: Boolean = true) =
+        ReleasedCopies(active, delayMs = 5_000, this, Mutex(), LoggerFactory.getLogger("test"), { currentTime }, { usedUntil[it] ?: Long.MIN_VALUE }, { it in open }) {
             asked += currentTime to it
             check(it != fails) { "the delete failed" }
         }
@@ -38,6 +38,15 @@ class ReleasedCopiesTest {
             queue.offer("/c", 25_000)
             advanceUntilIdle()
             assertEquals(listOf(10_000L to "/a", 10_000L to "/b", 25_000L to "/c"), asked())
+        }
+
+    @Test
+    fun `a released path is asked for after the delay, and never with a content cache`() =
+        runTest {
+            queue().release("/a")
+            queue(active = false).release("/b")
+            advanceUntilIdle()
+            assertEquals(listOf(5_000L to "/a"), asked())
         }
 
     @Test
