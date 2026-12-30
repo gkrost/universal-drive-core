@@ -4232,6 +4232,8 @@ open class SyncEngine(
         }
     }
 
+    // archive#738: the stamp carries seconds, and keepBothCopyPath adds a " (2)" counter when the name is
+    // still taken, so a second conflict on the same file never lands on the first one's copy.
     private fun conflictStamp(): String = conflictStamp(conflictClock)
 
     private suspend fun applyKeepBoth(action: SyncAction.Conflict) {

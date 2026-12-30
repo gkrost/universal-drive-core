@@ -38,8 +38,6 @@ internal fun keepBothCopyPath(
     error("no free keep-both copy name for $path after $KEEP_BOTH_MAX_NAME_ATTEMPTS attempts")
 }
 
-// archive#738: the stamp carries seconds, and keepBothCopyPath adds a " (2)" counter when the name is
-// still taken, so a second conflict on the same file never lands on the first one's copy.
 internal fun conflictStamp(clock: Clock): String =
     DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss").withZone(clock.zone).format(Instant.now(clock))
 
