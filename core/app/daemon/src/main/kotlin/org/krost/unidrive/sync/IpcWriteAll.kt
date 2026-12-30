@@ -26,7 +26,7 @@ internal suspend fun writeAllNonBlocking(
     var pauseMs = 1L
     val end = buf.limit()
     while (buf.hasRemaining()) {
-        buf.limit(minOf(end, buf.position() + WRITE_SLICE_BYTES))
+        buf.limit(nextSliceLimit(buf.position(), end))
         val written = try { client.write(buf) } finally { buf.limit(end) }
         if (written > 0) {
             deadline = System.nanoTime() + writeTimeoutNs
@@ -40,3 +40,8 @@ internal suspend fun writeAllNonBlocking(
         pauseMs = minOf(pauseMs * 2, WRITE_POLL_MAX_MS)
     }
 }
+
+internal fun nextSliceLimit(
+    position: Int,
+    end: Int,
+): Int = position + minOf(end - position, WRITE_SLICE_BYTES)

@@ -85,4 +85,12 @@ class IpcWriteAllTest {
 
         assertEquals(reply.size, buf.remaining())
     }
+
+    @Test
+    fun `a slice that starts in the last 256 KiB below the largest limit stays inside it`() {
+        // `position + WRITE_SLICE_BYTES` evaluated first went negative there, and a negative limit is refused by limit().
+        assertEquals(Int.MAX_VALUE, nextSliceLimit(Int.MAX_VALUE - 1000, Int.MAX_VALUE))
+        assertEquals(Int.MAX_VALUE - 300_000 + 256 * 1024, nextSliceLimit(Int.MAX_VALUE - 300_000, Int.MAX_VALUE))
+        assertEquals(256 * 1024, nextSliceLimit(0, reply.size))
+    }
 }
