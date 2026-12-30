@@ -3035,24 +3035,6 @@ open class SyncEngine(
         }
     }
 
-    // Whether the file at [localPath] sits off the stats its row recorded at scan time: an edit landed
-    // between the scan and the action about to touch the file. A placeholder artifact (a 0-byte stub,
-    // a freed placeholder whose zeros a tool's mtime touch survived, a partial download) is not an edit.
-    private fun editedSinceScan(
-        localPath: Path,
-        row: SyncEntry,
-        // A caller that already judged these bytes (last-writer-wins) passes the stats it saw.
-        // Null uses the row, which is the scan baseline.
-        baselineMtime: Long? = null,
-        baselineSize: Long? = null,
-    ): Boolean {
-        if (looksLikePlaceholder(localPath, row, shorterIsPartialDownload = false)) return false
-        val mtime = baselineMtime ?: row.localMtime ?: return false
-        val size = baselineSize ?: row.localSize ?: return false
-        val stat = Transfers.statBeforeUpload(localPath) ?: return false
-        return stat.first != mtime || stat.second != size
-    }
-
     // Moves [localPath] aside as a conflict-local copy when its current stats differ from the row's baseline
     // (localMtime, localSize): an edit landed between the scan and the action about to replace or remove the
     // file. Returns the copy's path, or null when there is nothing to keep — the file is absent, untracked, or
@@ -3079,14 +3061,10 @@ open class SyncEngine(
         path: String,
         localPath: Path,
         remote: CloudItem,
-    ): Boolean {
-        if (!Files.isRegularFile(localPath)) return false
-        val row = db.getEntry(path)
-        if (row != null && editedSinceScan(localPath, row)) return true
-        return isLocalFileWithoutBaseline(row, localPath, remote) {
+    ): Boolean =
+        holdsUnsyncedBytes(localPath, db.getEntry(path), remote.size) {
             offLoop { HashVerifier.compare(localPath, remote.hash, provider.hashAlgorithm()) }
         }
-    }
 
     // #742: a file at a download's destination no row baseline vouches for is kept aside (isLocalFileWithoutBaseline).
     private suspend fun keepUnbaselinedFileAside(
@@ -3094,7 +3072,7 @@ open class SyncEngine(
         localPath: Path,
         remote: CloudItem,
     ): String? =
-        if (isLocalFileWithoutBaseline(db.getEntry(path), localPath, remote) {
+        if (isLocalFileWithoutBaseline(db.getEntry(path), localPath, remote.size) {
                 offLoop { HashVerifier.compare(localPath, remote.hash, provider.hashAlgorithm()) }
             }
         ) {

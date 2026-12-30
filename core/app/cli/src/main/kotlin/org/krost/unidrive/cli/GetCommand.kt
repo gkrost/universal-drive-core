@@ -10,9 +10,13 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.FrozenNames
+import org.krost.unidrive.io.stagingSiblingName
+import org.krost.unidrive.sync.HashVerifier
 import org.krost.unidrive.sync.PLACED_BY_HYDRATE
 import org.krost.unidrive.sync.PlaceholderManager
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.holdsUnsyncedBytes
 import org.krost.unidrive.sync.recordHydrationPlacement
 import picocli.CommandLine
 import picocli.CommandLine.Command
@@ -123,12 +127,8 @@ class GetCommand : Callable<Int> {
                                     val localPath = placeholder.resolveLocal(child.path)
                                     val bytes =
                                         try {
-                                            val rid = child.remoteId
-                                            if (rid != null) {
-                                                provider.downloadById(rid, child.path, localPath)
-                                            } else {
-                                                provider.download(child.path, localPath)
-                                            }
+                                            fetchKeepingEdits(provider, child.path, child.remoteId, localPath, child, child.remoteSize, child.remoteHash)
+                                                ?: run { exitCode = SKIPPED_EXIT; return@withPermit }
                                         } catch (e: Exception) {
                                             println("  ${child.path}... skipped (${e.message})")
                                             skipCount.incrementAndGet()
@@ -206,15 +206,13 @@ class GetCommand : Callable<Int> {
             return 0
         }
 
-        println("Downloading $normalizedPath...")
-        val entryRemoteId = entry?.remoteId
+        val unlisted = if (entry == null) provider.getMetadata(normalizedPath) else null
         val bytes =
-            if (entryRemoteId != null) {
-                provider.downloadById(entryRemoteId, normalizedPath, localPath)
-            } else {
-                provider.download(normalizedPath, localPath)
-            }
-        val modified = entry?.remoteModified ?: provider.getMetadata(normalizedPath).modified
+            fetchKeepingEdits(
+                provider, normalizedPath, entry?.remoteId, localPath, entry,
+                unlisted?.size ?: entry!!.remoteSize, unlisted?.hash ?: entry?.remoteHash,
+            ) { println("Downloading $normalizedPath...") } ?: return SKIPPED_EXIT
+        val modified = entry?.remoteModified ?: unlisted?.modified
         placeholder.restoreMtime(normalizedPath, modified)
 
         if (entry != null) {
@@ -271,6 +269,40 @@ private fun refuseOccupied(
         files.filterNot { excluded(it.path) }.partition { occupiedByNonFile(placeholder.resolveLocal(it.path)) }
     blocked.forEach { refuseNonFile(it.path) }
     return blocked.size to wanted
+}
+
+internal suspend fun fetchKeepingEdits(
+    provider: CloudProvider,
+    path: String,
+    remoteId: String?,
+    local: java.nio.file.Path,
+    row: org.krost.unidrive.sync.model.SyncEntry?,
+    remoteSize: Long,
+    remoteHash: String?,
+    announce: () -> Unit = {},
+): Long? {
+    suspend fun refused(): Boolean {
+        val edited = holdsUnsyncedBytes(local, row, remoteSize) { HashVerifier.compare(local, remoteHash, provider.hashAlgorithm()) }
+        if (edited) System.err.println("get: $path has local changes that were never synced; nothing was downloaded.")
+        return edited
+    }
+    if (refused()) return null
+    announce()
+    local.parent?.let { java.nio.file.Files.createDirectories(it) }
+    val staging = local.resolveSibling(stagingSiblingName(local.fileName.toString(), ".mirror${FrozenNames.STAGING_SUFFIX}"))
+    try {
+        val bytes = if (remoteId != null) provider.downloadById(remoteId, path, staging) else provider.download(path, staging)
+        if (refused()) return null
+        java.nio.file.Files.move(
+            staging,
+            local,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+        return bytes
+    } finally {
+        java.nio.file.Files.deleteIfExists(staging)
+    }
 }
 
 private fun refuseNonFile(path: String): Int {
