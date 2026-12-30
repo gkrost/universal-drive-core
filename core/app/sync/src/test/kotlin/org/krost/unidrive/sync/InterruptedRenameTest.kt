@@ -566,6 +566,179 @@ class InterruptedRenameTest {
             assertEquals(emptyList(), db.pendingLocalMarks())
         }
 
+    // ---- a new item takes the old name in the same delivery ----
+
+    private val diesAfterAMove
+        get() =
+            object : PlaceholderManager(root) {
+                override fun moveLocal(
+                    source: Path,
+                    target: Path,
+                    replaceExisting: Boolean,
+                ) {
+                    super.moveLocal(source, target, replaceExisting)
+                    throw ProcessDied()
+                }
+            }
+
+    private enum class DiesAfter { MERGE, MOVE }
+
+    /** A pass that delivers [delta] is killed at both points; the next passes must end with what the [cloud] has, and send nothing. */
+    private suspend fun assertOldNameTaken(
+        synced: List<CloudItem>,
+        delta: List<CloudItem>,
+        cloud: Map<String, String>,
+        streaming: Boolean = false,
+        beforeTheKill: () -> Unit = {},
+        kills: List<DiesAfter> = DiesAfter.entries,
+        chunkRows: Int? = null,
+    ) {
+        for (kill in kills) {
+            tearDown()
+            setUp()
+            val what = "streaming=$streaming, killed after the $kill"
+            for (item in synced.filter { !it.isFolder }) provider.files[item.path] = item.hash!!.removePrefix("hash-").toByteArray()
+            deliver("cursor-1", *synced.toTypedArray())
+            engine().syncOnce()
+            beforeTheKill()
+            provider.files.clear()
+            cloud.forEach { (path, content) -> provider.files[path] = content.toByteArray() }
+            deliver("cursor-2", *delta.toTypedArray())
+            val dying = if (kill == DiesAfter.MERGE) engine(streaming, reporter = diesAfterTheMerge) else engine(streaming, placeholder = diesAfterAMove)
+            chunkRows?.let { dying.mirrorMerge.chunkRows = it }
+            assertFailsWith<ProcessDied> { dying.syncOnce() }
+            engine(streaming).syncOnce()
+            deliver("cursor-3")
+            repeat(2) { engine(streaming).syncOnce() }
+
+            nothingSent()
+            assertEquals(cloud.mapKeys { it.key.drop(1) }.toSortedMap(), tree(), what)
+            val ids = delta.associate { it.path to it.id }
+            assertEquals(ids, ids.mapValues { (path, _) -> db.getEntry(path)?.remoteId }, "$what: every row names the cloud's item")
+            assertEquals(emptyList(), db.pendingLocalMarks().filter { (_, mark) -> PendingLocal.moveFrom(mark) != null }, what)
+        }
+    }
+
+    private val o get() = listOf(folder("/o", "F"), file("/o/x", "x1", 1, "X"))
+    private val oIsN get() = listOf(folder("/n", "F"), file("/n/x", "x1", 1, "X"))
+    private val newO get() = listOf(folder("/o", "G"), file("/o/j", "j333", 1, "J"))
+    private val bothFolders = mapOf("/n/x" to "x1", "/o/j" to "j333")
+
+    @Test
+    fun `a new folder at the old name keeps its own file when the renamed one comes with its children`() =
+        runTest { for (streaming in listOf(false, true)) assertOldNameTaken(o, oIsN + newO, bothFolders, streaming) }
+
+    @Test
+    fun `a new folder at the old name keeps its own file when the renamed one comes alone`() =
+        runTest { for (streaming in listOf(false, true)) assertOldNameTaken(o, listOf(folder("/n", "F")) + newO, bothFolders, streaming) }
+
+    @Test
+    fun `a new folder at the old name with a file of the same name crosses no content`() =
+        runTest {
+            val cloud = mapOf("/n/x" to "x1", "/o/x" to "j333")
+            val taken = listOf(folder("/o", "G"), file("/o/x", "j333", 1, "J"))
+            assertOldNameTaken(o, oIsN + taken, cloud)
+            assertOldNameTaken(o, listOf(folder("/n", "F")) + taken, cloud)
+        }
+
+    @Test
+    fun `a new file at the old name of a renamed file crosses no content`() =
+        runTest {
+            val delta = listOf(file("/b", "a1", 1, "A"), file("/a", "j333", 1, "J"))
+            assertOldNameTaken(listOf(file("/a", "a1", 1, "A")), delta, mapOf("/a" to "j333", "/b" to "a1"))
+        }
+
+    @Test
+    fun `a new folder at the old name without a file keeps its own row`() =
+        runTest {
+            assertOldNameTaken(o, oIsN + folder("/o", "G"), mapOf("/n/x" to "x1"))
+            assertOldNameTaken(o, oIsN + folder("/o", "G") + folder("/o/k", "K"), mapOf("/n/x" to "x1"), kills = listOf(DiesAfter.MERGE))
+        }
+
+    @Test
+    fun `a new item at the old name that an earlier transaction of the merge wrote keeps its file`() =
+        runTest { assertOldNameTaken(o, listOf(folder("/n", "F")) + newO, bothFolders, chunkRows = 1) }
+
+    @Test
+    fun `a file moved into the new folder at the old name stays there`() =
+        runTest {
+            val delta = oIsN + newO + file("/o/a", "a1", 1, "A")
+            assertOldNameTaken(o + file("/a", "a1", 1, "A"), delta, bothFolders + ("/o/a" to "a1"), kills = listOf(DiesAfter.MERGE))
+            val deeper = listOf(folder("/z", "Z"), folder("/z/n", "F")) + newO + file("/o/a", "a1", 1, "A")
+            assertOldNameTaken(
+                o + file("/a", "a1", 1, "A"), deeper,
+                mapOf("/z/n/x" to "x1", "/o/j" to "j333", "/o/a" to "a1"), kills = listOf(DiesAfter.MERGE),
+            )
+        }
+
+    @Test
+    fun `a subfolder renamed inside the renamed folder keeps its files when a new folder takes the old name`() =
+        runTest {
+            val synced = o + listOf(folder("/o/c", "C"), file("/o/c/w", "w1", 1, "W"))
+            val delta = listOf(folder("/n", "F"), folder("/n/d", "C")) + newO
+            assertOldNameTaken(synced, delta, bothFolders + ("/n/d/w" to "w1"), kills = listOf(DiesAfter.MERGE))
+        }
+
+    @Test
+    fun `a child without its content here follows the renamed folder when a new one takes the old name`() =
+        runTest {
+            assertOldNameTaken(o, listOf(folder("/n", "F")) + newO, bothFolders, beforeTheKill = {
+                Files.delete(root.resolve("o/x"))
+                db.upsertEntry(db.getEntry("/o/x")!!.copy(isHydrated = false, localMtime = null, localSize = null))
+            }, kills = listOf(DiesAfter.MERGE))
+        }
+
+    @Test
+    fun `a child without its content here follows the renamed folder after two upload-only passes`() =
+        runTest {
+            deliver("cursor-1", *o.toTypedArray())
+            engine().syncOnce()
+            Files.delete(root.resolve("o/x"))
+            db.upsertEntry(db.getEntry("/o/x")!!.copy(isHydrated = false, localMtime = null, localSize = null))
+            provider.files -= "/o/x"
+            file("/n/x", "x1", 1, "X")
+            deliver("cursor-2", folder("/n", "F"))
+            engine(direction = SyncDirection.UPLOAD).syncOnce()
+            deliver("cursor-3")
+            engine(direction = SyncDirection.UPLOAD).syncOnce()
+            engine().syncOnce()
+
+            assertEquals(mapOf("n/x" to "x1"), tree())
+            assertEquals("X", db.getEntry("/n/x")?.remoteId)
+        }
+
+    @Test
+    fun `a new file of the user's in the old folder goes along with it when a new folder takes the old name`() =
+        runTest {
+            deliver("cursor-1", *o.toTypedArray())
+            engine().syncOnce()
+            Files.writeString(root.resolve("o/mine"), "mine")
+            provider.files -= "/o/x"
+            deliver("cursor-2", *(oIsN + newO).toTypedArray())
+            assertFailsWith<ProcessDied> { engine(reporter = diesAfterTheMerge).syncOnce() }
+            passesWithNothingNew()
+
+            assertEquals(mapOf("n/mine" to "mine", "n/x" to "x1", "o/j" to "j333"), tree())
+            assertEquals(listOf("/n/mine"), provider.uploadedPaths.toList())
+            assertEquals(emptyList(), provider.deletedPaths + provider.movedPaths)
+        }
+
+    @Test
+    fun `a new folder that takes the old name in a later delivery keeps its own file`() =
+        runTest {
+            deliver("cursor-1", *o.toTypedArray())
+            engine().syncOnce()
+            provider.files -= "/o/x"
+            file("/n/x", "x1", 1, "X")
+            deliver("cursor-2", folder("/n", "F"))
+            assertFailsWith<ProcessDied> { engine(reporter = diesAfterTheMerge).syncOnce() }
+            deliver("cursor-3", *newO.toTypedArray())
+            passesWithNothingNew()
+
+            nothingSent()
+            assertEquals(mapOf("n/x" to "x1", "o/j" to "j333"), tree())
+        }
+
     // ---- a sync root that is there but empty: a disk that is not mounted, or a folder the user emptied ----
 
     private fun rootEntries(dir: Path) = Files.list(dir).use { it.toList() }

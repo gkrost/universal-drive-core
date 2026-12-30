@@ -1,9 +1,9 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.CloudItem
 import org.krost.unidrive.engine.PlacedNamespace
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.PendingLocal
-import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.LoggerFactory
 import java.io.IOException
@@ -11,10 +11,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
-/**
- * #1751: the merge moves a renamed item's row before its pass moves the file, and marks it with the old path. A pass that finds
- * the mark moves the file before it scans, or the scan reads a local rename back and the plan undoes the rename in the cloud.
- */
+/** #1751: the merge moves a renamed item's row and marks it with the old path. The next pass moves the file before it scans, or it would undo the rename in the cloud. */
 internal class PlannedMoves(
     private val db: StateDatabase,
     private val placeholder: PlaceholderManager,
@@ -32,15 +29,21 @@ internal class PlannedMoves(
     }
 
     fun record(
-        ids: Collection<String>,
+        moving: Map<String, CloudItem>,
+        delivered: Map<String, CloudItem>,
         merge: () -> Unit,
     ) {
-        val before = db.getEntriesByRemoteIds(ids)
+        val before = db.getEntriesByRemoteIds(moving.values.map { it.id })
         val marks = db.pendingLocalMarks().associate { (row, mark) -> row.remoteId to mark }
+        val left = undeliveredBelow(before.values.filter { it.isFolder }, moving.values.associateBy { it.id }, delivered)
         merge()
         if (before.isEmpty()) return
         val moved = db.getEntriesByRemoteIds(before.keys).filter { (id, row) -> row.path != before.getValue(id).path && !PlacedNamespace.isRootId(id) }
         val folders = moved.filterValues { it.isFolder }.entries.associate { (id, row) -> before.getValue(id).path to row.path }
+        for (row in left) {
+            val folder = ancestors(row.path).firstOrNull { it in folders } ?: continue
+            db.upsertEntry(row.copy(path = folders.getValue(folder) + row.path.removePrefix(folder)), keepMarks = true)
+        }
         for ((id, row) in moved) {
             val old = before.getValue(id)
             if (movesWithAFolder(old.path, row.path, folders)) continue
@@ -50,6 +53,24 @@ internal class PlannedMoves(
             if (from != row.path && (keep || isPresent(from))) db.setPendingLocal(row.path, PendingLocal.planned(from))
         }
     }
+
+    // Only the merge can tell the rows of a folder that is renamed without them from those of a new item that takes its name. A row
+    // without its bytes follows the folder in any case: [settleRows] could not place it later.
+    private fun undeliveredBelow(
+        folders: List<SyncEntry>,
+        moving: Map<String, CloudItem>,
+        delivered: Map<String, CloudItem>,
+    ): List<SyncEntry> {
+        val renamed = folders.filter { row -> (row.remotePath ?: row.path) != moving.getValue(checkNotNull(row.remoteId)).path }
+        if (renamed.isEmpty()) return emptyList()
+        val ids = delivered.values.mapTo(HashSet()) { it.id }
+        return renamed.flatMap { folder ->
+            val taken = delivered[folder.remotePath ?: folder.path]?.let { !it.deleted && it.id != folder.remoteId } == true
+            db.getEntriesByPrefix(folder.path + "/").filter { (taken || !it.isHydrated) && it.remoteId != null && it.remotePath == null && it.remoteId !in ids }
+        }
+    }
+
+    private fun ancestors(path: String): Sequence<String> = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }
 
     /** Moves what earlier passes left. True when some moves are left to the plan's retry: nothing may be transferred before that plan. */
     fun finish(
@@ -67,7 +88,7 @@ internal class PlannedMoves(
             markedFrom: String,
         ) {
             if (!seen.add(row.path)) return
-            bySource[row.path]?.let { (occupant, itsSource) -> finishOne(occupant, itsSource) }
+            for (path in ancestors(row.path) + row.path) bySource[path]?.let { (occupant, itsSource) -> finishOne(occupant, itsSource) }
             val from = folders.entries.fold(markedFrom) { path, (old, new) -> if (path.startsWith("$old/")) new + path.removePrefix(old) else path }
             // Nothing at the old path: the move ran before its pass died, or the user took the item away since.
             if (!isPresent(from) || move(from, row.path, quietly)) {
@@ -82,36 +103,20 @@ internal class PlannedMoves(
         return left
     }
 
-    fun warnOfUndoneRenames(
-        plan: List<SyncAction>,
-        warn: (String) -> Unit,
-    ) {
-        val open = db.pendingLocalMarks().filter { (_, mark) -> PendingLocal.isPlanned(mark) }
-        if (open.isEmpty()) return
-        val restored = plan.filter { it is SyncAction.MoveRemote || it is SyncAction.Upload || it is SyncAction.CreateRemoteFolder }.mapTo(HashSet()) { it.path }
-        val movedOn = plan.filterIsInstance<SyncAction.MoveRemote>().associate { it.fromPath to it.path }
-        val deleted = plan.filterIsInstance<SyncAction.DeleteRemote>().mapTo(HashSet()) { it.path }
-        for ((row, mark) in open) {
-            val from = checkNotNull(PendingLocal.moveFrom(mark))
-            if (from !in restored || movedOn.getOrDefault(row.path, from) != from) continue
-            LogPath.warn(log, "Upload-only pass: the cloud renamed {} to {} and gets the old name back", LogPath.hashed(from), LogPath.hashed(row.path))
-            val gone = if (row.path in deleted) " and ${row.path} is deleted there" else ""
-            warn(
-                "$from was renamed to ${row.path} in the cloud. An upload-only pass keeps this computer's names, so the cloud gets $from back$gone. " +
-                    "To keep a new name from the cloud, run a normal sync before the next upload-only one.",
-            )
-        }
-    }
-
-    // The prefix rename first drops the rows at and below its target: what the merge put there comes back, with its marks.
+    // The prefix rename first drops the rows at and below its target: what the merge put there comes back, with its marks. So do the
+    // rows of a new item at the old path, which has no bytes in the folder yet: those stay where the cloud has them.
     private fun settleRows(
         row: SyncEntry,
         from: String,
     ) {
         if (row.isFolder) {
-            val merged = (db.getEntriesByPrefix(row.path + "/").filter { it.remoteId != null } + listOfNotNull(db.getEntry(row.path))).associateWith { db.pendingLocalMarkAt(it.path) }
+            val taker = db.getEntry(from)?.takeIf { it.remoteId != null && it.remoteId != row.remoteId }
+            val staying = if (taker == null) emptyList() else db.getEntriesByPrefix("$from/").filter { !it.isHydrated || db.pendingLocalMarkAt(it.path) != null } + taker
+            val merged = db.getEntriesByPrefix(row.path + "/").filter { it.remoteId != null } + listOfNotNull(db.getEntry(row.path))
+            val kept = (merged + staying).associateWith { db.pendingLocalMarkAt(it.path) }
+            for (entry in staying) db.deleteEntry(entry.path)
             db.renamePrefix(from, row.path)
-            for ((entry, mark) in merged) {
+            for ((entry, mark) in kept) {
                 if (db.getEntry(entry.path) != null) continue
                 db.upsertEntry(entry)
                 if (mark != null) db.setPendingLocal(entry.path, mark)
