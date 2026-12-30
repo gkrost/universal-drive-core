@@ -1999,7 +1999,7 @@ class HydrationImpl(
     }
 
     private val releasedCopies =
-        ReleasedCopies(cacheMaxBytes < 0, evictionDelayMs, recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::isOpen, ::reclaimOnLastClose)
+        ReleasedCopies(cacheMaxBytes < 0, evictionDelayMs, recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::reclaimOnLastClose)
 
     // ── archive#450 cache budget ───────────────────────────────────────────────────────────────────────
 
@@ -2172,20 +2172,18 @@ class HydrationImpl(
     // A rename moves the same bytes to the new path.
     private fun moveCacheAccounting(oldPath: String, newPath: String) {
         lastAccess.remove(oldPath)?.let { lastAccess[newPath] = it }
-        releasedCopies.move(oldPath, newPath, openSets.values.flatMap { it.values })
+        releasedCopies.move(oldPath, newPath)
         val bytes = accountedBytes.remove(oldPath) ?: return
         cacheBytes.addAndGet(-bytes)
         accountCacheFile(newPath, bytes)
     }
-
-    private fun isOpen(path: String): Boolean = openSets.values.any { it.containsValue(path) }
 
     private fun graceEndsAt(path: String): Long = lastAccess[path]?.plus(cacheAccessGraceMs) ?: Long.MIN_VALUE
 
     // The checks only this layer can make: an open handle, a queued or in-flight upload (archive#301, archive#318),
     // a download someone still waits for (gkrost/unidrive-cli#746 finding 1), and the access grace window.
     private fun inUse(path: String): Boolean =
-        isOpen(path) || releasedCopies.isOpenUnderOldName(path) ||
+        handles.isOpen(path) ||
             uploadSlots.containsKey(path) ||
             downloads.waiterCount(path) > 0 ||
             graceEndsAt(path) > clock()
@@ -2625,9 +2623,7 @@ class HydrationImpl(
         val entry = stateDb.getEntry(path)
             ?: return DehydrateResult.Failed(HydrationError.UnknownPath)
 
-        // Check the open-set across ALL connections
-        val anyOpen = openSets.values.any { perConn -> perConn.containsValue(path) }
-        if (anyOpen) return DehydrateResult.Busy
+        if (handles.isOpen(path)) return DehydrateResult.Busy
 
         // archive#301: refuse while an upload of this path is queued or in flight — the
         // FUSE handle is closed (so the open-set is empty) but the bytes have not
@@ -3253,7 +3249,7 @@ class HydrationImpl(
         }
         val keepBelow = { row: org.krost.unidrive.sync.model.SyncEntry ->
             row.path !in vetted ||
-                (row.path in vettedClean && (holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || openSets.values.any { it.containsValue(row.path) }))
+                (row.path in vettedClean && (holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || handles.isOpen(row.path)))
         }
 
         return runCatching {
@@ -3347,7 +3343,7 @@ class HydrationImpl(
         stateDb.getEntry(path)?.let { !it.isFolder && (it.remoteId == null || holdsUnsyncedBytes(it) || hasUploadSlot(it.path)) } == true
 
     // archive#1040 M4: the renames whose cache copy still has to follow them (see [RenameRollForward]).
-    private val renames = RenameRollForward(stateDb, mount) { oldNorm, newNorm -> moveCacheFile(oldNorm, newNorm) }
+    private val renames = RenameRollForward(stateDb, mount) { oldNorm, newNorm -> handles.following(oldNorm, newNorm) { moveCacheFile(oldNorm, newNorm) } }
 
     // Follow a renamed file's hydration cache from old to new path. A missing
     // cache file is tolerated (a zero-byte temp that was never written, or an
@@ -3386,7 +3382,7 @@ class HydrationImpl(
     private val rmdirWindow = RmdirWindow() // gkrost/unidrive-cli#746 finding 3, live drive E3
     // gkrost/unidrive-cli#824: a strict rmdir settles rows below that only lag a folder the cloud already emptied or deleted.
     private val staleRows = RmdirStaleRowSettle(stateDb, mount, log, ::evictCacheFile, { evictCacheTree(it) }) { row ->
-        holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || openSets.values.any { it.containsValue(row.path) }
+        holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || handles.isOpen(row.path)
     }
     private val conflictCopies = ConflictCopies(stateDb, mount, log) // test drive 2: a lost edit is kept as a conflict copy
     private val refusals = UploadRefusals(this) // archive#493: the refusal checks, beside this file
@@ -4032,7 +4028,7 @@ class HydrationImpl(
             val intent = renames.begin(oldNorm, newNorm, null, ghost = false)
             if (!sourceEntry.isFolder && oldNorm.equals(newNorm, ignoreCase = true)) rememberCaseRename(oldNorm, newNorm)
             return runCatching {
-                moveCacheFile(oldNorm, newNorm)
+                handles.following(oldNorm, newNorm) { moveCacheFile(oldNorm, newNorm) }
                 rekeyUploadSlot(oldNorm, newNorm)
                 stateDb.renamePrefix(oldNorm, newNorm)
                 // gkrost/unidrive-cli#584: the row was read as never uploaded, and the upload that was running may have landed its

@@ -10,19 +10,16 @@ import kotlinx.coroutines.test.runTest
 import org.slf4j.LoggerFactory
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /** gkrost/universal-drive-core#1711: when [ReleasedCopies] asks for which path. Every time here is virtual. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ReleasedCopiesTest {
     private val asked = mutableListOf<Pair<Long, String>>()
     private val usedUntil = mutableMapOf<String, Long>()
-    private val open = mutableSetOf<String>()
     private var fails: String? = null
 
     private fun TestScope.queue(active: Boolean = true) =
-        ReleasedCopies(active, delayMs = 5_000, this, Mutex(), LoggerFactory.getLogger("test"), { currentTime }, { usedUntil[it] ?: Long.MIN_VALUE }, { it in open }) {
+        ReleasedCopies(active, delayMs = 5_000, this, Mutex(), LoggerFactory.getLogger("test"), { currentTime }, { usedUntil[it] ?: Long.MIN_VALUE }) {
             asked += currentTime to it
             check(it != fails) { "the delete failed" }
         }
@@ -111,25 +108,8 @@ class ReleasedCopiesTest {
         runTest {
             val queue = queue()
             for (path in listOf("/dir", "/dir/a", "/dir2/b")) queue.offer(path, 10_000)
-            queue.move("/dir", "/new", open = emptyList())
+            queue.move("/dir", "/new")
             advanceUntilIdle()
             assertEquals(listOf("/dir2/b", "/new", "/new/a"), asked().map { it.second })
-        }
-
-    @Test
-    fun `a file renamed twice while open is known by its last name until its handle closes`() =
-        runTest {
-            val queue = queue()
-            open += "/a"
-            queue.move("/a", "/dir/b", open)
-            queue.move("/dir", "/new", open)
-            assertTrue(queue.isOpenUnderOldName("/new/b"))
-            assertFalse(queue.isOpenUnderOldName("/dir/b"))
-
-            open -= "/a"
-            assertFalse(queue.isOpenUnderOldName("/new/b"))
-            queue.offer("/a", 10_000)
-            advanceUntilIdle()
-            assertEquals(listOf("/a", "/new/b"), asked().map { it.second })
         }
 }
