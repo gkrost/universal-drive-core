@@ -11,9 +11,11 @@ import org.krost.unidrive.sync.OneWayMirror.Companion.each
 import org.krost.unidrive.sync.OneWayMirror.Companion.file
 import org.krost.unidrive.sync.OneWayMirror.Companion.folder
 import org.krost.unidrive.sync.OneWayMirror.Companion.gone
+import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.ConflictPolicy.KEEP_BOTH
 import org.krost.unidrive.sync.model.ConflictPolicy.LAST_WRITER_WINS
+import org.krost.unidrive.sync.model.SyncAction
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -169,6 +171,29 @@ class OneWayConflictTest {
                 repeat(2) { pass(BOTH) }
                 assertContains(here().values, "mine")
                 assertEquals(emptyList(), pass(BOTH).sent.filter { it.startsWith("del") })
+            }
+        }
+    }
+
+    @Test
+    fun `a delete mark does not go to an item that took the path in the same delivery`() =
+        each(a, file("/b", "b")) {
+            // The merge has given the path to /b's item; the conflict still names the deleted one.
+            db.upsertEntry(checkNotNull(db.getEntry("/a")).copy(remoteId = "id-/b"))
+            WaitingConflicts(db, log, DOWN, { _, _ -> error("not a waiting download") }, {}).leave(listOf(SyncAction.Conflict("/a", ChangeState.MODIFIED, ChangeState.DELETED, gone(a), KEEP_BOTH)))
+            assertEquals(null, db.pendingLocalMarkAt("/a"))
+        }
+
+    @Test
+    fun `an item renamed to the name of a deleted file that was edited here is not deleted later`() {
+        val renamed = file("/a", "b", 90, id = "id-/b")
+        for (delta in listOf(listOf(gone(a), renamed), listOf(renamed, gone(a)))) {
+            each(a, file("/b", "b")) {
+                edit("/a", "mine")
+                pass(DOWN, *delta.toTypedArray())
+                val sent = List(3) { pass(BOTH).sent }.flatten()
+                assertEquals(emptyList(), sent.filter { it.startsWith("del") }, "$delta")
+                assertContains(here().values, "mine")
             }
         }
     }

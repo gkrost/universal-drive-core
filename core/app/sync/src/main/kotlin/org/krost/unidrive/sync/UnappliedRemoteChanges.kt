@@ -107,7 +107,7 @@ internal class UnappliedRemoteChanges(
         }
         if (deleteOrConflictPlanned(actions, entry.path)) return
         // A file edited since the failed delete is not the file the cloud deleted. Treated as the delete-vs-edit
-        // conflict a delivered tombstone would have been: the edit goes up, nothing is removed.
+        // conflict a delivered tombstone would have been. The mark stays until the conflict is settled.
         if (!entry.isFolder && actions.any { it is SyncAction.Upload && it.path == entry.path }) {
             actions.removeAll { it.path == entry.path }
             actions.add(
@@ -119,7 +119,6 @@ internal class UnappliedRemoteChanges(
                     policyFor(entry.path),
                 ),
             )
-            db.clearPendingLocal(entry.path)
             return
         }
         // The children of a retried folder tombstone were not themselves tombstoned, so the scan plans
