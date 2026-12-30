@@ -32,9 +32,9 @@ import java.util.concurrent.atomic.AtomicLong
  * thread, not N, and none of them spins. The leader drains groups until its own row is answered, then hands the lead to the
  * caller of the oldest row still queued ([passOn]) and returns: no caller waits for more than the commits up to its own.
  *
- * Calls are not cancellable once made (a transfer that has succeeded records itself, as the plain call did); and a thread
- * that owns an open manual batch ([StateDatabase.ownsOpenBatch]) keeps writing inline, into its own transaction. A
- * disposable database (in memory, a snapshot copy) has no fsync to share and is written inline too.
+ * Calls are not cancellable once made (a transfer that has succeeded records itself, as the plain call did); a thread that
+ * owns an open manual batch ([StateDatabase.ownsOpenBatch]) keeps writing inline, the pair in a savepoint of its
+ * transaction, so a failure of the two leaves neither in the batch its caller commits (#1714); a disposable database too.
  */
 class StateGroupCommit(
     private val db: StateDatabase,
@@ -58,6 +58,8 @@ class StateGroupCommit(
     }
 
     private val queue = ConcurrentLinkedQueue<Pending>()
+
+    private var inlineIsolations: Long = 0
 
     // True while a caller leads (drains) or the lead is on its way to the caller of the oldest queued row.
     private val leading = AtomicBoolean(false)
@@ -96,7 +98,7 @@ class StateGroupCommit(
     ) {
         if (db.isDisposable || db.ownsOpenBatch()) {
             inlineCount.incrementAndGet()
-            db.batch {
+            inlineIsolated {
                 db.upsertEntry(entry, keepMarks)
                 alongside?.invoke()
             }
@@ -116,6 +118,31 @@ class StateGroupCommit(
         }
         mine.failure?.let { throw it }
     }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun <T> inlineIsolated(block: () -> T): T =
+        synchronized(db) {
+            db.beginWrite()
+            if (db.conn.autoCommit) return db.batch(block)
+            val countBefore = db.aliveCount
+            val versionBefore = db.aliveCountVersion
+            val savepoint = "group_commit_${inlineIsolations++}"
+            db.conn.createStatement().use { it.execute("SAVEPOINT $savepoint") }
+            try {
+                val result = block()
+                db.conn.createStatement().use { it.execute("RELEASE SAVEPOINT $savepoint") }
+                result
+            } catch (e: Throwable) {
+                try {
+                    db.conn.createStatement().use { it.execute("ROLLBACK TO SAVEPOINT $savepoint") }
+                    db.conn.createStatement().use { it.execute("RELEASE SAVEPOINT $savepoint") }
+                } catch (rollbackFailure: java.sql.SQLException) {
+                    e.addSuppressed(rollbackFailure)
+                }
+                db.restoreAliveCount(countBefore, versionBefore)
+                throw e
+            }
+        }
 
     // The caller of [mine] holds the lead: it drains groups until its own row is answered (the oldest rows go first, so that is
     // the first group unless more than maxGroup rows queued before it), then hands the lead on. Whatever ends the loop, an

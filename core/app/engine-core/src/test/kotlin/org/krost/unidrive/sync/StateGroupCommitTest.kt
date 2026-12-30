@@ -226,6 +226,35 @@ class StateGroupCommitTest {
             assertEquals(null, db.hydrationStatsSummary())
         }
 
+    // gkrost/universal-drive-core#1714: the inline path of an open batch had no isolation of its own. `StateDatabase.batch`
+    // runs its block with no transaction of its own when the calling thread's manual batch holds the connection's one
+    // transaction, so a statistics write that failed there left the state row pending in that transaction — and the
+    // commitBatch of a caller that goes on past a failed action (a sync pass that skips a failed action and commits later,
+    // SyncEngine's sequential loop) kept the half pair. The isolation lives in [StateGroupCommit.inlineIsolated]: a
+    // SAVEPOINT under the monitor of the database (what every write takes, so a foreign write that would commit the
+    // transaction as it stands cannot fall inside the pair), rolled back on any Throwable with the same in-memory restore
+    // (alive count, version) `batch`'s own rollback does. It sits in this file rather than in StateDatabase because the
+    // size ratchet caps StateDatabase.kt at its exact line count and the comment ratchet allows no new comment lines; the
+    // visibility of the counters it needs (`aliveCount`, `aliveCountVersion`, `restoreAliveCount`) is widened in place.
+    // The queued paths keep their transaction-level isolation in `batch` and are not changed.
+    @Test
+    fun `an alongside that fails in an open batch leaves neither row nor statistics in the batch its caller commits`() =
+        runBlocking {
+            val group = StateGroupCommit(db)
+            db.beginBatch()
+            try {
+                group.upsertEntry(row("/kept")) { db.recordHydrationPlacement("/kept", PLACED_BY_SYNC) }
+                val outcome = runCatching { group.upsertEntry(row("/lost")) { error("no statistics") } }
+                assertTrue(outcome.isFailure, "a failure alongside the row is the caller's: $outcome")
+            } finally {
+                db.commitBatch()
+            }
+            assertEquals(setOf("/kept"), committedPaths(), "the row whose statistics failed is not kept either")
+            val stats = checkNotNull(db.hydrationStatsSummary())
+            assertEquals(1, stats.paths)
+            assertEquals(1L, stats.placements)
+        }
+
     @Test
     fun `an Error during the row-by-row retry fails the row and the rows behind it, none is answered as written`() =
         runBlocking {
