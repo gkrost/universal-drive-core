@@ -13,11 +13,14 @@ import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.Reconciler
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.sync.SyncDirection
 import org.krost.unidrive.sync.SyncEngine
+import org.krost.unidrive.sync.holdsRules
 import org.krost.unidrive.sync.ignore.CacheIgnoreSource
 import org.krost.unidrive.sync.ignore.LocalRuleFiles
 import org.krost.unidrive.sync.ignore.SyncRootIgnoreSource
 import org.krost.unidrive.sync.ignore.UploadIgnore
+import org.krost.unidrive.sync.olderRulesText
 import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.Parameters
@@ -273,6 +276,7 @@ private fun verdictFromLocalRules(
     val settings = config.ignoreSettings(profile.name)
     val cacheRoot = IgnoreCommand.Hooks.cacheRoot()
     val db = openReadOnlyStateDb(main)
+    val told = HashSet<String>()
     try {
         val source =
             if (profile.mode == ProfileMode.MOUNT) {
@@ -287,7 +291,12 @@ private fun verdictFromLocalRules(
             } else {
                 SyncRootIgnoreSource(
                     profile.syncRoot,
-                    notDownloaded = { path -> db?.getEntry(path)?.let { !it.isFolder && it.remoteId != null && !it.isHydrated } == true },
+                    notDownloaded = { path ->
+                        val waits = db?.getEntry(path)?.let { !it.isFolder && it.remoteId != null && !it.isHydrated } == true
+                        val applies = waits && config.syncDirection == SyncDirection.UPLOAD && holdsRules(profile.syncRoot.resolve(path.trimStart('/')))
+                        if (applies && told.add(path)) System.err.println(olderRulesText(path))
+                        waits && !applies
+                    },
                     listingPending = { false },
                 )
             }

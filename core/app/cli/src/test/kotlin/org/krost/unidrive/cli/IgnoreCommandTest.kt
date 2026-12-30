@@ -267,6 +267,33 @@ class IgnoreCommandTest {
         }
     }
 
+    private fun checkWithOlderRulesHere(direction: String): Pair<Run, JsonObject> {
+        lateinit var run: Run
+        withProfile(extraConfig = "sync_direction = \"$direction\"") { p ->
+            Files.writeString(p.root.resolve(".unidrive.ignore"), "*.log\n")
+            val db = StateDatabase(Files.createDirectories(p.configDir.resolve("test")).resolve("state.db"))
+            db.initialize()
+            db.upsertEntry(cloudOnlyRow("/.unidrive.ignore"))
+            db.close()
+            run = p.run(p.root.resolve("app.txt").toString(), "--json")
+        }
+        return run to verdict(run)
+    }
+
+    @Test
+    fun `ignore check on an upload-only mirror answers from the rule file that is here and says the cloud's is newer`() {
+        val (run, v) = checkWithOlderRulesHere("upload")
+        assertEquals("false", v.str("ignored"), run.out)
+        assertEquals(1, run.err.lines().count { "/.unidrive.ignore has a newer version in the cloud" in it }, run.err)
+    }
+
+    @Test
+    fun `ignore check on a normal mirror still holds the folder back for a rule file that waits`() {
+        val (run, v) = checkWithOlderRulesHere("bidirectional")
+        assertEquals("unreadable", v.str("layer"), run.out)
+        assertTrue("newer version" !in run.err, run.err)
+    }
+
     // What the rows say of a file the cloud holds that this computer has not downloaded.
     private fun cloudOnlyRow(path: String) =
         SyncEntry(
