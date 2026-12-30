@@ -144,10 +144,10 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     var direction: Direction? = null
 
     class Direction {
-        @Option(names = ["--upload-only"], description = ["Only sync local changes to remote (skip downloads). An item renamed in the cloud gets its local name back there."])
+        @Option(names = ["--upload-only"], description = ["Only sync local changes to remote (skip downloads). An item renamed in the cloud gets its local name back there. A file changed on both sides is left as it is when settling it would change a local file."])
         var uploadOnly: Boolean = false
 
-        @Option(names = ["--download-only"], description = ["Only sync remote changes to local (skip uploads)"])
+        @Option(names = ["--download-only"], description = ["Only sync remote changes to local (skip uploads). A file changed on both sides is left as it is when settling it would change the cloud."])
         var downloadOnly: Boolean = false
     }
 
@@ -182,7 +182,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
         description = [
             "UD-737: also propagate local-side deletions to remote. REQUIRES --upload-only",
             "(refused without it).",
-            "Default for --upload-only is to skip del-remote entirely (push-additive semantics).",
+            "Default for --upload-only is to skip del-remote entirely (push-additive semantics). A file changed in the cloud since is not deleted.",
         ],
     )
     var propagateDeletes: Boolean = false

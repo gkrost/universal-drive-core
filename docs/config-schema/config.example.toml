@@ -5,7 +5,7 @@
 [general]
 # default_profile = "internxt"
 # poll_interval = 60
-# conflict_policy = "keep_both"        # keep_both | last_writer_wins
+# conflict_policy = "keep_both"        # keep_both | last_writer_wins; a one-way sync settles only what stays on its own side
 # sync_direction = "bidirectional"     # bidirectional | upload | download
 # exclude_patterns = ["/dev/git/**"]   # ignored in both directions
 #

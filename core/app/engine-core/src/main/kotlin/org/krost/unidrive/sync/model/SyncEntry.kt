@@ -220,14 +220,16 @@ object PendingLocal {
 
     fun move(fromPath: String): String = MOVE_PREFIX + fromPath
 
-    fun planned(fromPath: String): String = move(fromPath) + ATTEMPT_SEPARATOR + 0
+    fun planned(fromPath: String): String = untried(move(fromPath))
+
+    fun untried(mark: String): String = mark + ATTEMPT_SEPARATOR + 0
 
     fun isPlanned(mark: String): Boolean = moveFrom(mark) != null && attempts(mark) == 0
 
     /** The mark without its failure count; a mark written by the first failure carries none. */
     fun base(mark: String): String = ATTEMPTS.replace(mark, "")
 
-    /** How many times the action failed: 1 for a mark without a count, 0 for a move no pass has tried yet ([planned]). */
+    /** How many times the action failed: 1 for a mark without a count, 0 for a change no pass has tried yet ([untried]). */
     fun attempts(mark: String): Int = ATTEMPTS.find(mark)?.groupValues?.get(1)?.toIntOrNull() ?: 1
 
     /** [mark] as written by its [attempt]-th failure. */

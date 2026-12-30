@@ -269,6 +269,7 @@ open class SyncEngine(
         )
     private val plannedMoves by lazy { PlannedMoves(db, placeholder, syncRoot) }
     private val uploadOnlyNames by lazy { UploadOnlyNames(db, syncRoot, ::remoteItemIfPresent, ::moveInCloud, ::recordMoveRemote, reporter::onWarning) }
+    private val waitingConflicts by lazy { WaitingConflicts(db, conflictLog, syncDirection, { item, path -> entryFromCloudItem(item, path, isHydrated = false) }, reporter::onWarning) }
     private val olderRules by lazy { OlderRulesWarning(reporter::onWarning) }
     internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
@@ -1291,6 +1292,7 @@ open class SyncEngine(
 
         var actions = if (syncDirection == SyncDirection.BIDIRECTIONAL) allActions else allActions.filter { syncDirection.applies(it, propagateDeletes) }
         if (syncDirection == SyncDirection.UPLOAD) actions = uploadOnlyNames.withoutWaiting(actions) { keepsCloudName(it, runScope) }
+        actions = waitingConflicts.leaveFrom(allActions, actions, allRemoteChanges, { syncDirection.settles(it, cloudWins(it, localFileOf(it))) }, skipTransfers, dryRun)
 
         // UD-201: pass both pre-filter (reconciler verdict) and post-filter
         // (executor input) counts so reporters can distinguish "reconciler
@@ -3221,7 +3223,7 @@ open class SyncEngine(
         transferRows.upsertEntry(
             row?.takeIf { result.keptBoth }?.let { keptBesideCopy(action.path, it, result, mtime, size) }
                 ?: uploadedEntry(action, result, mtime, size).let { withSentHash(it, localPath, sent, result.sentSha256) }, // archive#396: hashless providers get the SHA-256 of the bytes just sent
-        ) { db.noteHydrationAccesses(mapOf(action.path to System.currentTimeMillis())) } // gkrost/universal-drive-core#1250: the upload carried a write: it is the access
+        ) { db.noteHydrationAccesses(mapOf(action.path to System.currentTimeMillis())).also { db.clearDeleteMark(action.path) } } // gkrost/universal-drive-core#1250: the upload carried a write: it is the access
         FileEvents.event(
             FileEvents.Phase.UPLOAD_CONFIRMED,
             action.path,
@@ -4222,6 +4224,12 @@ open class SyncEngine(
             return
         }
 
+        val local = localFileOf(action)
+        val cloudWins = cloudWins(action, local)
+        if (!syncDirection.settles(action, cloudWins)) {
+            waitingConflicts.leave(listOf(action))
+            return
+        }
         when (action.policy) {
             ConflictPolicy.KEEP_BOTH -> {
                 applyKeepBoth(action)
@@ -4233,9 +4241,18 @@ open class SyncEngine(
                     loserFile = null,
                 )
             }
-            ConflictPolicy.LAST_WRITER_WINS -> applyLastWriterWins(action)
+            ConflictPolicy.LAST_WRITER_WINS -> applyLastWriterWins(action, local, cloudWins)
         }
     }
+
+    // Read once, for the decision and what follows it. What was deleted here has no version, whatever this pass put there since.
+    private fun localFileOf(action: SyncAction.Conflict): BasicFileAttributes? =
+        placeholder.resolveLocal(action.path).takeIf { action.localState != ChangeState.DELETED && Files.exists(it) }?.let { Files.readAttributes(it, BasicFileAttributes::class.java) }
+
+    private fun cloudWins(
+        action: SyncAction.Conflict,
+        local: BasicFileAttributes?,
+    ): Boolean = local == null || action.remoteItem?.modified?.isAfter(local.lastModifiedTime().toInstant()) == true
 
     // archive#738: the stamp carries seconds, and keepBothCopyPath adds a " (2)" counter when the name is
     // still taken, so a second conflict on the same file never lands on the first one's copy.
@@ -4318,22 +4335,13 @@ open class SyncEngine(
         }
     }
 
-    private suspend fun applyLastWriterWins(action: SyncAction.Conflict) {
+    private suspend fun applyLastWriterWins(
+        action: SyncAction.Conflict,
+        attrs: BasicFileAttributes?,
+        remoteWins: Boolean,
+    ) {
         val localPath = placeholder.resolveLocal(action.path)
-        // One read of the local stats, before the decision and before the conflict log copies the loser: the delete
-        // below judges these same bytes, so a write that lands after the copy is not taken for one of them.
-        val attrs = if (Files.exists(localPath)) Files.readAttributes(localPath, BasicFileAttributes::class.java) else null
-        val localMtime = attrs?.lastModifiedTime()?.toInstant()
-        val remoteMtime = action.remoteItem?.modified
-
-        val remoteWins =
-            when {
-                localMtime == null -> true
-                remoteMtime == null -> false
-                else -> remoteMtime.isAfter(localMtime)
-            }
-
-        val loserFile = if (remoteWins && Files.exists(localPath)) localPath else null
+        val loserFile = if (remoteWins && attrs != null && Files.exists(localPath)) localPath else null
         // #768: what the conflict log backed up. Without a log the placement below keeps the loser aside itself.
         val backedUp =
             if (conflictLog != null && loserFile != null) attrs?.takeIf { it.isRegularFile }?.let { it.lastModifiedTime().toMillis() to it.size() } else null
@@ -4354,10 +4362,7 @@ open class SyncEngine(
                 lostBytesBackedUp = backedUp,
             )
         } else if (remoteWins && action.remoteItem?.deleted == true) {
-            // A tombstone that is the newer writer IS the newer write: the delete applies (Internxt tombstones
-            // carry modificationInstant, so a delete can be the last writer). Without this branch neither side
-            // ran: the row stayed unchanged, and the next pass planned an upload against the gone item.
-            // applyDeleteLocal tombstones or drops the row, so nothing is left to re-plan.
+            // Internxt tombstones carry their time, so a delete can be the last writer. applyDeleteLocal drops the row.
             if (Files.exists(localPath)) {
                 // The decision already saw these bytes. Comparing the delete against the older synced
                 // baseline would keep that same edit aside and upload it under a conflict name.
@@ -4369,12 +4374,8 @@ open class SyncEngine(
                 if (remoteId != null) db.setStatusTrashed(remoteId) else db.deleteEntry(action.path)
             }
         } else if (!remoteWins && Files.exists(localPath)) {
-            // UD-366: conflict-loser is the remote — overwrite it in place rather than
-            // POSTing a duplicate. action.remoteItem is non-null on this branch because
-            // remoteWins=false implies a remote modification was the conflict trigger.
-            // gkrost/unidrive-cli#57: guarded by the version that lost, the conflict's, not the older one the row records.
-            // A tombstone the local edit out-writes is not a version to replace in place (the item is gone):
-            // the upload goes up as a new item, as the keep-both branch uploads over a remote delete.
+            // Replaced in place, guarded by the version that lost, not the older one the row records (#57). Where the
+            // cloud deleted the item there is nothing to replace: the edit goes up as a new one.
             val replacedRemote = action.remoteItem?.takeUnless { it.deleted }
             applyUpload(
                 SyncAction.Upload(action.path, remoteId = replacedRemote?.id),

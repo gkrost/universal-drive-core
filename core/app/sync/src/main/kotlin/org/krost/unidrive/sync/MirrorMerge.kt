@@ -30,6 +30,7 @@ internal class MirrorMerge(
             db.batch {
                 moves.record(changes, changes) { gather.updateRemoteEntries(changes) }
                 markAwaiting(awaiting)
+                forgetDeletesOf(changes)
             }
             afterCommit()
             return
@@ -58,8 +59,17 @@ internal class MirrorMerge(
             val moving = changes.filterKeys { it in together }
             moves.record(moving, changes) { gather.updateRemoteEntries(moving, aliases, changes) }
             markAwaiting(waiting.values.flatten())
+            forgetDeletesOf(changes)
         }
         afterCommit()
+    }
+
+    // The plan does the same, but not for a path it skips: an excluded one, or one outside this run's scope.
+    private fun forgetDeletesOf(changes: Map<String, CloudItem>) {
+        val marked = db.pendingLocalMarks()
+        if (marked.isEmpty()) return
+        val alive = changes.values.filterNot { it.deleted }.mapTo(HashSet()) { it.id }
+        for ((row, _) in marked) if (row.remoteId in alive) db.clearDeleteMark(row.path)
     }
 
     private fun touchesOnlyItsRow(
