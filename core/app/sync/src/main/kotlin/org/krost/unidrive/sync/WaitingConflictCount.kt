@@ -18,7 +18,7 @@ class WaitingConflictCount(
         private set
 
     fun add(row: SyncEntry): Boolean {
-        val file = syncRoot?.takeIf { mayWait(row) }?.let { safeResolveLocalOrNull(it, row.path) } ?: return false
+        val file = syncRoot?.takeIf { mayWait(row) }?.let { safeResolveLocalOrNull(it, row.path) }?.takeIf(Files::exists) ?: return false
         val waits =
             try {
                 val attrs = Files.readAttributes(file, BasicFileAttributes::class.java)

@@ -105,6 +105,54 @@ class ConflictLogTest {
     }
 
     @Test
+    fun `recent reads no line older than the ones it returns`() {
+        val dir = tempDir()
+        val log = createLog(dir)
+        log.record("a.txt", "NEW", "NEW", "KEEP_BOTH", null)
+        val file = Files.walk(dir).use { w -> w.filter { it.fileName.toString() == "conflicts.jsonl" }.findFirst().get() }
+        Files.write(file, byteArrayOf(0xFF.toByte(), '\n'.code.toByte()) + Files.readAllBytes(file))
+        assertEquals(listOf("a.txt"), log.recent(1).map { it.path })
+    }
+
+    @Test
+    fun `recent finds every entry of a journal longer than one block, and passes over a torn last line`() {
+        val dir = tempDir()
+        val log = createLog(dir)
+        val paths = (1..900).map { "ordner-$it/" + "ä€".repeat(it % 120) }
+        paths.forEach { log.record(it, "NEW", "NEW", "KEEP_BOTH", null) }
+        val file = Files.walk(dir).use { w -> w.filter { it.fileName.toString() == "conflicts.jsonl" }.findFirst().get() }
+        assertTrue(Files.size(file) > 2 * 64 * 1024, "${Files.size(file)}")
+        Files.writeString(file, "{\"timestamp\":", java.nio.file.StandardOpenOption.APPEND)
+        assertEquals(paths.reversed(), log.recent(Int.MAX_VALUE).map { it.path })
+    }
+
+    @Test
+    fun `latest gives the last entry of a path, also one an earlier start wrote`() {
+        val dir = tempDir()
+        createLog(dir).run {
+            record("a.txt", "NEW", "NEW", "WAITING", null)
+            record("b.txt", "NEW", "NEW", "WAITING", null)
+            record("a.txt", "NEW", "NEW", "KEEP_BOTH", null)
+        }
+        val latest = createLog(dir).latest(listOf("a.txt", "b.txt", "c.txt"))
+        assertEquals(mapOf("a.txt" to "KEEP_BOTH", "b.txt" to "WAITING"), latest.mapValues { it.value.policy })
+    }
+
+    @Test
+    fun `latest reads the journal once per path and knows what was recorded since`() {
+        val dir = tempDir()
+        val log = createLog(dir)
+        log.record("a.txt", "NEW", "NEW", "WAITING", null)
+        assertEquals(setOf("a.txt"), log.latest(listOf("a.txt", "b.txt")).keys)
+        Files.delete(Files.walk(dir).use { w -> w.filter { it.fileName.toString() == "conflicts.jsonl" }.findFirst().get() })
+        assertEquals("WAITING", log.latest(listOf("a.txt")).getValue("a.txt").policy, "from memory")
+        log.record("b.txt", "NEW", "NEW", "KEEP_BOTH", null)
+        assertEquals("KEEP_BOTH", log.latest(listOf("b.txt")).getValue("b.txt").policy)
+        log.clear()
+        assertEquals(emptyMap(), log.latest(listOf("a.txt", "b.txt")))
+    }
+
+    @Test
     fun `findBackups returns only matching path entries with backups`() {
         val dir = tempDir()
         val log = createLog(dir)
