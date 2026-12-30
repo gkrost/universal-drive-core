@@ -2752,13 +2752,13 @@ class StateDatabase(
         }
 
     /**
-     * One row awaiting upload, as [pendingUploadRows] reports it: when it was written ([lastSynced]) and
-     * when an upload of it last failed ([lastErrorAt], null = no attempt has failed since).
+     * One row awaiting upload, as [pendingUploadRows] reports it: when it was written ([lastSynced]), when an upload of it last
+     * failed ([lastErrorAt], null = no attempt has failed since), and its [uploadRefusal] and [nameBlock] (null = none).
      */
     data class PendingUploadRow(
         val path: String,
         val lastSynced: Instant,
-        val lastErrorAt: Instant?,
+        val lastErrorAt: Instant?, val uploadRefusal: String? = null, val nameBlock: NameBlock? = null,
     )
 
     /**
@@ -2837,13 +2837,13 @@ class StateDatabase(
         read("pendingUploadRows") { c ->
             val out = mutableListOf<PendingUploadRow>()
             c.createStatement().use { stmt ->
-                val rs = stmt.executeQuery("SELECT path, last_synced, last_error_at FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS")
+                val rs = stmt.executeQuery("SELECT path, last_synced, last_error_at, upload_refused, name_block FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS")
                 while (rs.next()) {
                     out +=
                         PendingUploadRow(
                             path = rs.getString(1),
                             lastSynced = IsoInstants.parse(rs.getString(2)),
-                            lastErrorAt = rs.getString(3)?.let { IsoInstants.parse(it) },
+                            lastErrorAt = rs.getString(3)?.let { IsoInstants.parse(it) }, uploadRefusal = rs.getString(4), nameBlock = rs.getString(5)?.let(::parseNameBlock),
                         )
                 }
             }
