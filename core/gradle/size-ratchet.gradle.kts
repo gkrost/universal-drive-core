@@ -9,6 +9,8 @@
 //                         (the baseline only goes down; a PR that raises it shows up here). An entry that stands under
 //                         another module path in this baseline, at no more than its value at the ref and with the ref's
 //                         entry gone, is a move and passes: a module move needs no baseline-raise label.
+//                       - with -PsizeRatchetSizeAtBase (beside -PsizeRatchetBase): the sources also break the ref's
+//                         baseline (gkrost/unidrive-cli#997). CI sets it; see build.yml.
 //   sizeRatchetLower  rewrites config/size-ratchet/baseline.txt DOWN only: lowers every recorded value that
 //                     shrank, drops entries that fell under the thresholds, never raises or adds one.
 //
@@ -106,6 +108,19 @@ val sizeRatchetMoveTest = tasks.register("sizeRatchetMoveTest") {
     }
 }
 
+// The files and functions of [now] that are over [baseline], or over a threshold without an entry in it.
+fun sizeRatchetOver(now: Map<String, Int>, baseline: Map<String, Int>): List<String> =
+    now.mapNotNull { (key, size) ->
+        val min = if (key.startsWith("file:")) sizeRatchetFileMin else sizeRatchetFunMin
+        val recorded = baseline[key]
+        when {
+            recorded == null && size >= min ->
+                "$key has $size lines, not in the baseline (threshold $min): split it, or record it deliberately"
+            recorded != null && size > recorded -> "$key grew: $size lines, baseline $recorded (+${size - recorded})"
+            else -> null
+        }
+    }
+
 tasks.register("sizeRatchet") {
     dependsOn(sizeRatchetMoveTest)
     group = "verification"
@@ -113,24 +128,20 @@ tasks.register("sizeRatchet") {
     doLast {
         val base = sizeRatchetParse(sizeRatchetBaseline.readText())
         val now = sizeRatchetMeasure(projectDir)
-        val problems = mutableListOf<String>()
-        for ((key, size) in now) {
-            val min = if (key.startsWith("file:")) sizeRatchetFileMin else sizeRatchetFunMin
-            val recorded = base[key]
-            when {
-                recorded == null && size >= min ->
-                    problems += "$key has $size lines, not in the baseline (threshold $min): split it, or record it deliberately"
-                recorded != null && size > recorded ->
-                    problems += "$key grew: $size lines, baseline $recorded (+${size - recorded})"
-            }
-        }
+        val problems = sizeRatchetOver(now, base).toMutableList()
         val baseRef = providers.gradleProperty("sizeRatchetBase").orNull
+        val sizeAtBase = providers.gradleProperty("sizeRatchetSizeAtBase").isPresent
+        if (sizeAtBase && baseRef == null) throw GradleException("sizeRatchet: -PsizeRatchetSizeAtBase needs -PsizeRatchetBase=<ref>")
         if (baseRef != null) {
             val rel = sizeRatchetBaseline.relativeTo(rootDir.parentFile).invariantSeparatorsPath
             val proc = ProcessBuilder("git", "show", "$baseRef:$rel").directory(rootDir).redirectErrorStream(true).start()
             val old = proc.inputStream.bufferedReader().readText()
             if (proc.waitFor() == 0) {
                 val oldMap = sizeRatchetParse(old)
+                if (sizeAtBase) {
+                    problems += sizeRatchetOver(now, oldMap).map { "against the baseline at $baseRef: $it" }
+                    logger.lifecycle("sizeRatchet: sizes compared with the baseline at $baseRef too.")
+                }
                 // A deliberate, owner-approved one-time raise (2026-11-13, #534): the PR that ADDS a "# one-time-raise" line to a baseline that has
                 // none is let through; once it is on the base ref the line no longer exempts anything, so it cannot be reused.
                 val hasRaiseMarker = { text: String -> text.lineSequence().any { it.startsWith("# one-time-raise") } }

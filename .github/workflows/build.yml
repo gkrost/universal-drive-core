@@ -288,49 +288,22 @@ jobs:
         working-directory: core
         run: ./gradlew check --no-daemon
 
-      # gkrost/unidrive-cli#534: the size baseline only goes down. `check` runs the ratchet without a base; this run compares
-      # the pull request's baseline with the base branch's, so a raised or added entry fails here. The baseline-raise
-      # label marks a deliberate raise: the ratchet in `check` sizes the pull request against its own (raised) baseline,
-      # and the two base-branch comparisons below are skipped for it.
-      - name: Size ratchet against the base branch
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
-        working-directory: core
-        run: |
-          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
-          [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
-          git fetch --no-tags --depth=1 origin "$base"
-          ./gradlew sizeRatchet "-PsizeRatchetBase=$base" --no-daemon
-
-      # gkrost/unidrive-cli#997: the task reads config/size-ratchet/baseline.txt from the working tree, so the run above
-      # still sizes the pull request's sources against the branch's OWN baseline: a branch that carries an older, higher
-      # entry passes its check, and main turns red after the merge. This run repeats the ratchet against the base
-      # branch's baseline.txt, so a file over the base's cap fails here. A push to main or a manual run skips both steps:
-      # the merge result is what `check` sizes, as before. Both steps take the merge commit's first parent as the base, not
-      # the base branch's tip: main can move during the run, and its newer sizes or baseline would be held against a tree
-      # that does not contain them (#1595, as the comment ratchet below).
-      - name: Size ratchet against the base branch's baseline
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
-        working-directory: core
-        run: |
-          base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
-          [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
-          git fetch --no-tags --depth=1 origin "$base"
-          if ! git show "$base:core/config/size-ratchet/baseline.txt" > "$RUNNER_TEMP/baseline-base.txt"; then
-            echo "::warning title=No baseline at the base branch::The base branch carries no core/config/size-ratchet/baseline.txt; sized against the branch's own baseline."
-            exit 0
-          fi
-          cp config/size-ratchet/baseline.txt "$RUNNER_TEMP/baseline-branch.txt"
-          cp "$RUNNER_TEMP/baseline-base.txt" config/size-ratchet/baseline.txt
-          status=0
-          ./gradlew sizeRatchet --no-daemon || status=$?
-          cp "$RUNNER_TEMP/baseline-branch.txt" config/size-ratchet/baseline.txt
-          exit $status
-
-      # gkrost/universal-drive-core#1269: the comment baseline only goes down, and a pull request may not add comment
-      # lines to a module (see core/gradle/comment-ratchet.gradle.kts). The base is the first parent of the merge commit
-      # checked out, not the base branch's tip: main can move during the run, and a pull request that landed meanwhile
-      # would be counted against this one. The python tests of the counter run first: the ratchet trusts its count.
-      - name: Comment ratchet against the base branch
+      # The three comparisons with the base branch, in one Gradle start (#1722). --continue: each reports, whichever
+      # fails first. `check` runs both ratchets without a base; the baseline-raise label marks a deliberate raise and
+      # skips all three, so the ratchet in `check` then sizes the pull request against its own (raised) baseline.
+      #
+      # gkrost/unidrive-cli#534, size: the baseline only goes down, so a raised or added entry fails here.
+      # gkrost/unidrive-cli#997, size: `check` sizes the sources against the branch's OWN baseline, so a branch that
+      # carries an older, higher entry passes and main turns red after the merge. -PsizeRatchetSizeAtBase sizes them
+      # against the base branch's baseline too; those lines start with "against the baseline at".
+      # gkrost/universal-drive-core#1269, comments: the baseline only goes down, and a pull request may not add comment
+      # lines to a module (core/gradle/comment-ratchet.gradle.kts). The python tests of the counter run first: the
+      # ratchet trusts its count.
+      #
+      # A push to main or a manual run skips the step: the merge result is what `check` sizes. The base is the merge
+      # commit's first parent, not the base branch's tip: main can move during the run, and its newer sizes, comments or
+      # baseline would be held against a tree that does not contain them (#1595).
+      - name: Ratchets against the base branch
         if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
         working-directory: core
         run: |
@@ -338,7 +311,11 @@ jobs:
           base=$(git cat-file -p HEAD | sed -n 's/^parent //p' | head -n 1)
           [[ -n "$base" ]] || { echo "::error::HEAD has no parent to compare with"; exit 1; }
           git fetch --no-tags --depth=1 origin "$base"
-          ./gradlew commentRatchet "-PcommentRatchetBase=$base" --no-daemon
+          if ! git cat-file -e "$base:core/config/size-ratchet/baseline.txt"; then
+            echo "::warning title=No baseline at the base branch::The base branch carries no core/config/size-ratchet/baseline.txt; sized against the branch's own baseline."
+          fi
+          ./gradlew sizeRatchet commentRatchet --continue --no-daemon \
+            "-PsizeRatchetBase=$base" -PsizeRatchetSizeAtBase "-PcommentRatchetBase=$base"
 
       # gkrost/unidrive-cli#419: a stable test that fails here left only its console line; the stack went to the
       # report, which nothing uploaded. Uploaded on failure only.
