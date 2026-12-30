@@ -112,4 +112,27 @@ class PendingRowsPlanTest {
         }
         assertPendingRowsComeFromTheirIndexes()
     }
+
+    @Test
+    fun `a file without the two indexes is still read by a command that only reports`() {
+        // A file of a version before the indexes: the columns are there, the two sparse indexes are not. A command that only reports
+        // opens it read-only and gets neither, so its statements must run without the index they name on a writable open.
+        db.close()
+        DriverManager.getConnection("jdbc:sqlite:$file").use { c ->
+            c.createStatement().use { st ->
+                st.executeUpdate("DROP INDEX idx_sync_entries_pending_upload")
+                st.executeUpdate("DROP INDEX idx_sync_entries_pending_local")
+            }
+        }
+        tap.sql.clear()
+        db = StateDatabase(file, readOnly = true, connector = tap)
+        db.initialize()
+
+        assertEquals(pending, db.pendingUploadPaths())
+        assertEquals(pending, db.pendingUploadRows().map { it.path }.sorted())
+        assertEquals(pending, db.pendingRowDetails().map { it.path }.sorted())
+        assertEquals(listOf("/d/synced7.txt" to "mark"), db.pendingLocalMarks().map { it.first.path to it.second })
+        assertEquals(1, db.countWriteUploadFailed())
+        assertTrue(tap.sql.none { "INDEXED BY" in it }, "a read-only open names no index: ${tap.sql.filter { "INDEXED BY" in it }.toList()}")
+    }
 }
