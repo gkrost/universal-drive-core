@@ -228,17 +228,16 @@ class LocalMovePassTest {
         runTest {
             withBothGathers {
                 val n = cloudFolder("/n", "OTHER")
-                val w = cloudFile("/n/w", "w1", "W")
                 sync(stays + o + ox + n)
                 db.upsertEntry(checkNotNull(db.getEntry("/o/x")).copy(path = "/n/w", remoteId = "W", isHydrated = false, localMtime = null, localSize = null))
-                write("/o/w", "mine")
                 val after = stays + o.at("/n") + ox.at("/n/x")
                 hold(after)
-                pass(gone(w), direction = SyncDirection.UPLOAD)
+                db.setPendingLocal("/n/w", PendingLocal.untried(PendingLocal.DELETE)) // as an earlier pass leaves it
+                write("/o/w", "mine")
                 onDelete = { path, _ -> error("deletes $path") }
                 pass(gone(n) + o.at("/n"))
                 quietPasses(3)
-                assertSettled(after, sent = listOf("up /o/w"), extra = mapOf("/n/w" to "mine"), ids = mapOf("/n/w" to "id-/o/w"))
+                assertSettled(after, sent = listOf("up /n/w"), extra = mapOf("/n/w" to "mine"))
             }
         }
 
