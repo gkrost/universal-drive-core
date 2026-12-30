@@ -694,7 +694,7 @@ internal fun writeConfigAtomically(
             "daemon_poll_seconds, max_concurrent_transfers, max_concurrent_large_downloads, max_pending_attempts, max_download_kbps, max_upload_kbps, honor_gitignore, ignore_rules, trash_folder_name, backups_folder_name, show_backups, shared_folder_name, shared_view, recents_folder_name, recents_view, recents_limit, favorites_folder_name, favorites_view, xtra_encryption, xtra_algorithm, xtra_name_encryption, authority_url, application_id). " +
             "ignore_rules takes its rules from standard input, " +
             "one per line (an empty input clears them), not from an argument. Credentials and fixed keys (type, mode, sync_root) are refused. " +
-            "max_pending_attempts caps total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. A value of 1 allows zero retries. " +
+            "max_pending_attempts caps total attempts to apply a remote delete, folder creation, or move locally, including the first attempt. A value of 1 allows zero retries. A move is tried in every sync all the same; at the limit it warns. " +
             "A running daemon does not reload the config: restart it.",
         "--all instead of a profile name changes every configured profile in one write: all of them or none. It refuses " +
             "xtra_encryption, xtra_algorithm and xtra_name_encryption, and it sets authority_url and application_id only when every profile is a OneDrive one; --unset removes them from any mix.",

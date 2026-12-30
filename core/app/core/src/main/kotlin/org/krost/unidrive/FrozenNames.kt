@@ -108,6 +108,7 @@ object FrozenNames {
 
     /** The suffix a displaced entry is parked under during a rename, `<name>.unidrive-rename[.<n>]` (MergeDisplacement, RemoteGather). */
     const val RENAME_PARK_SUFFIX = ".unidrive-rename"
+    const val LOCAL_PARK_PREFIX = ".unidrive-rename-"
 
     /** Dropbox's temporary name for a case-only rename, `.unidrive-case-<id>` (DropboxProvider). */
     const val CASE_PARK_PREFIX = ".unidrive-case-"

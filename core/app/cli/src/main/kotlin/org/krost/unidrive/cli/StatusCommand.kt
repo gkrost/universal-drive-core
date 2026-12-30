@@ -261,7 +261,7 @@ class StatusCommand : Callable<Int> {
                 uploadsPending++
                 uploadBytes += entry.localSize ?: 0L
             }
-            if (changedOnBothSides.count > 0) println("Changed here and in the cloud, waiting for a normal sync: ${changedOnBothSides.count} file(s)")
+            waitingText(profile, db, changedOnBothSides.count).forEach(::println)
         } finally {
             db.close()
         }

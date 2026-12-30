@@ -4,12 +4,13 @@ import kotlinx.coroutines.delay
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.engine.DuplicateNames
 import org.krost.unidrive.engine.RemoteGather
+import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
  * Merges a gather into state.db, a large one in several transactions with pauses for other writers ([ScanWriteBatch]), #1715. Each
  * marks its own waiting rows: a row committed as in sync over old bytes sends the next local edit over the newer cloud version.
- * Items that move or replace another row share the last one: half a renamed folder reads as a deletion of the rest.
+ * Items that move or replace another row, or take a path whose bytes have not left yet, share the last one: half a renamed folder reads as a deletion of the rest.
  */
 internal class MirrorMerge(
     private val db: StateDatabase,
@@ -38,6 +39,7 @@ internal class MirrorMerge(
         val aliases = gather.canonicalToLocalTop(changes)
         val waiting = awaiting.groupByTo(HashMap()) { it.second.id }
         val together = HashSet<String>()
+        val places = db.pendingLocalMarks().mapNotNullTo(HashSet()) { (_, mark) -> PendingLocal.placeOf(mark) }
         val chunks = changes.entries.filterNot { it.value.deleted }.sortedBy { (path, _) -> path.count { it == '/' } }.chunked(chunkRows)
         var next = 0
         while (next < chunks.size) {
@@ -46,7 +48,7 @@ internal class MirrorMerge(
                 do {
                     val chunk = chunks[next++]
                     val rows = db.getEntriesByRemoteIds(chunk.map { it.value.id })
-                    val (alone, others) = chunk.partition { (path, item) -> touchesOnlyItsRow(path, item, rows[item.id]) }
+                    val (alone, others) = chunk.partition { (path, item) -> path !in places && touchesOnlyItsRow(path, item, rows[item.id]) }
                     others.mapTo(together) { it.key }
                     gather.updateRemoteEntries(alone.associate { it.key to it.value }, aliases, changes)
                     markAwaiting(alone.flatMap { waiting.remove(it.value.id).orEmpty() })
