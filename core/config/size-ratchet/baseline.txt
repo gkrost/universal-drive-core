@@ -29,7 +29,7 @@ fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/StatusCommand.kt::buildAccoun
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/StatusCommand.kt::renderTable#1 157
 fun:app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt::runSync#1 652
 fun:app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt::start#1 134
-fun:app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteEnumeration.kt::runEnumeration#1 195
+fun:app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteEnumeration.kt::runEnumeration#1 196
 fun:app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteGather.kt::gather#1 340
 fun:app/engine-core/src/main/kotlin/org/krost/unidrive/engine/RemoteGather.kt::updateRemoteEntries#2 127
 fun:app/engine-core/src/main/kotlin/org/krost/unidrive/sync/StateDatabase.kt::createTables#1 246
