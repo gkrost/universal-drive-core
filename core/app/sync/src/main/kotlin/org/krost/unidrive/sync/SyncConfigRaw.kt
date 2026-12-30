@@ -22,6 +22,8 @@ data class RawGeneral(
     val conflict_policy: String? = null,
     val log_file: String? = null,
     val max_bandwidth_kbps: Int? = null,
+    val max_download_kbps: Int? = null,
+    val max_upload_kbps: Int? = null,
     val max_delete_percentage: Int? = null,
     // UD-265: an absolute cap (wide blast on a large drive: 405 deletes = 0.14 % of 280k entries, the 2026-05-16 incident)
     // and a per-subtree percentage beside max_delete_percentage; #1029: the majority rule (> half of the tracked rows).
@@ -242,6 +244,8 @@ data class RawProvider(
     val tombstone_retention_days: Int? = null,
     val verify_integrity: Boolean? = null,
     val max_pending_attempts: Int? = null,
+    val max_download_kbps: Int? = null,
+    val max_upload_kbps: Int? = null,
 )
 
 @Serializable

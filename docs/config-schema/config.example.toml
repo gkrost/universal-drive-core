@@ -9,6 +9,12 @@
 # sync_direction = "bidirectional"     # bidirectional | upload | download
 # exclude_patterns = ["/dev/git/**"]   # ignored in both directions
 #
+# Byte-rate caps in KiB/s, 0 = no cap. max_bandwidth_kbps is one budget for downloads and uploads together; a direction
+# with a key of its own has its own budget instead. A profile's own max_download_kbps / max_upload_kbps wins over these.
+# max_bandwidth_kbps = 4096
+# max_download_kbps = 8192
+# max_upload_kbps = 1024
+#
 # Deletion safeguards: a one-shot sync that trips one stops before deleting anything (--force-delete overrides);
 # `sync --watch` defers the deletes and goes on. 0 turns a cap off.
 # max_delete_percentage = 50           # more than this % of the tracked entries, once over 10 deletes
@@ -65,6 +71,11 @@ sync_root = "~/Internxt"
 # 4 for a provider that declares none). A value above the cap is clamped to it; `unidrive sync`
 # always runs at the cap. The line the daemon logs at start shows the effective value.
 # max_concurrent_transfers = 2
+
+# Byte-rate caps of this profile alone, in KiB/s, 0 = no cap. Unset = the keys of the same name in [general], else
+# [general] max_bandwidth_kbps.
+# max_download_kbps = 8192
+# max_upload_kbps = 1024
 
 # How many mount uploads may wait to run before an open_write is held back until a slot frees
 # (back-pressure towards the client). Mount profiles only. Default 256.

@@ -239,7 +239,7 @@ class DaemonHostTest {
         }
 
         assertEquals(
-            listOf("engine settings: verify_integrity=true max_pending_attempts=7 max_concurrent_large_downloads=2"),
+            listOf("engine settings: verify_integrity=true max_pending_attempts=7 max_concurrent_large_downloads=2 download_limit_kib=none upload_limit_kib=none"),
             lines.list.map { it.formattedMessage }.filter { it.startsWith("engine settings:") },
         )
     }

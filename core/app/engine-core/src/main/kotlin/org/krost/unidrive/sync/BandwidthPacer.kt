@@ -8,10 +8,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.krost.unidrive.TransferMeter
 
 /**
- * The engine-level byte-rate cap behind config `max_bandwidth_kbps` (and `daemon run --max-bandwidth-kib`,
- * gkrost/unidrive-cli#715): one shared token bucket every transfer of the pass (or of the daemon: its hydration downloads
- * and its uploads, see `RemoteOperationGuard.bandwidth`) draws from, so the configured cap bounds the AGGREGATE across concurrent transfers, not each transfer on its
- * own (which multiplied the cap by the transfer concurrency).
+ * An engine-level byte-rate cap ([BandwidthLimits]): the token bucket every transfer it covers draws from, so the cap
+ * bounds the AGGREGATE across concurrent transfers, not each transfer on its own.
  *
  * A transfer [reserve]s the bytes it expects to move and waits until the bucket is not in debt; the reservation puts
  * the bucket into debt by that many bytes, and the debt is repaid at [maxBytesPerSecond]. The reservation is only a
@@ -40,7 +38,7 @@ import org.krost.unidrive.TransferMeter
  * @param nanoTime Nanoseconds on a clock that never steps back; a test injects its own.
  */
 class BandwidthPacer(
-    private val maxBytesPerSecond: Long,
+    val maxBytesPerSecond: Long,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
     init {

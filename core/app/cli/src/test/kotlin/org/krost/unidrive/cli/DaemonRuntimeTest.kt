@@ -1073,7 +1073,7 @@ class DaemonRuntimeTest {
 
     // gkrost/unidrive-cli#715: daemon.status reports the byte-rate cap of the daemon's transfers: a number of KiB/s when one
     // applies, an explicit null when none does. An engine without the feature does not send the field at all.
-    private fun statusWithBandwidth(maxBandwidthKib: Int?): JsonObject = runBlocking {
+    private fun statusWithBandwidth(limits: org.krost.unidrive.sync.BandwidthLimits): JsonObject = runBlocking {
         val runtime = DaemonRuntime(
             profileMode = ProfileMode.MOUNT,
             profileName = "test_profile",
@@ -1082,7 +1082,7 @@ class DaemonRuntimeTest {
             syncRoot = tempDir,
             socketPath = socketPath,
             providerFactory = { StubProvider() },
-            maxBandwidthKib = maxBandwidthKib,
+            bandwidthLimits = limits,
         )
         val daemonJob = launch { runtime.start() }
         awaitDaemonSocket(socketPath)
@@ -1096,16 +1096,26 @@ class DaemonRuntimeTest {
 
     @Test
     fun `daemon_status reports the bandwidth limit as a number when one applies`() {
-        val reply = statusWithBandwidth(maxBandwidthKib = 512)
+        val reply = statusWithBandwidth(org.krost.unidrive.sync.BandwidthLimits(512))
         val field = reply["bandwidth_limit_kib"] ?: error("daemon.status must carry bandwidth_limit_kib: $reply")
         assertEquals(512, field.jsonPrimitive.int, "bandwidth_limit_kib; got: $reply")
+        assertEquals(512, reply.getValue("download_limit_kib").jsonPrimitive.int, "the downloads run under the shared cap; got: $reply")
+        assertEquals(512, reply.getValue("upload_limit_kib").jsonPrimitive.int, "and so do the uploads; got: $reply")
+    }
+
+    @Test
+    fun `daemon_status reports each direction's own limit beside the shared one`() {
+        val reply = statusWithBandwidth(org.krost.unidrive.sync.BandwidthLimits(sharedKib = 512, downloadKib = 2048))
+        assertEquals(listOf("512", "2048", "512"), listOf("bandwidth_limit_kib", "download_limit_kib", "upload_limit_kib").map { reply.getValue(it).toString() })
     }
 
     @Test
     fun `daemon_status reports an explicit null when no bandwidth limit applies`() {
-        val reply = statusWithBandwidth(maxBandwidthKib = null)
-        assertTrue("bandwidth_limit_kib" in reply, "the field is present (an absent one means an older engine): $reply")
-        assertEquals(kotlinx.serialization.json.JsonNull, reply["bandwidth_limit_kib"], "no cap is an explicit null; got: $reply")
+        val reply = statusWithBandwidth(org.krost.unidrive.sync.BandwidthLimits())
+        for (field in listOf("bandwidth_limit_kib", "download_limit_kib", "upload_limit_kib")) {
+            assertTrue(field in reply, "$field is present (an absent one means an older engine): $reply")
+            assertEquals(kotlinx.serialization.json.JsonNull, reply[field], "no cap is an explicit null; got: $reply")
+        }
     }
 
     // gkrost/unidrive-cli#508: daemon.status reports the cold downloads' no-progress limit and where it came from.

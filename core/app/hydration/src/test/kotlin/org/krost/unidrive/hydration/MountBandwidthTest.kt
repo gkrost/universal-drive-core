@@ -6,6 +6,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.BandwidthPacer
+import org.krost.unidrive.sync.BandwidthPacers
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,8 +24,10 @@ import kotlin.test.assertIs
 class MountBandwidthTest {
     private val twoKiB = "x".repeat(2048)
 
+    private fun TestScope.pacer(bytesPerSecond: Long) = BandwidthPacer(bytesPerSecond) { testScheduler.currentTime * 1_000_000L }
+
     private fun TestScope.capAt1KiBps(env: HydrationTestEnv) {
-        env.engine.mountWiring.guard.bandwidth = BandwidthPacer(1024) { testScheduler.currentTime * 1_000_000L }
+        env.engine.mountWiring.guard.bandwidth = pacer(1024).let { BandwidthPacers(it, it) }
     }
 
     private fun TestScope.now() = testScheduler.currentTime
@@ -103,6 +106,30 @@ class MountBandwidthTest {
             assertEquals(0, now(), "the line was free")
             mount.ensureHydratedReporting("/after.bin")
             assertEquals(2000, now(), "the download waits for the 2048 B the upload sent")
+        }
+
+    @Test
+    fun `with a bucket of its own each direction waits only for its own transfers`() =
+        runTest {
+            // Downloads at 1 KiB/s, uploads at 2 KiB/s: 2048 B book 2 s of the one line and 1 s of the other.
+            val env = HydrationTestEnv(recoveryUploadScope = backgroundScope)
+            env.engine.mountWiring.guard.bandwidth = BandwidthPacers(download = pacer(1024), upload = pacer(2048))
+            listOf("/a.bin", "/b.bin").forEach { env.cloudFile(it) }
+            val mount = MountEngine.over(env.engine)
+            val uploads =
+                listOf("/one.bin", "/two.bin").associateWith { path ->
+                    env.stateDb.insertUnhydratedEntry(path, remoteSize = 1)
+                    env.syncEngine.resolveCachePath(path).also {
+                        Files.createDirectories(it.parent)
+                        Files.writeString(it, twoKiB)
+                    }
+                }
+
+            mount.ensureHydratedReporting("/a.bin")
+            for ((path, cache) in uploads) mount.withTransferPermit(cache) { mount.uploadFromCache(path, cache) }
+            assertEquals(1000, now(), "the uploads wait 1 s for each other and not for the download")
+            mount.ensureHydratedReporting("/b.bin")
+            assertEquals(2000, now(), "the download waits out the 2 s of the download before it, not the uploads'")
         }
 
     @Test

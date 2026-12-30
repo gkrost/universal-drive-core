@@ -30,7 +30,7 @@ fun mountCoreHost(
     mountIgnore: IgnoreSettings? = null,
     verifyIntegrity: Boolean = false,
     maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS, // only named in the settings line: the mirror's planner acts on it
-    maxBandwidthKbps: Int? = null,
+    bandwidthLimits: BandwidthLimits = BandwidthLimits(),
     maxConcurrentTransfersOverride: Int? = null,
     maxConcurrentLargeDownloadsOverride: Int? = null,
     bulkReapGuard: Boolean = true,
@@ -42,7 +42,7 @@ fun mountCoreHost(
     auditLog: AuditLog? = null,
 ): EngineCoreHost {
     val log = LoggerFactory.getLogger(SyncEngine::class.java)
-    log.info(engineSettingsLine(verifyIntegrity, maxPendingAttempts, maxConcurrentLargeDownloadsOverride))
+    log.info(engineSettingsLine(verifyIntegrity, maxPendingAttempts, maxConcurrentLargeDownloadsOverride, bandwidthLimits))
     val localRoot = LocalRootQuestions(syncRoot)
     return EngineCoreHost(
         provider = provider,
@@ -52,7 +52,7 @@ fun mountCoreHost(
         excludePatterns = excludePatterns,
         verifyIntegrity = verifyIntegrity,
         providerId = providerId,
-        maxBandwidthKbps = maxBandwidthKbps,
+        bandwidthLimits = bandwidthLimits,
         maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
         maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
         bulkReapGuard = bulkReapGuard,

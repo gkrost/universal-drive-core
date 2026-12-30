@@ -97,7 +97,7 @@ class ConflictTransfersInPassTwoTest {
         runTest {
             val engine = engine()
             conflictPlanned(engine)
-            engine.bandwidth = BandwidthPacer(1L shl 40)
+            engine.bandwidth = BandwidthPacer(1L shl 40).let { BandwidthPacers(it, it) }
             val paced = mutableListOf<Boolean>()
             provider.duringDownload = { paced += currentTransferMeter() != null }
 
@@ -224,7 +224,7 @@ class ConflictTransfersInPassTwoTest {
                             }
                         },
                 )
-            engine.bandwidth = BandwidthPacer(1L shl 40)
+            engine.bandwidth = BandwidthPacer(1L shl 40).let { BandwidthPacers(it, it) }
             val paced = mutableListOf<Boolean>()
             provider.duringDownload = { paced += currentTransferMeter() != null }
 

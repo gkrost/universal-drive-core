@@ -79,6 +79,13 @@ internal fun displayPath(action: SyncAction): String =
 // permit — so a local-FS error here (a file vanishing between the two stats,
 // an unreadable directory) must never throw: pace as nothing and let the
 // transfer itself report the failure inside its own catch.
+internal fun directionOf(action: SyncAction): PacedDirection =
+    when (action) {
+        is SyncAction.Upload -> PacedDirection.UPLOAD
+        is SyncAction.Conflict -> PacedDirection.BOTH
+        else -> PacedDirection.DOWNLOAD
+    }
+
 internal fun transferBytesOf(
     action: SyncAction,
     placeholder: PlaceholderManager,

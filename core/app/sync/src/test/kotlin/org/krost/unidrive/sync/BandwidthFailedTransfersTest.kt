@@ -85,10 +85,10 @@ class BandwidthFailedTransfersTest {
 
                     override fun onWarning(message: String) {}
                 },
-                maxBandwidthKbps = 1,
+                bandwidthLimits = BandwidthLimits(1),
             )
         // 1 KiB/s on the test scheduler's clock: a 2048 B download is forecast at 2 s of line time.
-        engine.bandwidth = BandwidthPacer(1024) { testScheduler.currentTime * 1_000_000L }
+        engine.bandwidth = BandwidthPacer(1024) { testScheduler.currentTime * 1_000_000L }.let { BandwidthPacers(it, it) }
         // The engine's off-loop work (hashes, the row commits of finished transfers) runs on the test scheduler too. On a
         // real IO thread the scheduler saw it as idle and advanced the clock past the pacer's waits while it ran, so the
         // measured line time depended on machine load (8000 ms instead of 6000 under a loaded CPU).

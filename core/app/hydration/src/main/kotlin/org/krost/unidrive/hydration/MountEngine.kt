@@ -40,6 +40,7 @@ import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.HashVerifier
+import org.krost.unidrive.sync.PacedDirection
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.RowHashProof
@@ -263,12 +264,10 @@ class MountEngine private constructor(
 
     /** See [RemoteOperationGuard.withTransferPermit]; an upload names its cache copy, whose size is reserved on the byte-rate cap first (#715). */
     suspend fun <T> withTransferPermit(upload: Path? = null, block: suspend () -> T): T =
-        guard.paced(upload?.let { runCatching { Files.size(it) }.getOrDefault(0L) } ?: 0L) { guard.withTransferPermit(block) }
+        guard.paced(upload?.let { runCatching { Files.size(it) }.getOrDefault(0L) } ?: 0L, PacedDirection.UPLOAD) { guard.withTransferPermit(block) }
 
-    /**
-     * The hydration-cache file of a logical [path] (the host's layout). Always inside the profile's cache folder:
-     * a path that would resolve outside it throws [SecurityException] (`SyncEngine.resolveCachePath`).
-     */
+    /** The hydration-cache file of a logical [path] (the host's layout), always inside the profile's cache folder: a path
+     * that would resolve outside it throws [SecurityException] (`SyncEngine.resolveCachePath`). */
     fun resolveCachePath(path: String): Path = wiring.cachePathOf(path)
 
     // For the passes over rows: the cache file of [path], or null (logged once) when it does not resolve inside the cache.

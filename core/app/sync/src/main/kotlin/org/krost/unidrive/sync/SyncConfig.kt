@@ -278,7 +278,7 @@ data class SyncConfig(
     val maxPollInterval: Int = 300,
     val conflictPolicy: ConflictPolicy,
     val logFile: Path?,
-    val maxBandwidthKbps: Int? = null,
+    val maxBandwidthKbps: Int? = null, val directionKbps: DirectionKbps = DirectionKbps(),
     val maxDeletePercentage: Int = 50,
     // UD-265: defaults chosen to trip on the 2026-05-16 incident shape
     // (405 deletes of a never-locally-hydrated subtree) while staying out
@@ -403,7 +403,7 @@ data class SyncConfig(
         // True when sync_path names a subtree. Absent, empty, and "/" (the whole drive) are not.
         val hasSyncPath: Boolean = false,
         val verifyIntegrityOverride: Boolean? = null,
-        val maxPendingAttemptsOverride: Int? = null,
+        val maxPendingAttemptsOverride: Int? = null, val directionKbps: DirectionKbps = DirectionKbps(),
     )
 
     companion object {
@@ -870,7 +870,7 @@ data class SyncConfig(
                         backupsFolderName = rp.backups_folder_name,
                         showBackups = rp.show_backups,
                         hasSyncPath = rp.sync_path?.let { SyncScope.normalize(it).isNotEmpty() } == true,
-                        verifyIntegrityOverride = rp.verify_integrity,
+                        verifyIntegrityOverride = rp.verify_integrity, directionKbps = directionKbps("[providers.$name]", rp.max_download_kbps, rp.max_upload_kbps),
                     )
                 }
             val pollInt = general.poll_interval ?: 60
@@ -886,7 +886,7 @@ data class SyncConfig(
                 maxPollInterval = rawMax.coerceAtLeast(pollInt),
                 conflictPolicy = general.conflict_policy?.let { parsePolicy(it) } ?: ConflictPolicy.KEEP_BOTH,
                 logFile = logFile,
-                maxBandwidthKbps = general.max_bandwidth_kbps,
+                maxBandwidthKbps = general.max_bandwidth_kbps, directionKbps = directionKbps("[general]", general.max_download_kbps, general.max_upload_kbps),
                 maxDeletePercentage = (general.max_delete_percentage ?: 50).coerceIn(0, 100),
                 maxDeleteAbsolute = (general.max_delete_absolute ?: 50).coerceAtLeast(0),
                 maxDeletePerSubtreePercent = (general.max_delete_per_subtree_percent ?: 80).coerceIn(0, 100),

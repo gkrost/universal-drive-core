@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonElement
  * daemon.status's success, the largest reply of the wire (gkrost/unidrive-cli#266). The members in the order the
  * corpus pins them; every health object after `enumeration` rides as its pre-built [JsonElement] (the daemon's
  * builders write them member by member), the scalars are typed. A member without a default is always written —
- * `engine_build_time_ms`, `refresh_job_id`, `upload_concurrency` and `bandwidth_limit_kib` as an explicit `null`
+ * `engine_build_time_ms`, `refresh_job_id`, `upload_concurrency` and the `*_limit_kib` members as an explicit `null`
  * where the daemon has no value. A member with a default is written only when set: the optional objects (`quota`,
  * `requests`, `state_recovery`, `trash`, `backups`, `views`, `remote_incomplete`, `delete_sweep`, `paused`,
  * `state_rows`) are absent where the daemon has nothing to report, and `locked` is absent while the vault data is
@@ -63,6 +63,8 @@ data class DaemonStatusReply(
     @SerialName("max_clients") val maxClients: Int,
     @SerialName("max_request_bytes") val maxRequestBytes: Int,
     @SerialName("bandwidth_limit_kib") val bandwidthLimitKib: Int?,
+    @SerialName("download_limit_kib") val downloadLimitKib: Int?,
+    @SerialName("upload_limit_kib") val uploadLimitKib: Int?,
     @SerialName("download_stall_timeout") val downloadStallTimeout: JsonElement,
     val ipc: JsonElement,
     @SerialName("state_rows") val stateRows: StateRows? = null,

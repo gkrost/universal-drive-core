@@ -60,7 +60,7 @@ class BandwidthTotalTest {
     }
 
     private fun engine(
-        maxBandwidthKbps: Int?,
+        limits: BandwidthLimits,
         onLocalScanDone: (() -> Unit)? = null,
     ) =
         SyncEngine(
@@ -112,7 +112,7 @@ class BandwidthTotalTest {
                 override fun onWarning(message: String) {}
             },
             // 1 KB/s: one 2048 B download reserves one 2 s slot of the shared budget.
-            maxBandwidthKbps = maxBandwidthKbps,
+            bandwidthLimits = limits,
         )
 
     @Test
@@ -125,7 +125,7 @@ class BandwidthTotalTest {
             // parallel, so their starts all land inside the first slot.
             for (i in 1..4) provider.deltaItems += cloudFile("/shared-$i.txt", ByteArray(2048))
 
-            engine(maxBandwidthKbps = 1).syncOnce()
+            engine(BandwidthLimits(1)).syncOnce()
 
             val starts =
                 provider.downloadStartNanosByPath.values
@@ -136,6 +136,22 @@ class BandwidthTotalTest {
                 val gap = after - before
                 assertTrue(gap >= 1000, "transfer starts are spaced one 2 s line-time apart; a gap was only ${gap}ms")
             }
+        }
+
+    @Test
+    fun `a direction with a cap of its own does not wait for the other`() =
+        runBlocking {
+            // Uploads at 1 KiB/s, downloads uncapped: four downloads that would book 8 s of a shared budget start together.
+            for (i in 1..4) provider.deltaItems += cloudFile("/down-$i.txt", ByteArray(2048))
+            for (i in 1..2) Files.write(syncRoot.resolve("up-$i.txt"), ByteArray(2048))
+
+            val started = System.nanoTime()
+            engine(BandwidthLimits(sharedKib = 1, downloadKib = 0)).syncOnce()
+
+            val starts = provider.downloadStartNanosByPath.values
+            assertEquals(4, starts.size, "all four downloads reached the provider")
+            assertTrue((starts.max() - starts.min()) / 1_000_000 < 1000, "the downloads wait for nothing")
+            assertTrue((System.nanoTime() - started) / 1_000_000 >= 1000, "the second upload waits out the first one's 2 s")
         }
 
     @Test
@@ -152,7 +168,7 @@ class BandwidthTotalTest {
             // returned — completions and starts clustered at the deficit's end.
             for (i in 1..5) provider.deltaItems += cloudFile("/paced-$i.txt", ByteArray(2048))
 
-            engine(maxBandwidthKbps = 1).syncOnce()
+            engine(BandwidthLimits(1)).syncOnce()
 
             assertEquals(5, provider.downloadStartNanosByPath.size, "all five downloads reached the provider")
             assertEquals(actionDoneAt.size, 5, "all five actions reported progress")
@@ -190,10 +206,10 @@ class BandwidthTotalTest {
             // Pass 2 finds the file gone.
             val vanishing = syncRoot.resolve("vanishing.txt")
             Files.write(vanishing, ByteArray(2048))
-            engine(maxBandwidthKbps = 1).syncOnce()
+            engine(BandwidthLimits(1)).syncOnce()
             Files.write(vanishing, ByteArray(2048) { i -> (i % 7).toByte() })
             var deleted = false
-            engine(maxBandwidthKbps = 1, onLocalScanDone = {
+            engine(BandwidthLimits(1), onLocalScanDone = {
                 if (!deleted) deleted = Files.deleteIfExists(vanishing)
             }).syncOnce()
 

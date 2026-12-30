@@ -14,7 +14,20 @@
         "max_poll_interval": { "type": "integer" },
         "conflict_policy": { "type": "string", "enum": ["keep_both", "last_writer_wins"] },
         "log_file": { "type": "string" },
-        "max_bandwidth_kbps": { "type": "integer" },
+        "max_bandwidth_kbps": {
+          "description": "Byte-rate cap in KiB/s (1 KiB = 1024 bytes) of the downloads and uploads of one engine together: one shared budget. 0 or below = no cap. A direction with a key of its own (max_download_kbps, max_upload_kbps) does not draw from it.",
+          "type": "integer"
+        },
+        "max_download_kbps": {
+          "description": "Byte-rate cap of the downloads of every profile in KiB/s (1 KiB = 1024 bytes). 0 = no cap. Replaces max_bandwidth_kbps for the downloads; a profile's own max_download_kbps wins over it. Unset, the downloads draw from the max_bandwidth_kbps budget.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "max_upload_kbps": {
+          "description": "Byte-rate cap of the uploads of every profile in KiB/s (1 KiB = 1024 bytes). 0 = no cap. Replaces max_bandwidth_kbps for the uploads; a profile's own max_upload_kbps wins over it. Unset, the uploads draw from the max_bandwidth_kbps budget.",
+          "type": "integer",
+          "minimum": 0
+        },
         "max_delete_percentage": { "type": "integer", "minimum": 0, "maximum": 100 },
         "max_delete_absolute": { "type": "integer", "minimum": 0 },
         "max_delete_per_subtree_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
@@ -106,6 +119,16 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "max_download_kbps": {
+            "description": "Byte-rate cap of this profile's downloads in KiB/s (1 KiB = 1024 bytes). 0 = no cap. Unset, the profile inherits [general].max_download_kbps, else the downloads draw from the [general].max_bandwidth_kbps budget.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "max_upload_kbps": {
+            "description": "Byte-rate cap of this profile's uploads in KiB/s (1 KiB = 1024 bytes). 0 = no cap. Unset, the profile inherits [general].max_upload_kbps, else the uploads draw from the [general].max_bandwidth_kbps budget.",
+            "type": "integer",
+            "minimum": 0
           },
           "upload_queue_depth": {
             "description": "How many mount uploads may wait to run before an open_write is held back until a slot frees (back-pressure towards the client). Mount profiles only. Default 256.",

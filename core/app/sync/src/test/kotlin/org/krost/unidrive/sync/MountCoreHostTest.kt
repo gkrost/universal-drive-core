@@ -52,14 +52,14 @@ class MountCoreHostTest {
     private fun engine(auditLog: AuditLog? = null): MountHost =
         SyncEngine(
             provider, db, root, providerId = "internxt", cacheKey = "profile", cacheRoot = base.resolve("cache"), syncPaths = scope, standingScope = scope,
-            excludePatterns = listOf("/keepLocal/**"), mountIgnore = IgnoreSettings(accountRules = listOf("build/")), verifyIntegrity = true, maxBandwidthKbps = 64,
+            excludePatterns = listOf("/keepLocal/**"), mountIgnore = IgnoreSettings(accountRules = listOf("build/")), verifyIntegrity = true, bandwidthLimits = BandwidthLimits(sharedKib = 64, uploadKib = 32),
             maxConcurrentTransfersOverride = 1, maxConcurrentLargeDownloadsOverride = 1, trashNamespace = trash, backupsNamespace = backups, uploadInFlight = inFlight, auditLog = auditLog,
         )
 
     private fun core(auditLog: AuditLog? = null): MountHost =
         mountCoreHost(
             provider, db, root, providerId = "internxt", cacheKey = "profile", cacheRoot = base.resolve("cache"), syncPaths = scope, standingScope = scope,
-            excludePatterns = listOf("/keepLocal/**"), mountIgnore = IgnoreSettings(accountRules = listOf("build/")), verifyIntegrity = true, maxBandwidthKbps = 64,
+            excludePatterns = listOf("/keepLocal/**"), mountIgnore = IgnoreSettings(accountRules = listOf("build/")), verifyIntegrity = true, bandwidthLimits = BandwidthLimits(sharedKib = 64, uploadKib = 32),
             maxConcurrentTransfersOverride = 1, maxConcurrentLargeDownloadsOverride = 1, trashNamespace = trash, backupsNamespace = backups, uploadInFlight = inFlight, auditLog = auditLog,
         )
 
@@ -78,7 +78,7 @@ class MountCoreHostTest {
         assertEquals(1, both { it.mountWiring.guard.maxConcurrentTransfers })
         assertEquals(1, both { it.mountWiring.guard.maxConcurrentLargeDownloads })
         both { it.mountWiring.guard.maxConcurrentSmallDownloads }
-        assertTrue(both { it.mountWiring.guard.bandwidth != null })
+        assertEquals(64L * 1024 to 32L * 1024, both { h -> h.mountWiring.guard.bandwidth.let { it.download?.maxBytesPerSecond to it.upload?.maxBytesPerSecond } })
         assertEquals(scope, both { it.mountWiring.guard.trackScope })
         assertEquals("/keepLocal/**", both { it.mountWiring.guard.matchingExcludePattern("/keepLocal/a.txt") })
         assertEquals(true, both { it.mountWiring.guard.isExcludedPath("/Documents/build", isDir = true) })
