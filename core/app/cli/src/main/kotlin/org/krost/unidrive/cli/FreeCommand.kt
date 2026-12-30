@@ -77,7 +77,8 @@ class FreeCommand : Callable<Int> {
 
             val freed = entry.localSize ?: 0
             placeholder.dehydrate(normalizedPath, entry.remoteSize, entry.remoteModified)
-            db.upsertEntry(entry.copy(isHydrated = false, lastSynced = Instant.now()))
+            val (stubTime, stubSize) = placeholder.localMtime(normalizedPath) to placeholder.localSize(normalizedPath)
+            db.upsertEntry(entry.copy(isHydrated = false, localMtime = stubTime, localSize = stubSize, lastSynced = Instant.now()))
             println("Freed ${CliProgressReporter.formatSize(freed)} for $normalizedPath")
 
             db.close()

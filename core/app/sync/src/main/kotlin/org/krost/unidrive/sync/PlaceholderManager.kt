@@ -23,7 +23,7 @@ import org.krost.unidrive.io.withLocalIoRetryBlocking
 //  - a freed placeholder: a sparse remoteSize of zeros stamped with the remote modified
 //    time (dehydrate). A tool that touches the mtime afterwards (the touch-happy
 //    property handlers from archive#396) must not turn it back into an upload of the stub, so
-//    the zeros themselves are checked.
+//    the zeros themselves are checked, also at the size the row records (the cloud's changed since).
 // [shorterIsPartialDownload] says whether a file shorter than the remote size counts as that
 // partial download. LocalScanner passes false: every provider downloads to a temp name and renames
 // it, so a short file at the real path is far more likely a user's short edit than a kill-truncated
@@ -45,7 +45,7 @@ internal fun looksLikePlaceholder(
         }
         return isAllZero(local)
     }
-    return false
+    return !entry.isHydrated && size == entry.localSize && isAllZero(local)
 }
 
 internal fun isAllZero(path: Path): Boolean =
