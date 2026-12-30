@@ -189,21 +189,26 @@ class InstallShTest {
     }
 
     // gkrost/unidrive-cli#1392: AutoCreateSharedArchive dumps the classes of the FIRST run after a jar change, so the
-    // install makes that run a representative one: a dry-run sync in a throwaway config dir, never the user's.
+    // install makes that run a representative one: a mount daemon (universal-drive-core#1720) that never sees the user's folders.
     @Test
-    fun install_trains_the_startup_cache_with_a_sync_dry_run_in_a_throwaway_config_dir() {
+    fun install_trains_the_startup_cache_on_a_mount_daemon_in_throwaway_folders() {
         val jdk = Files.createDirectories(dir.resolve("fakejdk"))
         Files.writeString(jdk.resolve("release"), "JAVA_VERSION=\"25.0.1\"\n")
         val fakeJava = Files.createDirectories(jdk.resolve("bin")).resolve("java")
         val argsLog = dir.resolve("java-args.log")
-        Files.writeString(fakeJava, "#!/bin/sh\necho \"\$*\" >> '$argsLog'\n")
+        Files.writeString(fakeJava, "#!/bin/sh\necho \"\$* HOME=\$HOME IPC=\$UNIDRIVE_IPC_DIR CACHE=\$XDG_CACHE_HOME \$JAVA_TOOL_OPTIONS\" >> '$argsLog'\n")
         fakeJava.toFile().setExecutable(true)
-        install(path = jdk.resolve("bin"))
-        val trained = Files.readAllLines(argsLog).filter { it.contains("sync --dry-run") }
-        assertEquals(1, trained.size, "exactly one training run: ${Files.readAllLines(argsLog)}")
-        val configDir = Regex("""-c (\S+) sync --dry-run""").find(trained.single())?.groupValues?.get(1)
-        assertTrue(configDir != null && !configDir.startsWith(home.toString()), "the training config dir is not under the user's HOME: $trained")
-        assertTrue(!Files.exists(Path.of(configDir)), "the throwaway config dir is removed after the run")
+        val out = install(path = jdk.resolve("bin"))
+        val runs = Files.readAllLines(argsLog).filterNot { it.startsWith("-version") }
+        val trained = runs.singleOrNull { it.contains(" daemon run train ") } ?: error("exactly one training daemon: $runs")
+        assertEquals(1, runs.size, "a daemon that ended at once gets no `pin`, which would start another: $runs")
+        val scratch = Regex("""-c (\S+)/cfg daemon run train""").find(trained)?.groupValues?.get(1) ?: error("no config dir: $trained")
+        assertTrue(!scratch.startsWith(home.toString()), "the training folder is not under the user's HOME: $trained")
+        for (own in listOf("HOME=$scratch/", "IPC=$scratch/", "CACHE=$scratch/", "-Duser.home='$scratch/")) {
+            assertTrue(own in trained, "$own is the training's own: $trained")
+        }
+        assertTrue(!Files.exists(Path.of(scratch)), "the throwaway folder is removed after the run")
+        assertTrue("startup-cache training failed" in out, "a failed training is one warning, not a failed install: $out")
     }
 
     // A shipped unit found running under its old name comes back under its current one; unidrive-mount.service is no
