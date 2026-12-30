@@ -558,7 +558,7 @@ class InterruptedRenameTest {
             deliver("cursor-3")
             engine(streaming = true, placeholder = open).syncOnce()
             nothingSent()
-            assertEquals(PendingLocal.withAttempts(PendingLocal.move("/a"), 2), db.pendingLocalMarks().single().second)
+            assertEquals("/a" to 1, db.pendingLocalMarks().single().second.let { PendingLocal.placeOf(it) to PendingLocal.attempts(it) }, "one try in a pass, counted")
 
             engine().syncOnce()
             nothingSent()

@@ -200,13 +200,14 @@ class FolderRenameWithNewSubfolderTest {
         }
 
     @Test
-    fun `guard - a folder of the user's at the new name is never replaced`() =
+    fun `a folder of the user's at the new name keeps its files and is merged with the renamed one`() =
         runTest {
             follow(before = o, pages = arrayOf(oIsN + sub), beforeRename = {
                 Files.createDirectory(root.resolve("n"))
                 Files.writeString(root.resolve("n/mine"), "mine")
             })
-            assertEquals(mapOf("n/mine" to "mine", "n/sub/z" to "z1", "o/x" to "x1"), tree())
+            assertEquals(renamedWithSub + mapOf("n/mine" to "mine"), tree())
+            assertEquals("up=[/n/mine] del=[] mv=[] mk=[]", sent())
         }
 
     @Test

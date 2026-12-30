@@ -22,7 +22,8 @@ import kotlin.test.assertTrue
  * delta cursor moves only at the end of a pass, so the next pass is delivered the same changes again: it must end where
  * an undisturbed pass ends. Every test runs with one row per transaction, so that every boundary between two rows is a crash point.
  *
- * Dying after the LAST transaction of the swap is not covered: an undisturbed pass does not follow a swap either (#1753).
+ * Dying after the LAST transaction of a `swaps` scenario is not compared: an undisturbed pass does not follow those yet (#1753), the
+ * pass after a killed one does (LocalMoveRecoveryTest).
  */
 class MirrorMergeCrashTest {
     private val worlds = mutableListOf<World>()
@@ -189,6 +190,31 @@ class MirrorMergeCrashTest {
                 "two files that swap names",
                 { listOf(file("/a", "a1"), file("/b", "b11"), file("/c", "c1")) },
                 { listOf(file("/a", "b11", 1, "id-/b"), file("/b", "a1", 1, "id-/a"), file("/c", "c2", 2)) },
+                moves = true,
+                swaps = true,
+            ),
+            Scenario(
+                "three files that trade names in a ring",
+                { listOf(file("/a", "a1"), file("/b", "b11"), file("/c", "c111"), file("/q", "q1")) },
+                { listOf(file("/a", "c111", 1, "id-/c"), file("/b", "a1", 1, "id-/a"), file("/c", "b11", 1, "id-/b"), file("/q", "q2", 2)) },
+                moves = true,
+                swaps = true,
+            ),
+            Scenario(
+                "a new folder takes the name of one renamed alone",
+                { listOf(folder("/o"), file("/o/x", "x1"), file("/o/y", "y1"), file("/q", "q1")) },
+                {
+                    file("/n/x", "x1")
+                    file("/n/y", "y1")
+                    listOf(folder("/n", "id-/o"), folder("/o", "new-o"), file("/o/z", "z1"), file("/q", "q2", 2))
+                },
+                moves = true,
+                swaps = true,
+            ),
+            Scenario(
+                "a renamed folder takes the name of a deleted one",
+                { listOf(folder("/o"), file("/o/x", "x1"), folder("/n"), file("/n/g", "g1"), file("/q", "q1")) },
+                { listOf(gone("/n/g"), gone("/n").copy(isFolder = true), folder("/n", "id-/o"), file("/n/x", "x1", 1, "id-/o/x"), file("/q", "q2", 2)) },
                 moves = true,
                 swaps = true,
             ),

@@ -27,6 +27,7 @@ internal class UnappliedRemoteChanges(
     // #1323 row 3: the profile's max_pending_attempts, the total attempts a change gets with its first one counted.
     // A property, as Reconciler.foldCase, so the reconciler's constructor stays as it is.
     internal var maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS
+    internal var isUnfinished: (SyncEntry) -> Boolean = { false }
 
     fun replan(
         actions: MutableList<SyncAction>,
@@ -47,13 +48,13 @@ internal class UnappliedRemoteChanges(
             occupied.add(remoteToLocal(key))
         }
         for ((entry, mark) in marked) {
-            if (PendingLocal.isPlanned(mark) || skip(entry, syncPaths)) continue
+            if (PendingLocal.isPlanned(mark) || isUnfinished(entry) || skip(entry, syncPaths)) continue
             if (PendingLocal.attempts(mark) >= maxPendingAttempts) {
                 recoverExhausted(actions, entry, mark)
                 continue
             }
             when {
-                PendingLocal.base(mark) == PendingLocal.DELETE -> replanDelete(actions, aliveById, occupied, entry, remoteTargetOf)
+                PendingLocal.placeOf(mark) == null && PendingLocal.isDelete(mark) -> replanDelete(actions, aliveById, occupied, entry, remoteTargetOf)
                 PendingLocal.base(mark) == PendingLocal.MKDIR -> replanFolder(actions, entry)
                 else -> PendingLocal.moveFrom(mark)?.let { replanMove(actions, aliveById, entry, it, remoteToLocal, contentChanged) }
             }
@@ -102,7 +103,7 @@ internal class UnappliedRemoteChanges(
         // The item came back (same id), or another item took its path: the delete this mark remembers no longer
         // describes the cloud. The normal plan for what was delivered stands.
         if ((id != null && id in aliveById) || entry.path in occupied) {
-            db.clearPendingLocal(entry.path)
+            db.clearDeleteMark(entry.path)
             return
         }
         if (deleteOrConflictPlanned(actions, entry.path)) return
@@ -247,7 +248,6 @@ internal class UnappliedRemoteChanges(
         return false
     }
 
-    // Exact paths only. A new file inside a renamed folder is not one of these and must stay.
     private fun undoesPendingMove(
         action: SyncAction,
         fromPath: String,

@@ -228,6 +228,9 @@ class FrozenNamesKeepTheirBytesTest {
     fun `RENAME_PARK_SUFFIX keeps its bytes`() = pinned(".unidrive-rename", "2e756e6964726976652d72656e616d65", FrozenNames.RENAME_PARK_SUFFIX)
 
     @Test
+    fun `LOCAL_PARK_PREFIX keeps its bytes`() = pinned(".unidrive-rename-", "2e756e6964726976652d72656e616d652d", FrozenNames.LOCAL_PARK_PREFIX)
+
+    @Test
     fun `CASE_PARK_PREFIX keeps its bytes`() = pinned(".unidrive-case-", "2e756e6964726976652d636173652d", FrozenNames.CASE_PARK_PREFIX)
 
     @Test

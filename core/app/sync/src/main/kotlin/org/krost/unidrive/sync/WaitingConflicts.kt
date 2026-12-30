@@ -30,7 +30,7 @@ internal class WaitingConflicts(
         dryRun: Boolean,
     ): List<SyncAction> {
         left.set(0)
-        if (direction == SyncDirection.BIDIRECTIONAL && !refresh) return kept
+        if (direction == SyncDirection.BIDIRECTIONAL && !refresh && plan.size == kept.size) return kept
         val waiting = kept.filterIsInstance<SyncAction.Conflict>().filterNot(settles)
         val now = if (waiting.isEmpty()) kept else kept - waiting.toSet()
         val done = if (refresh) now.filterNotTo(HashSet()) { it is SyncAction.Conflict } else now.toHashSet()
@@ -58,17 +58,21 @@ internal class WaitingConflicts(
     }
 
     // A delete is delivered once. Another item may have taken the path, and its row must not get the mark.
-    private fun rememberDelete(
+    fun rememberDelete(
         action: SyncAction,
         delivered: Map<String, CloudItem>,
     ) {
-        if (action !is SyncAction.Conflict && action !is SyncAction.CreateRemoteFolder && action !is SyncAction.DeleteLocal) return
-        val row = db.getEntry(action.path)?.takeIf { it.remoteId != null } ?: return
-        val item = (action as? SyncAction.Conflict)?.remoteItem ?: delivered[row.remotePath ?: row.path] ?: return
+        when (action) {
+            is SyncAction.Conflict, is SyncAction.CreateRemoteFolder, is SyncAction.DeleteLocal, is SyncAction.RemoveEntry -> Unit
+            else -> return
+        }
+        val own = (action as? SyncAction.DeleteLocal)?.remoteId?.takeIf { it.isNotEmpty() }?.let(db::getEntryByRemoteId)
+        val row = (own ?: db.getEntry(action.path))?.takeIf { it.remoteId != null } ?: return
+        val item = (action as? SyncAction.Conflict)?.remoteItem ?: delivered[row.remotePath ?: row.path] ?: delivered[action.path] ?: return
         if (!item.deleted || isTombstoneOfOtherItem(item, row)) return
         // last_writer_wins compares this time again when the conflict is settled.
         if (action is SyncAction.Conflict && item.modified != null) db.upsertEntry(row.copy(remoteModified = item.modified))
-        if (db.pendingLocalMarkAt(row.path)?.let(PendingLocal::base) != PendingLocal.DELETE) db.setPendingLocal(row.path, PendingLocal.untried(PendingLocal.DELETE))
+        db.oweDelete(row)
     }
 
     // The merge has marked a file already, unless the conflict came up later, from a write the provider refused.
@@ -117,9 +121,4 @@ internal class WaitingConflicts(
         const val WAITING = "WAITING"
         private const val COUNT = "waiting"
     }
-}
-
-/** The item is in the cloud: a delete that an earlier pass left must not be made up for. */
-internal fun StateDatabase.clearDeleteMark(path: String) {
-    if (pendingLocalMarkAt(path)?.let(PendingLocal::base) == PendingLocal.DELETE) clearPendingLocal(path)
 }

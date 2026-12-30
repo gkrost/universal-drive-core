@@ -267,7 +267,12 @@ open class SyncEngine(
         ExcludePatterns.accepted(
             (SyncConfig.DEFAULT_EXCLUDE_PATTERNS + excludePatterns).distinct(),
         )
-    private val plannedMoves by lazy { PlannedMoves(db, placeholder, syncRoot) }
+    private val plannedMoves by lazy { PlannedMoves(db, syncRoot) }
+    private val unfinishedMoves by lazy { UnfinishedMoves(db, { NameKey.of(it, caseFolds) }, maxPendingAttempts, reporter::onWarning) }
+    internal val localMoves by lazy {
+        val disk = LocalMoveDisk(placeholder, syncRoot, { from, to, move -> withEchoSuppression(from) { withEchoSuppression(to, move) } }, ::keepOccupantAside)
+        LocalMoves(LocalMoveRows(db, disk::isPresent), disk, MovePlaces { NameKey.of(it, caseFolds) }, unfinishedMoves)
+    }
     private val uploadOnlyNames by lazy { UploadOnlyNames(db, syncRoot, ::remoteItemIfPresent, ::moveInCloud, ::recordMoveRemote, reporter::onWarning) }
     private val waitingConflicts by lazy { WaitingConflicts(db, conflictLog, syncDirection, { item, path -> entryFromCloudItem(item, path, isHydrated = false) }, reporter::onWarning) }
     internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
@@ -459,6 +464,7 @@ open class SyncEngine(
     ).also { r ->
         r.foldCase = caseFolds
         r.unappliedRemoteChanges.maxPendingAttempts = maxPendingAttempts
+        r.unappliedRemoteChanges.isUnfinished = { unfinishedMoves.holds(it) }
         // archive#660: the mirror's ignore rules, applied wherever the exclude patterns are.
         if (mirrorRules != null) r.isIgnored = ::ignoredByRules
         // archive#503: the local names the last scan refused as an NFC clash, asked by the reconciler's folder walk
@@ -802,12 +808,24 @@ open class SyncEngine(
         }
     }
 
-    private fun finishPlannedMoves(scope: List<String>): Boolean {
-        plannedMoves.held = isSyncRootEffectivelyEmpty()
-        if (plannedMoves.held) return false
-        return plannedMoves.finish({ reconciler.unappliedRemoteChanges.skip(it, scope) }) { from, to, move ->
-            withEchoSuppression(from) { withEchoSuppression(to, move) }
-        }
+    private suspend fun leavesLocalMovesOpen(
+        scope: List<String>,
+        dryRun: Boolean,
+    ): Boolean {
+        unfinishedMoves.clear()
+        val upload = syncDirection == SyncDirection.UPLOAD
+        if (!dryRun) plannedMoves.held = isSyncRootEffectivelyEmpty()
+        val mode = if (upload) LocalMoves.Mode.PARKED_ONLY else LocalMoves.Mode.ALL
+        if (!dryRun && !plannedMoves.held) localMoves.run(mode) { reconciler.unappliedRemoteChanges.skip(it, scope) }
+        val renamed = upload && uploadOnlyNames.restore({ keepsCloudName(it, scope) }, reconciler.unappliedRemoteChanges::rowItem.takeIf { dryRun })
+        return renamed || !unfinishedMoves.isEmpty
+    }
+
+    private fun leftWaiting(action: SyncAction): Boolean {
+        if (!unfinishedMoves.waits(action)) return false
+        unfinishedMoves.remember(action)
+        waitingConflicts.rememberDelete(action, passRemoteChanges)
+        return true
     }
 
     private fun keepsCloudName(
@@ -1015,12 +1033,7 @@ open class SyncEngine(
         } else {
             java.nio.file.Files.createDirectories(syncRoot)
         }
-        val movesLeft =
-            if (syncDirection == SyncDirection.UPLOAD) {
-                uploadOnlyNames.restore({ keepsCloudName(it, runScope) }, reconciler.unappliedRemoteChanges::rowItem.takeIf { dryRun })
-            } else {
-                !dryRun && finishPlannedMoves(runScope)
-            }
+        val movesLeft = leavesLocalMovesOpen(runScope, dryRun)
 
         applyScopeTransition()
 
@@ -1288,6 +1301,7 @@ open class SyncEngine(
 
         var actions = if (syncDirection == SyncDirection.BIDIRECTIONAL) allActions else allActions.filter { syncDirection.applies(it, propagateDeletes) }
         if (syncDirection == SyncDirection.UPLOAD) actions = uploadOnlyNames.withoutWaiting(actions) { keepsCloudName(it, runScope) }
+        actions = unfinishedMoves.withoutWaiting(actions)
         actions = waitingConflicts.leaveFrom(allActions, actions, allRemoteChanges, { syncDirection.settles(it, cloudWins(it, localFileOf(it))) }, skipTransfers, dryRun)
 
         // UD-201: pass both pre-filter (reconciler verdict) and post-filter
@@ -1499,6 +1513,10 @@ open class SyncEngine(
                     }
                     val action = head
                     val label = actionLabel(action)
+                    if (action !is SyncAction.MoveLocal && leftWaiting(action)) {
+                        idx++
+                        continue
+                    }
                     // #742 finding 5: the needs-bytes check of the plan ran before Pass 1. A placeholder whose local file
                     // changed since then and that has to download now goes to Pass 2 as well, paced and permitted.
                     if (action is SyncAction.CreatePlaceholder && movesBytesInPassTwo(action)) {
@@ -1578,16 +1596,7 @@ open class SyncEngine(
                         reporter.onWarning("Failed: ${action.path} - ${e.message}")
                         logFailure(action, e)
                         rememberUnappliedRemoteChange(action)
-                        // UD-248: previously, hitting 3 consecutive action failures
-                        // threw ProviderException which tore down the whole pass and
-                        // made the watch loop restart syncOnce (re-enumerating the
-                        // entire remote tree — expensive for 22k-file profiles).
-                        // Now we skip the failing action and continue with the rest.
-                        // The watch loop's own cycle-failure backoff handles the
-                        // truly-broken case (every action fails → next cycle delays
-                        // longer). Catastrophic outage still trips at
-                        // CONSECUTIVE_SYNC_FAILURE_HARD_CAP, far above the 3-in-a-row
-                        // threshold that was firing on transient provider 500s.
+                        // UD-248: a failing action is skipped and the pass goes on; only an outage (CONSECUTIVE_SYNC_FAILURE_HARD_CAP) stops it.
                         if (consecutiveFailures >= CONSECUTIVE_SYNC_FAILURE_HARD_CAP) {
                             LogPath.error(
                                 log, "Stopping sync pass: {} consecutive action failures " +
@@ -1656,11 +1665,8 @@ open class SyncEngine(
                 // coroutines, not 200 000. The loop waits for a free worker before it hands over the next one.
                 val workers = BoundedLauncher(this, perProviderConcurrency)
                 for (action in transferActions) {
-                    // Streaming-gather executor may have already dispatched
-                    // this transfer mid-scan; skip the second dispatch so we
-                    // don't redo the API round-trip or hit a Windows
-                    // file-locked-by-prior-write race.
-                    if (action.path in executedPaths) continue
+                    // The streaming gather may have run this transfer already.
+                    if (action.path in executedPaths || leftWaiting(action)) continue
                     when (action) {
                         is SyncAction.DownloadContent, is SyncAction.Upload, in bytesInPassTwo -> {
                             workers.launch {
@@ -1744,9 +1750,7 @@ open class SyncEngine(
         // until the divergence clears or drops back under the cap. (DeleteRemote re-derives
         // from the local scan every cycle regardless, so it is unaffected either way.)
         //
-        // A failed DeleteLocal, MoveLocal, or folder CreatePlaceholder is not a reason to hold
-        // the cursor. The row keeps a pending_local mark and the next reconcile retries that one
-        // action. deferDeletes stays the only hold.
+        // A failed DeleteLocal, MoveLocal or folder CreatePlaceholder does not hold the cursor: the row's pending_local mark brings it back.
         if (deferDeletes) {
             log.warn("#108: holding delta cursor this cycle (deletes deferred); tombstones replay next sync")
         } else {
@@ -4684,7 +4688,11 @@ open class SyncEngine(
                 }
             val previous = db.pendingLocalMarkAt(path)
             val attempt = if (previous != null && PendingLocal.base(previous) == mark) PendingLocal.attempts(previous) + 1 else 1
-            if (attempt == maxPendingAttempts) LogPath.warn(log, "{} failed {} times; it is not retried again", LogPath.hashed(action.path), attempt)
+            if (action is SyncAction.MoveLocal) {
+                unfinishedMoves.failedInPlan(action.remoteItem.id, action.remoteItem.isFolder, attempt, action.fromPath, action.path)
+            } else if (attempt == maxPendingAttempts) {
+                LogPath.warn(log, "{} failed {} times; it is not retried again", LogPath.hashed(action.path), attempt)
+            }
             if (!db.setPendingLocal(path, PendingLocal.withAttempts(mark, attempt))) {
                 LogPath.warn(log, "Could not mark {} for a later retry: no alive row", LogPath.hashed(action.path))
             }
