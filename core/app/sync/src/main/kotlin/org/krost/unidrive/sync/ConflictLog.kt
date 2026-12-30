@@ -3,6 +3,7 @@ package org.krost.unidrive.sync
 import kotlinx.serialization.Serializable
 import org.krost.unidrive.io.NameLimit
 import org.krost.unidrive.io.engineRelative
+import org.krost.unidrive.sync.model.ChangeState
 import kotlinx.serialization.json.Json
 import java.nio.channels.Channels
 import java.nio.file.Files
@@ -207,6 +208,7 @@ open class ConflictLog(
     fun restore(
         entry: Entry,
         syncRoot: Path,
+        onKept: (Entry) -> Unit = {},
     ): Path {
         val backupName =
             entry.backupFile
@@ -223,7 +225,9 @@ open class ConflictLog(
             "Conflict path does not stay under the sync root: ${entry.path}"
         }
         Files.createDirectories(target.parent)
-        Files.copy(backupPath, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        placeKeepingCurrent(backupPath, target) {
+            onKept(record(entry.path, ChangeState.MODIFIED.name, ChangeState.UNCHANGED.name, "RESTORE", target))
+        }
         return target
     }
 
