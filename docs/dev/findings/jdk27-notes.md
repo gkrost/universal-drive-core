@@ -72,11 +72,14 @@ The compile toolchain and the bytecode target stay at **25** (`jvmToolchain(25)`
 because jlink produces an image of its own version (`core/app/cli/build.gradle.kts:89-97`).
 Kotlin is 2.5.0 (`core/gradle/libs.versions.toml:2`).
 
-CI: the `check-runtime-jdk` leg runs the whole `check` gate with Gradle and the test JVMs on
-Zulu 27 (`./gradlew check -PunidriveTestJvm=27`, `.github/workflows/build.yml:353-376`) — a
-runtime regression surfaces there, not in a packaged build. The `runtime-image` job builds the
-image on `ubuntu-24.04` and `windows-2025` from the Zulu 27 toolchain and boots the packaged
-launcher against it (`build.yml:422-464`). All other CI legs and the local default are JDK 25;
+CI: once a day on main, `.github/workflows/nightly.yml` runs the whole `check` gate with Gradle and
+the test JVMs on Zulu 27 (`check-runtime-jdk`, `-PunidriveTestJvm=27`), and `runtime-image` builds
+the image on `ubuntu-24.04` and `windows-2025` from the Zulu 27 toolchain and boots the packaged
+launcher against it. A runtime regression surfaces there within a day, not on the pull request that
+brings it: `build.yml` has the same two jobs, but skips them on every event while the repository
+variable `SECONDARY_CHECKS` is `off` (since 2026-11-17, #1721). A red night of these jobs blocks a
+release tag (the rule is in `release.yml`'s header), and `release.yml` boots the release jar once on
+Zulu 27 before it stages it. All other CI legs and the local default are JDK 25;
 JDK 21 appears nowhere anymore (#456 item 1).
 
 The image (`:app:cli:runtimeImage`, `core/app/cli/build.gradle.kts:344-434`):
@@ -108,7 +111,8 @@ Runtime flags and caches (the launcher templates `dist/launcher/unidrive.sh.tmpl
   pick the AOT cache when it exists and fall back to the auto-created archive; the Linux
   launcher implements the fallback only (`dist/launcher/unidrive.sh.tmpl:142-144`). JDK 27
   refuses both caches in one JVM, so exactly one applies; a deploy that replaces the jar deletes
-  the stale archives in the same step (`dist/install.sh:178`). (#619, arming conditions #572.)
+  the stale archives in the same step (`dist/install.sh`). The installer then fills the archive
+  from a throwaway mount daemon, which loads more classes than a one-shot command (#1720). (#619, arming conditions #572.)
 - `-XX:G1PeriodicGCInterval=300000` on the daemon command only (`DaemonAutospawn.kt:57`,
   `dist/launcher/unidrive.sh.tmpl:112`, `dist/launcher/unidrive.ps1.tmpl:123`) — the idle heap
   return of #1189, off the CLI one-shots as finding 8 proposed.
@@ -149,9 +153,10 @@ same change as the build.
 | JFR redaction rides the Java-27-only flag | `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonAutospawn.kt` | `-XX:FlightRecorderOptions=redact-key=+*pass*` |
 | Provider TLS rides OkHttp and JSSE, no Ktor CIO | `core/gradle/libs.versions.toml` | `ktor-client-okhttp` |
 | Kotlin is 2.5.0 | `core/gradle/libs.versions.toml` | `kotlin = "2.5.0"` |
-| CI runs the gate on the runtime JDK 27 | `.github/workflows/build.yml` | `-PunidriveTestJvm=27` |
-| CI sets up the Zulu 27 runtime JDK | `.github/workflows/build.yml` | `java-version: '27'` |
-| CI builds and boots the packaged image | `.github/workflows/build.yml` | `:app:cli:runtimeImage --no-daemon` |
+| The nightly runs the gate on the runtime JDK 27 | `.github/workflows/nightly.yml` | `-PunidriveTestJvm=27` |
+| The nightly sets up the Zulu 27 runtime JDK | `.github/workflows/nightly.yml` | `java-version: '27'` |
+| The nightly builds and boots the packaged image | `.github/workflows/nightly.yml` | `:app:cli:runtimeImage --no-daemon` |
+| The release boots its jar on the runtime JDK 27 | `.github/workflows/release.yml` | `Boot the release jar on the runtime JDK` |
 | The shell launcher refuses a Java below 25 before the flags ride along | `dist/launcher/unidrive.sh.tmpl` | `-lt 25` |
 | The Windows launcher refuses a Java below 25 | `dist/launcher/unidrive.ps1.tmpl` | `-lt 25` |
 | The shell launcher falls back to an auto-created CDS archive | `dist/launcher/unidrive.sh.tmpl` | `-XX:+AutoCreateSharedArchive` |

@@ -15,6 +15,8 @@
 #   the_publish_job_still_waits_in_the_release_environment
 #   the_tagging_checklist_lists_the_waiting_runs_and_the_cancel_same_day_rule
 #   the_workflow_header_names_its_test_suite
+#   the_release_jar_boots_on_the_runtime_jdk_before_it_is_staged
+#   the_release_gate_says_a_red_jdk27_night_blocks_the_tag
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -139,6 +141,23 @@ finish
 
 begin "the_workflow_header_names_its_test_suite"
 have "$whole" 'bash scripts/release/test-release-workflow.sh'
+finish
+
+# --- the shipped runtime is tested before a tag and before the jar is staged (#1721) --------------------------------
+
+begin "the_release_jar_boots_on_the_runtime_jdk_before_it_is_staged"
+before_staging=${build%%'- name: Stage release artefacts'*}
+boot=${before_staging##*'- name: Set up runtime JDK'}
+have "$build" '- name: Set up runtime JDK'
+have "$boot" "java-version: '27'"
+have "$boot" '- name: Boot the release jar on the runtime JDK'
+havent "$boot" 'continue-on-error'
+havent "$boot" 'gradlew'                       # the Gradle steps stay on JDK 25, before the switch
+finish
+
+begin "the_release_gate_says_a_red_jdk27_night_blocks_the_tag"
+have "$whole" 'a red JDK 27 night blocks the tag'
+have "$whole" 'gh run list --workflow nightly.yml'
 finish
 
 echo "$pass passed, $fail failed"

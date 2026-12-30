@@ -91,7 +91,7 @@ What the provider does:
 - **Retry-After** is honoured header-first, then JSON-body fallback (`error.retryAfterSeconds`), which is read for downloads and `$batch` answers only. Per-request cap 5 attempts / 5 min single backoff / 15 min cumulative. Download-only flake budget: 3 attempts × 2 s × 2ⁿ for mid-stream Azure-CDN drops.
 - **Idempotency**: GET / PUT (simple+session) / DELETE are replay-safe. The content PUT, upload-session creation and DELETE carry `If-Match` when the engine supplies a plan-time eTag; `move` guards with the eTag of the item it fetches just before the PATCH, which narrows the race window but does not close the engine's stale-view window.
 - **HTML-body guard**: download path rejects 200 + `text/html` responses (captive-portal / login-page CDN payloads).
-- **Streaming**: `prepareGet().execute { bodyAsChannel() }` through fixed buffers (512 KiB at most); download memory is constant regardless of file size.
+- **Streaming**: `prepareGet().execute { bodyAsChannel() }` through fixed buffers (256 KiB at most); download memory is constant regardless of file size.
 
 ## Vendor limits and signals
 

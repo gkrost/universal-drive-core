@@ -3,7 +3,7 @@
 > Names of the two private repositories are written as placeholders: `<dist-repo>` is the packaging and release
 > repository, `<infra-repo>` the hosting infrastructure repository.
 
-> Status: partly implemented. The signed jar is published with each GitHub release (v0.0.3, v0.0.5, v0.0.6). The apt, dnf, AUR and tarball channels, the signed repositories and the install smoke are not published yet (the site's install page says so); the packaging work is in the private `<dist-repo>`. No open issue in this repository tracks the packaging channels.
+> Status: partly implemented. The signed jar is published with each GitHub release. The apt, dnf, AUR and tarball channels, the signed repositories and the install smoke are not published yet (the site's install page says so); the packaging work is in the private `<dist-repo>`. No open issue in this repository tracks the packaging channels.
 >
 > Scope: how UniDrive ships to end users on Linux. Covers the new `<dist-repo>`
 > repository, release coordination across three repos, the four MVP distribution

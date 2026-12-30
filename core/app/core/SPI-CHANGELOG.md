@@ -7,6 +7,21 @@ not listed here; that is the contract level in [`docs/dev/specs/unidrive-daemon-
 
 ## Unreleased
 
+### A byte-rate cap per direction (#1445)
+
+No change for a provider or a decorator. For a host that embeds the engine:
+
+| Constructor | Before | Now |
+|---|---|---|
+| `SyncEngine`, `EngineCoreHost` | `maxBandwidthKbps: Int? = null` | `bandwidthLimits: BandwidthLimits = BandwidthLimits()` |
+
+`BandwidthLimits(sharedKib, downloadKib, uploadKib)` is in `:app:engine-core` (package `org.krost.unidrive.sync`), in KiB/s; null
+is not set, 0 or below is no cap, and a direction without its own value draws from the shared budget.
+
+Migration: `maxBandwidthKbps = n` becomes `bandwidthLimits = BandwidthLimits(sharedKib = n)`, the same single budget for both
+directions as before. A call with the old argument name no longer compiles; rebuild against the new modules, also where the call
+relied on the default.
+
 ### A move can name the version it moves (#1623)
 
 | Member | Before | Now |
