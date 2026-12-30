@@ -473,10 +473,10 @@ data class SyncConfig(
          *  5. `~/.config/unidrive/` as the cross-platform fallback.
          *
          * The MSIX angle: Claude Desktop and other MSIX-packaged hosts
-         * redirect `%APPDATA%` reads/writes to a per-package overlay
-         * (memory: project_msix_sandbox.md). A subprocess spawned from such
-         * a host sees a different on-disk file at the same nominal path
-         * than a native PowerShell does. Setting `UNIDRIVE_CONFIG_DIR` to a
+         * redirect `%APPDATA%` reads/writes to a per-package overlay.
+         * A subprocess spawned from such a host sees a different on-disk
+         * file at the same nominal path than a native PowerShell does.
+         * Setting `UNIDRIVE_CONFIG_DIR` to a
          * non-`%APPDATA%` path (or letting `~/.config/unidrive/` win)
          * makes both views converge on the same file.
          */

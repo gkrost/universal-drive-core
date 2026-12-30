@@ -27,8 +27,7 @@ import java.util.concurrent.atomic.AtomicInteger
 // unchanged ancestors. Callers must drop the item and signal
 // `complete = false` upstream rather than silently rooting it at
 // `/` (the prior silent-empty fallback produced ~84k duplicate
-// `remote_id` rows in user state.db). See
-// docs/audits/internxt-phantom-investigation.md.
+// `remote_id` rows in user state.db).
 internal fun buildFolderPath(
     uuid: String,
     folderMap: Map<String, InternxtFolder>,

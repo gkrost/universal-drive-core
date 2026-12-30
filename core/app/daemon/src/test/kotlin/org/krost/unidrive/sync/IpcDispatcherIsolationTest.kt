@@ -23,7 +23,7 @@ import kotlin.test.fail
 import org.krost.unidrive.testing.TestScratch
 
 /**
- * Protects the invariants from `docs/superpowers/specs/ipc-transport-dispatcher-isolation-design.md`.
+ * Protects the invariants from `docs/dev/specs/ipc-transport-dispatcher-isolation-design.md`.
  *
  * If any of these tests are deleted or loosened, the corresponding invariant
  * silently regresses and the Phase 2 IPC write-timeout bug returns under

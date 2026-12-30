@@ -11,8 +11,7 @@ import java.util.UUID
  * TWO profiles (`--from` + `--to`). Without an explicit seed the
  * `runBlocking(MDCContext()) { ... }` snapshot in CLI/MCP relocate handlers
  * captures an empty `profile`/`scan` and every downstream log line renders
- * `[<sha>] [*] [-------]` (132 k unfilterable lines on the 2026-04-29 baseline,
- * see `docs/dev/log-feedback-loop-proposal.md`).
+ * `[<sha>] [*] [-------]` (132 k unfilterable lines on the 2026-04-29 baseline).
  *
  * Used by `org.krost.unidrive.cli.RelocateCommand.run()`.
  *

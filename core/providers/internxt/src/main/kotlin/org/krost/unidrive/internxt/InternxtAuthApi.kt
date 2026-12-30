@@ -15,8 +15,7 @@ import org.krost.unidrive.internxt.model.InternxtCredentials
  * concurrently for distinct profile token paths. Concurrent invocations
  * against the SAME tokenPath race on credential persistence — don't.
  *
- * See docs/superpowers/specs/2026-05-13-internxt-android-auth-flow-design.md
- * for the exception contract.
+ * Throws what [AuthService.authenticate] throws.
  */
 suspend fun authenticateInternxt(
     config: InternxtConfig,

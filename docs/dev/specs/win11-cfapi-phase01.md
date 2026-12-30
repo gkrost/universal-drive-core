@@ -1,6 +1,6 @@
 # Spec — Windows 11 CfAPI mount: Phase 0 + Phase 1 (implementation)
 
-Companion to the plan `docs/dev/plans/win11-cfapi-mount.md`. This is the implementation-level breakdown of the first two phases (de-risk + read-only mount). Phases 2–4 (writeback, shell UX, packaging) are sketched in the plan and specced later.
+Companion to a plan that is not in this repository. This is the implementation-level breakdown of the first two phases (de-risk + read-only mount). Phases 2–4 (writeback, shell UX, packaging) are sketched in the plan and specced later.
 
 **Status:** historical plan, built outside this repository: the Windows client is developed in its own repository (the decisions below were settled that way: a sibling repository, unpackaged registration first). The read tier and writeback of new and changed files shipped there (`docs/adr/multi-platform.md`); master tracking was #21 (closed). `docs/dev/plans/win11-cfapi-mount.md` is not in this repository. **Prereq decisions (from the plan §6.3):** a sibling repo for the Windows client vs in-tree `windows/`; unpackaged `CfRegisterSyncRoot` for Phase 1 (defer MSIX); lifecycle shape = client-is-the-Service.
 

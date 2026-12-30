@@ -15,8 +15,6 @@ import kotlin.test.assertTrue
  * changed leaf may be absent. `buildFolderPath` returns null in that case
  * and callers drop the item + signal complete=false. The earlier silent-
  * empty fallback produced ~84k duplicate remote_id rows in user state.db.
- *
- * Investigation: docs/audits/internxt-phantom-investigation.md.
  */
 class InternxtProvider_DeltaPathResolutionTest {
     private val rootUuid = "root-uuid"
