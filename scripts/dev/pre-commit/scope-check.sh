@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# scope-check.sh — pre-commit hook that enforces commit-scope discipline.
+# scope-check.sh — commit-msg hook that enforces commit-scope discipline.
 #
 # Parses the commit subject's type + scope (e.g. "chore(deps)",
-# "fix(UD-228)", "docs(backlog)") and asserts the staged file set matches
-# a per-type whitelist. Flags accidental bundling of unrelated changes
-# that pollute git blame / bisect and break ticket traceability.
+# "docs(handover)") and asserts the staged file set matches a per-type
+# whitelist. Flags accidental bundling of unrelated changes that pollute
+# git blame / bisect.
 #
 # Invoked automatically after `scripts/dev/pre-commit/install.sh`.
 # Bypass with `git commit --no-verify` for deliberate cross-cutting
 # commits.
-#
-# See UD-728 for the motivating incidents. Policy lives in
-# docs/dev/CODE-STYLE.md §9.
 
 set -euo pipefail
 
@@ -39,8 +36,8 @@ fi
 # Parse "type(scope): subject".
 CONV_RE='^([a-z]+)\(([^)]+)\): '
 if [[ ! "$SUBJECT" =~ $CONV_RE ]]; then
-  # Not a Conventional Commit — not our problem here (UD-714 covers the
-  # policy). Let it through; CI will flag format violations elsewhere.
+  # Not a Conventional Commit: this hook checks scope only, so let it
+  # through.
   exit 0
 fi
 
@@ -100,24 +97,13 @@ case "$TYPE($SCOPE)" in
       '*/settings.gradle.kts')"
     [[ -n "$UNEXPECTED" ]] && fail "gradle dependency files only" "$UNEXPECTED"
     ;;
-  "docs(backlog)")
-    UNEXPECTED="$(filter_unexpected "$STAGED" \
-      'BACKLOG.md')"
-    [[ -n "$UNEXPECTED" ]] && fail "BACKLOG.md only" "$UNEXPECTED"
-    ;;
   "docs(handover)")
     UNEXPECTED="$(filter_unexpected "$STAGED" \
       'handover.md')"
     [[ -n "$UNEXPECTED" ]] && fail "handover.md only" "$UNEXPECTED"
     ;;
   *)
-    # fix(UD-###), feat(UD-###), refactor(UD-###), etc. — verify at least
-    # one staged path overlaps the ticket's code_refs when the scope
-    # contains a UD-### id. If it doesn't, warn but do not block
-    # (code_refs drift is common enough that blocking would cost more
-    # than it buys).
-    # The ticket ids (UD-###) and docs/backlog/ are gone: the backlog lives in GitHub issues (BACKLOG.md is an index).
-    # Nothing to cross-check here any more.
+    # Every other type(scope) has no whitelist.
     :
     ;;
 esac
