@@ -7,11 +7,12 @@ import kotlin.test.assertTrue
 /**
  * The docs side of the runtime audits (gkrost/unidrive-cli#1028 item 17): `docs/dev/findings/jdk27-notes.md` collects
  * what the audits of 2026-11-07 found about JDK 27 (#444, its addendum #456, index #446), what the build does on 27,
- * and what is open. Three invariants:
+ * and what is open. Four invariants:
  * - the notes exist and cite the two audits by number;
  * - every build-state claim the notes pin to a file holds against that file (a drift guard: when a pinned claim stops
  *   holding, the notes are updated in the same change as the build);
- * - the notes carry the three required sections (what the audits found / what the build does on 27 / what is open).
+ * - the notes carry the three required sections (what the audits found / what the build does on 27 / what is open);
+ * - the nightly's JDK 27 jobs run and count every night: a pinned literal also holds in a job that is always skipped (#1721).
  */
 class Jdk27NotesDocTest {
     private val repoRoot = File("../../..").canonicalFile
@@ -53,6 +54,19 @@ class Jdk27NotesDocTest {
                 null
             }
         assertTrue(broken.isEmpty(), "every pinned claim holds:\n${broken.joinToString("\n")}")
+    }
+
+    @Test
+    fun the_nightly_jdk27_jobs_have_no_condition_and_can_turn_the_night_red() {
+        val nightly = File(repoRoot, ".github/workflows/nightly.yml").readText()
+        for ((job, literal) in listOf("check-runtime-jdk" to "-PunidriveTestJvm=27", "runtime-image" to ":app:cli:runtimeImage")) {
+            assertTrue(nightly.contains("\n  $job:\n"), "nightly.yml has the job $job")
+            val lines = nightly.substringAfter("\n  $job:\n").lines().takeWhile { it.isBlank() || it.startsWith("    ") }
+            assertTrue(lines.any { literal in it }, "$job runs `$literal`")
+            for (key in listOf("if:", "needs:", "continue-on-error:")) {
+                assertTrue(lines.none { it.startsWith("    $key") }, "$job carries no job-level `$key`")
+            }
+        }
     }
 
     @Test
