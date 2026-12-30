@@ -4,6 +4,8 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.contentLength
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.krost.unidrive.QuickXorHash
 import org.krost.unidrive.RemoteIncompleteDownloadException
 import org.krost.unidrive.http.RangeAnswer
@@ -83,7 +85,7 @@ internal suspend fun writeOneDriveBody(
         val expected = item.file?.hashes?.quickXorHash
         // Only a resumed body is checked whole. The kept prefix is replayed before the append (while offset is still the
         // prefix) and the rest is hashed as it streams, so the check reads the prefix once, not the whole file again.
-        val hash = if (resumedFrom > 0L && expected != null) prefixHash(partial) else null
+        val hash = if (resumedFrom > 0L && expected != null) withContext(Dispatchers.IO) { prefixHash(partial) } else null
         val gauge = slowRedial?.gauge(item, item.size - resumedFrom, resumable = redialAllowed).also { pace = it }
         val onChunk: ((ByteArray, Int) -> Unit)? =
             if (hash == null && gauge == null) {
@@ -105,7 +107,7 @@ internal suspend fun writeOneDriveBody(
             throw IOException("The resumed $what does not match the item's quickXorHash; the kept prefix is dropped, the retry starts from zero")
         }
         gauge?.completed()
-        partial.commit(destination)
+        withContext(Dispatchers.IO) { partial.commit(destination) }
         return written
     } finally {
         pace?.close() // a body that ended any other way no longer counts as an open stream
