@@ -9,6 +9,7 @@ import org.krost.unidrive.engine.NameKey
 import org.krost.unidrive.engine.TrashNamespace
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.sync.audit.AuditLog
+import org.krost.unidrive.sync.audit.asSink
 import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -60,7 +61,7 @@ class MountCoreHostTest {
         mountCoreHost(
             provider, db, root, providerId = "internxt", cacheKey = "profile", cacheRoot = base.resolve("cache"), syncPaths = scope, standingScope = scope,
             excludePatterns = listOf("/keepLocal/**"), mountIgnore = IgnoreSettings(accountRules = listOf("build/")), verifyIntegrity = true, maxBandwidthKbps = 64,
-            maxConcurrentTransfersOverride = 1, maxConcurrentLargeDownloadsOverride = 1, trashNamespace = trash, backupsNamespace = backups, uploadInFlight = inFlight, auditLog = auditLog,
+            maxConcurrentTransfersOverride = 1, maxConcurrentLargeDownloadsOverride = 1, trashNamespace = trash, backupsNamespace = backups, uploadInFlight = inFlight, auditLog = auditLog?.asSink(),
         )
 
     /** [read] of both hosts, which must agree; the common answer. */

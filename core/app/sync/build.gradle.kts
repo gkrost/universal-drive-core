@@ -1,9 +1,6 @@
 plugins {
     kotlin("jvm")
     kotlin("plugin.serialization")
-    // The engine test fakes (FakeCloudProvider) are shared with the mount front-end's tests in
-    // :app:hydration, which build their SyncEngine host on them.
-    `java-test-fixtures`
 }
 
 kotlin {
@@ -30,18 +27,10 @@ dependencies {
     implementation(libs.slf4j.api)
     testImplementation(libs.logback.classic)
 
-    // FakeCloudProvider implements the provider SPI and suspends (delay).
-    testFixturesApi(project(":app:core"))
-    // FakeCloudProvider makes its scratch with TestScratch, which deletes it at JVM exit (#790).
-    testFixturesImplementation(testFixtures(project(":app:core")))
-    // The content hash a hash-capable fake answers is the engine's own HashVerifier, so the two cannot disagree.
-    testFixturesImplementation(project(":app:engine-core"))
-    testFixturesImplementation(libs.kotlinx.coroutines.core)
-
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
-    // The ignore tests that stay (they drive SyncEngine and Reconciler) share the engine's
-    // in-memory IgnoreFileSource fixture (#265 E1 moved the ignore package to :app:engine-core).
+    // The shared fakes: FakeCloudProvider, and the in-memory IgnoreFileSource for the ignore tests that stay (they
+    // drive SyncEngine and Reconciler; #265 E1 moved the ignore package to :app:engine-core).
     testImplementation(testFixtures(project(":app:engine-core")))
 }
 

@@ -44,6 +44,7 @@ import org.krost.unidrive.engine.idIndex
 import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
 import org.krost.unidrive.nameAndStatus
+import org.krost.unidrive.sync.audit.asSink
 import org.krost.unidrive.sync.model.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files

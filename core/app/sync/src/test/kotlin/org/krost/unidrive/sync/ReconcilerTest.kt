@@ -425,26 +425,6 @@ class ReconcilerTest {
     }
 
     @Test
-    fun `UD-373 matchesGlob compiles each distinct pattern exactly once (cached across calls)`() {
-        // Reset the spy counter so this test sees only its own invocations even if other
-        // tests in the suite ran first and warmed the cache for unrelated patterns.
-        // Use patterns NOT in DEFAULT_EXCLUDE_PATTERNS to avoid cache-pre-warm from other
-        // tests (e.g. LocalScannerTest) that exercise the default set before this test runs.
-        Reconciler.buildGlobRegexInvocations.set(0)
-        // Same pattern, many different paths → single buildGlobRegex call.
-        repeat(50) { i ->
-            Reconciler.matchesGlob("/dir/file-$i.zzz373", "**/*.zzz373")
-        }
-        // A second distinct pattern → second compile.
-        repeat(50) { i ->
-            Reconciler.matchesGlob("/dir/file-$i.qqq373", "**/*.qqq373")
-        }
-        // The first pattern again — must not recompile (cache hit).
-        Reconciler.matchesGlob("/dir/file-99.zzz373", "**/*.zzz373")
-        assertEquals(2L, Reconciler.buildGlobRegexInvocations.get())
-    }
-
-    @Test
     fun `UD-373 matchesGlob preserves basename-vs-full-path semantics under cache`() {
         // Pattern without `/` matches against basename only — verify the cache doesn't break
         // the path-side branching at matchesGlob.

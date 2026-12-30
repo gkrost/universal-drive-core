@@ -491,7 +491,7 @@ class DaemonRuntime(
                         db!!,
                         serveScope,
                         mirror = host.mirror,
-                        mountClientConnected = { profileMode == ProfileMode.MOUNT },
+                        mountProfile = { profileMode == ProfileMode.MOUNT },
                         // A reset keeps the rows of uploads still under way (same hook the enumeration's reap uses).
                         uploadInFlight = { path -> hydration?.hasUploadSlot(path) ?: false },
                         paused = { pause.isPaused },

@@ -72,6 +72,7 @@
     <ID>CommentOverPrivateProperty:StateRewrite.kt$StateRewrite$/** A file is rewritten when more than this share of its pages is free. */ private const val FREE_SHARE = 0.25</ID>
     <ID>CommentOverPrivateProperty:TelemetryStore.kt$TelemetryStore.Companion$/** Columns the transfers table gained after its first shape (see [addMissingTransferColumns]). */ private val ADDED_TRANSFER_COLUMNS = listOf("max_attempts" to "INTEGER", "next_try_at_ms" to "INTEGER", "source" to "TEXT", "operation" to "TEXT", "report_error_fingerprint" to "TEXT", "report_count" to "INTEGER", "report_first_paths" to "TEXT", "space_reason" to "TEXT")</ID>
     <ID>CommentOverPrivateProperty:TombstonePurge.kt$/** * gkrost/unidrive-cli#863: the retention of tombstones. A `DELETED` row is the engine's record that it removed or reaped an * item; nothing ever read it again after the lagging-listing window, so an emptied account left 296,681 of them in a 177 MB * state.db. A purge removes the ones last synced before a cutoff, and only those no pending operation still names. It * touches rows of `sync_entries` in the profile's own state.db and nothing else: no cloud call, no local file, no other table. */ private val log = LoggerFactory.getLogger("org.krost.unidrive.sync.TombstonePurge")</ID>
+    <ID>ComplexCondition:ExcludeGlob.kt$c == '\n' || c == '\r' || c == '\u0085' || c == ' ' || c == ' '</ID>
     <ID>ComplexCondition:GlobPattern.kt$GlobPattern.Companion$t in r[0]..r[1] || (ignoreCase &amp;&amp; isLower(t) &amp;&amp; upper(t) in r[0]..r[1])</ID>
     <ID>ComplexCondition:IsoInstants.kt$IsoInstants$s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':'</ID>
     <ID>ComplexCondition:IsoInstants.kt$IsoInstants$year &lt; 0 || month !in 1..12 || day &lt; 1 || hour !in 0..23 || minute !in 0..59 || second !in 0..59</ID>
@@ -84,6 +85,7 @@
     <ID>LongMethod:RemoteGather.kt$RemoteGather$suspend fun gather( readOnly: Boolean = false, progress: EnumerationTracker? = null, changes: MutableMap&lt;String, CloudItem&gt; = mutableMapOf(), ): Map&lt;String, CloudItem&gt;</ID>
     <ID>LongMethod:StateDatabase.kt$StateDatabase$@Synchronized private fun createTables()</ID>
     <ID>LongParameterList:MountWiring.kt$MountWiring$( val provider: CloudProvider, val db: StateDatabase, val guard: RemoteOperationGuard, val gather: RemoteGather, val enumeration: RemoteEnumeration, // The hydration-cache file of a logical path (the layout belongs to the host: the mirror's // Reconciler and the enumeration's reap read the same paths). val cachePathOf: (path: String) -&gt; Path, val options: Options, // UD-113: the audit log of mutations, or null when none is configured. val auditLog: AuditSink?, // Byte progress of an upload, (path, transferred, total), for the host's progress reporter. val onTransferProgress: (path: String, transferred: Long, total: Long) -&gt; Unit, // archive#301: whether a hydration upload of the path is queued or in flight. Late-bound in the CLI // (the hydration layer is built after the engine); the same lambda guards the enumeration's reap. val uploadInFlight: (path: String) -&gt; Boolean, // The host's logger, so the moved log lines keep their logger name. val log: Logger, )</ID>
+    <ID>NestedBlockDepth:ExcludeGlob.kt$ExcludeGlob$private fun fastGlob(p: String): ((String) -&gt; Boolean)?</ID>
     <ID>NestedBlockDepth:GlobPattern.kt$GlobPattern$private fun automaton( text: ByteArray, from: Int, to: Int, ): Boolean</ID>
     <ID>NestedBlockDepth:GlobPattern.kt$GlobPattern.Companion$private fun bracket( p: ByteArray, start: Int, ignoreCase: Boolean, ): Pair&lt;BooleanArray, Int&gt;?</ID>
     <ID>NestedBlockDepth:GlobPattern.kt$GlobPattern.Companion$private fun tokenize( p: ByteArray, ignoreCase: Boolean, ): List&lt;Pair&lt;Int, BooleanArray&gt;&gt;?</ID>
@@ -100,6 +102,7 @@
     <ID>TooGenericExceptionCaught:StateDatabase.kt$StateDatabase$e: Throwable</ID>
     <ID>TooGenericExceptionCaught:StateDatabase.kt$StateDatabase.Companion$e: Exception</ID>
     <ID>TooGenericExceptionCaught:TelemetryStore.kt$TelemetryStore$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:XdgUserDirs.kt$e: Exception</ID>
     <ID>TooManyFunctions:EnumerationTracker.kt$EnumerationTracker</ID>
     <ID>TooManyFunctions:GlobPattern.kt$GlobPattern$Companion</ID>
     <ID>TooManyFunctions:RemoteGather.kt$RemoteGather</ID>

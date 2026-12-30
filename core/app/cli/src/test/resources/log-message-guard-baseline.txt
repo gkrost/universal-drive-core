@@ -19,10 +19,10 @@ app/engine-core/src/main/kotlin/org/krost/unidrive/telemetry/BatchingWriter.kt|l
 app/cli/src/main/kotlin/org/krost/unidrive/cli/CoroutineDebug.kt|log.warn("could not install the coroutine debug probes; dumps are unavailable: {}", it.message)
 app/cli/src/main/kotlin/org/krost/unidrive/cli/CoroutineDebug.kt|log.warn("coroutine dump failed: {}", e.message)
 app/cli/src/main/kotlin/org/krost/unidrive/cli/MetricsRpcHandler.kt|log.warn("metrics.query: the metrics file cannot be read ({}: {})", e.javaClass.simpleName, e.message)
-app/sync/src/main/kotlin/org/krost/unidrive/sync/XdgUserDirs.kt|getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/XdgUserDirs.kt|getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
 
 # The message quotes only the exclude pattern, which the same line already shows.
-app/sync/src/main/kotlin/org/krost/unidrive/sync/ExcludePatterns.kt|log.warn("Invalid exclude pattern '{}', skipping: {}", pattern, failure.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ExcludePatterns.kt|log.warn("Invalid exclude pattern '{}', skipping: {}", pattern, failure.message)
 
 # The message is built in the Internxt code from a stream name, folder uuid, route, field names, a decoder class and an HTTP status, never from a response body.
 providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.info("{}; the poll falls back to the offset listing", e.message)

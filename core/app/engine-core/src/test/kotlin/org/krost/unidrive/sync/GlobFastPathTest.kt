@@ -9,7 +9,7 @@ import kotlin.test.assertTrue
 // regex answers, for every default pattern and the shapes users write, on awkward paths too.
 class GlobFastPathTest {
     private val patterns: List<String> =
-        SyncConfig.DEFAULT_EXCLUDE_PATTERNS +
+        DefaultExcludePatterns.PATTERNS +
             listOf(
                 "*.log", "_INBOX/*.txt", "docs/**", "/docs/**", "a/b/**", "**/node_modules/**", "**/build", "**/*", "*", "**", "**/**",
                 "**/*.tar.gz", "**/foo?.txt", "**/[x].txt", "**/(a)", "**/a*b", "**/*a*", "**/a**b", "**/.cache/**", "**/c*/**", "**/?/**",
@@ -46,8 +46,8 @@ class GlobFastPathTest {
         var matched = 0
         for (path in awkward + randomPaths(30_000)) {
             for (pattern in patterns) {
-                val expected = Reconciler.matchesGlobRegex(path, pattern)
-                assertEquals(expected, Reconciler.matchesGlob(path, pattern), "path '$path' against '$pattern'")
+                val expected = ExcludeGlob.matchesRegex(path, pattern)
+                assertEquals(expected, ExcludeGlob.matches(path, pattern), "path '$path' against '$pattern'")
                 compared++
                 if (expected) matched++
             }
@@ -60,10 +60,10 @@ class GlobFastPathTest {
     fun `the default excludes still exclude what they are for`() {
         val excluded = listOf("/.git/config", "/a/.git", "/a/b/.svn/x", "/x/.DS_Store", "/y/Thumbs.db", "/z/~\$doc.docx", "/f/g.part", "/.unidrive-trash/x")
         for (path in excluded) {
-            assertTrue(SyncConfig.DEFAULT_EXCLUDE_PATTERNS.any { Reconciler.matchesGlob(path, it) }, "$path is excluded")
+            assertTrue(DefaultExcludePatterns.PATTERNS.any { ExcludeGlob.matches(path, it) }, "$path is excluded")
         }
         for (path in listOf("/a/.github/x", "/docs/readme.md", "/photos/a.jpg")) {
-            assertTrue(SyncConfig.DEFAULT_EXCLUDE_PATTERNS.none { Reconciler.matchesGlob(path, it) }, "$path is not excluded")
+            assertTrue(DefaultExcludePatterns.PATTERNS.none { ExcludeGlob.matches(path, it) }, "$path is not excluded")
         }
     }
 }
