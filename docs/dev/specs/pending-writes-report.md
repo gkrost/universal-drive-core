@@ -34,6 +34,7 @@ Without `--json`, `status --pending` keeps its human report (pending downloads a
 | `failed` | how many of `count` failed an earlier attempt |
 | `kept_local` | rows the exclude patterns, ignore rules or the standing scope keep here for good: never uploaded, not counted in `count` |
 | `gone` | rows whose local file is gone: nothing can upload them, not counted in `count` |
+| `conflicts` | mirror profiles: files changed here and in the cloud that a one-way sync left for a normal sync, not counted in `count`; always 0 for a mount |
 
 `count` is the rule `profile remove` gates on, so a client and the CLI never disagree.
 

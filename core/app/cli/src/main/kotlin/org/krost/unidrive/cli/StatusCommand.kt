@@ -244,16 +244,15 @@ class StatusCommand : Callable<Int> {
             db.initialize()
             // The daemon's rule behind `uploads.pending`: a row the exclude patterns or ignore rules keep here is never uploaded.
             val keepsLocal = PendingGate.keepsLocal(parent.configBaseDir(), profile.name, db)
-            // #841 (#749-8): one pass in steps of rows, not every row as an object at once.
+            val changedOnBothSides = waitingConflictsOf(profile, db)
             db.scanAliveRowsOncePerPath { row ->
-                val entry = row.entry().takeUnless { it.isFolder } ?: return@scanAliveRowsOncePerPath
+                val entry = row.entry().takeUnless { it.isFolder || changedOnBothSides.add(it) } ?: return@scanAliveRowsOncePerPath
                 if (!entry.isHydrated) {
                     downloadsPending++
                     downloadBytes += entry.remoteSize
                     return@scanAliveRowsOncePerPath
                 }
                 if (!entry.isPendingUpload || keepsLocal(entry.path)) return@scanAliveRowsOncePerPath
-                // archive#136: hydrated rows use the whole UD-901 predicate (sparse partial-downloads went to downloads above).
                 val refusal = db.uploadRefusal(entry.path)
                 if (UploadRefusals.holds(refusal, entry.localMtime, entry.localSize)) {
                     refusedUploads += entry.path to UploadRefusals.reason(refusal, entry.localMtime, entry.localSize).orEmpty()
@@ -262,6 +261,7 @@ class StatusCommand : Callable<Int> {
                 uploadsPending++
                 uploadBytes += entry.localSize ?: 0L
             }
+            if (changedOnBothSides.count > 0) println("Changed here and in the cloud, waiting for a normal sync: ${changedOnBothSides.count} file(s)")
         } finally {
             db.close()
         }

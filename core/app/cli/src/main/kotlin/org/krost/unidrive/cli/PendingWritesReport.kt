@@ -7,10 +7,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.krost.unidrive.sync.JdbcStateDatabaseConnector
+import org.krost.unidrive.sync.ProfileInfo
+import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.StateDatabaseConnector
+import org.krost.unidrive.sync.WaitingConflictCount
 import org.krost.unidrive.sync.newerSchemaOf
 import org.krost.unidrive.sync.pendingSnapshot
+import org.krost.unidrive.sync.scanAliveRowsOncePerPath
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.SQLException
@@ -29,7 +33,7 @@ internal object PendingWritesReport {
     fun printFor(main: Main) {
         val profile = main.resolveCurrentProfile()
         val base = main.configBaseDir()
-        println(read(base, profile.name, profileLockHolder(base.resolve(profile.name))).toString())
+        println(read(base, profile.name, profileLockHolder(base.resolve(profile.name)), mirrorRoot = mirrorRootOf(profile)).toString())
     }
 
     fun read(
@@ -37,6 +41,7 @@ internal object PendingWritesReport {
         profile: String,
         holder: ProfileLockHolder,
         connector: StateDatabaseConnector = JdbcStateDatabaseConnector,
+        mirrorRoot: Path? = null,
     ): JsonObject {
         // A daemon is named, never raced: its own `daemon.status` (`uploads.pending`) is the live answer.
         if (holder == ProfileLockHolder.DAEMON) return answer(profile, "daemon_running", daemonRunning = true)
@@ -63,6 +68,7 @@ internal object PendingWritesReport {
                         put("failed", split.waiting.count { it.lastErrorAt != null })
                         put("kept_local", split.keptLocal.size)
                         put("gone", split.gone.size)
+                        put("conflicts", WaitingConflictCount(db, mirrorRoot).also { counted -> if (mirrorRoot != null) db.scanAliveRowsOncePerPath { counted.add(it.entry()) } }.count)
                     },
             )
         } catch (e: SQLException) {
@@ -101,3 +107,10 @@ internal object PendingWritesReport {
             put("not_tracked", JsonArray(listOf(JsonPrimitive("deletes"), JsonPrimitive("moves"))))
         }
 }
+
+private fun mirrorRootOf(profile: ProfileInfo): Path? = profile.syncRoot.takeIf { profile.mode == ProfileMode.MIRROR }
+
+internal fun waitingConflictsOf(
+    profile: ProfileInfo,
+    db: StateDatabase,
+) = WaitingConflictCount(db, mirrorRootOf(profile))
