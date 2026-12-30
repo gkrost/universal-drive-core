@@ -22,7 +22,8 @@ class S3LegacyRecordResumeTest {
             val fake = FakeS3()
             val local = TestScratch.file(dir, "big", ".bin").also { Files.write(it, ByteArray((5 * mib).toInt()) { i -> (i % 249).toByte() }) }
             fake.failures += Triple({ r: FakeS3.Request -> r.query["partNumber"] == "4" }, 400, "RequestTimeout")
-            assertFailsWith<S3Exception> { provider(fake).upload(local, "/big.bin") }
+            val onePartAtATime = provider(fake).also { it.overrideUploadConcurrency(1) }
+            assertFailsWith<S3Exception> { onePartAtATime.upload(local, "/big.bin") }
             assertEquals(1, fake.openUploads)
 
             // Turn the record the failed attempt left into the old format, as an upgraded profile has it.
