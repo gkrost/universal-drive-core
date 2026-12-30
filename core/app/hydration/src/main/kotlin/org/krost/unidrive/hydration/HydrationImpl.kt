@@ -1814,7 +1814,9 @@ class HydrationImpl(
 
     fun pendingUploadSplit(): PendingUploads.Split {
         val hasCopy = mount.pendingLocalCopyCheck(localCopyVerdicts)
-        return PendingUploads.split(stateDb.pendingUploadRows(), { skipsReplay(it) || refusedForTwin(it) }, hasCopy)
+        val rows = stateDb.pendingUploadRows()
+        val twins = rows.filter { it.nameBlock.refusesTwin() }.mapTo(HashSet()) { it.path }
+        return PendingUploads.split(rows, { skipsReplay(it) || it in twins }, hasCopy)
     }
 
     // #86: a `local:` row whose file is gone from the cache can never upload (nothing is left to send), so it is
@@ -2395,7 +2397,7 @@ class HydrationImpl(
         }
         for (row in pendingUploadSplit().waiting) {
             pendingPaths += PathNormalizer.nfc(row.path)
-            if (row.lastErrorAt != null) failed++ else if (stateDb.holdsSpaceDeferral(row.path)) deferred++
+            if (row.lastErrorAt != null) failed++ else if (row.holdsSpaceDeferral()) deferred++
             since(row.lastSynced.toEpochMilli())
         }
         // Slots without such a row: dirty overwrites. A slot of a row counted above adds nothing.
@@ -3601,7 +3603,9 @@ class HydrationImpl(
     }
 
     // A row the client refused for its twin (refuseName): not waiting for an upload, and never replayed while the refusal stands.
-    private fun refusedForTwin(path: String): Boolean = stateDb.nameBlock(path)?.reason == HydrationError.NAME_COLLIDES_TOKEN
+    private fun refusedForTwin(path: String): Boolean = stateDb.nameBlock(path).refusesTwin()
+
+    private fun StateDatabase.NameBlock?.refusesTwin(): Boolean = this?.reason == HydrationError.NAME_COLLIDES_TOKEN
 
     override suspend fun rename(
         oldPath: String,

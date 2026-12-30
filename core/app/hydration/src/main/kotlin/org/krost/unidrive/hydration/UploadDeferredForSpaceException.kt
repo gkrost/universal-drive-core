@@ -23,9 +23,9 @@ internal fun spaceDeferralOf(e: ProviderException): UploadDeferredForSpaceExcept
         else -> null
     }
 
-/** Whether the upload refusal recorded on [path] (`<mtime>|<size>|<retry at>|<reason>`) is a space deferral. */
-internal fun StateDatabase.holdsSpaceDeferral(path: String): Boolean =
-    uploadRefusal(path)?.split('|', limit = 4)?.getOrNull(3)?.let { HydrationError.SpaceDeferred.parse(it) } != null
+/** Whether the upload refusal recorded on the row (`<mtime>|<size>|<retry at>|<reason>`) is a space deferral. */
+internal fun StateDatabase.PendingUploadRow.holdsSpaceDeferral(): Boolean =
+    uploadRefusal?.split('|', limit = 4)?.getOrNull(3)?.let { HydrationError.SpaceDeferred.parse(it) } != null
 
 // #1073: the account-level hold of a full remote drive. The daemon arms it through the pause gate; the
 // hydration layer only reads the gate's state — the hold is the daemon's, the deferrals stay the rows' own.
