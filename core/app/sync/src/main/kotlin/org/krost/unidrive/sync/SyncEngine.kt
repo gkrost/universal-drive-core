@@ -2356,9 +2356,8 @@ open class SyncEngine(
                 // mirroring Pass 2's `this@coroutineScope.cancel()` shape.
                 val gatherScope = this
 
-                // Consumer: reconcile slices as they arrive. Forward safe-now
-                // transfer actions to the executor; the rest land in
-                // safeAccumulator for the engine's final Pass 1 / Pass 2 sweep.
+                // Consumer: reconcile slices as they arrive. Forward safe-now transfer actions to the executor;
+                // the rest land in safeAccumulator for the engine's final Pass 1 / Pass 2 sweep.
                 val consumerJob =
                     launch {
                         val movedFolders = HashSet<String>()
@@ -2374,10 +2373,11 @@ open class SyncEngine(
                                     pageSlice.stableRemoteTopLevelNames,
                                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
                                     landedRemoteId = buffer::landedIdAt,
+                                    onTaken = buffer.taken::put,
                                 )
                             val safeNow = buffer.classify(pageActions)
                             safeNow.filterTo(safeAccumulator) { accumulatedOnce.add(it) }
-                            for (action in streamableNow(safeNow, movedFolders)) {
+                            for (action in streamableNow(safeNow, movedFolders, buffer.taken)) {
                                 if (action is SyncAction.DownloadContent || action is SyncAction.Upload) {
                                     // archive#200(b): a NEW-local upload must NOT dispatch mid-gather —
                                     // enumeration completeness isn't known until scan-end. It stays in
@@ -2575,6 +2575,7 @@ open class SyncEngine(
         }
         authFailure.get()?.let { throw it }
         withdrawals.removeFinished(buffer, executedPaths, { db.getEntry(it) != null }) { Files.deleteIfExists(placeholder.resolveLocal(it)) }
+        withdrawals.repeatBelowTaken(buffer.taken.keys, executedPaths, ::dropStreamedCopy)
 
         if (allComplete) {
             db.completeScan(scanId)
@@ -2650,6 +2651,13 @@ open class SyncEngine(
 
         val deferred = buffer.drainDeferred()
         Triple(changes, safeAccumulator + deferred, resolvedLocal.get())
+    }
+
+    private fun dropStreamedCopy(path: String) {
+        val row = db.getEntry(path) ?: return
+        val local = placeholder.resolveLocal(path)
+        if (!editedSinceScan(local, row)) withEchoSuppression(path) { Files.deleteIfExists(local) }
+        db.deleteEntry(path)
     }
 
     // Internal for the placeholder-overwrite guard test (#768).

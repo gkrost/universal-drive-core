@@ -50,6 +50,9 @@ internal class StreamingReconcileBuffer {
     // per-page Upload would be silently dropped.
     private val remoteContentIds = mutableMapOf<String, String>()
 
+    /** #1768: path -> id of the item the cloud has there now, where the row is another item's; "" where a file's local move leaves. */
+    val taken = HashMap<String, String>()
+
     /**
      * Split a reconciler verdict into (safe-now, deferred). The safe-now
      * slice is returned for immediate dispatch; the deferred slice is
@@ -147,7 +150,7 @@ internal class StreamingReconcileBuffer {
     // landed. Other deferred actions at a landed path stay on the path rule. No landed
     // id, or a delete with no id, is kept.
     private fun droppedAsRecreate(action: SyncAction): Boolean {
-        val landedId = remoteContentIds[action.path] ?: return false
+        val landedId = remoteContentIds[action.path] ?: taken[action.path]?.takeIf { it.isNotEmpty() && action is SyncAction.DeleteLocal } ?: return false
         val delete = action as? SyncAction.DeleteLocal ?: return true
         val tombstoneId = delete.remoteId?.takeIf { it.isNotEmpty() } ?: return false
         return tombstoneId != landedId

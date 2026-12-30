@@ -541,6 +541,7 @@ class Reconciler(
         // file are written when the transfer ends, so a tombstone of that id must not read "no row, nothing on
         // disk" as an applied delete: the download lands afterwards and would stay.
         landedRemoteId: (String) -> String? = { null },
+        onTaken: (path: String, id: String) -> Unit = { _, _ -> },
     ): List<SyncAction> {
         // archive#115: alias context, using the stable full-scan top-level set when
         // provided by the streaming gather. Action paths stay real-local; the
@@ -552,7 +553,7 @@ class Reconciler(
             if (alias.isEmpty) pageRemote
             else pageRemote.entries.associate { (k, v) -> alias.remoteToLocal(k) to v }
 
-        return resolvePaths(pageRemoteLocal, pageRemoteLocal.keys, localChanges, syncPaths, alias, downloadOnly, landedRemoteId)
+        return resolvePaths(pageRemoteLocal, pageRemoteLocal.keys, localChanges, syncPaths, alias, downloadOnly, landedRemoteId, onTaken)
     }
 
     // Local changes no page carried, resolved once as "remote unchanged" (like [reconcile]) after all pages are in.
@@ -565,7 +566,7 @@ class Reconciler(
     ): List<SyncAction> {
         val localOnly = fullLocal.filterKeys { it !in carried }
         if (localOnly.isEmpty()) return emptyList()
-        return resolvePaths(emptyMap(), localOnly.keys, localOnly, syncPaths, alias, downloadOnly) { null }
+        return resolvePaths(emptyMap(), localOnly.keys, localOnly, syncPaths, alias, downloadOnly, { null })
     }
 
     private fun resolvePaths(
@@ -576,6 +577,7 @@ class Reconciler(
         alias: AliasContext,
         downloadOnly: Boolean,
         landedRemoteId: (String) -> String?,
+        onTaken: (path: String, id: String) -> Unit = { _, _ -> },
     ): List<SyncAction> {
         val pinRules = db.getPinRules()
         val actions = mutableListOf<SyncAction>()
@@ -594,6 +596,7 @@ class Reconciler(
             val remoteItem = pageRemoteLocal[path]
             val localState = localChanges[path] ?: ChangeState.UNCHANGED
             val entry = entryByPath[path]
+            if (remoteItem?.deleted == false && entry?.remoteId != null && entry.remoteId != remoteItem.id) onTaken(path, remoteItem.id)
 
             val remoteState =
                 when {
