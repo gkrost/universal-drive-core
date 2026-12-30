@@ -584,7 +584,13 @@ open class SyncEngine(
 
     private fun applyScopeTransition() = remoteGather.applyScopeTransition()
 
-    private fun promotePendingCursor() = remoteGather.promotePendingCursor()
+    private fun promotePendingCursor(applying: Boolean) {
+        if (!applying) {
+            remoteGather.promotePendingCursor()
+        } else if (!cursorState.promoteRefreshed() && cursorState.pendingCursor != cursorState.deltaCursor) {
+            log.info("Apply leaves the delta cursor where it is: the last refresh did not finish, so the next sync gets its changes again")
+        }
+    }
 
     private fun resolveItemPath(item: CloudItem): CloudItem? = remoteGather.resolveItemPath(item)
 
@@ -1306,7 +1312,7 @@ open class SyncEngine(
 
         if (actions.isEmpty()) {
             // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
-            promotePendingCursor()
+            promotePendingCursor(applying = skipRemoteGather)
             val duration = System.currentTimeMillis() - startTime
             reporter.onSyncComplete(0, 0, 0, duration)
             return
@@ -1362,7 +1368,7 @@ open class SyncEngine(
                     reporter.onActionProgress(index, actions.size, label, displayPath(action))
                 }
             // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
-            promotePendingCursor()
+            promotePendingCursor(applying = skipRemoteGather)
             val duration = System.currentTimeMillis() - startTime
             reporter.onSyncComplete(downloaded.get(), uploaded.get(), conflicts.get(), duration, counts)
             return
@@ -1629,6 +1635,7 @@ open class SyncEngine(
         // remain pending in the DB as remoteId=null / isHydrated=false rows. The
         // pending_cursor stays unpromoted so the next `apply` (or `sync`) finalises.
         if (skipTransfers) {
+            if (!deferDeletes) cursorState.confirmRefreshed()
             completeRefresh(actions, bytesInPassTwo, conflicts.get(), passOneFailures.get(), startTime)
             return
         }
@@ -1745,7 +1752,7 @@ open class SyncEngine(
         if (deferDeletes) {
             log.warn("#108: holding delta cursor this cycle (deletes deferred); tombstones replay next sync")
         } else {
-            promotePendingCursor()
+            promotePendingCursor(applying = skipRemoteGather)
         }
 
         // Reap remote directories emptied by this pass's file deletions (why, and how safely: [reapEmptyRemoteDirs]).

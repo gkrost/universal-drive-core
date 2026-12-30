@@ -93,11 +93,8 @@ class CursorState(
         stampFullScan()
     }
 
-    /**
-     * Moves the pending cursor to the delta cursor, unconditionally (archive#523), and stamps `last_full_scan` when the
-     * gather was complete. Absent completeness counts as complete here, and only the exact text `"true"` does otherwise:
-     * `"TRUE"` or any other text does not stamp. No pending cursor: nothing changes.
-     */
+    /** Moves the pending cursor, if any, to the delta cursor, unconditionally (archive#523), and stamps `last_full_scan` when
+     * the gather was complete: absent completeness counts as complete here, and else only the exact text `"true"` does. */
     fun promote() {
         val pendingCursor = db.getSyncState(PENDING_CURSOR) ?: return
         db.setSyncState(DELTA_CURSOR, pendingCursor)
@@ -107,10 +104,22 @@ class CursorState(
         }
     }
 
+    /** A `refresh` ran to its end: every change up to the pending cursor is in state.db, so `apply` may promote it (#1752). */
+    fun confirmRefreshed() = db.setSyncState(REFRESHED_CURSOR, pendingCursor.orEmpty())
+
+    /** [promote] for `apply`, which gathers nothing itself. False, and no change, for a cursor [confirmRefreshed] did not name. */
+    fun promoteRefreshed(): Boolean {
+        val refreshed = db.getSyncState(REFRESHED_CURSOR)
+        if (refreshed.isNullOrEmpty() || refreshed != pendingCursor) return false
+        promote()
+        return true
+    }
+
     private companion object {
         const val DELTA_CURSOR = "delta_cursor"
         const val PENDING_CURSOR = "pending_cursor"
         const val PENDING_CURSOR_COMPLETE = "pending_cursor_complete"
+        const val REFRESHED_CURSOR = "refreshed_cursor"
         const val LAST_GATHER_FULL = "last_gather_full"
         const val LAST_FULL_SCAN = "last_full_scan"
     }
