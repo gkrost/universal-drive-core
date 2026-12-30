@@ -150,7 +150,7 @@ open class ConflictLog(
             buildMap { for (path in paths) latestByPath[path]?.let { put(path, it) } }
         }
 
-    /** Reads the journal from its end, block by block, until [more] is false. A line that is no entry is passed over. */
+    // From the end of the journal, block by block, until [more] is false. A line that is no entry is passed over.
     private fun newestFirst(more: (Entry) -> Boolean) {
         if (!Files.exists(logFile)) return
         Files.newByteChannel(logFile).use { channel ->
@@ -160,17 +160,25 @@ open class ConflictLog(
                 val size = minOf(start, BLOCK_BYTES).toInt()
                 start -= size
                 val block = Channels.newInputStream(channel.position(start)).readNBytes(size)
-                val bytes = block + tail
-                var end = bytes.size
-                for (i in block.indices.reversed()) {
-                    if (bytes[i] != '\n'.code.toByte()) continue
-                    if (entryOf(bytes, i + 1, end)?.let(more) == false) return
-                    end = i
-                }
-                tail = bytes.copyOf(end)
+                tail = linesFromEnd(block + tail, block.size, more) ?: return
             }
             entryOf(tail, 0, tail.size)?.let(more)
         }
+    }
+
+    // The bytes before the first line break, whose line starts in an earlier block; null once [more] is false.
+    private fun linesFromEnd(
+        bytes: ByteArray,
+        searched: Int,
+        more: (Entry) -> Boolean,
+    ): ByteArray? {
+        var end = bytes.size
+        for (i in searched - 1 downTo 0) {
+            if (bytes[i] != '\n'.code.toByte()) continue
+            if (entryOf(bytes, i + 1, end)?.let(more) == false) return null
+            end = i
+        }
+        return bytes.copyOf(end)
     }
 
     private fun entryOf(
