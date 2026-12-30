@@ -3,7 +3,9 @@ package org.krost.unidrive.sync
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.currentTransferMeter
+import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
+import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -97,7 +99,7 @@ class ConflictTransfersInPassTwoTest {
         runTest {
             val engine = engine()
             conflictPlanned(engine)
-            engine.bandwidth = BandwidthPacer(1L shl 40)
+            engine.bandwidth = BandwidthPacer(1L shl 40).let { BandwidthPacers(it, it) }
             val paced = mutableListOf<Boolean>()
             provider.duringDownload = { paced += currentTransferMeter() != null }
 
@@ -107,6 +109,18 @@ class ConflictTransfersInPassTwoTest {
             assertEquals(listOf(true), paced, "the conflict's download held a reservation on the shared budget")
             assertTrue(provider.uploadedPaths.any { it != "/doc.txt" }, "the kept local edit went up: ${provider.uploadedPaths}")
         }
+
+    @Test
+    fun `a conflict is paced as a transfer that can move both ways`() {
+        // #1445: the pass paces a conflict under BOTH, the slower of the two buckets — it has one meter and can
+        // download the cloud's version and upload the local one. An upload paces as UPLOAD, a download as DOWNLOAD.
+        assertEquals(
+            PacedDirection.BOTH,
+            directionOf(SyncAction.Conflict("/doc.txt", ChangeState.MODIFIED, ChangeState.MODIFIED, item("x", 1), ConflictPolicy.KEEP_BOTH)),
+        )
+        assertEquals(PacedDirection.UPLOAD, directionOf(SyncAction.Upload("/a.txt")))
+        assertEquals(PacedDirection.DOWNLOAD, directionOf(SyncAction.DownloadContent("/a.txt", item("x", 1))))
+    }
 
     private suspend fun manyConflictsPlanned(
         engine: SyncEngine,
@@ -224,7 +238,7 @@ class ConflictTransfersInPassTwoTest {
                             }
                         },
                 )
-            engine.bandwidth = BandwidthPacer(1L shl 40)
+            engine.bandwidth = BandwidthPacer(1L shl 40).let { BandwidthPacers(it, it) }
             val paced = mutableListOf<Boolean>()
             provider.duringDownload = { paced += currentTransferMeter() != null }
 

@@ -1,5 +1,8 @@
 package org.krost.unidrive.cli
 
+import org.krost.unidrive.sync.BandwidthLimits
+import org.krost.unidrive.sync.SyncConfig
+import org.krost.unidrive.sync.bandwidthLimits
 import picocli.CommandLine
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -8,8 +11,8 @@ import kotlin.test.assertNull
 
 /**
  * gkrost/unidrive-cli#715: `daemon run --max-bandwidth-kib N` caps the daemon's own transfers, per account, and falls back
- * to the config's `[general] max_bandwidth_kbps` (KiB/s as well) when it is not given. The parse is picocli's (parseArgs, so
- * run() never fires); the fallback is [effectiveBandwidthKib].
+ * to the config's keys (KiB/s as well) when it is not given. The parse is picocli's (parseArgs, so
+ * run() never fires); the fallback is [bandwidthLimits].
  */
 class DaemonBandwidthFlagTest {
     private fun parseDaemonRun(vararg args: String): DaemonRunCommand {
@@ -31,29 +34,32 @@ class DaemonBandwidthFlagTest {
         assertNull(parseDaemonRun("work").maxBandwidthKib)
     }
 
+    private fun limits(
+        flag: Int?,
+        general: String,
+        own: String = "",
+    ) = SyncConfig.parse("[general]\n$general\n[providers.work]\ntype = \"localfs\"\nmode = \"mount\"\n$own\n", "work").bandwidthLimits("work", flag)
+
     @Test
-    fun `the flag wins over the config's general key`() {
-        assertEquals(100, effectiveBandwidthKib(flag = 100, general = 2048))
+    fun `the flag wins over the config's keys, for both directions`() {
+        val keys = "max_bandwidth_kbps = 2048\nmax_download_kbps = 4096"
+        assertEquals(BandwidthLimits(100), limits(flag = 100, general = keys, own = "max_upload_kbps = 50"))
     }
 
     @Test
-    fun `without the flag the config's general key applies`() {
-        assertEquals(2048, effectiveBandwidthKib(flag = null, general = 2048))
+    fun `without the flag the config's keys apply`() {
+        assertEquals(BandwidthLimits(2048), limits(flag = null, general = "max_bandwidth_kbps = 2048"))
+        assertEquals(BandwidthLimits(2048, downloadKib = 4096), limits(flag = null, general = "max_bandwidth_kbps = 2048\nmax_download_kbps = 4096"))
     }
 
     @Test
-    fun `no flag and no key means no cap`() {
-        assertNull(effectiveBandwidthKib(flag = null, general = null))
+    fun `a flag of 0 lifts the config's caps for this account`() {
+        val lifted = limits(flag = 0, general = "max_bandwidth_kbps = 2048\nmax_upload_kbps = 64")
+        assertEquals(listOf(null, null, null), listOf(lifted.shared, lifted.download, lifted.upload))
     }
 
     @Test
-    fun `a flag of 0 lifts the config's cap for this account`() {
-        assertNull(effectiveBandwidthKib(flag = 0, general = 2048))
-    }
-
-    @Test
-    fun `a key of 0 or below is no cap, not a crash at start`() {
-        assertNull(effectiveBandwidthKib(flag = null, general = 0))
-        assertNull(effectiveBandwidthKib(flag = null, general = -5))
+    fun `a shared key of 0 or below is no cap, not a crash at start`() {
+        for (value in listOf(0, -5)) assertNull(limits(flag = null, general = "max_bandwidth_kbps = $value").download)
     }
 }

@@ -35,6 +35,7 @@ import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.Os
 import org.krost.unidrive.ipc.DaemonStatusReply
 import org.krost.unidrive.ipc.StateRows
+import org.krost.unidrive.sync.BandwidthLimits
 import org.krost.unidrive.sync.DEFAULT_TOMBSTONE_RETENTION_DAYS
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcServer
@@ -174,9 +175,7 @@ class DaemonRuntime(
     // archive#578: the --upload-concurrency flag's override of the profile's upload_concurrency
     // key; null leaves the key in force. Applied to the provider right after construction.
     private val uploadConcurrencyOverride: Int? = null,
-    // gkrost/unidrive-cli#715: the byte-rate cap of the mount's transfers in KiB/s (`daemon run --max-bandwidth-kib`, else the
-    // config's `max_bandwidth_kbps`), one bucket for the downloads and the uploads; null = none. daemon.status `bandwidth_limit_kib`.
-    private val maxBandwidthKib: Int? = null,
+    private val bandwidthLimits: BandwidthLimits = BandwidthLimits(),
     // gkrost/unidrive-cli#72: how long a stop waits for the uploads that are transferring before it cancels them
     // (HydrationImpl.UPLOAD_DRAIN_MS); a seam for tests, which need no ten-second waits.
     private val uploadDrainMs: Long = HydrationImpl.UPLOAD_DRAIN_MS,
@@ -877,8 +876,8 @@ class DaemonRuntime(
                         uploadBudget = mount.transferBudgetSize,
                         maxClients = server.maxClients,
                         maxRequestBytes = IpcServer.MAX_REQUEST_BYTES,
-                        // gkrost/unidrive-cli#715: the byte-rate cap in KiB/s, explicit null when none. Additive; an engine without it omits it.
-                        bandwidthLimitKib = maxBandwidthKib,
+                        // #715, #1445: the byte-rate caps in KiB/s, explicit null when none: the shared budget's, then what each direction runs at.
+                        bandwidthLimitKib = bandwidthLimits.shared, downloadLimitKib = bandwidthLimits.download, uploadLimitKib = bandwidthLimits.upload,
                         // gkrost/unidrive-cli#508: the cold downloads' no-progress limit in seconds and its source (default, config).
                         downloadStallTimeout = downloadStallTimeoutJson(downloadStallTimeout),
                         // ipc (gkrost/unidrive-cli#460): the requests each verb's handler served since the daemon started, so a
@@ -1050,7 +1049,7 @@ class DaemonRuntime(
         if (profileMode == ProfileMode.MOUNT) {
             val core = mountCoreHost(
                 provider, db!!, syncRoot = syncRoot, providerId = providerType, cacheKey = profileName, syncPaths = syncPaths, standingScope = syncPaths, excludePatterns = excludePatterns,
-                mountIgnore = ignoreSettings, verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts, maxBandwidthKbps = maxBandwidthKib,
+                mountIgnore = ignoreSettings, verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts, bandwidthLimits = bandwidthLimits,
                 maxConcurrentTransfersOverride = maxConcurrentTransfersOverride, maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride, bulkReapGuard = deleteGuards.bulkReapGuard,
                 trashNamespace = trash, viewNamespaces = viewNamespaces, backupsNamespace = backups, viewInvalidationSink = viewSink, uploadInFlight = hydrationLink::hasUploadSlot,
             )
@@ -1058,7 +1057,7 @@ class DaemonRuntime(
         }
         val engine = SyncEngine(
             provider, db!!, syncRoot = syncRoot, cacheKey = profileName, syncPaths = syncPaths, maxDeletePercentage = deleteGuards.maxDeletePercentage, maxDeleteAbsolute = deleteGuards.maxDeleteAbsolute, maxDeletePerSubtreePercent = deleteGuards.maxDeletePerSubtreePercent, maxDeleteMajority = deleteGuards.maxDeleteMajority, ignoreTopLevelGuard = deleteGuards.ignoreTopLevelGuard, bulkReapGuard = deleteGuards.bulkReapGuard,
-            providerId = providerType, verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts, maxBandwidthKbps = maxBandwidthKib,
+            providerId = providerType, verifyIntegrity = verifyIntegrity, maxPendingAttempts = maxPendingAttempts, bandwidthLimits = bandwidthLimits,
             maxConcurrentTransfersOverride = maxConcurrentTransfersOverride, maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
             standingScope = syncPaths, excludePatterns = excludePatterns, trashNamespace = trash, viewNamespaces = viewNamespaces, backupsNamespace = backups,
             mirrorIgnore = ignoreSettings, uploadInFlight = hydrationLink::hasUploadSlot, viewInvalidationSink = viewSink,
@@ -1199,8 +1198,8 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate; 38: #1319's quota.refresh; 39: #968's hydration.set_times and #1324's daemon.log_level and daemon.diag, shared with #1413 item 1).
-        const val IPC_CONTRACT_LEVEL: Int = 39
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate; 38: #1319's quota.refresh; 39: #968's hydration.set_times and #1324's daemon.log_level and daemon.diag, shared with #1413 item 1; 40: #1445's download_limit_kib and upload_limit_kib).
+        const val IPC_CONTRACT_LEVEL: Int = 40
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

@@ -284,6 +284,8 @@ class IpcContractLevelTest {
                     // #850 at level 39 too (owner decision 2026-12-20): `versions.list {path, id}` (read class) and `versions.restore
                     // {path, version_id, id}` (admin, presence-destructive), listed where the provider keeps versions of its own.
                     setOf("verb:versions.list", "capability:versions.list", "verb:versions.restore", "capability:versions.restore"),
+                // 40 (#1445): the byte-rate cap each direction runs at, its own or the shared one.
+                setOf("field:daemon.status.download_limit_kib", "field:daemon.status.upload_limit_kib"),
             )
     }
 }

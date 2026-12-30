@@ -93,6 +93,23 @@ class ProfileListEffectiveSettingsTest {
     }
 
     @Test
+    fun `each direction's byte-rate cap is the profile's own, else general's, else the shared one`() {
+        val profiles =
+            listed(
+                "[general]\nmax_bandwidth_kbps = 100\nmax_download_kbps = 200\n\n" +
+                    profile("inherits", "localfs") +
+                    profile("own", "localfs", "max_download_kbps = 0\nmax_upload_kbps = 30"),
+            )
+
+        fun caps(name: String) = listOf("max_download_kbps", "max_download_kbps_effective", "max_upload_kbps", "max_upload_kbps_effective").map { profiles.getValue(name).text(it) }
+        assertEquals(listOf("null", "200", "null", "100"), caps("inherits"))
+        assertEquals(listOf("0", "0", "30", "30"), caps("own"), "0 is no cap")
+        assertEquals("0", listed(profile("plain", "localfs")).getValue("plain").text("max_upload_kbps_effective"))
+        // The daemon refuses to start on a negative value, so nothing runs at it.
+        assertEquals(JsonNull, listed(profile("bad", "localfs", "max_upload_kbps = -1")).getValue("bad").getValue("max_upload_kbps_effective"))
+    }
+
+    @Test
     fun `what cannot be known is null`() {
         val profiles =
             listed(profile("odd", "nosuchprovider") + profile("bad", "localfs", "max_concurrent_transfers = 0"))

@@ -438,6 +438,7 @@ class ProfileListCommand : Callable<Int> {
                 "xtra_name_encryption_acknowledged, xtra_name_encryption_available, xtra_name_disclaimer_version, " +
                 "require_presence (the profile's own value), require_presence_effective (own, else [general], else off), " +
                 "max_concurrent_transfers, max_concurrent_transfers_effective (what runs), max_concurrent_transfers_cap (the provider's audited cap), " +
+                "max_download_kbps, max_download_kbps_effective, max_upload_kbps, max_upload_kbps_effective (own, else [general], else [general].max_bandwidth_kbps; 0 = no cap), " +
                 "verify_integrity, verify_integrity_effective (own, else [general], else off), auth}]}. " +
                 "Read-only; unknown values are null, never a made-up default (honor_gitignore, ignore_rules and " +
                 "shared_view, recents_view, recents_limit and favorites_view report their effective default, false, [], true, true, 50 and true, when unset).",

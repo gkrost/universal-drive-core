@@ -20,6 +20,7 @@ import org.krost.unidrive.sync.tombstoneRetentionDays
 import org.krost.unidrive.sync.maxConcurrentLargeDownloadsOverride
 import org.krost.unidrive.sync.maxConcurrentTransfersOverride
 import org.krost.unidrive.sync.maxPendingAttempts
+import org.krost.unidrive.sync.bandwidthLimits
 import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.uploadQueueDepth
 import picocli.CommandLine.Command
@@ -51,16 +52,6 @@ class DaemonCommand : Runnable {
 }
 
 // ── daemon run ───────────────────────────────────────────────────────────────
-
-/**
- * gkrost/unidrive-cli#715: the byte-rate cap a daemon runs with, in KiB/s: the `--max-bandwidth-kib` flag when given, else
- * the config's `[general] max_bandwidth_kbps` (the same unit, KiB/s). Null = no cap: no value, or a value of 0 or below
- * (`--max-bandwidth-kib 0` lifts a cap the config sets, for this account only).
- */
-internal fun effectiveBandwidthKib(
-    flag: Int?,
-    general: Int?,
-): Int? = (flag ?: general)?.takeIf { it > 0 }
 
 /**
  * issue#796: the vault's start state, resolved once before the credential health reads it: the
@@ -191,14 +182,14 @@ class DaemonRunCommand : Runnable {
     var uploadConcurrency: Int? = null
 
     // gkrost/unidrive-cli#715: the byte-rate cap of this account's mount transfers, overriding the config's
-    // [general] max_bandwidth_kbps for this daemon only, the way --upload-concurrency overrides upload_concurrency.
+    // bandwidth keys for this daemon only, the way --upload-concurrency overrides upload_concurrency.
     @Option(
         names = ["--max-bandwidth-kib"],
         paramLabel = "<KiB/s>",
         description = [
             "Cap the combined rate of this daemon's transfers (hydration downloads and uploads, one shared budget) " +
-                "at <KiB/s> kibibytes per second; 0 = no cap. Wins over [general] max_bandwidth_kbps. " +
-                "Default: max_bandwidth_kbps, else no cap.",
+                "at <KiB/s> kibibytes per second; 0 = no cap. Wins over the config's max_bandwidth_kbps, max_download_kbps and " +
+                "max_upload_kbps, for both directions. Default: those keys, else no cap.",
         ],
     )
     var maxBandwidthKib: Int? = null
@@ -286,7 +277,7 @@ class DaemonRunCommand : Runnable {
             // archive#578: the --upload-concurrency flag's override of the profile's upload_concurrency key;
             // null leaves the key in force. Applied to the provider right after construction.
             uploadConcurrencyOverride = uploadConcurrency,
-            maxBandwidthKib = effectiveBandwidthKib(maxBandwidthKib, config.maxBandwidthKbps),
+            bandwidthLimits = config.bandwidthLimits(profile.name, flag = maxBandwidthKib),
             // issue#796: the vault seam — the verbs and the `vault-unlock:v1` capability exist when
             // vault.enc exists; the gate starts locked exactly on a locked start.
         ).apply { scopeConfig = { scope -> ScopeConfig.writeScope(parent.configBaseDir().resolve("config.toml"), profile.name, scope) }; presence = presenceSettings(parent, profile) } // #860: sync_path, as `scope set`; #798, #1553: require_presence

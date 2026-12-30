@@ -2,7 +2,7 @@ package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
-import org.krost.unidrive.sync.BandwidthPacer
+import org.krost.unidrive.sync.BandwidthLimits
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.HashVerifier
@@ -56,8 +56,7 @@ class EngineCoreHost(
     private val verifyIntegrity: Boolean = false,
     // The provider TYPE, for the audited transfer caps (ProviderRegistry) and the log lines.
     private val providerId: String = "",
-    // The engine-level byte-rate cap (config `max_bandwidth_kbps`), null = uncapped.
-    private val maxBandwidthKbps: Int? = null,
+    private val bandwidthLimits: BandwidthLimits = BandwidthLimits(),
     // The profile's configured transfer budget (key `max_concurrent_transfers`), narrowed to the audited cap.
     private val maxConcurrentTransfersOverride: Int? = null,
     private val maxConcurrentLargeDownloadsOverride: Int? = null,
@@ -233,7 +232,7 @@ class EngineCoreHost(
                 ),
             matchesGlob = matchesGlob,
             ignore = effectiveIgnore,
-            bandwidth = maxBandwidthKbps?.let { BandwidthPacer(it.toLong() * 1024) },
+            bandwidth = bandwidthLimits.pacers(),
             trash = trashNamespace,
             backups = backupsNamespace,
             views = viewNamespaces,

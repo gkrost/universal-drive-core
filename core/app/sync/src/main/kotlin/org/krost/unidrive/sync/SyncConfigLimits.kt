@@ -124,6 +124,41 @@ fun verifyIntegrityEffective(
     general: Boolean?,
 ): Boolean = own ?: general ?: false
 
+/** `max_download_kbps` and `max_upload_kbps` (KiB/s; 0 = no cap) as one section sets them. */
+data class DirectionKbps(
+    val download: Int? = null,
+    val upload: Int? = null,
+)
+
+internal fun directionKbps(
+    section: String,
+    download: Int?,
+    upload: Int?,
+): DirectionKbps {
+    for ((key, value) in listOf("max_download_kbps" to download, "max_upload_kbps" to upload)) {
+        if (value != null && value < 0) throw ConfigValueException("$section $key = $value: must be 0 (no cap) or more.")
+    }
+    return DirectionKbps(download, upload)
+}
+
+/** The byte-rate caps of a profile (#1445): a direction's own key wins, the profile's over `[general]`'s, then the [shared] budget. */
+fun bandwidthLimitsOf(
+    shared: Int?,
+    general: DirectionKbps,
+    own: DirectionKbps,
+): BandwidthLimits = BandwidthLimits(shared, own.download ?: general.download, own.upload ?: general.upload)
+
+/** [bandwidthLimitsOf] this profile. A [flag] (`--max-bandwidth-kib`) replaces every key: one budget for both directions, 0 = none. */
+fun SyncConfig.bandwidthLimits(
+    profileName: String,
+    flag: Int? = null,
+): BandwidthLimits =
+    if (flag != null) {
+        BandwidthLimits(flag)
+    } else {
+        bandwidthLimitsOf(maxBandwidthKbps, directionKbps, providers[profileName]?.directionKbps ?: DirectionKbps())
+    }
+
 /** issue#72: an out-of-range daemon-limit key is refused naming the section, key and range (the CLI exits 78). */
 internal fun validateDaemonLimit(
     profile: String,

@@ -12,15 +12,15 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * #1495 (follow-up of #1429, #1323 row 3): `profile set` stores `verify_integrity`, `max_pending_attempts` and
- * `max_concurrent_large_downloads`, and the commands that build an engine must hand them over. The engine writes one
+ * #1495 (follow-up of #1429, #1323 row 3): `profile set` stores `verify_integrity`, `max_pending_attempts`,
+ * `max_concurrent_large_downloads` and the two byte-rate caps (#1445), and the commands that build an engine must hand them over. The engine writes one
  * INFO line with the values it was built with (`engine settings: ...`), so these tests start the real commands in a
- * forked JVM, over a local-folder profile with all three set to non-default values, and read that line from the log:
+ * forked JVM, over a local-folder profile with all of them set to non-default values, and read that line from the log:
  * a command that stops passing one of them shows the default there and fails here.
  *
  * - `sync`: SyncCommand builds the engine from the configuration. It takes no cap on large downloads (the cap bounds the
  *   hydration downloads of a daemon, which a one-shot sync does not run), so that value reads `default` there.
- * - `daemon run`: DaemonCommand hands the three values to DaemonRuntime, which builds the engine.
+ * - `daemon run`: DaemonCommand hands the values to DaemonRuntime, which builds the engine.
  *
  * The forks log to their standard output through a logback file of this test (the shipped one writes to the operator's
  * own log folder); HOME, LOCALAPPDATA and the temp folder are scratch folders too, so nothing of the developer's own
@@ -61,6 +61,8 @@ class EngineSettingsHandoffTest {
             verify_integrity = true
             max_pending_attempts = 7
             max_concurrent_large_downloads = 2
+            max_download_kbps = 300000
+            max_upload_kbps = 200000
             """.trimIndent() + "\n",
         )
     }
@@ -118,20 +120,20 @@ class EngineSettingsHandoffTest {
         while (settingsLines().isEmpty() && System.nanoTime() < deadline) Thread.sleep(50) // the reader thread drains the pipe
         assertEquals(0, process.exitValue(), "the sync ran; output:\n${everything()}")
         assertEquals(
-            listOf("verify_integrity=true max_pending_attempts=7 max_concurrent_large_downloads=default"),
+            listOf("verify_integrity=true max_pending_attempts=7 max_concurrent_large_downloads=default download_limit_kib=300000 upload_limit_kib=200000"),
             settingsLines().distinct(),
             "the engine of `sync` carries the profile's settings; output:\n${everything()}",
         )
     }
 
     @Test
-    fun `daemon run builds its engine with all three stored settings`() {
+    fun `daemon run builds its engine with all stored settings`() {
         val process = start("daemon", "run")
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120)
         while (settingsLines().isEmpty() && process.isAlive && System.nanoTime() < deadline) Thread.sleep(250)
         assertNotNull(settingsLines().firstOrNull(), "the daemon built its engine and logged the settings line; output:\n${everything()}")
         assertEquals(
-            listOf("verify_integrity=true max_pending_attempts=7 max_concurrent_large_downloads=2"),
+            listOf("verify_integrity=true max_pending_attempts=7 max_concurrent_large_downloads=2 download_limit_kib=300000 upload_limit_kib=200000"),
             settingsLines().distinct(),
             "the engine of `daemon run` carries the profile's settings; output:\n${everything()}",
         )

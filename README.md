@@ -153,7 +153,8 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
     acknowledgement; it refuses the `xtra_*` keys. Setting `authority_url` or `application_id` this way requires every
     profile to be a OneDrive one; removing them with `--unset` works with other profiles beside it.
   - `list --json` prints the configured keys and, beside them, what applies: `require_presence_effective`,
-    `max_concurrent_transfers_effective`, `max_concurrent_transfers_cap` (the provider's audited cap) and
+    `max_concurrent_transfers_effective`, `max_concurrent_transfers_cap` (the provider's audited cap),
+    `max_download_kbps_effective` and `max_upload_kbps_effective` (KiB/s, 0 = no cap) and
     `verify_integrity_effective` (the profile's own, else `[general]`'s, else off). Read-only and offline.
 - `backup` — backup profiles (`add`, `list`)
 - `logout` — sign out: remove stored credentials and revoke the token where the provider has a revoke call (Dropbox; for the others only the local credentials go, and the output says so); the sync state is kept (`--delete-state` removes it), and a running daemon performs the sign-out over IPC (`--json` for front-ends)

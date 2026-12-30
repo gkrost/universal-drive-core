@@ -100,10 +100,10 @@ open class SyncEngine(
     private val versionManager: VersionManager? = null,
     private val maxVersions: Int = 5,
     private val versionRetentionDays: Int = 90,
-    // The engine-level byte-rate cap (config `max_bandwidth_kbps`): one shared budget bounds the AGGREGATE rate of
-    // every concurrent transfer the pass dispatches, not each alone. Null = uncapped. The wait the budget adds runs
+    // The engine-level byte-rate caps: a budget bounds the AGGREGATE rate of every concurrent transfer the pass
+    // dispatches in its direction (or in both), not each alone. The wait the budget adds runs
     // before a transfer takes a permit of the transfer budget ([transferBudget]), so pacing never idles a slot.
-    private val maxBandwidthKbps: Int? = null,
+    private val bandwidthLimits: BandwidthLimits = BandwidthLimits(),
     // issue#72: the profile's configured transfer budget (key `max_concurrent_transfers`), or null for the
     // provider's audited cap. Applied at the guard below, clamped to the audited cap: the cap guards provider-side
     // races (Internxt's 2 guards the IV-pinning upload race), so a profile may narrow the budget, never widen it
@@ -233,10 +233,10 @@ open class SyncEngine(
     // scheduler, which then advances the clock past pacer waits while that work is still running (a timing flake).
     internal var offLoopDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
 
-    // The shared token bucket behind [maxBandwidthKbps]: the guard's, one per engine, so every transfer of every dispatch
-    // path draws from the same budget, whether it launches in Pass 2, mid-scan on the streaming gather, or on the mount
+    // The token buckets behind [bandwidthLimits]: the guard's, one set per engine, so every transfer of every dispatch
+    // path draws from the same budgets, whether it launches in Pass 2, mid-scan on the streaming gather, or on the mount
     // front-end over this engine (gkrost/unidrive-cli#715). A property so a test can drive it with its own clock.
-    internal var bandwidth: BandwidthPacer?
+    internal var bandwidth: BandwidthPacers
         get() = guard.bandwidth
         set(value) {
             guard.bandwidth = value
@@ -245,15 +245,10 @@ open class SyncEngine(
     // Runs [block] holding a reservation on the bandwidth budget (RemoteOperationGuard.paced): the wait for the line runs
     // while no permit is held. Without a cap this is just the permit.
     private suspend fun <T> paced(
-        expectedBytes: Long,
+        action: SyncAction,
         permits: kotlinx.coroutines.sync.Semaphore,
         block: suspend () -> T,
-    ): T = reservedBandwidth(expectedBytes) { permits.withPermit { block() } }
-
-    private suspend fun <T> reservedBandwidth(
-        expectedBytes: Long,
-        block: suspend () -> T,
-    ): T = guard.paced(expectedBytes, block)
+    ): T = guard.paced(transferBytes(action), directionOf(action)) { permits.withPermit { block() } }
 
     // archive#738: the clock that stamps keep-both conflict copies. Tests pin it; production uses the system clock.
     // A property rather than a constructor parameter, so the constructor's signature stays as it is.
@@ -302,7 +297,7 @@ open class SyncEngine(
         // are in the cloud. Otherwise PlaceholderManager keeps it as a conflict copy, recorded here.
         placeholder.fileInTheWayGuard = CloudCopyProof(db, provider.hashAlgorithm()) { passRemoteChanges }
         placeholder.onFileKeptAside = { path, copy -> recordFileKeptAside(path, copy) }
-        log.info(engineSettingsLine(verifyIntegrity, maxPendingAttempts, maxConcurrentLargeDownloadsOverride))
+        log.info(engineSettingsLine(verifyIntegrity, maxPendingAttempts, maxConcurrentLargeDownloadsOverride, bandwidthLimits))
     }
 
     // archive#660: the mirror's own rules, read from the sync root (null on a mount profile, whose scan and plan
@@ -330,7 +325,7 @@ open class SyncEngine(
             excludePatterns = excludePatterns,
             verifyIntegrity = verifyIntegrity,
             providerId = providerId,
-            maxBandwidthKbps = maxBandwidthKbps,
+            bandwidthLimits = bandwidthLimits,
             maxConcurrentTransfersOverride = maxConcurrentTransfersOverride,
             maxConcurrentLargeDownloadsOverride = maxConcurrentLargeDownloadsOverride,
             bulkReapGuard = bulkReapGuard,
@@ -1670,9 +1665,8 @@ open class SyncEngine(
                         is SyncAction.DownloadContent, is SyncAction.Upload, in bytesInPassTwo -> {
                             workers.launch {
                                 withContext(Priority.Foreground) {
-                                    // Reserve the shared budget first: the wait for this transfer's line
-                                    // slot runs while no permit is held (see [BandwidthPacer]).
-                                    paced(transferBytes(action), transferSemaphore) {
+                                    // The wait for the line runs while no permit is held (see [BandwidthPacer]).
+                                    paced(action, transferSemaphore) {
                                         try {
                                             runTransfer(
                                                 action = action,
@@ -1877,9 +1871,8 @@ open class SyncEngine(
         transferSemaphore: kotlinx.coroutines.sync.Semaphore,
     ) {
         withContext(Priority.Foreground) {
-            // Reserve the shared budget first: the wait for this transfer's line
-            // slot runs while no permit is held (see [BandwidthPacer]).
-            paced(transferBytes(action), transferSemaphore) {
+            // The wait for the line runs while no permit is held (see [BandwidthPacer]).
+            paced(action, transferSemaphore) {
                 runTransfer(
                     action = action,
                     streaming = true,
@@ -2085,12 +2078,10 @@ open class SyncEngine(
         val previous = RuleFileBefore.of(db.getEntry(path), local)
         try {
             local.parent?.let { Files.createDirectories(it) }
-            // Reserve the shared budget before the runner runs: the rule file's permit
-            // is taken inside the runner, so the wait for its line slot holds no
-            // permit (see [BandwidthPacer]). The size is capped by
-            // maxRuleFileBytes (ruleFileToDownload refused larger ones).
+            // The runner takes the rule file's permit, so the wait for the line holds none (see [BandwidthPacer]).
+            // The size is capped by maxRuleFileBytes (ruleFileToDownload refused larger ones).
             val transfer = transfers.runner(path)
-            reservedBandwidth(item.size) { transfer { applyDownload(SyncAction.DownloadContent(path, item)) } }
+            guard.paced(item.size, PacedDirection.DOWNLOAD) { transfer { applyDownload(SyncAction.DownloadContent(path, item)) } }
         } catch (e: CancellationException) {
             throw e
         } catch (e: AuthenticationException) {

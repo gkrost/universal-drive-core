@@ -15,6 +15,7 @@ import org.krost.unidrive.engine.ScopeState
 import org.krost.unidrive.onedrive.OneDriveProvider
 import org.krost.unidrive.sync.ConflictLog
 import org.krost.unidrive.sync.maxPendingAttempts
+import org.krost.unidrive.sync.bandwidthLimits
 import org.krost.unidrive.sync.verifyIntegritySetting
 import org.krost.unidrive.sync.IpcAuth
 import org.krost.unidrive.sync.IpcProgressReporter
@@ -589,9 +590,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 versionManager = versionManager,
                 maxVersions = config.maxVersions,
                 versionRetentionDays = config.versionRetentionDays,
-                // The engine-level shared budget: `max_bandwidth_kbps` bounds the
-                // aggregate across concurrent transfers, not each transfer on its own.
-                maxBandwidthKbps = config.maxBandwidthKbps,
+                bandwidthLimits = config.bandwidthLimits(profile.name),
                 // UD-223: CLI flag wins over config.toml per-profile setting.
                 fastBootstrap = fastBootstrap || profile.rawProvider?.fast_bootstrap == true,
                 auditLog = auditLog,
