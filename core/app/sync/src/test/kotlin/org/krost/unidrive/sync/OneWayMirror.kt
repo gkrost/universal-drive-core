@@ -23,7 +23,8 @@ internal class OneWayMirror(private val streaming: Boolean, private val policy: 
     val root: Path = TestScratch.directory("one-way")
     private val data = TestScratch.directory("one-way-data")
     val db = StateDatabase(data.resolve("state.db")).also { it.initialize() }
-    val log = ConflictLog(data.resolve("conflicts.jsonl"), data.resolve("backups"))
+    /** A new one for every pass, as after a restart. */
+    val log get() = ConflictLog(data.resolve("conflicts.jsonl"), data.resolve("backups"))
     val trash = TrashManager(root)
     val cloud = sortedMapOf<String, String>()
     var exclude = emptyList<String>()
@@ -45,10 +46,20 @@ internal class OneWayMirror(private val streaming: Boolean, private val policy: 
     /** The files here by path; a conflict copy's time stamp reads "copy". */
     fun here(): Map<String, String> =
         Files.walk(root).use { w ->
-            w.filter { it.isRegularFile() && TRASH !in it.toString() }.toList().associate { stamp("/" + root.relativize(it).toString().replace('\\', '/')) to it.readText() }.toSortedMap()
+            stamped(w.filter { it.isRegularFile() && TRASH !in it.toString() }.toList().associate { "/" + root.relativize(it).toString().replace('\\', '/') to it.readText() })
         }
 
-    fun cloudFiles(): Map<String, String> = cloud.mapKeys { stamp(it.key) }.toSortedMap()
+    fun cloudFiles(): Map<String, String> = stamped(cloud)
+
+    /** Copies made in different seconds would end up with one name: they are numbered, as copies of one second are. */
+    private fun stamped(files: Map<String, String>): Map<String, String> {
+        val result = sortedMapOf<String, String>()
+        for ((path, content) in files.toSortedMap()) {
+            val name = stamp(path)
+            result[(sequenceOf(name) + generateSequence(2) { it + 1 }.map { "$name ($it)" }).first { it !in result }] = content
+        }
+        return result
+    }
 
     suspend fun pass(
         direction: SyncDirection,

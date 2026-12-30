@@ -275,6 +275,7 @@ open class SyncEngine(
     }
     private val uploadOnlyNames by lazy { UploadOnlyNames(db, syncRoot, ::remoteItemIfPresent, ::moveInCloud, ::recordMoveRemote, reporter::onWarning) }
     private val waitingConflicts by lazy { WaitingConflicts(db, conflictLog, syncDirection, { item, path -> entryFromCloudItem(item, path, isHydrated = false) }, reporter::onWarning) }
+    private val olderRules by lazy { OlderRulesWarning(reporter::onWarning) }
     internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
     // reports deleted, or whose path is now a folder, does not count as being in the cloud.
@@ -421,7 +422,10 @@ open class SyncEngine(
      */
     private fun ruleFileNotDownloaded(path: String): Boolean {
         val row = db.getEntry(path)
-        if (syncDirection == SyncDirection.UPLOAD && holdsRules(safeResolveLocalOrNull(syncRoot, path))) return false
+        if (syncDirection == SyncDirection.UPLOAD) {
+            val here = safeResolveLocalOrNull(syncRoot, path)?.takeIf(::holdsRules)
+            if (here != null) return false.also { olderRules.check(path, row, passRemoteChanges[path], here) }
+        }
         val listed = passRemoteChanges[path].takeIf { syncDirection != SyncDirection.UPLOAD }
         if (row != null) return !row.isFolder && row.remoteId != null && (!row.isHydrated || staleLocalRuleFile(row, listed, safeResolveLocalOrNull(syncRoot, path)))
         val item = passRemoteChanges[path] ?: return false
@@ -4644,7 +4648,7 @@ open class SyncEngine(
             uploaded = 0,
             conflicts = conflicts,
             durationMs = System.currentTimeMillis() - startTime,
-            actionCounts = actions.groupingBy { actionLabel(it) }.eachCount(),
+            actionCounts = waitingConflicts.addTo(actions.groupingBy { actionLabel(it) }.eachCount()),
             failed = failed,
         )
     }
