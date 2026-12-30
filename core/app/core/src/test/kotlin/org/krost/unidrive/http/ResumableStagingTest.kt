@@ -605,7 +605,7 @@ class ResumableStagingTest {
         assertEquals(0, drops { ResumableStaging.discardFor(destination) }, "nothing left to drop")
     }
 
-    // #1509: the stall watchdog sees a download's progress only in the file; at 8 KiB/s a 512 KiB buffer would hold it still for 64 s.
+    // #1509: the stall watchdog sees a download's progress only in the file; at 4 KiB/s a 256 KiB buffer would hold it still for 64 s.
     @Test
     fun `a slow live write stream reaches the partial within two seconds`() {
         val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", 10L * 1024 * 1024)))
@@ -668,8 +668,8 @@ class ResumableStagingTest {
         staging.forceData = {}
         val mib = ByteArray(1024 * 1024)
         repeat(63) { staging.write(mib, 0, mib.size) }
-        staging.write(mib, 0, 512 * 1024) // written through: 63.5 MiB in the file
-        staging.write(mib, 0, 512 * 1024 - 4096) // gathered
+        staging.write(mib, 0, 768 * 1024) // written through: 63.75 MiB in the file
+        staging.write(mib, 0, 256 * 1024 - 4096) // gathered
         var writes = 0
         staging.writeAt = { c, b, at -> if (++writes == 2) throw IOException("no space left on device") else c.write(b, at) }
 

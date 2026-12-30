@@ -6,8 +6,8 @@ import kotlinx.coroutines.delay
  * The connection reset of a resume test: it may come only once the partial file holds bytes, or the retry rightly starts from
  * zero and no resume is tested (#1349, #1379). [staged] reads the size of that file.
  *
- * The staging gathers what arrives in a write buffer of 512 KiB and puts it in the file when the buffer is full, or with a chunk
- * that comes a second after the oldest byte in it (#1407). A test body fills no buffer, so its last [HELD_BACK] bytes are sent one
+ * The staging gathers what arrives in a write buffer (at most 256 KiB, #1718) and puts it in the file when the buffer is full, or with
+ * a chunk that comes a second after the oldest byte in it (#1407). A test body fills no buffer, so its last [HELD_BACK] bytes are sent one
  * by one, more than a second apart, until the file has grown. Waiting for a file that nothing makes grow cost each test the whole
  * timeout (#1693).
  */

@@ -158,7 +158,7 @@ class ResumableStaging private constructor(
         from: Int,
         length: Int,
     ) {
-        val staged = pending ?: ByteBuffer.allocate(WRITE_BUFFER_BYTES).also { pending = it }
+        val staged = pending ?: ByteBuffer.allocate(stagedBufferBytes(identity.size.takeIf { it > 0L }?.minus(offset))).also { pending = it }
         val now = clockNanos()
         offset += length
         var at = from
@@ -313,7 +313,6 @@ class ResumableStaging private constructor(
         const val MAX_AGE_MS = 24L * 60 * 60 * 1000
         // One data force per record; 4 MiB steps meant about 50 per 200 MB. A dying process loses at most this much prefix.
         private const val CHECKPOINT_BYTES = 64L * 1024 * 1024
-        private const val WRITE_BUFFER_BYTES = 512 * 1024
         private const val APPEND_BUFFER_BYTES = 64 * 1024
         private const val REPLAY_BUFFER_BYTES = 64 * 1024
         private const val NAME_MAX_BYTES = 255
