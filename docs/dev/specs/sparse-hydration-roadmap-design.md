@@ -410,6 +410,7 @@ Settled enough for the design; nailed down in the implementation plan:
   and frames the platform-tier boundary.
 - `docs/dev/research/virtual-file-layer-linux-1.md`,
   `docs/dev/research/virtual-file-layer-linux-2.md` — the two
-  independent research briefs the design draws on.
+  independent research briefs the design draws on (neither is in this
+  repository).
 - `AGENTS.md` — abstractions-earn-their-keep bar and the
   platform-surface-outside-`core/app/` rule.

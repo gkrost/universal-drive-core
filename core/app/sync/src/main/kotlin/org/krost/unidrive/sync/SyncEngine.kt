@@ -858,8 +858,8 @@ open class SyncEngine(
         // UD-263: the per-provider transfer budget is a construction-time field
         // ([transferBudget]) shared with the hydration upload path via
         // [withTransferPermit] — one daemon-wide cap, not one per sync pass.
-        // The per-provider audit values (docs/providers/<id>-robustness.md §5
-        // → ProviderMetadata) still drive the cap.
+        // The per-provider values ([ProviderMetadata.maxConcurrentTransfers])
+        // still drive the cap.
         val transferSemaphore = transferBudget
 
         // UD-299: detect sync_root drift between runs. state.db is per-profile

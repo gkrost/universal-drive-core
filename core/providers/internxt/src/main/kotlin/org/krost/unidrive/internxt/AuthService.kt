@@ -153,9 +153,7 @@ open class AuthService(
             ?: throw AuthenticationException("No input provided")
 
     /**
-     * Non-interactive Internxt login. See spec
-     * docs/superpowers/specs/2026-05-13-internxt-android-auth-flow-design.md
-     * for the full contract.
+     * Non-interactive Internxt login.
      *
      * 2FA semantics:
      *   - If the challenge returns `tfa: false`, [tfaCode] is ignored.

@@ -15,9 +15,8 @@ import kotlin.test.fail
  * UD-361 regression coverage for the /files-fallback recursion in
  * [InternxtProvider.collectFilesFromFoldersImpl]. The recursion drives the
  * provider's `delta()` when the flat `/files` endpoint returns 500/503, and
- * it MUST NOT silently drop subtrees — see the audit at
- * docs/audits/internxt-api-vs-spi.md §4 for the full chain that ends in
- * spurious del-local actions.
+ * it MUST NOT silently drop subtrees — a dropped subtree ends in spurious
+ * del-local actions.
  */
 class InternxtFolderRecursionTest {
     private val log = LoggerFactory.getLogger(InternxtFolderRecursionTest::class.java)

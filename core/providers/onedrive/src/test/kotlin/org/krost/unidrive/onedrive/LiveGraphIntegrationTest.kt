@@ -12,7 +12,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * UD-808 / docs/dev/oauth-test-injection.md — live Graph integration test that
+ * Live Graph integration test that
  * consumes a short-lived access token passed via the `UNIDRIVE_TEST_ACCESS_TOKEN`
  * environment variable. The `unidrive-test-oauth` MCP (scripts/dev/oauth-mcp/)
  * is the canonical way to mint that token; an agent or operator can also paste

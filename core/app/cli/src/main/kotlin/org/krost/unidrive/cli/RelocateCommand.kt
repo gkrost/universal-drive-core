@@ -98,9 +98,9 @@ class RelocateCommand : Runnable {
         // profile-MDC anchor) doesn't apply here. Seed the `profile` and `scan` MDC keys
         // explicitly so the runBlocking(MDCContext() + Priority.Foreground) snapshots below capture a meaningful
         // [<sha>] [<from>+<to>] [<migId>] triplet. Without this every relocate log line
-        // rendered [<sha>] [*] [-------] (132 k unfilterable lines on 2026-04-29 — see
-        // docs/dev/log-feedback-loop-proposal.md). UD-284 fixed the relocate flow's
-        // MDCContext propagation; this fills in the snapshot it propagates.
+        // rendered [<sha>] [*] [-------] (132 k unfilterable lines on 2026-04-29).
+        // UD-284 fixed the relocate flow's MDCContext propagation; this fills in
+        // the snapshot it propagates.
         stampLogProperty("profile", "$fromProvider+$toProvider")
         RelocateMdc.withRelocateMdc(fromProvider, toProvider, RelocateMdc.newMigId()) {
             runRelocate()

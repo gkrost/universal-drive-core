@@ -748,8 +748,7 @@ internal fun looksLikeMsixParent(parentCommand: String?): Boolean {
  * UD-235: best-effort NTFS file-id lookup for comparing this process's view of a path
  * against a sibling native shell's view. Java's [java.nio.file.attribute.BasicFileAttributes.fileKey]
  * returns the POSIX `(dev, ino)` tuple on Unix but is `null` on the default Windows
- * FileSystemProvider. On Windows we fall back to `fsutil file queryfileid` — the same
- * tool documented in `project_msix_sandbox.md` as the canonical comparison. Returns
+ * FileSystemProvider. On Windows we fall back to `fsutil file queryfileid`. Returns
  * null if both sources fail.
  */
 internal fun ntfsFileId(configFile: Path): String? {
