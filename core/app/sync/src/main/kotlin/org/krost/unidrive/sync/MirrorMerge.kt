@@ -7,12 +7,9 @@ import org.krost.unidrive.engine.RemoteGather
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
- * Merges what the mirror's gather found into state.db, a large change set in several transactions (#1715).
- *
- * A row must never be committed with the cloud's new version and as in sync while its file holds the old bytes: the next
- * local edit would go up over the newer version (archive#1043). So the transaction that updates a row also marks it as
- * waiting for its content. Only items that touch no row but their own are spread over transactions. Items that move or
- * replace another row share the last one: half a renamed folder reads as a local deletion of the rest.
+ * Merges a gather into state.db, a large one in chunks with pauses for other writers ([ScanWriteBatch]), #1715. A chunk marks
+ * its waiting rows itself: a row committed as in sync over old bytes sends the next local edit over the newer cloud version.
+ * Items that move or replace another row share the last chunk: half a renamed folder reads as a deletion of the rest.
  */
 internal class MirrorMerge(
     private val db: StateDatabase,
@@ -77,8 +74,6 @@ internal class MirrorMerge(
 
     companion object {
         const val CHUNK_ROWS = 1_000
-
-        // SQLite's busy handler polls: without a pause a waiting process would hardly ever meet the gap between two chunks.
         const val HOLD_MS = 1_000L
     }
 }

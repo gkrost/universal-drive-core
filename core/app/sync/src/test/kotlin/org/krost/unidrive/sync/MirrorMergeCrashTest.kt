@@ -171,6 +171,18 @@ class MirrorMergeCrashTest {
                 moves = true,
             ),
             Scenario(
+                "a file moved into a new folder",
+                { listOf(file("/a", "a1"), file("/b", "b1")) },
+                { listOf(folder("/d"), file("/d/a", "a1", 1, "id-/a"), file("/d/new", "n1"), file("/b", "b2", 2)) },
+                moves = true,
+            ),
+            Scenario(
+                "a file moved out of a deleted folder",
+                { listOf(folder("/o"), file("/o/x", "x1"), file("/o/y", "y1"), file("/b", "b1")) },
+                { listOf(gone("/o").copy(isFolder = true), file("/x", "x2", 2, "id-/o/x"), gone("/o/y"), file("/b", "b2", 2)) },
+                moves = true,
+            ),
+            Scenario(
                 "two files that swap names",
                 { listOf(file("/a", "a1"), file("/b", "b11"), file("/c", "c1")) },
                 { listOf(file("/a", "b11", 1, "id-/b"), file("/b", "a1", 1, "id-/a"), file("/c", "c2", 2)) },

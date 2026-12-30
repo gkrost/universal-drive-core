@@ -1231,11 +1231,8 @@ open class SyncEngine(
         logUnhydratedFolderSkips(dryRun)
         val reconciledActionsWritable = dropWritesToTrash(reconciledActions)
 
-        // archive#1043: the merge records the cloud's new hash, size and modified time on the row before any action runs.
-        // A download that is skipped (refresh), cancelled, refused or cut short by the process dying may not be planned
-        // again (the delta is not delivered twice), so such a row waits for its content (see [MirrorMerge]), as a failed
-        // download leaves it; the download that completes writes the row hydrated again.
-        // #582: a lone-surrogate name would be stored as another name ('?'), so no row is kept for it.
+        // archive#1043: a download that is skipped (refresh), cancelled, refused or cut short may not be planned again, so its
+        // row waits for the content. #582: a lone-surrogate name would be stored as another name ('?'): no row for it.
         mirrorMerge.run(
             allRemoteChanges.filterKeys { isTracked(it) && loneSurrogatePathIssue(it) == null },
             rowsAwaitingContent(reconciledActionsWritable),
