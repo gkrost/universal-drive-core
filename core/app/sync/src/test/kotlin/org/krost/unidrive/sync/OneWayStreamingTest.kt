@@ -159,12 +159,15 @@ class OneWayStreamingTest {
         }
 
     @Test
-    fun `a change on both sides ends as with the buffered gather in a one-way pass`() =
+    fun `a change on both sides ends as with the buffered gather and keeps the direction of a one-way pass`() =
         runTest {
             for (direction in listOf(SyncDirection.UPLOAD, SyncDirection.DOWNLOAD)) {
                 for (policy in ConflictPolicy.entries) {
                     for (cloud in listOf(aEdited, file("/a", "a22", 2_000_000), a.copy(deleted = true))) {
-                        both(policy) { edit("a", "my a"); listOf(pass(direction, listOf(cloud), p), pass(SyncDirection.BIDIRECTIONAL)) }
+                        val (oneWay, normal) = both(policy) { edit("a", "my a"); listOf(pass(direction, listOf(cloud), p), pass(SyncDirection.BIDIRECTIONAL)) }
+                        if (direction == SyncDirection.UPLOAD) assertEquals(mapOf("/a" to "my a", "/b" to "b1"), oneWay.local, "$policy, $cloud")
+                        if (direction == SyncDirection.DOWNLOAD) assertEquals(emptyList(), oneWay.sent, "$policy, $cloud")
+                        assertEquals(normal.local, normal.cloud, "$direction, $policy, $cloud")
                     }
                 }
             }
