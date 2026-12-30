@@ -18,8 +18,11 @@ internal class UnfinishedMoves(
     private val ends = TreeSet<String>()
     private val fileTargets = HashSet<String>()
     private val tries = HashMap<String, Int>()
+    private val strays = HashSet<String>()
+    private var preview = false
 
-    fun clear() {
+    fun clear(preview: Boolean) {
+        this.preview = preview
         ends.clear()
         fileTargets.clear()
         tries.clear()
@@ -27,15 +30,13 @@ internal class UnfinishedMoves(
 
     val isEmpty get() = ends.isEmpty()
 
-    fun holds(row: SyncEntry): Boolean = row.remoteId in tries
+    fun holds(row: SyncEntry): Boolean = !preview && row.remoteId in tries
 
-    fun keepIfTried(
+    fun keep(
         row: SyncEntry,
         at: String,
         mark: String,
-    ) {
-        if (PendingLocal.attempts(mark) > 0 || PendingLocal.isDelete(mark)) hold(checkNotNull(row.remoteId), PendingLocal.attempts(mark), row.isFolder, at, row.path)
-    }
+    ) = hold(checkNotNull(row.remoteId), PendingLocal.attempts(mark), row.isFolder, at, row.path)
 
     fun failed(
         row: SyncEntry,
@@ -58,6 +59,18 @@ internal class UnfinishedMoves(
     ) {
         hold(id, attempt, isFolder, from, to)
         warnAt(attempt, from, to)
+    }
+
+    /** [parked] is what the scan left alone. A file no mark explains may hold an edit of the user's, so it is named once. */
+    fun warnOfStrays(parked: Set<String>) {
+        val fresh = parked - strays
+        if (fresh.isEmpty()) return
+        val known = db.pendingLocalMarks().mapNotNullTo(HashSet()) { (row, _) -> row.remoteId?.let(::parkingLeafOf) }
+        for (path in fresh) {
+            if (path.split('/').any { it in known }) continue
+            strays += path
+            warn("$path was put aside by an interrupted sync that is no longer known. It is not synced. Give it another name to keep it, or delete it.")
+        }
     }
 
     private fun warnAt(
@@ -97,7 +110,7 @@ internal class UnfinishedMoves(
 
     /** A folder that is deleted or moves would take what is below it along: it waits for an end below it. So does one that is created again for it. */
     fun waits(action: SyncAction): Boolean {
-        if (isEmpty) return false
+        if (isEmpty || (preview && action is SyncAction.MoveLocal)) return false
         val from = (action as? SyncAction.MoveRemote)?.fromPath ?: (action as? SyncAction.MoveLocal)?.fromPath
         // A file can take the name of a deleted folder only once that is empty: what is deleted below its target does not wait.
         val holdsBelow = { end: String -> end in ends && (action !is SyncAction.DeleteLocal || end !in fileTargets) }

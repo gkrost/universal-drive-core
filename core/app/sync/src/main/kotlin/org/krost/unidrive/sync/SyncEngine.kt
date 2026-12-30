@@ -812,11 +812,15 @@ open class SyncEngine(
         scope: List<String>,
         dryRun: Boolean,
     ): Boolean {
-        unfinishedMoves.clear()
+        unfinishedMoves.clear(preview = dryRun)
         val upload = syncDirection == SyncDirection.UPLOAD
-        if (!dryRun) plannedMoves.held = isSyncRootEffectivelyEmpty()
-        val mode = if (upload) LocalMoves.Mode.PARKED_ONLY else LocalMoves.Mode.ALL
-        if (!dryRun && !plannedMoves.held) localMoves.run(mode) { reconciler.unappliedRemoteChanges.skip(it, scope) }
+        plannedMoves.held = isSyncRootEffectivelyEmpty()
+        val mode =
+            when {
+                dryRun -> if (upload) LocalMoves.Mode.PREVIEW_UPLOAD else LocalMoves.Mode.PREVIEW
+                else -> if (upload) LocalMoves.Mode.PARKED_ONLY else LocalMoves.Mode.ALL
+            }
+        if (!plannedMoves.held) localMoves.run(mode) { reconciler.unappliedRemoteChanges.skip(it, scope) }
         val renamed = upload && uploadOnlyNames.restore({ keepsCloudName(it, scope) }, reconciler.unappliedRemoteChanges::rowItem.takeIf { dryRun })
         return renamed || !unfinishedMoves.isEmpty
     }
@@ -1102,9 +1106,8 @@ open class SyncEngine(
             val localPhaseStart = System.currentTimeMillis()
             reporter.onScanProgress("local", 0)
             val allLocalChanges =
-                scanner.scan { count ->
-                    reporter.onScanProgress("local", count)
-                }
+                scanner.scan { count -> reporter.onScanProgress("local", count) }
+            unfinishedMoves.warnOfStrays(scanner.parkedEntries)
             val scanned =
                 if (runScope.isNotEmpty()) {
                     val ancestors = SyncScope.ancestors(runScope)

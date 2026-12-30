@@ -40,6 +40,7 @@ class LocalScanner(
     private val newWriteBatch: (StateDatabase) -> ScanWriteBatch = { ScanWriteBatch(it) },
 ) {
     private val log = LoggerFactory.getLogger(LocalScanner::class.java)
+    internal val parkedEntries = mutableSetOf<String>()
     private val scopeAncestors: Set<String> = SyncScope.ancestors(scope)
 
     private fun inScope(relativePath: String): Boolean = SyncScope.contains(relativePath, scope)
@@ -161,7 +162,7 @@ class LocalScanner(
         relativePath: String,
         isDir: Boolean = false,
     ): Boolean =
-        excludePatterns.any { pattern -> Reconciler.matchesGlob(relativePath, pattern) } ||
+        isParkedPath(relativePath).also { if (it) parkedEntries += relativePath } || excludePatterns.any { pattern -> Reconciler.matchesGlob(relativePath, pattern) } ||
             ignored?.invoke(relativePath, isDir) == true
 
     private fun pendingUploadRow(
@@ -197,7 +198,7 @@ class LocalScanner(
         val changes = mutableMapOf<String, ChangeState>()
         blockedPaths.clear()
         blockedKeys.clear()
-        skippedKeys.clear().also { lastScopeSkipped = 0 }
+        skippedKeys.clear().also { lastScopeSkipped = 0; parkedEntries.clear() }
         val seenPaths = mutableSetOf<String>()
         var skipped = 0
         // What the walk could not read, and so did not see; the root itself is "".

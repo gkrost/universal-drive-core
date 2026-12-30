@@ -257,6 +257,116 @@ class LocalMoveRecoveryTest {
             }
         }
 
+    // ---- a pass that must not touch some of the moves ----
+
+    private val d = cloudFolder("/d", "D")
+    private val e = cloudFolder("/e", "E")
+
+    private val acrossFolders =
+        listOf(
+            Case("files", listOf(d, e, a.at("/d/a"), b.at("/e/b")), listOf(d, e, a.at("/e/x"), b.at("/d/a"))),
+            Case(
+                "folders with content", listOf(d, e, o.at("/d/o"), ox.at("/d/o/x"), n.at("/e/n"), ny.at("/e/n/y")),
+                listOf(d, e, o.at("/e/z"), ox.at("/e/z/x"), n.at("/d/o"), ny.at("/d/o/y")),
+            ),
+        )
+
+    /** The recovery dies after its [at]-th rename (0: it never ran), then [partial] runs, which must send nothing. A pass over everything ends as the cloud. */
+    private fun assertNothingSentBy(partial: suspend MoveTestMirror.(Case, String) -> Unit) =
+        forEveryCase(acrossFolders) { case ->
+            for (at in 0..3) {
+                MoveTestMirror(streaming).use { mirror ->
+                    if (at == 0) mirror.start(case) else mirror.recoveryDiesAt(at, case) { die -> onMove = { _, _, done -> if (done) die() } }
+                    val before = "died after rename $at, then ${mirror.state()}"
+                    mirror.partial(case, before)
+                    assertEquals(emptyList(), mirror.sent, before)
+                    // A download-only pass may follow one with a narrower scope.
+                    mirror.pass(case.delta, direction = SyncDirection.DOWNLOAD)
+                    mirror.pass(emptyList(), direction = SyncDirection.DOWNLOAD)
+                    mirror.assertSettled(case.after)
+                }
+            }
+        }
+
+    @Test
+    fun `a pass limited to one folder sends nothing of a move that crosses its border`() {
+        for (folder in listOf("/d", "/e")) assertNothingSentBy { case, _ -> repeat(2) { pass(case.delta, scope = listOf(folder)) } }
+    }
+
+    @Test
+    fun `a pass whose patterns exclude one end of a move sends nothing of it`() {
+        for (pattern in listOf("/d/**", "/e/**")) for (direction in listOf(SyncDirection.BIDIRECTIONAL, SyncDirection.UPLOAD)) {
+            assertNothingSentBy { _, _ -> repeat(2) { pass(emptyList(), exclude = listOf(pattern), direction = direction) } }
+        }
+    }
+
+    @Test
+    fun `a dry run after a killed pass changes nothing and shows no upload, delete or rename in the cloud`() {
+        for (direction in SyncDirection.entries) assertNothingSentBy { _, before ->
+            val shown = mutableListOf<String>()
+            val reporter =
+                object : ProgressReporter by ProgressReporter.Silent {
+                    override fun onActionProgress(
+                        index: Int,
+                        total: Int,
+                        action: String,
+                        path: String,
+                    ) {
+                        shown += "$action $path"
+                    }
+
+                    override fun onWarning(message: String) {
+                        if (".unidrive-rename-" in message) shown += message
+                    }
+                }
+            val was = state()
+            pass(emptyList(), direction = direction, dryRun = true, reporter = reporter)
+            assertEquals(emptyList(), shown, "$direction, $before")
+            assertEquals(was, state(), "$direction, $before")
+        }
+    }
+
+    @Test
+    fun `a parked file that state db no longer knows is not sent, and is named to the user`() =
+        runTest {
+            for (known in listOf(true, false)) withBothGathers {
+                val case = acrossFolders.first()
+                recoveryDiesAt(1, case) { die -> onMove = { _, _, done -> if (done) die() } }
+                val parked = local().keys.single(::isParkedPath)
+                if (!known) db.getAllEntries().forEach { db.deleteEntry(it.path) }
+                val warnings = mutableListOf<String>()
+                val reporter =
+                    object : ProgressReporter by ProgressReporter.Silent {
+                        override fun onWarning(message: String) {
+                            if (parked in message) warnings += message
+                        }
+                    }
+                pass(case.delta, scope = if (known) listOf("/d") else emptyList(), reporter = reporter)
+                assertEquals(if (known) 0 else 1, warnings.size, "$warnings")
+                assertEquals(emptyList(), sent.filter { isParkedPath(it.substringAfter(' ')) })
+                assertEquals("a1", local()[parked])
+            }
+        }
+
+    @Test
+    fun `the watcher does not wake a sync for a parking name`() {
+        val watcher = LocalWatcher(org.krost.unidrive.testing.TestScratch.directory("parked-watch"), debounceMs = 3_600_000)
+        val created = java.nio.file.StandardWatchEventKinds.ENTRY_CREATE
+        for (path in listOf("/.unidrive-rename-0123456789abcdef", "/.unidrive-rename-0123456789abcdef/x")) watcher.handleEvent(created, path)
+        val parked = watcher.pendingEmitCount()
+        watcher.handleEvent(created, "/a")
+        val counts = parked to watcher.pendingEmitCount()
+        watcher.stop()
+        assertEquals(0 to 1, counts)
+    }
+
+    @Test
+    fun `only the names the engine gives are parking names`() {
+        val leaf = ".unidrive-rename-0123456789abcdef"
+        for (path in listOf("/$leaf", "/d/$leaf", "/$leaf/x", "/d/$leaf/x/y")) assertTrue(isParkedPath(path), path)
+        for (path in listOf("/a.unidrive-rename", "/.unidrive-rename-", "/.unidrive-rename-0123", "/${leaf}0", "/my$leaf", "/$leaf.txt", "/.unidrive-rename-0123456789ABCDEF")) assertTrue(!isParkedPath(path), path)
+    }
+
     // ---- names that are taken ----
 
     @Test
@@ -273,7 +383,7 @@ class LocalMoveRecoveryTest {
                 quietPasses(2)
                 assertEquals("the user's", local()[parking.first()])
                 assertEquals(setOf("a1", "b1", "the user's"), local().values.toSet())
-                assertEquals(emptyList(), sent.filterNot { parking.first() in it }, state())
+                assertEquals(emptyList(), sent, state())
                 Files.delete(root.resolve(parking.first().drop(1)))
                 quietPasses(3)
                 assertEquals(mapOf("/a" to "b1", "/b" to "a1"), local().toMap())

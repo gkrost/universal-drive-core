@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.FrozenNames
+import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncEntry
 import java.security.MessageDigest
 import java.util.TreeMap
@@ -19,8 +20,9 @@ internal class OpenMove(
     val to get() = row.path
     val id get() = checkNotNull(row.remoteId)
     val isOpen get() = !fixed && !done && !gone
-    val parkingLeaf by lazy { FrozenNames.LOCAL_PARK_PREFIX + MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).take(8).joinToString("") { "%02x".format(it) } }
+    val parkingLeaf by lazy { parkingLeafOf(id) }
     val isParked get() = at.substringAfterLast('/') == parkingLeaf
+    val isLeftHere get() = fixed || isParked || PendingLocal.attempts(mark) > 0 || PendingLocal.isDelete(mark)
 }
 
 internal class MovePlaces(
@@ -97,5 +99,12 @@ internal class MovePlaces(
         one: OpenMove,
     ): String = path.substringBeforeLast('/') + "/" + one.parkingLeaf
 }
+
+internal fun parkingLeafOf(id: String): String = FrozenNames.LOCAL_PARK_PREFIX + MessageDigest.getInstance("SHA-256").digest(id.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+
+private val PARKED = Regex("(^|/)" + Regex.escape(FrozenNames.LOCAL_PARK_PREFIX) + "[0-9a-f]{16}(/|$)")
+
+/** A name [LocalMoves] gives, or a path below one. It is never the user's name for anything: the scan and the watcher leave it alone. */
+internal fun isParkedPath(path: String): Boolean = FrozenNames.LOCAL_PARK_PREFIX in path && PARKED.containsMatchIn(path)
 
 internal fun depthOf(path: String): Int = path.count { it == '/' }

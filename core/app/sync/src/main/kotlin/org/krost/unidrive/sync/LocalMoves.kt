@@ -17,7 +17,9 @@ internal class LocalMoves(
     private val places: MovePlaces,
     private val unfinished: UnfinishedMoves,
 ) {
-    enum class Mode { ALL, PARKED_ONLY }
+    enum class Mode(
+        val holdsUntried: Boolean = false,
+    ) { ALL, PARKED_ONLY, PREVIEW(holdsUntried = true), PREVIEW_UPLOAD }
 
     private val log = LoggerFactory.getLogger(LocalMoves::class.java)
 
@@ -27,16 +29,24 @@ internal class LocalMoves(
     ) {
         if (mode == Mode.ALL) rows.bringAlong(skip)
         val all = rows.open(skip)
-        if (all.all { it.fixed }) return
         places.reset(all)
         for (one in all) if (!one.fixed) locate(one)
-        val open = all.filter { it.isOpen && (mode == Mode.ALL || it.isParked) }
+        val open = all.filter { it.isOpen && (mode == Mode.ALL || (mode == Mode.PARKED_ONLY && it.isParked)) }
+        move(open, all, mode)
+        val left = (all - open.toSet()).filterNot { it.done || it.gone }
+        for (one in left) if (mode.holdsUntried || one.isLeftHere) unfinished.keep(one.row, one.at, one.mark)
+    }
+
+    private fun move(
+        open: List<OpenMove>,
+        all: List<OpenMove>,
+        mode: Mode,
+    ) {
         if (mode == Mode.ALL) for (one in open.filter { disk.isPresent(it.at) && places.isInTheWay(it) }.asReversed()) attempt(one) { park(one) }
         commit(all)
         for (one in open.sortedWith(compareBy({ depthOf(it.to) }, { it.to }))) if (one.isOpen && one.problem == null) attempt(one) { place(one) }
         for (one in open) if (one.isOpen) unfinished.failed(one.row, one.at, one.mark, one.problem)
         commit(all)
-        for (one in all - open.toSet()) if (one.isOpen) unfinished.keepIfTried(one.row, one.at, one.mark)
     }
 
     // A pass that died after a rename and before its commit: the bytes are at the parking name, or at the target already.

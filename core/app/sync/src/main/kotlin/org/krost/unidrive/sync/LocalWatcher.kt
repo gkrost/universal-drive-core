@@ -167,6 +167,7 @@ class LocalWatcher(
         @Suppress("UNUSED_PARAMETER") kind: WatchEvent.Kind<*>,
         relativePath: String,
     ) {
+        if (isParkedPath(relativePath)) return
         // Cancel any in-flight schedule for this path and arm a fresh one. The last
         // observed event in a burst wins on the schedule clock.
         val emit = Emit(relativePath)

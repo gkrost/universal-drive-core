@@ -33,7 +33,8 @@ internal class MoveTestMirror(
     val streaming: Boolean,
 ) : AutoCloseable {
     val root: Path = TestScratch.directory("local-moves")
-    val db = StateDatabase(TestScratch.directory("local-moves-db").resolve("state.db")).also { it.initialize() }
+    private val dbFile = TestScratch.directory("local-moves-db").resolve("state.db")
+    val db = StateDatabase(dbFile).also { it.initialize() }
     val cloud = java.util.TreeMap<String, String>()
     val sent = mutableListOf<String>()
     private var passes = 0
@@ -61,8 +62,12 @@ internal class MoveTestMirror(
         vararg pages: List<CloudItem>,
         direction: SyncDirection = SyncDirection.BIDIRECTIONAL,
         reporter: ProgressReporter = ProgressReporter.Silent,
+        scope: List<String> = emptyList(),
+        exclude: List<String> = emptyList(),
+        dryRun: Boolean = false,
         engine: SyncEngine.() -> Unit = {},
     ) {
+        val state = if (dryRun) StateDatabase.snapshotOf(dbFile) else db
         val provider = FakeCloudProvider()
         cloud.forEach { (path, content) -> provider.files[path] = content.toByteArray() }
         val cursor = "cursor-${++passes}"
@@ -72,15 +77,19 @@ internal class MoveTestMirror(
         try {
             SyncEngine(
                 provider = provider,
-                db = db,
+                db = state,
                 syncRoot = root,
                 conflictPolicy = ConflictPolicy.KEEP_BOTH,
                 reporter = reporter,
                 placeholder = placeholder,
                 syncDirection = direction,
                 streamingReconciliation = streaming,
-            ).also(engine).syncOnce()
+                syncPaths = scope,
+                excludePatterns = exclude,
+                propagateDeletes = true,
+            ).also(engine).syncOnce(dryRun = dryRun)
         } finally {
+            if (dryRun) state.close()
             cloud.clear()
             provider.files.forEach { (path, content) -> cloud[path] = String(content) }
             sent += provider.uploadedPaths.filter { it in provider.files }.map { "up $it" } + provider.deletedPaths.map { "del $it" } +
