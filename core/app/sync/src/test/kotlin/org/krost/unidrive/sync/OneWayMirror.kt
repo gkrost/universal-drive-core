@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.sync.ignore.IgnoreSettings
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -15,6 +16,8 @@ import kotlin.io.path.readText
 internal class OneWayMirror(private val streaming: Boolean, private val policy: ConflictPolicy) : AutoCloseable {
     class Pass(val sent: List<String>, val fetched: List<String>, val warnings: List<String>, val conflicts: Int, val failed: Int, val counts: Map<String, Int>)
 
+    class How(val deletes: Boolean = false, val refresh: Boolean = false, val apply: Boolean = false, val dryRun: Boolean = false, val force: Boolean = false, val reason: SyncReason = SyncReason.MANUAL)
+
     private class Killed : Error("killed")
 
     val root: Path = TestScratch.directory("one-way")
@@ -25,6 +28,7 @@ internal class OneWayMirror(private val streaming: Boolean, private val policy: 
     val cloud = sortedMapOf<String, String>()
     var exclude = emptyList<String>()
     var maxAttempts = 8
+    var ignore: IgnoreSettings? = null
     private var passes = 0
 
     fun edit(path: String, content: String, at: String = EDITED) {
@@ -49,12 +53,8 @@ internal class OneWayMirror(private val streaming: Boolean, private val policy: 
     suspend fun pass(
         direction: SyncDirection,
         vararg delta: CloudItem,
-        deletes: Boolean = false,
-        refresh: Boolean = false,
-        apply: Boolean = false,
-        dryRun: Boolean = false,
+        how: How = How(),
         killedAt: String? = null,
-        reason: SyncReason = SyncReason.MANUAL,
         setUp: (FakeCloudProvider) -> Unit = {},
     ): Pass {
         val provider = FakeCloudProvider()
@@ -77,12 +77,12 @@ internal class OneWayMirror(private val streaming: Boolean, private val policy: 
             }
         val engine =
             SyncEngine(
-                provider = provider, db = if (dryRun) StateDatabase.snapshotOf(data.resolve("state.db")) else db, syncRoot = root, conflictPolicy = policy, reporter = reporter, conflictLog = log, trashManager = trash, excludePatterns = exclude,
-                syncDirection = direction, propagateDeletes = deletes, streamingReconciliation = streaming, maxPendingAttempts = maxAttempts,
+                provider = provider, db = if (how.dryRun) StateDatabase.snapshotOf(data.resolve("state.db")) else db, syncRoot = root, conflictPolicy = policy, reporter = reporter, conflictLog = log, trashManager = trash, excludePatterns = exclude,
+                syncDirection = direction, propagateDeletes = how.deletes, streamingReconciliation = streaming, maxPendingAttempts = maxAttempts, mirrorIgnore = ignore,
             )
         if (killedAt == MERGE) engine.mirrorMerge.afterCommit = { throw Killed() }
         try {
-            engine.syncOnce(dryRun = dryRun, reason = reason, skipTransfers = refresh, skipRemoteGather = apply)
+            engine.syncOnce(dryRun = how.dryRun, forceDelete = how.force, reason = how.reason, skipTransfers = how.refresh, skipRemoteGather = how.apply)
         } catch (e: Killed) {
             check(killedAt != null) { e }
         }

@@ -11,6 +11,8 @@ import org.krost.unidrive.sync.OneWayMirror.Companion.each
 import org.krost.unidrive.sync.OneWayMirror.Companion.file
 import org.krost.unidrive.sync.OneWayMirror.Companion.folder
 import org.krost.unidrive.sync.OneWayMirror.Companion.gone
+import org.krost.unidrive.sync.ignore.IgnoreSettings
+import org.krost.unidrive.sync.OneWayMirror.How
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
 import org.krost.unidrive.sync.model.ConflictPolicy.KEEP_BOTH
@@ -115,7 +117,7 @@ class OneWayConflictTest {
     fun `a file deleted here and changed in the cloud stays there and comes back with a normal sync`() =
         each(a, policies = all) {
             delete("/a")
-            for (pass in listOf(pass(UP, older, deletes = true), pass(UP, deletes = true))) assertEquals(emptyList(), pass.sent + pass.fetched)
+            for (pass in listOf(pass(UP, older, how = How(deletes = true)), pass(UP, how = How(deletes = true)))) assertEquals(emptyList(), pass.sent + pass.fetched)
             pass(BOTH)
             assertEquals(mapOf("/a" to "cloud"), here())
         }
@@ -299,8 +301,8 @@ class OneWayConflictTest {
         for ((direction, change) in listOf(UP to older, DOWN to gone(a))) {
             each(a) {
                 edit("/a", "mine")
-                pass(BOTH, change, refresh = true)
-                val applied = listOf(pass(direction, apply = true), pass(direction, apply = true))
+                pass(BOTH, change, how = How(refresh = true))
+                val applied = listOf(pass(direction, how = How(apply = true)), pass(direction, how = How(apply = true)))
                 assertEquals(listOf(1, 0), applied.map { it.warnings.size }, "$direction")
                 assertEquals(emptyList(), applied.flatMap { it.sent + it.fetched })
                 assertEquals(1, pass(BOTH).conflicts)
@@ -312,8 +314,8 @@ class OneWayConflictTest {
     fun `a refresh does not lose a delete of a file that was edited here`() =
         each(a) {
             edit("/a", "mine")
-            pass(BOTH, gone(a), refresh = true)
-            assertEquals(1, pass(BOTH, apply = true).conflicts)
+            pass(BOTH, gone(a), how = How(refresh = true))
+            assertEquals(1, pass(BOTH, how = How(apply = true)).conflicts)
             assertEquals(waiting, cloudFiles())
             repeat(2) { pass(BOTH) }
             assertEquals(waiting, here())
@@ -325,7 +327,7 @@ class OneWayConflictTest {
         for (added in listOf(file("/d/new", "new", 60), folder("/d/sub", 60))) {
             each(d, file("/d/x", "x"), policies = all) {
                 delete("/d")
-                val sent = pass(UP, folder("/d", 60), added, deletes = true).sent + pass(UP, deletes = true).sent + pass(UP, deletes = true).sent
+                val sent = pass(UP, folder("/d", 60), added, how = How(deletes = true)).sent + pass(UP, how = How(deletes = true)).sent + pass(UP, how = How(deletes = true)).sent
                 assertEquals(listOf("del /d/x"), sent, "$added")
                 assertEquals(emptyMap(), here())
                 pass(BOTH)
@@ -360,7 +362,35 @@ class OneWayConflictTest {
     fun `a dry run reports a waiting conflict and writes nothing to the conflict log`() =
         each(a) {
             edit("/a", "mine")
-            assertEquals(1, pass(UP, older, dryRun = true).warnings.size)
+            assertEquals(1, pass(UP, older, how = How(dryRun = true)).warnings.size)
             assertEquals(emptyList(), log.recent())
         }
+
+    @Test
+    fun `a waiting ignore file does not stop an upload-only pass`() {
+        val rules = file("/.unidrive.ignore", "*.old")
+        each(policies = all) {
+            ignore = IgnoreSettings()
+            pass(BOTH, rules)
+            edit("/.unidrive.ignore", "*.mine")
+            pass(UP, file(rules.path, "*.theirs", 60 * 24 * 30))
+            edit("/new", "new")
+            edit("/not.mine", "ignored here")
+            assertEquals(listOf("up /new"), pass(UP).sent)
+        }
+    }
+
+    @Test
+    fun `a waiting ignore file does not stop a download-only pass`() {
+        val rules = file("/.unidrive.ignore", "*.old")
+        for ((change, policies) in listOf(file(rules.path, "*.theirs", 60) to listOf(KEEP_BOTH), gone(rules) to all)) {
+            each(policies = policies) {
+                ignore = IgnoreSettings()
+                pass(BOTH, rules)
+                edit("/.unidrive.ignore", "*.mine")
+                pass(DOWN, change)
+                assertEquals(listOf("/new"), pass(DOWN, file("/new", "new", 60)).fetched, "$change")
+            }
+        }
+    }
 }
