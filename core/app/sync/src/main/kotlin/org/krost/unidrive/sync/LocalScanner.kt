@@ -379,13 +379,12 @@ class LocalScanner(
                             }
                         }
                     } else if (entry.remoteId != null &&
-                        !entry.isFolder &&
+                        !writes.isRecordedOrStub(file, fileAttrs, entry) &&
                         holdsUserBytes(file, fileAttrs, entry)
                     ) {
-                        // Not hydrated, yet the file holds real bytes: the user saved into the
-                        // placeholder stub. Report the edit so the recovery download cannot replace
-                        // it. A stub (zero bytes, or zeros of the remote size) is skipped: its mtime
-                        // is synthetic and the recovery download is what fills it.
+                        // Not hydrated, yet the file holds real bytes: the user saved into the placeholder stub. Report the
+                        // edit so the recovery download cannot replace it. A stub is skipped: its mtime is synthetic and the
+                        // recovery download is what fills it.
                         changes[relativePath] = ChangeState.MODIFIED
                     }
 
