@@ -92,14 +92,14 @@ class StateDatabase(
     // 388,000-row table, held under the monitor (archive#983). Guarded by the monitor, like the connection. [ALIVE_COUNT_UNKNOWN]
     // until counted: the next [getEntryCount] counts once. Every write that changes the number of alive rows says by
     // how much ([countAlive]); a write that cannot say sets the number back to unknown ([forgetAliveCount]).
-    private var aliveCount: Int = ALIVE_COUNT_UNKNOWN
+    internal var aliveCount: Int = ALIVE_COUNT_UNKNOWN
     internal val deadRows = DeadRowCount() // the DELETED rows, kept the same way (gkrost/universal-drive-core#1503)
     internal val committedRows = CommittedRows({ readers != null }) { openReader() } // both counts as last committed, for status
 
     // The file's `data_version` when [aliveCount] was counted: SQLite changes it whenever ANOTHER connection (the CLI,
     // a second process, another StateDatabase on the file) commits to the file, never for this connection's own commits.
     // A different value means the number may be stale: it is counted again.
-    private var aliveCountVersion: Long = 0
+    internal var aliveCountVersion: Long = 0
 
     // [aliveCount] when the transaction of the open manual batch began (or was reopened after a foreign write closed
     // it): what [rollbackBatch] puts back.
@@ -1480,7 +1480,7 @@ class StateDatabase(
     // A transaction was rolled back: the number is what it was when the transaction began ([count], counted at [version]).
     // A count taken inside it (another connection had committed, so the version moved) saw the transaction's own rows or
     // the other connection's, and [count] under the newer version would be a number for no table at all.
-    private fun restoreAliveCount(
+    internal fun restoreAliveCount(
         count: Int,
         version: Long,
     ) {

@@ -11,6 +11,7 @@ import java.security.MessageDigest
 import java.sql.DriverManager
 import java.time.Instant
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -153,6 +154,40 @@ class TransferOffLoopTest {
         assertEquals(sha256(content(1)), db.getEntry("/up1.bin")?.localHash)
         assertNotNull(db.getEntry("/up1.bin")?.remoteId, "the pending row was promoted by the upload")
         assertTrue(commitThreads.isNotEmpty() && commitThreads.none { it === loop }, "the rows were committed off the loop: $commitThreads")
+    }
+
+    @Test
+    fun `the statistics row of a transfer costs no commit of its own and stays off the event loop`() {
+        val files = 150
+        val eng = engine()
+        val commits = AtomicInteger()
+        val ownCalls = ConcurrentLinkedQueue<String>() // the tap sees outermost calls: a write inside the row's transaction is none
+
+        fun ownCommitsOf(pass: suspend () -> Unit): Long {
+            commits.set(0)
+            val groupsBefore = eng.transferRows.commits
+            runBlocking { pass() }
+            return commits.get() - (eng.transferRows.commits - groupsBefore)
+        }
+
+        db.batchCommitHook = { commits.incrementAndGet() }
+        StateDatabaseCallTap.observer = { if (it == "recordHydrationPlacement" || it == "noteHydrationAccesses") ownCalls.add(it) }
+        try {
+            offered(*Array(files) { "down$it.bin" })
+            val down = ownCommitsOf { eng.syncOnce() }
+            assertTrue(down < files / 3, "$down commits beside the groups of $files downloads")
+
+            repeat(files) { Files.write(syncRoot.resolve("up$it.bin"), content(it, size = 64)) }
+            val up = ownCommitsOf { eng.syncOnce() }
+            assertEquals(files, provider.uploadedPaths.count { it.startsWith("/up") })
+            assertTrue(up < files / 3, "$up commits beside the groups of $files uploads")
+            assertEquals(emptyList(), ownCalls.toList(), "a statistics row was written outside the transaction of its state row")
+        } finally {
+            StateDatabaseCallTap.observer = null
+            db.batchCommitHook = null
+        }
+        assertEquals(files * 2, checkNotNull(db.hydrationStatsSummary()).paths)
+        assertEquals(files.toLong(), checkNotNull(db.hydrationStatsSummary()).placements)
     }
 
     @Test
