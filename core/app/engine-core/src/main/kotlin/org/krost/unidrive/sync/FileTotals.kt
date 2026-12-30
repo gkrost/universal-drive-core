@@ -2,10 +2,8 @@ package org.krost.unidrive.sync
 
 import org.krost.unidrive.sync.model.SyncEntry
 
-/**
- * #841 (#749 finding 8): the reads of the read-only reports (`status --audit`, `doctor`), as queries that return only what
- * the report shows instead of every alive row as an object ([StateDatabase.getAllEntries]).
- */
+/** #841 (#749 finding 8): the reads of the read-only reports (`status --audit`, `doctor`), as queries that return only what
+ * the report shows instead of every alive row as an object ([StateDatabase.getAllEntries]). */
 
 /** The alive file rows (not folders): how many, the sum of their remote sizes, and how many are not hydrated. */
 data class FileTotals(

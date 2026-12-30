@@ -216,11 +216,8 @@ class Reconciler(
         // while ~86k single-row SELECTs ran. The duration line at exit gives
         // operators a baseline to spot future regressions.
         val reconcileStart = System.currentTimeMillis()
-        log.info(
-            "Reconcile started: {} remote, {} local",
-            remoteChanges.size,
-            localChanges.size,
-        )
+        log.info("Reconcile started: {} remote, {} local", remoteChanges.size, localChanges.size)
+        if (nothingToPlan(db, remoteChanges, localChanges)) return idlePlan(log, reporter, reconcileStart).also { lastUnhydratedFolderDeletes = emptyList() }
 
         // UD-240g: bulk-load DB entries once at the top of reconcile and route every
         // subsequent lookup through in-memory maps. The pre-fix path issued one
@@ -663,10 +660,8 @@ class Reconciler(
      * of [reconcile] without re-running the main path loop (that's
      * already been done per page in [resolveSlice]).
      *
-     * Recovery loops still iterate `db.getAllEntries()` once here — same
-     * as today's single-shot [reconcile]. The `coveredPaths` set absorbs
-     * everything [resolveSlice] already emitted so the synthesis only
-     * fires for genuinely-uncovered orphans.
+     * Recovery loops iterate `db.getAllEntries()` once here, as [reconcile] does. The `coveredPaths` set absorbs
+     * everything [resolveSlice] already emitted so the synthesis only fires for genuinely-uncovered orphans.
      */
     fun finalizeStreaming(
         streamedActions: List<SyncAction>,
@@ -681,14 +676,14 @@ class Reconciler(
         // archive#115: the stable top-level names the pages used; the local-only paths are alias-mapped with the same set.
         stableRemoteTopLevelNames: Set<String>? = null,
     ): List<SyncAction> {
+        if (streamedActions.isEmpty() && nothingToPlan(db, fullRemote, fullLocal)) return emptyList<SyncAction>().also { lastUnhydratedFolderDeletes = emptyList() }
         val allDbEntries = db.getAllEntries()
         val entryByPath = allDbEntries.associateBy { it.path }
         val entriesByCaseKey = allDbEntries.groupBy { caseKey(it.path) }
         val caseCollisionKeys = entriesByCaseKey.filterValues { entries -> entries.size > 1 }.keys
         val entryByRemoteId = allDbEntries.mapNotNull { e -> e.remoteId?.let { it to e } }.toMap()
 
-        // archive#115: alias context, the stable set the pages used. Action paths stay real-local; the canonical
-        // remote path is carried out-of-band via remoteTarget.
+        // archive#115: alias context, the stable set the pages used: action paths stay real-local, remoteTarget carries the canonical one.
         val alias = buildAliasContext(fullRemote, stableRemoteTopLevelNames)
         // fullLocal is real-local-keyed; the remote keys are reverse-mapped like reconcile does.
         val fullRemoteLocal =
@@ -1828,6 +1823,23 @@ internal fun foldersWithLiveRemoteItemsBelow(actions: List<SyncAction>): Set<Str
         while (parent.isNotEmpty() && holders.add(parent)) parent = parent.substringBeforeLast('/', "")
     }
     return holders
+}
+
+// #1715: with no change on either side only a row that awaits recovery can become an action, so the table is not loaded.
+private fun nothingToPlan(
+    db: StateDatabase,
+    remoteChanges: Map<String, CloudItem>,
+    localChanges: Map<String, ChangeState>,
+): Boolean = remoteChanges.isEmpty() && localChanges.isEmpty() && !db.mayAwaitRecovery()
+
+private fun idlePlan(
+    log: org.slf4j.Logger,
+    reporter: ProgressReporter,
+    startedAt: Long,
+): List<SyncAction> {
+    reporter.onReconcileProgress(0, 0)
+    log.info("Reconcile complete: 0 actions in {}ms", System.currentTimeMillis() - startedAt)
+    return emptyList()
 }
 
 // #99: a scoped run never deletes in the cloud above its scope. A scope ancestor that is gone
