@@ -6,7 +6,7 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 
-/** The entries of a folder a page needs: the first [atMost] in path order (String order) after the path [after], null from the start. */
+/** The first [atMost] entries of a folder in String order after the path [after] (null: from the start). */
 data class ListWindow(
     val after: String?,
     val atMost: Int,
@@ -18,12 +18,9 @@ data class ListWindow(
  * whole folder, as before. A paged request is answered with the entries in path order (String order, UTF-16 code units)
  * after the cursor's path, at most `limit` of them, and `next_cursor` while more follow.
  *
- * Keyset on path: every page lists the folder afresh and keeps the entries whose path sorts after the last path the
- * previous page answered. A row created or deleted between two pages moves no other row from one page to another, so an
- * unchanged row is answered exactly once; a row created before the cursor's path is not answered (it is in the next
- * listing), one after it is. The paths of one listing are unique (live state rows have a unique index on path, a view
- * names its entries apart with `ViewNames.assign`), and the filter relies on it: two entries of one path would be
- * dropped at a page boundary.
+ * Keyset on path: every page reads the folder afresh from the last path answered, so a row created or deleted between two
+ * pages moves no other row, and an unchanged row is answered exactly once. The filter relies on unique paths (a unique
+ * index on the live rows, `ViewNames.assign` in a view): two entries of one path would be dropped at a page boundary.
  *
  * The cursor is opaque to a client: base64url of the format version, the folder it pages and the last path answered. A
  * cursor that does not decode, of another version, or of another folder is refused with [INVALID_CURSOR] before the
@@ -37,8 +34,7 @@ internal sealed interface ListPaging {
         private val after: String?,
         private val limit: Int,
     ) : ListPaging {
-        // One more than the page, to know whether another follows.
-        val window get() = ListWindow(after, limit + 1)
+        val window get() = ListWindow(after, atMost = limit + 1) // the one more tells whether a page follows
 
         fun reply(r: ListResult.Ok): String {
             val rest = r.entries.sortedBy { it.path }.let { all -> if (after == null) all else all.filter { it.path > after } }
