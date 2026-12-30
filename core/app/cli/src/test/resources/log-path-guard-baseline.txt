@@ -31,7 +31,7 @@ app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ignore/LocalRuleFiles.kt
 app/engine-core/src/main/kotlin/org/krost/unidrive/telemetry/TelemetryStore.kt|log.info("{} cannot be rewritten: the disk has too little space", dbPath)
 app/sync-tracking/src/main/kotlin/org/krost/unidrive/tracking/TrackingEngine.kt|log.warn(collision, LogPath.of(item.path), prior.remoteFileId, item.id)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/FailureJournal.kt|journalLog.warn("#742: the {} {} cannot be written ({}); further write errors on it are not reported until it recovers", what, path, e.toString())
-app/sync/src/main/kotlin/org/krost/unidrive/sync/XdgUserDirs.kt|getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/XdgUserDirs.kt|getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
 app/sync/src/main/kotlin/org/krost/unidrive/sync/audit/AuditLog.kt|log.warn( "UD-113: the audit log {} cannot be written ({}); further write errors on it are not reported until it recovers", auditFile, e.toString(), )
 providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt|log.warn( "The cursor listing of the {} of folder {} answered {}; using the offset endpoint with {} per page", stream, folderUuid, e.statusCode, InternxtConfig.FOLDER_CONTENT_OFFSET_PAGE_SIZE, )
 providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtApiService.kt|log.info("The paged {} listing of folder {} changed while it was read; reading it again", stream, folderUuid)

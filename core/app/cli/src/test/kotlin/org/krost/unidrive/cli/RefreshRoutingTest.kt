@@ -45,7 +45,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -72,7 +72,7 @@ class RefreshRoutingTest {
         db.recordRenameIntent(org.krost.unidrive.sync.model.RenameIntent("/old-b.txt", "/moved.txt", null, ghost = true))
         val scope = CoroutineScope(coroutineContext + SupervisorJob())
         val handler =
-            RefreshRpcHandler(server, RecordingEngine(enumerateResult = EnumerateResult(ok = true)), db, scope, mountClientConnected = { true }, emit = {})
+            RefreshRpcHandler(server, RecordingEngine(enumerateResult = EnumerateResult(ok = true)), db, scope, mountProfile = { true }, emit = {})
 
         handler.handle("conn-1", """{"verb":"refresh.run"}""")
         handler.awaitInFlight()
@@ -96,7 +96,7 @@ class RefreshRoutingTest {
                 ),
             )
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
-            val handler = RefreshRpcHandler(server, RecordingEngine(enumerateResult = result), db, scope, mountClientConnected = { true }, emit = {})
+            val handler = RefreshRpcHandler(server, RecordingEngine(enumerateResult = result), db, scope, mountProfile = { true }, emit = {})
 
             handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")
             handler.awaitInFlight()
@@ -127,7 +127,7 @@ class RefreshRoutingTest {
         logger.addAppender(appender)
         try {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
-            val handler = RefreshRpcHandler(server, RecordingEngine(), db, scope, mirror = RecordingEngine().mirror, mountClientConnected = { false }, emit = {})
+            val handler = RefreshRpcHandler(server, RecordingEngine(), db, scope, mirror = RecordingEngine().mirror, mountProfile = { false }, emit = {})
 
             handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")
             handler.awaitInFlight()
@@ -154,7 +154,7 @@ class RefreshRoutingTest {
                     db,
                     scope,
                     mirror = engine.mirror,
-                    mountClientConnected = { mounted },
+                    mountProfile = { mounted },
                     paused = { paused },
                     emit = {},
                 )
@@ -181,7 +181,7 @@ class RefreshRoutingTest {
                 db,
                 scope,
                 mirror = engine.mirror,
-                mountClientConnected = { false },
+                mountProfile = { false },
                 emit = {},
             )
 
@@ -199,7 +199,7 @@ class RefreshRoutingTest {
         val engine = RecordingEngine()
         val emitted = mutableListOf<String>()
         val handler =
-            RefreshRpcHandler(server, engine, db, CoroutineScope(coroutineContext + SupervisorJob()), mountClientConnected = { false }, emit = { emitted.add(it) })
+            RefreshRpcHandler(server, engine, db, CoroutineScope(coroutineContext + SupervisorJob()), mountProfile = { false }, emit = { emitted.add(it) })
 
         handler.handle("conn-1", """{"verb":"refresh.run","reset":true}""")
         handler.awaitInFlight()
@@ -220,7 +220,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -249,7 +249,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -270,7 +270,7 @@ class RefreshRoutingTest {
         for (engine in listOf<EnumerationEntryPoint>(RecordingEngine(enumerateResult = EnumerateResult(ok = false, error = text)), ThrowingEngine(java.io.IOException(text)))) {
             val scope = CoroutineScope(coroutineContext + SupervisorJob())
             val emitted = mutableListOf<String>()
-            val handler = RefreshRpcHandler(server, engine, db, scope, mountClientConnected = { true }, emit = { emitted.add(it) })
+            val handler = RefreshRpcHandler(server, engine, db, scope, mountProfile = { true }, emit = { emitted.add(it) })
 
             handler.handle("conn-1", """{"verb":"refresh.run"}""")
             handler.awaitInFlight()
@@ -295,7 +295,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -322,7 +322,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -344,7 +344,7 @@ class RefreshRoutingTest {
         engine.runningPass = kotlinx.coroutines.CompletableDeferred(EnumerateResult(ok = false, error = "listing failed"))
         val emitted = mutableListOf<String>()
         val handler =
-            RefreshRpcHandler(server, engine, db, scope, mountClientConnected = { true }, emit = { emitted.add(it) })
+            RefreshRpcHandler(server, engine, db, scope, mountProfile = { true }, emit = { emitted.add(it) })
 
         handler.handle("conn-1", """{"verb":"refresh.run"}""")
         handler.awaitInFlight()
@@ -358,7 +358,7 @@ class RefreshRoutingTest {
         val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true, skipped = true))
         val emitted = mutableListOf<String>()
         val handler =
-            RefreshRpcHandler(server, engine, db, scope, mountClientConnected = { true }, emit = { emitted.add(it) })
+            RefreshRpcHandler(server, engine, db, scope, mountProfile = { true }, emit = { emitted.add(it) })
 
         handler.handle("conn-1", """{"verb":"refresh.run"}""")
         handler.awaitInFlight()
@@ -377,7 +377,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -403,7 +403,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = {},
             )
 
@@ -440,7 +440,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -467,7 +467,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 
@@ -496,7 +496,7 @@ class RefreshRoutingTest {
                 engine,
                 db,
                 scope,
-                mountClientConnected = { true },
+                mountProfile = { true },
                 emit = { emitted.add(it) },
             )
 

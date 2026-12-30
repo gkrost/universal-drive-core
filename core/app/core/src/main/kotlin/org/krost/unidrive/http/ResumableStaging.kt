@@ -158,7 +158,7 @@ class ResumableStaging private constructor(
         from: Int,
         length: Int,
     ) {
-        val staged = pending ?: ByteBuffer.allocate(WRITE_BUFFER_BYTES).also { pending = it }
+        val staged = pending ?: ByteBuffer.allocate(stagedBufferBytes(identity.size.takeIf { it > 0L }?.minus(offset))).also { pending = it }
         val now = clockNanos()
         offset += length
         var at = from
@@ -181,8 +181,8 @@ class ResumableStaging private constructor(
         if (flushedTo >= nextCheckpointAt) {
             flush() // a failed data write fails the transfer
             nextCheckpointAt = flushedTo + CHECKPOINT_BYTES
-            // A failed record (a Windows scanner holding the file) must not abort the transfer.
-            runCatching { record() }
+            // A failed record must not abort the transfer (a Windows scanner holding the file); none for a whole object of known size (#1712).
+            if (identity.size <= 0L || flushedTo < identity.size) runCatching { record() }
         }
     }
 
@@ -223,12 +223,13 @@ class ResumableStaging private constructor(
         }
     }
 
-    /** A body cut off by a failure is checkpointed, then that failure rethrown. */
+    /** A body cut off by a failure is checkpointed, then that failure rethrown. A whole one is not: [commit] forces it (#1712). */
     suspend fun append(
         source: ByteReadChannel,
         onChunk: ((ByteArray, Int) -> Unit)? = null,
     ) = withContext(Dispatchers.IO) {
         val buf = ByteArray(APPEND_BUFFER_BYTES)
+        var ended = false
         try {
             while (true) {
                 val n = source.readAvailable(buf)
@@ -238,8 +239,9 @@ class ResumableStaging private constructor(
             }
             // Outside the runCatching: a whole body that could not be written is a disk failure, not a short body.
             flush()
+            ended = source.closedCause == null
         } finally {
-            runCatching { checkpoint() }
+            if (!ended) runCatching { checkpoint() }
         }
         source.closedCause?.let { throw it }
     }
@@ -311,7 +313,6 @@ class ResumableStaging private constructor(
         const val MAX_AGE_MS = 24L * 60 * 60 * 1000
         // One data force per record; 4 MiB steps meant about 50 per 200 MB. A dying process loses at most this much prefix.
         private const val CHECKPOINT_BYTES = 64L * 1024 * 1024
-        private const val WRITE_BUFFER_BYTES = 512 * 1024
         private const val APPEND_BUFFER_BYTES = 64 * 1024
         private const val REPLAY_BUFFER_BYTES = 64 * 1024
         private const val NAME_MAX_BYTES = 255

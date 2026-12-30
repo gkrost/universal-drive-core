@@ -62,7 +62,7 @@ jobs:
         working-directory: core
         env:
           GRADLE_USER_HOME: ${{ runner.temp }}/gradle-home
-        run: ./gradlew --no-daemon --write-verification-metadata sha256 help check -x test -x testOnEngineHost :app:cli:shadowJar :app:cli:cyclonedxDirectBom
+        run: ./gradlew --no-daemon --write-verification-metadata sha256 help check -x test :app:cli:shadowJar :app:cli:cyclonedxDirectBom
 
       - name: Compare with the committed metadata
         id: diff

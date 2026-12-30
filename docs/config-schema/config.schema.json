@@ -98,9 +98,8 @@
             "type": "boolean"
           },
           "hydration_cache_max_bytes": {
-            "description": "Budget of this profile's hydration cache in bytes (the copies reads and writes through the mount leave under ~/.cache/unidrive/hydration/<profile>). Least recently used copies that hold nothing the cloud or the sync root does not are evicted after each close, after each upload and at daemon start. 0 means unlimited. Default 21474836480 (20 GiB).",
-            "type": "integer",
-            "minimum": 0
+            "description": "Budget of this profile's hydration cache in bytes (the copies reads and writes through the mount leave under ~/.cache/unidrive/hydration/<profile>). Least recently used copies that hold nothing the cloud or the sync root does not are evicted after each close, after each upload and at daemon start. 0 means unlimited. Unset or below 0, the default, means no content cache: the engine drops a clean, unpinned copy when its last reader closes it, and a later read fetches it again if no usable local copy remains.",
+            "type": "integer"
           },
           "max_concurrent_transfers": {
             "description": "How many transfers the daemon runs at once: one budget shared by the sync pass and the mount's uploads. Default: the provider's audited cap (Internxt 2, Dropbox 4, OneDrive, S3 and localfs 8; 4 for a provider that declares none); a value above the cap is clamped to it, and `unidrive sync` always runs at the cap. The line the daemon logs at start shows the effective value.",

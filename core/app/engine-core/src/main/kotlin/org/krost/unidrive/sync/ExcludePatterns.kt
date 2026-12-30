@@ -5,10 +5,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * #218: the one check of `exclude_patterns`. The engine and every command that matches them take the set this
- * accepts ([SyncConfig.effectiveExcludePatterns] goes through it), so `sync`, `status`, `verify`, `doctor`, `get`/`ls`
+ * accepts (`SyncConfig.effectiveExcludePatterns` goes through it), so `sync`, `status`, `verify`, `doctor`, `get`/`ls`
  * and the pending-upload gate always agree on what is excluded.
  *
- * The syntax is the matcher's own ([Reconciler.matchesGlob]; `docs/config-schema/config.example.toml` documents it),
+ * The syntax is the matcher's own ([ExcludeGlob.matches]; `docs/config-schema/config.example.toml` documents it),
  * and so is the check: a pattern is dropped only when that matcher's compile step cannot build it. `[`, `]`, `{` and
  * `}` stand for themselves there, so a pattern with one of them is kept and matched as written (`*.{tmp,bak}` excludes
  * only names ending in `.{tmp,bak}`), with one warning, since it reads like a glob class or alternation the matcher
@@ -25,7 +25,7 @@ object ExcludePatterns {
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
     /** The [patterns] the matcher can compile, in their order; warns once for each one it drops or matches literally. */
-    fun accepted(patterns: List<String>): List<String> = accepted(patterns, Reconciler::compileGlobOrThrow)
+    fun accepted(patterns: List<String>): List<String> = accepted(patterns, ExcludeGlob::compileOrThrow)
 
     /** [accepted] with the compile step passed in, so a test can reach the drop that no real pattern triggers. */
     internal fun accepted(

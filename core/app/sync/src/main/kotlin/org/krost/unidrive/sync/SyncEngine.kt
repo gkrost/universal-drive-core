@@ -44,6 +44,7 @@ import org.krost.unidrive.engine.idIndex
 import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
 import org.krost.unidrive.nameAndStatus
+import org.krost.unidrive.sync.audit.asSink
 import org.krost.unidrive.sync.model.*
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -2733,7 +2734,7 @@ open class SyncEngine(
                     // archive#491: in the provider's own spelling, which a name that is not NFC keeps at the provider.
                     val (receipt, keptAtPlacement) =
                         downloadByIdOrPathWithHash(item, remoteGather.cloudPathOf(item), localPath, item.modified?.toEpochMilli(), placementGuard, before?.uploadDigest)
-                    downloadReceipt = receipt; db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) // gkrost/universal-drive-core#1250: the download placed the content
+                    downloadReceipt = receipt
                     keptLocalEdit = keptAtPlacement
                     downloadedHash = stagedLocalHash(localPath, receipt)
                     if (!receipt.mtimeAppliedBeforePlacement) placeholder.restoreMtime(action.path, item.modified)
@@ -2747,13 +2748,11 @@ open class SyncEngine(
         val isHydrated = hasRealContent || item.size == 0L || shouldDownload
         val entry = entryFromCloudItem(item, action.path, isHydrated)
         // archive#396: only bytes the engine just wrote get a local hash; an adopted file is not re-read.
-        db.upsertEntry(
-            if (shouldDownload) {
-                withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)
-            } else {
-                entry
-            },
-        )
+        if (shouldDownload) {
+            transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)) { db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) }
+        } else {
+            db.upsertEntry(entry)
+        }
         if (item.isFolder) db.clearPendingLocal(action.path)
         // The kept edit of a download goes up in this pass, as applyDownload's does; the next scan uploads any other.
         keptLocalEdit?.takeIf { syncDirection != SyncDirection.DOWNLOAD }?.let { uploadKeptLocalEdit(it, item.path.substringBeforeLast('/')) }
@@ -2778,7 +2777,7 @@ open class SyncEngine(
                     // archive#115: remote source = item.path (canonical); dest = real-local.
                     val localPath = placeholder.resolveLocal(action.path)
                     val receipt = downloadByIdOrPathWithHash(item, remoteGather.cloudPathOf(item), localPath, item.modified?.toEpochMilli(), uploadDigest = before?.uploadDigest).first
-                    downloadReceipt = receipt; db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) // gkrost/universal-drive-core#1250: the download placed the content
+                    downloadReceipt = receipt
                     downloadedHash = stagedLocalHash(localPath, receipt)
                     if (!receipt.mtimeAppliedBeforePlacement) placeholder.restoreMtime(action.path, item.modified)
                 } catch (e: Exception) {
@@ -2792,13 +2791,11 @@ open class SyncEngine(
 
         val entry = entryFromCloudItem(item, action.path, action.wasHydrated)
         // archive#396: the hydrated branch above re-downloaded real bytes; metadata-only updates did not.
-        db.upsertEntry(
-            if (action.wasHydrated && !item.isFolder) {
-                withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)
-            } else {
-                entry
-            },
-        )
+        if (action.wasHydrated && !item.isFolder) {
+            transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)) { db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) }
+        } else {
+            db.upsertEntry(entry)
+        }
     }
 
     // #264: a metadata-only remote change on a file whose bytes the row already records. The
@@ -2961,7 +2958,7 @@ open class SyncEngine(
                     guard = preTransferGuard,
                     uploadDigest = before?.uploadDigest,
                 )
-                downloadReceipt = receipt; db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) // gkrost/universal-drive-core#1250: the download placed the content
+                downloadReceipt = receipt
                 // A provider that reports no bytes while it downloads is charged once, for what it wrote.
                 currentTransferMeter()?.movedTotal(receipt.bytesWritten)
                 downloadedHash = stagedLocalHash(localPath, receipt)
@@ -2980,8 +2977,8 @@ open class SyncEngine(
 
             val entry = entryFromCloudItem(action.remoteItem, action.path, isHydrated = true)
             // #567: the row is committed off the event loop, with the commits of the transfers beside it; this call
-            // returns only once it is durable, as the plain upsert did.
-            transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before))
+            // returns only once it is durable, as the plain upsert did. The placement's statistics row shares that commit (#1714).
+            transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)) { db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) }
             // The bytes of a renamed item are at the row's path: the failed local move this mark remembers is made up.
             if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) db.clearPendingLocal(action.path)
             auditLog?.emit(
@@ -3226,7 +3223,7 @@ open class SyncEngine(
             tally = fileTally,
             extra = remoteTag,
         )
-        fileTally.noteSuccess(action.path); db.noteHydrationAccesses(mapOf(action.path to System.currentTimeMillis())) // gkrost/universal-drive-core#1250: the upload carried a write: it is the access
+        fileTally.noteSuccess(action.path)
         // The eventually-consistent delta feed may not list this just-written remote
         // item on the next full enumeration; mark it so the absence sweep defers its
         // deletion verdict instead of reaping + re-uploading in a loop. Marked by
@@ -3251,7 +3248,7 @@ open class SyncEngine(
         transferRows.upsertEntry(
             row?.takeIf { result.keptBoth }?.let { keptBesideCopy(action.path, it, result, mtime, size) }
                 ?: uploadedEntry(action, result, mtime, size).let { withSentHash(it, localPath, sent, result.sentSha256) }, // archive#396: hashless providers get the SHA-256 of the bytes just sent
-        )
+        ) { db.noteHydrationAccesses(mapOf(action.path to System.currentTimeMillis())) } // gkrost/universal-drive-core#1250: the upload carried a write: it is the access
         FileEvents.event(
             FileEvents.Phase.UPLOAD_CONFIRMED,
             action.path,

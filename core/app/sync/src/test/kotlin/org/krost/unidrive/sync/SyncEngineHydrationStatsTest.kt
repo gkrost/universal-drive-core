@@ -139,20 +139,17 @@ class SyncEngineHydrationStatsTest {
                 syncRoot.resolve("doc.txt"),
                 FileTime.from(Instant.parse("2026-03-28T13:00:00Z")),
             )
-            val calls = mutableListOf<String>()
-            StateDatabaseCallTap.observer = { calls += it }
-            try {
-                engine.syncOnce()
-            } finally {
-                StateDatabaseCallTap.observer = null
+            // Set back, so that an access in the same minute as the download still shows.
+            DriverManager.getConnection("jdbc:sqlite:$dbPath").use { c ->
+                c.createStatement().use { it.executeUpdate("UPDATE hydration_stats SET last = 1") }
             }
+            engine.syncOnce()
             assertTrue("/doc.txt" in provider.uploadedPaths, "the pass uploaded the edit")
-            assertTrue("noteHydrationAccesses" in calls, "the upload reported the access: $calls")
 
             val afterUpload = assertNotNull(statsRow("/doc.txt"))
             assertEquals(1L, afterUpload.count, "an access does not raise the placement count")
             assertEquals("sync", afterUpload.lastType, "an access does not move last_type")
-            assertTrue(afterUpload.last >= afterDownload.last, "a report never moves last back")
+            assertTrue(afterUpload.last >= afterDownload.last - ACCESS_TIME_PRECISION_MS, "the upload reported the access: ${afterUpload.last}")
         }
 
     @Test

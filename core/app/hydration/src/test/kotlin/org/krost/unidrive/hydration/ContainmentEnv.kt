@@ -12,7 +12,7 @@ import java.time.Instant
 import org.krost.unidrive.testing.TestScratch
 
 /**
- * A profile with its own temp folders for the cache-containment tests: a [SyncEngine] over a [MemProvider], its
+ * A profile with its own temp folders for the cache-containment tests: a mount's host over a [MemProvider], its
  * state database, and [HydrationImpl] on top. [cacheDir] is the profile's hydration cache folder.
  */
 internal class ContainmentEnv {

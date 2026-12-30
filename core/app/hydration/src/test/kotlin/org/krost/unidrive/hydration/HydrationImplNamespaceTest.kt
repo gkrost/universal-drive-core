@@ -13,7 +13,6 @@ import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.sync.StateDatabase
-import org.krost.unidrive.sync.SyncEngine
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -739,10 +738,10 @@ class HydrationImplNamespaceTest {
 
     // HydrationImpl's logger by default; the mount front-end's log lines keep their host's logger name, so a test
     // that reads them names the class its logger carries (the engine's).
-    private inline fun <T> capturingLog(vararg loggers: Class<*>, block: () -> T): Pair<T, List<String>> {
-        val names = loggers.takeIf { it.isNotEmpty() } ?: arrayOf(HydrationImpl::class.java)
-        val attached = names.map { cls ->
-            val logger = org.slf4j.LoggerFactory.getLogger(cls) as ch.qos.logback.classic.Logger
+    private inline fun <T> capturingLog(vararg loggers: org.slf4j.Logger, block: () -> T): Pair<T, List<String>> {
+        val names = loggers.takeIf { it.isNotEmpty() } ?: arrayOf(org.slf4j.LoggerFactory.getLogger(HydrationImpl::class.java))
+        val attached = names.map { named ->
+            val logger = named as ch.qos.logback.classic.Logger
             val appender = ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>().also { it.start() }
             logger.addAppender(appender)
             logger to appender
@@ -1030,7 +1029,7 @@ class HydrationImplNamespaceTest {
         assertTrue(listed is ListResult.Ok && listed.complete == true, "precondition: the folder was listed whole")
         env.db.upsertEntry(row("/dir/new.txt", "rid-new", isHydrated = false, lastSynced = Instant.now().plusSeconds(5)))
 
-        val (result, lines) = capturingLog(SyncEngine::class.java) { env.impl.rmdir("/dir", recursive = true) }
+        val (result, lines) = capturingLog(env.engine.mountWiring.log) { env.impl.rmdir("/dir", recursive = true) }
 
         assertEquals(RmdirResult.NotEmpty("remote_unobserved", "/dir/new.txt"), result)
         assertTrue(

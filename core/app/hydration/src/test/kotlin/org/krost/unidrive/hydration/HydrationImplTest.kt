@@ -42,7 +42,7 @@ import org.krost.unidrive.testing.TestScratch
 
 /**
  * Minimal fake CloudProvider for HydrationImpl tests.
- * Only implements the methods exercised by [SyncEngine.ensureHydrated]:
+ * Only implements the methods exercised by [MountEngine.ensureHydrated]:
  * [capabilities], [authenticate], [downloadById], and the abstract stubs
  * that Kotlin requires for every non-default interface member.
  */
@@ -604,7 +604,7 @@ internal class MinimalFakeProvider(
 }
 
 /**
- * Test fixture: wires a real [HydrationImpl] against a real [SyncEngine]
+ * Test fixture: wires a real [HydrationImpl] against the mount daemon's host
  * (backed by [MinimalFakeProvider]) and a real [StateDatabase] (in-memory).
  *
  * Helper names align with the plan's symbolic names:
@@ -1130,7 +1130,7 @@ internal class HydrationTestEnv(
         fun movedPairs(): List<Pair<String, String>> = fakeProvider.movedPairs
 
         /**
-         * Writes [content] to the cache file at the path [SyncEngine.resolveCachePath] would compute.
+         * Writes [content] to the cache file at the path [MountEngine.resolveCachePath] would compute.
          * Used to pre-populate the cache for warm-path tests (already-hydrated scenarios).
          */
         fun seedCacheContent(path: String, content: String) {

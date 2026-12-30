@@ -29,7 +29,7 @@ class RefreshSlotOrderTest {
             val engine = RecordingEngine(enumerateResult = EnumerateResult(ok = true))
             lateinit var handler: RefreshRpcHandler
             val takenAtEmit = mutableListOf<Boolean>()
-            handler = RefreshRpcHandler(server, engine, db, scope, mountClientConnected = { true }, emit = { takenAtEmit.add(handler.isInFlight()) })
+            handler = RefreshRpcHandler(server, engine, db, scope, mountProfile = { true }, emit = { takenAtEmit.add(handler.isInFlight()) })
 
             handler.handle("c", """{"verb":"refresh.run"}""")
             handler.awaitInFlight()

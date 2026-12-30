@@ -1,6 +1,8 @@
 package org.krost.unidrive.onedrive
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.krost.unidrive.*
 import org.krost.unidrive.onedrive.model.DriveItem
 import org.krost.unidrive.onedrive.model.FileSystemInfo
@@ -542,7 +544,7 @@ class OneDriveProvider(
         if (existing.isFolder || remoteHash == null || existing.size != fileSize) return null
         val localHash =
             try {
-                withLocalIoRetry { source.open(0).use { QuickXorHash.of(it) } }
+                withContext(Dispatchers.IO) { withLocalIoRetry { source.open(0).use { QuickXorHash.of(it) } } }
             } catch (_: java.io.IOException) {
                 return null
             }

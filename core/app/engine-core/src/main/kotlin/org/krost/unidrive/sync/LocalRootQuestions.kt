@@ -7,7 +7,7 @@ import java.nio.file.Path
 import java.nio.file.Paths
 
 // What the remote gather asks the profile's local root, on a mirror and on a mount (which may be a converted mirror).
-internal class LocalRootQuestions(
+class LocalRootQuestions(
     private val syncRoot: Path,
     val xdgUserDirsOverrides: Map<String, String> = hostUserDirs(),
 ) {

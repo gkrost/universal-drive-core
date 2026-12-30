@@ -122,6 +122,7 @@ internal class UploadDrive(
 
     /** Answers a `files/finish` with this status instead (null lets it through); [call] counts from 1. */
     @Volatile var finishFault: ((call: Int) -> HttpStatusCode?)? = null
+    @Volatile var finishFaultMessage: String = "injected"
     private val finishCalls = AtomicInteger()
 
     /** Every finish names a bucket entry of its own, `<bucketEntryId>-<n>`, instead of the one fixed id. */
@@ -303,7 +304,7 @@ internal class UploadDrive(
                     val fault = finishFault?.invoke(call)
                     val id = if (entryPerFinish) "$bucketEntryId-$call" else bucketEntryId
                     if (fault != null) {
-                        respond("""{"statusCode":${fault.value},"message":"injected"}""", fault, jsonHeaders)
+                        respond("""{"statusCode":${fault.value},"message":"$finishFaultMessage"}""", fault, jsonHeaders)
                     } else {
                         respond("""{"id":"$id","index":"${"aa".repeat(32)}","bucket":"6928426c1a2316b856c9ab81","name":"enc"}""", HttpStatusCode.OK, jsonHeaders)
                     }

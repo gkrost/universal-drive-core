@@ -440,6 +440,104 @@ class ResumableStagingTest {
         assertContentEquals(big, Files.readAllBytes(destination))
     }
 
+    private val sidecar get() = destination.resolveSibling("f.bin" + ResumableStaging.SIDECAR_SUFFIX)
+
+    // gkrost/universal-drive-core#1712: a force and a record are for a body that will be continued, not for one that is committed next.
+    @Test
+    fun `a body that arrives whole is forced once, by the commit, and never gets a record`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        var forces = 0
+        staging.forceData = { forces++ }
+
+        runBlocking { staging.append(ByteReadChannel(payload)) }
+
+        assertEquals(0, forces, "the commit forces the whole file")
+        assertFalse(Files.exists(sidecar), "a record of a whole body is deleted at once")
+        assertEquals(payload.size.toLong(), Files.size(staging.partialPath), "every byte is in the file")
+        runBlocking { staging.commit(destination) }
+        assertEquals(1, forces)
+        assertContentEquals(payload, Files.readAllBytes(destination))
+    }
+
+    @Test
+    fun `a body cut by a failure or by its consumer is forced and recorded before the failure is rethrown`() {
+        val cut = ByteChannel()
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        var forces = 0
+        staging.forceData = { forces++ }
+        val failure =
+            assertFailsWith<IOException> {
+                runBlocking {
+                    cut.writeFully(payload, 0, 4_000)
+                    cut.flush()
+                    staging.append(cut) { _, _ -> cut.cancel(IOException("reset")) }
+                }
+            }
+        assertTrue("reset" in failure.toString(), "$failure")
+        assertEquals(1, forces)
+        assertEquals(4_000L, ResumableStaging.keptOffset(destination, identity))
+
+        assertFailsWith<IllegalStateException> { runBlocking { staging.append(ByteReadChannel(payload.copyOfRange(4_000, 6_000))) { _, _ -> error("too slow") } } }
+        assertEquals(2, forces)
+        assertEquals(6_000L, ResumableStaging.keptOffset(destination, identity))
+        staging.release()
+    }
+
+    @Test
+    fun `a body that ends short without a failure is recorded when the partial is released`() {
+        val staging = assertNotNull(ResumableStaging.open(destination, identity))
+        runBlocking { staging.append(ByteReadChannel(payload.copyOf(4_000))) }
+        staging.release()
+
+        assertEquals(4_000L, ResumableStaging.keptOffset(destination, identity))
+    }
+
+    @Test
+    fun `a process that dies between the last byte and the commit still finds its older record`() {
+        keepPrefix(3_000)
+        val staging = assertNotNull(ResumableStaging.open(destination, identity, expectedOffset = 3_000))
+        runBlocking { staging.append(ByteReadChannel(payload.copyOfRange(3_000, payload.size))) }
+
+        // A record that names the whole object is no prefix: the next attempt would start from zero.
+        assertEquals(3_000L, ResumableStaging.keptOffset(destination, identity))
+        staging.discard()
+    }
+
+    // gkrost/universal-drive-core#1712: the last write of a whole body can land exactly on a checkpoint. A record there named every byte
+    // and forced the file for nothing: the commit forces it next.
+    @Test
+    fun `a whole body that ends exactly on a checkpoint gets no record, a fresh one and a resumed one alike`() {
+        val mib = ByteArray(1024 * 1024) { (it % 251).toByte() }
+        val interval = 64L * 1024 * 1024
+        val fresh = assertNotNull(ResumableStaging.open(dir.resolve("h.bin"), ResumeIdentity("item-1", "etag-A", interval)))
+        var forces = 0
+        fresh.forceData = { forces++ }
+
+        repeat(64) { fresh.write(mib, 0, mib.size) }
+
+        assertEquals(0, forces, "a record of every byte is no prefix; the commit forces the whole file")
+        assertFalse(Files.exists(dir.resolve("h.bin" + ResumableStaging.SIDECAR_SUFFIX)))
+        fresh.discard()
+
+        // Resumed with exactly one interval left: 64 MiB are kept, 64 MiB come.
+        val resumed = dir.resolve("i.bin")
+        val id = ResumeIdentity("item-2", "etag-A", 2 * interval)
+        val kept = assertNotNull(ResumableStaging.open(resumed, id))
+        kept.forceData = {}
+        repeat(64) { kept.write(mib, 0, mib.size) }
+        kept.release()
+        assertEquals(interval, ResumableStaging.keptOffset(resumed, id))
+
+        val staging = assertNotNull(ResumableStaging.open(resumed, id, expectedOffset = interval))
+        forces = 0
+        staging.forceData = { forces++ }
+        repeat(64) { staging.write(mib, 0, mib.size) }
+        assertEquals(0, forces, "the last interval of a body of known size is not recorded either")
+        runBlocking { staging.commit(resumed) }
+        assertEquals(1, forces)
+        assertEquals(2 * interval, Files.size(resumed))
+    }
+
     // #1407: what a streamed read that watches the destination counts (StagingDrops); the hook runs after the bytes are gone.
     private fun <T> drops(block: () -> T): Int {
         var n = 0
@@ -507,7 +605,7 @@ class ResumableStagingTest {
         assertEquals(0, drops { ResumableStaging.discardFor(destination) }, "nothing left to drop")
     }
 
-    // #1509: the stall watchdog sees a download's progress only in the file; at 8 KiB/s a 512 KiB buffer would hold it still for 64 s.
+    // #1509: the stall watchdog sees a download's progress only in the file; at 4 KiB/s a 256 KiB buffer would hold it still for 64 s.
     @Test
     fun `a slow live write stream reaches the partial within two seconds`() {
         val staging = assertNotNull(ResumableStaging.open(destination, ResumeIdentity("item-1", "etag-A", 10L * 1024 * 1024)))
@@ -570,8 +668,8 @@ class ResumableStagingTest {
         staging.forceData = {}
         val mib = ByteArray(1024 * 1024)
         repeat(63) { staging.write(mib, 0, mib.size) }
-        staging.write(mib, 0, 512 * 1024) // written through: 63.5 MiB in the file
-        staging.write(mib, 0, 512 * 1024 - 4096) // gathered
+        staging.write(mib, 0, 768 * 1024) // written through: 63.75 MiB in the file
+        staging.write(mib, 0, 256 * 1024 - 4096) // gathered
         var writes = 0
         staging.writeAt = { c, b, at -> if (++writes == 2) throw IOException("no space left on device") else c.write(b, at) }
 

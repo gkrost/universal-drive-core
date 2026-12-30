@@ -61,7 +61,7 @@ class StagedDownloadTest {
     @Test
     fun `a body that arrives in small chunks is written whole across buffer boundaries`() =
         runTest {
-            // #1407: the chunks are gathered into 512 KiB writes; a length that is no multiple of the buffer ends in a partial one.
+            // #1407: the chunks are gathered into 256 KiB writes; a length that is no multiple of the buffer ends in a partial one.
             val payload = ByteArray(2 * 512 * 1024 + 4099) { (it * 7 % 251).toByte() }
             val body = ByteChannel()
             val sender =
@@ -106,6 +106,16 @@ class StagedDownloadTest {
             }
             assertEquals(emptyList(), folder())
         }
+
+    // gkrost/universal-drive-core#1718: with a heap of 2 GiB a G1 region is 1 MiB, and an array of half a region takes one of its own.
+    @Test
+    fun `the buffer fits the body and never takes a G1 region of its own`() {
+        assertEquals(256 * 1024, stagedBufferBytes(null))
+        assertEquals(256 * 1024, stagedBufferBytes(-1L))
+        assertEquals(256 * 1024, stagedBufferBytes(5L * 1024 * 1024 * 1024))
+        assertEquals(100_000, stagedBufferBytes(100_000L))
+        assertEquals(8 * 1024, stagedBufferBytes(1L), "a wrong small length must not mean a write per byte")
+    }
 
     @Test
     fun `an unknown or negative declared length is not checked`() =

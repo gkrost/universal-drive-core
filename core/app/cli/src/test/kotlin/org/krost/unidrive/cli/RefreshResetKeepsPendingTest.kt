@@ -98,7 +98,7 @@ class RefreshResetKeepsPendingTest {
                 db,
                 CoroutineScope(coroutineContext + SupervisorJob()),
                 mirror = engine.mirror,
-                mountClientConnected = { mounted },
+                mountProfile = { mounted },
                 uploadInFlight = uploadInFlight,
                 emit = { events += it },
             )

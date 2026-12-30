@@ -20,10 +20,14 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.HexFormat
 
-// One write per 512 KiB, not one per arriving chunk of a few KiB.
-private const val STAGED_DOWNLOAD_BUFFER_BYTES = 512 * 1024
+private const val STAGED_BUFFER_MIN_BYTES = 8L * 1024
+private const val STAGED_BUFFER_MAX_BYTES = 256L * 1024
 
-// The stall watchdog sees progress in the file (60 s at least), and 8 KiB/s fills 512 KiB in 64 s: flush after this age.
+// One write per 256 KiB, not one per arriving chunk of a few KiB. Not 512 KiB: G1 gives an array of half a region a region of its own (#1718).
+internal fun stagedBufferBytes(expected: Long?): Int =
+    (expected?.takeIf { it > 0L } ?: STAGED_BUFFER_MAX_BYTES).coerceIn(STAGED_BUFFER_MIN_BYTES, STAGED_BUFFER_MAX_BYTES).toInt()
+
+// The stall watchdog sees progress in the file (60 s at least), and 4 KiB/s fills 256 KiB in 64 s: flush after this age.
 internal const val PENDING_MAX_AGE_NANOS = 1_000_000_000L
 private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
@@ -111,7 +115,7 @@ internal suspend fun stageDownload(
         try {
             val written =
                 FileChannel.open(staging, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING).use { out ->
-                    val buf = ByteArray(STAGED_DOWNLOAD_BUFFER_BYTES)
+                    val buf = ByteArray(stagedBufferBytes(declaredBytes))
                     var n = 0L
                     var filled = 0
                     var pendingSince = 0L

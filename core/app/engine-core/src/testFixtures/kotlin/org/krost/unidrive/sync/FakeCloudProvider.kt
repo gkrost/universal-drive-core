@@ -12,9 +12,8 @@ import org.krost.unidrive.testing.TestScratch
 // grow step, which is what made RelocateCommandTest fail now and then. Reads after the run need no lock.
 private fun <T> syncList(): MutableList<T> = java.util.Collections.synchronizedList(ArrayList())
 
-// The in-memory provider the engine tests drive. A test fixture (java-test-fixtures) so the mount
-// front-end's tests in :app:hydration build their SyncEngine host on the same fake as the mirror
-// tests here, without a test dependency from this module on :app:hydration.
+// The in-memory provider the engine tests drive. A test fixture (java-test-fixtures) of the shared engine core, so the
+// tests of both front-ends (:app:sync, :app:hydration) use one fake and neither depends on the other.
 class FakeCloudProvider : CloudProvider {
     // A drive of unique names (#268: the interface default is now twins possible).
     override val allowsDuplicateNames = false
