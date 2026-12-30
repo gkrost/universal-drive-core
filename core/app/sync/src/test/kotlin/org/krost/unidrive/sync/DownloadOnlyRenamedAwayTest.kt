@@ -299,6 +299,7 @@ class DownloadOnlyRenamedAwayTest {
                     }
                 }
                 pass(SyncDirection.DOWNLOAD, streaming = true)
+                if (landed) assertEquals("/a", provider.downloadByIdCalls[before].second, "the old path was fetched before the rename was known")
                 provider.suspendDuringDelta = null
                 provider.beforeDownload = null
                 provider.deltaPages = emptyList()
