@@ -28,7 +28,7 @@ internal class MirrorMerge(
     ) {
         if (changes.size <= chunkRows) {
             db.batch {
-                moves.record(changes.values.map { it.id }) { gather.updateRemoteEntries(changes) }
+                moves.record(changes, changes) { gather.updateRemoteEntries(changes) }
                 markAwaiting(awaiting)
             }
             afterCommit()
@@ -56,7 +56,7 @@ internal class MirrorMerge(
         }
         db.batch {
             val moving = changes.filterKeys { it in together }
-            moves.record(moving.values.map { it.id }) { gather.updateRemoteEntries(moving, aliases, changes) }
+            moves.record(moving, changes) { gather.updateRemoteEntries(moving, aliases, changes) }
             markAwaiting(waiting.values.flatten())
         }
         afterCommit()
