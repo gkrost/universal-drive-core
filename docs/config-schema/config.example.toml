@@ -57,8 +57,9 @@ sync_root = "~/Internxt"
 # Budget of the hydration cache (what reads and writes through the mount leave under
 # ~/.cache/unidrive/hydration/<profile>), in bytes. Eviction never touches a file with an open
 # handle, a queued or failed upload, an unfinished create or an unsynced edit. 0 = unlimited.
-# Default: no content cache (as with any value below 0). Every read then fetches from the provider, and a clean,
-# unpinned copy leaves with its last read handle. `unidrive doctor` shows the size against the budget.
+# Default: no content cache (as with any value below 0). The engine drops a clean, unpinned copy when its last
+# reader closes it; a later read fetches it again when no usable local copy is left. `unidrive doctor` shows the
+# size against the budget.
 # This example keeps up to 20 GiB:
 # hydration_cache_max_bytes = 21474836480
 
