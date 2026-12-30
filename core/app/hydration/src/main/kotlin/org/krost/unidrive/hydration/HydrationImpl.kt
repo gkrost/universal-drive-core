@@ -1983,17 +1983,18 @@ class HydrationImpl(
      * it, [inUse]), a pinned row's copy, and a dirty copy ([MountEngine.cacheDisposition]); the engine
      * re-classifies the row and the bytes under the path's hydration lock, as the budget pass does.
      */
-    private suspend fun reclaimOnLastClose(path: String): Boolean {
-        if (inUse(path)) return false
-        val row = stateDb.getEntry(path)?.takeUnless { it.isPinned } ?: return false // no row is protected; a pinned row's copy stays
+    private suspend fun reclaimOnLastClose(path: String) {
+        if (inUse(path)) return
+        val row = stateDb.getEntry(path)?.takeUnless { it.isPinned } ?: return // no row is protected; a pinned row's copy stays
         // gkrost/unidrive-cli#746 finding 8: no content hash here; the locked re-check proves the bytes, once.
-        if (mount.cacheDisposition(path, row, proveBytes = false) != CacheDisposition.DISPOSABLE) return false
+        if (mount.cacheDisposition(path, row, proveBytes = false) != CacheDisposition.DISPOSABLE) return
         // gkrost/unidrive-cli#452: the event changes the subscriber's view of the path, so it must
         // not go through tryEmit: with the event buffer full a tryEmit drops it before any
         // subscriber queue. emit waits for buffer room instead of losing it.
         val bytes = mount.evictCacheCopy(path, { !inUse(path) }) { stampingEvents.emit(HydrationEvent.Dehydrated(it)) }
-        if (bytes != null) forgetCacheFile(path)
-        return bytes != null
+        if (bytes == null) return
+        forgetCacheFile(path)
+        if (cacheMaxBytes < 0) cloudOnlyEpoch.incrementAndGet()
     }
 
     // #1711: nothing holds the copy of [path] any more. Without a content cache it goes when its grace ends, by the same checks.
@@ -2002,7 +2003,7 @@ class HydrationImpl(
     }
 
     private val releasedCopies =
-        ReleasedCopies(recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::isOpen) { if (reclaimOnLastClose(it)) cloudOnlyEpoch.incrementAndGet() }
+        ReleasedCopies(recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::isOpen, ::reclaimOnLastClose)
 
     // ── archive#450 cache budget ───────────────────────────────────────────────────────────────────────
 
