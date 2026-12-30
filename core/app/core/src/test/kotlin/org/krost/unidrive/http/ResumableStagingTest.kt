@@ -503,6 +503,41 @@ class ResumableStagingTest {
         staging.discard()
     }
 
+    // gkrost/universal-drive-core#1712: the last write of a whole body can land exactly on a checkpoint. A record there named every byte
+    // and forced the file for nothing: the commit forces it next.
+    @Test
+    fun `a whole body that ends exactly on a checkpoint gets no record, a fresh one and a resumed one alike`() {
+        val mib = ByteArray(1024 * 1024) { (it % 251).toByte() }
+        val interval = 64L * 1024 * 1024
+        val fresh = assertNotNull(ResumableStaging.open(dir.resolve("h.bin"), ResumeIdentity("item-1", "etag-A", interval)))
+        var forces = 0
+        fresh.forceData = { forces++ }
+
+        repeat(64) { fresh.write(mib, 0, mib.size) }
+
+        assertEquals(0, forces, "a record of every byte is no prefix; the commit forces the whole file")
+        assertFalse(Files.exists(dir.resolve("h.bin" + ResumableStaging.SIDECAR_SUFFIX)))
+        fresh.discard()
+
+        // Resumed with exactly one interval left: 64 MiB are kept, 64 MiB come.
+        val resumed = dir.resolve("i.bin")
+        val id = ResumeIdentity("item-2", "etag-A", 2 * interval)
+        val kept = assertNotNull(ResumableStaging.open(resumed, id))
+        kept.forceData = {}
+        repeat(64) { kept.write(mib, 0, mib.size) }
+        kept.release()
+        assertEquals(interval, ResumableStaging.keptOffset(resumed, id))
+
+        val staging = assertNotNull(ResumableStaging.open(resumed, id, expectedOffset = interval))
+        forces = 0
+        staging.forceData = { forces++ }
+        repeat(64) { staging.write(mib, 0, mib.size) }
+        assertEquals(0, forces, "the last interval of a body of known size is not recorded either")
+        runBlocking { staging.commit(resumed) }
+        assertEquals(1, forces)
+        assertEquals(2 * interval, Files.size(resumed))
+    }
+
     // #1407: what a streamed read that watches the destination counts (StagingDrops); the hook runs after the bytes are gone.
     private fun <T> drops(block: () -> T): Int {
         var n = 0

@@ -181,8 +181,8 @@ class ResumableStaging private constructor(
         if (flushedTo >= nextCheckpointAt) {
             flush() // a failed data write fails the transfer
             nextCheckpointAt = flushedTo + CHECKPOINT_BYTES
-            // A failed record (a Windows scanner holding the file) must not abort the transfer.
-            runCatching { record() }
+            // A failed record must not abort the transfer (a Windows scanner holding the file); none for a whole object of known size (#1712).
+            if (identity.size <= 0L || flushedTo < identity.size) runCatching { record() }
         }
     }
 
