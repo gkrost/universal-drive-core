@@ -127,7 +127,10 @@ internal class MemProvider : CloudProvider {
         return items.values.filter { it.path.substringBeforeLast('/') == parent }
     }
 
-    override suspend fun getMetadata(path: String): CloudItem = items[path] ?: throw org.krost.unidrive.ProviderException("Item not found: $path")
+    override suspend fun getMetadata(path: String): CloudItem {
+        metadataFailure?.let { throw it }
+        return items[path] ?: throw org.krost.unidrive.ProviderException("Item not found: $path")
+    }
 
     override suspend fun download(remotePath: String, destination: Path): Long {
         downloads += remotePath
@@ -200,6 +203,9 @@ internal class MemProvider : CloudProvider {
             version = "etag-$version".takeIf { uploadsNameVersion },
         ).also { items[remotePath] = it }
     }
+
+    // When set, getMetadata() throws it: the ghost probe of unlink and rename (mount.ghostItemOrNull) fails.
+    @Volatile var metadataFailure: Exception? = null
 
     // When set, delete() throws it.
     @Volatile var deleteFailure: Exception? = null

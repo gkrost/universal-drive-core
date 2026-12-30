@@ -229,4 +229,67 @@ class NamespaceHistoryTest {
             assertEquals(listOf("delete /docs/a.txt success"), rows(superseded = false).map { it.line() })
             assertTrue(history.openReader().use { it.hasLaterRow("/docs/a.txt", sortMs, uploadRow.operationId) }, "nothing is left to retry")
         }
+
+    // A never-uploaded row the rules keep local can still hold a copy in the cloud (the ghost the verb's own probe asks
+    // for: no never_submitted record, or a recorded failure): the verb reaches the provider, so its answer — a cloud
+    // delete or a failed probe — is a row's business, and a failed upload of the path must not stay retryable.
+    @Test
+    fun `the unlink of a ghost at a path the rules keep local is a row`() =
+        runBlocking<Unit> {
+            seedAndScan()
+            writeNew("/docs/scratch.tmp")
+            assertTrue(db.clearNeverSubmitted("/docs/scratch.tmp"))
+            val upload = history.begin(TransferDirection.UPLOAD, "/docs/scratch.tmp")
+            upload.finish(TransferResult.FAILED, errorClass = "IOException")
+            val uploadRow = rows().single()
+            val sortMs = assertNotNull(uploadRow.finishedAt)
+            drive.seed("/docs/scratch.tmp", "bytes".toByteArray()) // the upload's bytes landed, the row never learned
+            Thread.sleep(5) // rows sort by the millisecond they ended
+
+            assertEquals(UnlinkResult.Ok, hydration.unlink("/docs/scratch.tmp"))
+            assertTrue("/docs/scratch.tmp" in drive.deleted, "the ghost's cloud copy is deleted")
+
+            assertEquals(listOf("delete /docs/scratch.tmp success"), rows(superseded = false).map { it.line() })
+            assertTrue(history.openReader().use { it.hasLaterRow("/docs/scratch.tmp", sortMs, uploadRow.operationId) }, "nothing is left to retry")
+        }
+
+    @Test
+    fun `a failed ghost probe of a kept-local path is a failed row`() =
+        runBlocking<Unit> {
+            seedAndScan()
+            writeNew("/docs/scratch.tmp")
+            assertTrue(db.clearNeverSubmitted("/docs/scratch.tmp"))
+            drive.metadataFailure = RuntimeException("probe blip")
+
+            assertIs<UnlinkResult.Failed>(hydration.unlink("/docs/scratch.tmp"))
+
+            assertEquals(listOf("delete /docs/scratch.tmp failed provider_error"), lines())
+            assertEquals("probe blip", rows().first().errorMessage)
+        }
+
+    @Test
+    fun `a kept-local delete whose row proves no probe is owed leaves no row`() =
+        runBlocking<Unit> {
+            seedAndScan()
+            writeNew("/docs/scratch.tmp")
+            val before = lines()
+
+            assertEquals(UnlinkResult.Ok, hydration.unlink("/docs/scratch.tmp"))
+
+            assertEquals(before, lines())
+        }
+
+    @Test
+    fun `the rename of a ghost at a path the rules keep local is a row`() =
+        runBlocking<Unit> {
+            seedAndScan()
+            writeNew("/docs/scratch.tmp")
+            assertTrue(db.clearNeverSubmitted("/docs/scratch.tmp"))
+            drive.seed("/docs/scratch.tmp", "bytes".toByteArray())
+
+            assertEquals(RenameResult.Ok, hydration.rename("/docs/scratch.tmp", "/docs/other.tmp"))
+            assertTrue(drive.remote.containsKey("/docs/other.tmp"), "the ghost moved in the cloud")
+
+            assertEquals(listOf("rename /docs/other.tmp success"), lines())
+        }
 }

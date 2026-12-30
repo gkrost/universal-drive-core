@@ -3106,17 +3106,7 @@ class HydrationImpl(
             // that holds this row's bytes, delete it cloud-side, else hard-delete
             // the genuinely-local row (archive#1040 M7: an item of other size or
             // content is another device's file and stays).
-            //
-            // gkrost/unidrive-cli#585: the probe is a provider round trip on every unlink of a never-uploaded
-            // row, and a row can prove that none is owed: it records that no upload of it was ever submitted
-            // (StateDatabase.markNeverSubmitted: it was made while its path was kept local, and every writer of its
-            // bytes to the cloud ends that record before its first provider call), its path is kept local now, and no
-            // attempt of it failed. Anything else keeps the probe: the current rules are not a history (a file can
-            // upload, lose its row to a crash before it is adopted and have its path excluded at the next start), a
-            // row of an older build or of another path of creation has none, and a recorded failure may have
-            // landed after its answer was lost.
-            val probeOwed =
-                !mount.isExcludedPath(normalised) || entry.lastErrorAt != null || !stateDb.neverSubmitted(normalised)
+            val probeOwed = probeOwedFor(entry, normalised)
             val ghost =
                 if (!probeOwed) {
                     null
@@ -3987,15 +3977,15 @@ class HydrationImpl(
             // id — otherwise fall through to the genuinely-local rename. "Actually
             // there" means this row's bytes (archive#1040 M7, compare first): an item
             // of other size or content is another device's file, left where it is.
-            val ghost = try {
-                mount.ghostItemOrNull(oldNorm)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Transient remote-probe failure: fail the rename rather than risk a
-                // local-only rename that would silently skip a ghost's cloud move.
-                return RenameResult.Failed(HydrationError.Generic(e.message ?: "remote probe failed"))
-            }
+            val ghost =
+                if (probeOwedFor(sourceEntry, oldNorm)) try {
+                    mount.ghostItemOrNull(oldNorm)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Transient remote-probe failure: fail the rename rather than risk a local-only rename that would skip a ghost's cloud move.
+                    return RenameResult.Failed(HydrationError.Generic(e.message ?: "remote probe failed"))
+                } else null
             if (ghost != null && !ghost.isFolder) {
                 val intent = renames.begin(oldNorm, newNorm, ghost.id, ghost = true)
                 movedInCloud(intent)?.let { return it }

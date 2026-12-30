@@ -6,7 +6,8 @@ import org.krost.unidrive.telemetry.TransferResult
 
 // #1708: the history rows of unlink, rmdir, rename and mkdir. One row, written when the verb has its answer. No row for an
 // answer the caller acts on itself (busy, a path that is missing or of the other kind, a folder that is not empty or
-// exists already, a taken name, a missing parent), for a cancelled request, or for an item the ignore rules keep local.
+// exists already, a taken name, a missing parent), for a cancelled request, or for an item the ignore rules keep local
+// and whose row proves no copy of it waits in the cloud.
 
 private sealed interface Ending {
     data object Done : Ending
@@ -76,10 +77,26 @@ internal suspend fun HydrationImpl.recordingMkdir(
 
 private fun normalised(path: String): String = path.trimEnd('/').ifEmpty { "/" }
 
+// Whether the verb of a never-uploaded row may still meet the row's own item in the cloud, so it asks the provider
+// before it acts (gkrost/unidrive-cli#585, archive#1040 M7 — the rule unlink's ghost check decides by): a folder the
+// rules keep local was never created there, a file keeps the probe unless its row proves none is owed — never
+// submitted, never failed, kept local now (the rules are not a history; a recorded failure may have landed already).
+internal fun HydrationImpl.probeOwedFor(entry: org.krost.unidrive.sync.model.SyncEntry, normalised: String): Boolean =
+    if (entry.isFolder) {
+        !mount.isExcludedPath(normalised, isDir = true)
+    } else {
+        !mount.isExcludedPath(normalised) || entry.lastErrorAt != null || !stateDb.neverSubmitted(normalised)
+    }
+
 private fun HydrationImpl.keptLocalOnly(path: String): Boolean {
     val at = normalised(path)
     val row = stateDb.getEntry(at)
-    return row?.remoteId == null && mount.isExcludedPath(at, isDir = row?.isFolder == true)
+    // The verb's own rule, asked once: a folder the rules keep local stays local through its delete and its rename, a
+    // file only when no ghost probe is owed — the probe reaches the provider, and what it finds or answers there is a
+    // row's business.
+    return (row == null || row.remoteId == null) &&
+        mount.isExcludedPath(at, isDir = row?.isFolder == true) &&
+        (row == null || row.isFolder || !probeOwedFor(row, at))
 }
 
 // [localOnly] is asked first: a delete takes the row that answers it. A question that fails costs the row, never the verb.
