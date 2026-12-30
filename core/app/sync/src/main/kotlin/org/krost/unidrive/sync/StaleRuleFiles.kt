@@ -21,6 +21,8 @@ internal fun staleLocalRuleFile(
     item != null && local != null && row.isHydrated && !row.isFolder && !item.deleted && !item.isFolder &&
         remoteMetadataChanged(item, row) && !remoteContentUnchanged(item, row) && localIsRowBaseline(local, row)
 
+internal fun holdsRules(local: Path?): Boolean = local != null && Files.isRegularFile(local) && !isAllZero(local)
+
 // The file still has the mtime and size the row recorded: what the scan reads as unchanged.
 private fun localIsRowBaseline(
     local: Path,
