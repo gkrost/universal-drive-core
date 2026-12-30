@@ -8,8 +8,9 @@ shadow JAR produced by `./gradlew :app:cli:shadowJar`.
 `install.sh` drops the built fat JAR and `launcher/jvm-flags.txt` into `~/.local/lib/unidrive/`, generates
 a wrapper script at `~/.local/bin/unidrive`, copies the three systemd user units (see below),
 and runs `systemctl --user daemon-reload`. It does **not** enable or start
-the service — that step is yours. After the copy it runs one throwaway `sync --dry-run` of a localfs profile in a
-temporary config folder to build the JVM's startup cache (never your config); a failure there only prints a warning.
+the service — that step is yours. After the copy it runs a throwaway mount daemon of a localfs profile for a few
+seconds to build the JVM's startup cache. That daemon has its config, home, socket and cache in a temporary folder and
+never touches yours; a failure there only prints a warning.
 
 An upgrade is safe over a running install: active `universal-drive*.service` and `unidrive*.service` units are
 stopped before the jar is replaced and started again afterwards (a shipped unit found under its old name comes back

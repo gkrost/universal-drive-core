@@ -225,25 +225,63 @@ echo "  ${INSTALL_BIN}/unidrive"
 
 # Training run for the startup cache (gkrost/unidrive-cli#1392). The launcher's AutoCreateSharedArchive writes
 # unidrive.jsa at the exit of the FIRST run after a jar change, holding only the classes THAT run loaded: a first
-# `--version` or `auth` leaves every later `ls` and `sync` loading the engine from the jar. Make the first run a
-# representative one: a one-shot dry-run sync of a localfs profile in a throwaway config dir (never the user's
-# config, vault or state). Measured (JDK 25, local): cache trained by --version vs by sync --dry-run, `sync
-# --dry-run` 0.75 s -> 0.58 s, `ls` 0.53 s -> 0.45 s. Best effort: a failed run just leaves the cache to the
-# first real command, as before — and that holds for EVERY step of the operation, not only the training command:
-# an unwritable or full temp directory (failing mktemp) or a failing scratch write used to abort the whole
-# install after the jar and launcher were replaced and before the systemd units (gkrost/unidrive-cli#1401). The
-# subshell contains any such failure: every step is && chained (the || guard suspends errexit inside its left
-# operand, so set -e alone would keep running), the EXIT trap removes the scratch dir on every path that got
-# one, and the guard prints one warning while the install continues.
+# `--version` or `auth` leaves every later command and daemon loading the engine from the jar. Make the first run a
+# representative one: a mount daemon of a localfs profile that downloads one file (`pin`). Measured against the
+# earlier training by `sync --dry-run` in gkrost/universal-drive-core#1720.
+# Everything the daemon opens is below the scratch dir (config, home, IPC socket, hydration cache, logs): it never
+# meets the user's config, vault, state or running daemon.
+# The daemon is stopped by signal, not by `daemon stop`: the JVM that ends last writes the cache, and that must be the
+# daemon. `pin` runs only while the daemon lives; without one it would start another that outlives this script. A daemon
+# that dies in the gap between the script's liveness check and pin's own probe has pin start one anyway
+# (gkrost/unidrive-cli#142's auto-spawn), so pin counts only when the training daemon outlives it, and the EXIT trap ends
+# whatever still holds the throwaway profile: the PID its lock sidecar names is killed only when that PID's command line
+# carries the scratch config dir, so a reused PID is left alone.
+# Best effort: after a failure in ANY step the poor cache a failed run may have written is removed, one warning is
+# printed, the first real command trains the cache instead, and the install continues (gkrost/unidrive-cli#1401):
+# every step is && chained in a guarded subshell (the || guard suspends errexit inside its left operand, so set -e
+# alone would keep running), and the EXIT trap ends the daemon and removes the scratch dir on every path.
 (
+    daemon=""
+    lockpid=""
     TRAIN_DIR="$(mktemp -d)" &&
-    trap 'rm -rf "${TRAIN_DIR}"' EXIT &&
-    mkdir -p "${TRAIN_DIR}/cfg" "${TRAIN_DIR}/remote" "${TRAIN_DIR}/sync" &&
+    trap '[[ -z "${daemon}" ]] || { kill "${daemon}" && wait "${daemon}"; } 2>/dev/null || true
+        # pin may have auto-spawned a daemon of the throwaway profile (gkrost/unidrive-cli#142) when the training
+        # daemon died under it: the profile lock sidecar names the holder, and a live holder whose command line
+        # carries the scratch config dir is ended and waited out here, before the scratch dir and the poor cache go.
+        lockpid="$(cut -d" " -f1 "${TRAIN_DIR}/cfg/train/.lock.pid" 2>/dev/null || true)"
+        if [[ -n "${lockpid}" ]] && kill -0 "${lockpid}" 2>/dev/null \
+            && tr "\0" " " <"/proc/${lockpid}/cmdline" 2>/dev/null | grep -qF -- "${TRAIN_DIR}/cfg"; then
+            kill "${lockpid}" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                kill -0 "${lockpid}" 2>/dev/null || break
+                sleep 0.1
+            done
+            # The -9 only for a holder that still is one: the PID may have been reused while this waited.
+            if tr "\0" " " <"/proc/${lockpid}/cmdline" 2>/dev/null | grep -qF -- "${TRAIN_DIR}/cfg"; then
+                kill -9 "${lockpid}" 2>/dev/null || true
+            fi
+        fi
+        rm -rf "${TRAIN_DIR}"' EXIT &&
+    mkdir -p "${TRAIN_DIR}/cfg" "${TRAIN_DIR}/remote" "${TRAIN_DIR}/sync" "${TRAIN_DIR}/home" &&
+    mkdir -m 700 "${TRAIN_DIR}/ipc" &&
     echo train > "${TRAIN_DIR}/remote/a.txt" &&
-    printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mirror"\nsync_root = "%s"\nroot_path = "%s"\n' \
+    printf '[general]\ndefault_profile = "train"\n\n[providers.train]\ntype = "localfs"\nmode = "mount"\nsync_root = "%s"\nroot_path = "%s"\n' \
         "${TRAIN_DIR}/sync" "${TRAIN_DIR}/remote" > "${TRAIN_DIR}/cfg/config.toml" &&
-    { timeout 120 "${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg" sync --dry-run >/dev/null 2>&1 </dev/null || true; }
-) || echo "WARNING: startup-cache training failed; the first real command trains the cache instead" >&2
+    unset UNIDRIVE_DIAG_DIR &&
+    export HOME="${TRAIN_DIR}/home" XDG_CACHE_HOME="${TRAIN_DIR}/home/.cache" XDG_DATA_HOME="${TRAIN_DIR}/home/.local/share" \
+        UNIDRIVE_IPC_DIR="${TRAIN_DIR}/ipc" JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -Duser.home='${TRAIN_DIR}/home'" &&
+    {
+        cli=("${INSTALL_BIN}/unidrive" -c "${TRAIN_DIR}/cfg")
+        timeout 120 "${cli[@]}" daemon run train >/dev/null 2>&1 </dev/null &
+        daemon=$!
+        while [[ ! -S "${TRAIN_DIR}/ipc/unidrive-train.sock" ]] && kill -0 "${daemon}" 2>/dev/null; do sleep 0.1; done
+        kill -0 "${daemon}" 2>/dev/null
+    } &&
+    timeout 60 "${cli[@]}" pin /a.txt >/dev/null 2>&1 </dev/null && kill -0 "${daemon}" 2>/dev/null
+) || {
+    rm -f "${INSTALL_LIB}/unidrive.jsa"
+    echo "WARNING: startup-cache training failed; the first real command trains the cache instead" >&2
+}
 
 # Log directory
 mkdir -p "${LOG_DIR}"
