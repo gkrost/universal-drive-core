@@ -219,7 +219,7 @@ class LocalScanner(
 
         // Load all DB entries once — avoids N+1 queries during file tree walk. Without deletion detection the
         // walk asks for the few rows it needs instead (archive#552).
-        val dbEntries = if (detectDeletions) db.getAllEntries().associateBy { it.path } else null
+        val dbEntries = if (detectDeletions) db.rowsForScan() else null
 
         fun knownEntry(path: String): SyncEntry? = if (dbEntries != null) dbEntries[path] else db.getEntry(path)
 
