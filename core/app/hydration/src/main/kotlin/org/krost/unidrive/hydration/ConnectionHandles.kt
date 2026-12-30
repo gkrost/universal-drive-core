@@ -6,6 +6,8 @@ import java.util.concurrent.ConcurrentMap
 /** Admission includes unfinished opens. No lock is held during IO. */
 internal class ConnectionHandles(private val limit: Int = 1024) {
     val paths = ConcurrentHashMap<String, ConcurrentMap<String, String>>()
+    private val renamed = RenamedHandles()
+    internal val renamedCount: Int @Synchronized get() = renamed.size
     private val pending = mutableMapOf<String, MutableMap<String, Int>>()
     private val reads = mutableSetOf<Pair<String, String>>()
     private val ambiguous = mutableSetOf<String>()
@@ -40,6 +42,7 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
         if (pending[connection]?.containsKey(id) != true) return // disconnected during IO
         val held = paths.computeIfAbsent(connection) { ConcurrentHashMap() }
         val wasOpen = held.put(id, path) != null
+        renamed.forget(connection, id)
         val key = connection to id
         if (!read) reads.remove(key) else if (!wasOpen) reads.add(key)
         if (paths.any { (other, entries) -> other != connection && entries.containsKey(id) }) ambiguous.add(id)
@@ -50,6 +53,21 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
         paths[connection]?.get(id) == path && (connection to id) !in reads
 
     @Synchronized
+    fun isOpen(path: String): Boolean = paths.any { (connection, held) -> held.any { (id, opened) -> renamed.nameOf(connection, id, opened) == path } }
+
+    /** Runs the [move] of a cache copy or tree; the handles at or below [from] follow it, unless it fails. */
+    fun following(from: String, to: String, move: () -> Unit) {
+        val before = synchronized(this) { renamed.move(from, to, paths) }
+        var moved = false
+        try {
+            move()
+            moved = true
+        } finally {
+            if (!moved) synchronized(this) { renamed.restore(before) }
+        }
+    }
+
+    @Synchronized
     fun close(connection: String, id: String, ownReadOnly: Boolean): String? {
         if (ownReadOnly && (connection to id) !in reads) return null
         val owner = when {
@@ -58,7 +76,7 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
             else -> paths.entries.singleOrNull { it.value.containsKey(id) }?.key ?: return null
         }
         reads.remove(owner to id)
-        val path = paths[owner]?.remove(id)
+        val path = paths[owner]?.remove(id)?.let { renamed.forget(owner, id) ?: it }
         if (paths.values.none { it.containsKey(id) }) ambiguous.remove(id)
         return path
     }
@@ -71,6 +89,6 @@ internal class ConnectionHandles(private val limit: Int = 1024) {
             reads.remove(connection to id)
             if (paths.values.none { it.containsKey(id) }) ambiguous.remove(id)
         }
-        return held
+        return held.mapValues { (id, opened) -> renamed.forget(connection, id) ?: opened }
     }
 }

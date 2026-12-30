@@ -66,6 +66,9 @@ internal class MemProvider : CloudProvider {
     // When set, upload() suspends here with the file's bytes read and nothing stored: a transfer a rename can overtake.
     @Volatile var uploadBytesReadGate: CompletableDeferred<Unit>? = null
 
+    // When set, an upload lands beside the item under this name and says so: the provider kept both versions.
+    @Volatile var keepsBothAs: String? = null
+
     // When set, an upload answers a version of its own beside the hash, as S3 answers the ETag.
     @Volatile var uploadsNameVersion = false
 
@@ -187,13 +190,14 @@ internal class MemProvider : CloudProvider {
         }
         val bytes = Files.readAllBytes(localPath)
         uploadBytesReadGate?.await()
-        remote[remotePath] = bytes
+        val landsAt = keepsBothAs ?: remotePath
+        remote[landsAt] = bytes
         version++
         val at = Instant.parse("2026-03-28T12:00:00Z").plusSeconds(version.toLong())
         return CloudItem(
-            id = "id-$remotePath",
-            name = remotePath.substringAfterLast("/"),
-            path = remotePath,
+            id = "id-$landsAt",
+            name = landsAt.substringAfterLast("/"),
+            path = landsAt,
             size = bytes.size.toLong(),
             isFolder = false,
             modified = at,
@@ -201,7 +205,8 @@ internal class MemProvider : CloudProvider {
             hash = "v$version",
             mimeType = null,
             version = "etag-$version".takeIf { uploadsNameVersion },
-        ).also { items[remotePath] = it }
+            keptBoth = keepsBothAs != null,
+        ).also { items[landsAt] = it }
     }
 
     // When set, getMetadata() throws it: the ghost probe of unlink and rename (mount.ghostItemOrNull) fails.

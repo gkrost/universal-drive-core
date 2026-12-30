@@ -52,6 +52,7 @@ import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.changeStamp
+import org.krost.unidrive.sync.directChildrenPage
 import org.krost.unidrive.sync.model.RenameIntent
 import org.krost.unidrive.sync.model.ReplaceIntent
 import org.krost.unidrive.sync.model.replayWatermark
@@ -152,6 +153,8 @@ class HydrationImpl(
      * once per cache file.
      */
     internal var replayProbeCheckpoint: () -> Unit = {}
+
+    internal var clock: () -> Long = System::currentTimeMillis // a test runs the grace and the walk interval on virtual time
 
     /** Test seam (archive#728): how many full walks of the cache directory this instance made. */
     internal val cacheWalkCount = AtomicInteger(0)
@@ -391,13 +394,14 @@ class HydrationImpl(
     private data class SharedRead(
         val cache: MountEngine.HydratedCache,
         val tx: TransferHandle?,
+        val path: String,
     )
 
     // gkrost/unidrive-cli#438: a download whose last caller left as it finished has no caller to end its history row.
     private val downloads =
         SharedDownloads<SharedRead>(
             recoveryUploadScope.coroutineContext[Job],
-            onUnclaimed = { it.tx.endDownloadFailed(CancellationException("the last caller stopped waiting")) },
+            onUnclaimed = { it.tx.endDownloadFailed(CancellationException("the last caller stopped waiting")).also { _ -> releasedCopies.release(it.path) } },
         )
 
     /**
@@ -542,21 +546,12 @@ class HydrationImpl(
         const val CACHE_ACCESS_GRACE_MS: Long = 60_000
         const val EVICTION_DELAY_MS: Long = 5_000
 
-        /**
-         * archive#728: a triggered pass walks the cache at most once per this interval. The walk stats every
-         * cache file (8.6k files and 20 GiB on the live profile, a third of the daemon's filesystem
-         * samples), while the triggers — every handle close, every completed upload — used to overlap
-         * walk after walk all day. The budget bounds disk usage, not latency, so a minute of overshoot
-         * (bounded by one minute of mount writes) buys the difference.
-         */
+        /** archive#728: a triggered pass walks the cache at most once per this interval: the walk stats every cache file. */
         const val EVICTION_MIN_INTERVAL_MS: Long = 60_000
 
         /**
-         * archive#728: the accounting drift safety net. The running byte counter is maintained by the sites
-         * that change the cache, and every walk reconciles it with what it found; this is the longest a
-         * drift can survive before a triggered pass walks anyway. Drift comes from a cache copy deleted
-         * outside this layer (the enumeration's reap), a crash between a delete and its accounting, or a
-         * write the accounting did not observe.
+         * archive#728: the longest a drift of the running byte counter, or a copy no caller announced (#1711), survives before a
+         * triggered pass walks anyway: a copy deleted outside this layer, a crash between a delete and its accounting.
          */
         const val EVICTION_RECONCILE_INTERVAL_MS: Long = 10L * 60_000
 
@@ -589,7 +584,7 @@ class HydrationImpl(
     }
 
     private fun touch(path: String) {
-        lastAccess[path] = System.currentTimeMillis()
+        lastAccess[path] = clock()
         stats?.access(path) // gkrost/unidrive-cli#606: remembered, flushed in batches (never a write per read)
     }
 
@@ -1150,9 +1145,10 @@ class HydrationImpl(
     }
 
     private fun removeDyingSlotAt(key: String, slot: UploadSlot) {
-        uploadSlots.computeIfPresent(key) { _, s ->
+        val left = uploadSlots.computeIfPresent(key) { _, s ->
             if (s === slot && s.pending.get() == 0) null else s
         }
+        if (left == null) releasedCopies.release(key) // under the name a rename gave it, not the one it was submitted for
     }
 
     /**
@@ -1170,7 +1166,7 @@ class HydrationImpl(
     ): HydrationEvent.Completed {
         val copyPath = outcome.keptBothAs ?: path
         forgetCacheFile(path)
-        if (outcome.copyAdopted) accountCacheFileOnDisk(copyPath)
+        if (outcome.copyAdopted) accountCacheFileOnDisk(copyPath).also { releasedCopies.release(copyPath) }
         tx?.finish(
             TransferResult.CONFLICT,
             bytesDone = outcome.size,
@@ -1819,7 +1815,7 @@ class HydrationImpl(
 
     fun pendingUploadSplit(): PendingUploads.Split {
         val hasCopy = mount.pendingLocalCopyCheck(localCopyVerdicts)
-        return PendingUploads.split(stateDb.pendingUploadRows(), { skipsReplay(it) || refusedForTwin(it) }, hasCopy)
+        return stateDb.pendingUploadSplit(::skipsReplay, hasCopy)
     }
 
     // #86: a `local:` row whose file is gone from the cache can never upload (nothing is left to send), so it is
@@ -1975,6 +1971,7 @@ class HydrationImpl(
         path?.let {
             accountCacheFileOnDisk(it)
             if (cacheReclaims) reclaimOnLastClose(it)
+            releasedCopies.release(it)
         }
         requestEviction()
     }
@@ -1996,8 +1993,13 @@ class HydrationImpl(
         // not go through tryEmit: with the event buffer full a tryEmit drops it before any
         // subscriber queue. emit waits for buffer room instead of losing it.
         val bytes = mount.evictCacheCopy(path, { !inUse(path) }) { stampingEvents.emit(HydrationEvent.Dehydrated(it)) }
-        if (bytes != null) forgetCacheFile(path)
+        if (bytes == null) return
+        forgetCacheFile(path)
+        if (cacheMaxBytes < 0) cloudOnlyEpoch.incrementAndGet()
     }
+
+    private val releasedCopies =
+        ReleasedCopies(cacheMaxBytes < 0, evictionDelayMs, recoveryUploadScope, evictionMutex, log, { clock() }, ::graceEndsAt, ::reclaimOnLastClose)
 
     // ── archive#450 cache budget ───────────────────────────────────────────────────────────────────────
 
@@ -2029,16 +2031,15 @@ class HydrationImpl(
     }
 
     /**
-     * archive#728: the pass a trigger asks for. It walks only when the accounted cache crossed [cacheMaxBytes],
-     * or when the last walk is older than [EVICTION_RECONCILE_INTERVAL_MS] (the drift safety net), and at
-     * most once per [evictionMinIntervalMs] — a trigger inside that window is dropped, not queued.
-     * [evictCache] itself always walks: the start sweep and the budget tests want the truth.
+     * archive#728: the pass a trigger asks for. It walks when the accounted cache is over a budget, or when the last walk is older
+     * than [EVICTION_RECONCILE_INTERVAL_MS] (the drift safety net; without a content cache the only reason, #1711), and at most once
+     * per [evictionMinIntervalMs]: a trigger inside that window is dropped. [evictCache] itself always walks.
      */
     private suspend fun evictCacheIfDue(): CacheEvictionReport? =
         evictionMutex.withLock {
             val sinceLastWalk = msSinceLastWalk()
             if (sinceLastWalk < evictionMinIntervalMs) return@withLock null
-            if (cacheBytes.get() <= cacheMaxBytes && sinceLastWalk < EVICTION_RECONCILE_INTERVAL_MS) return@withLock null
+            if ((cacheMaxBytes < 0 || cacheBytes.get() <= cacheMaxBytes) && sinceLastWalk < EVICTION_RECONCILE_INTERVAL_MS) return@withLock null
             walkAndEvictLocked()
         }
 
@@ -2046,7 +2047,7 @@ class HydrationImpl(
     // accounting cannot vouch for anything: the first trigger reconciles).
     private fun msSinceLastWalk(): Long {
         val last = lastWalkAtMs.get()
-        return if (last == 0L) Long.MAX_VALUE else System.currentTimeMillis() - last
+        return if (last == 0L) Long.MAX_VALUE else clock() - last
     }
 
     /**
@@ -2171,18 +2172,21 @@ class HydrationImpl(
     // A rename moves the same bytes to the new path.
     private fun moveCacheAccounting(oldPath: String, newPath: String) {
         lastAccess.remove(oldPath)?.let { lastAccess[newPath] = it }
+        releasedCopies.move(oldPath, newPath)
         val bytes = accountedBytes.remove(oldPath) ?: return
         cacheBytes.addAndGet(-bytes)
         accountCacheFile(newPath, bytes)
     }
 
+    private fun graceEndsAt(path: String): Long = lastAccess[path]?.plus(cacheAccessGraceMs) ?: Long.MIN_VALUE
+
     // The checks only this layer can make: an open handle, a queued or in-flight upload (archive#301, archive#318),
     // a download someone still waits for (gkrost/unidrive-cli#746 finding 1), and the access grace window.
     private fun inUse(path: String): Boolean =
-        openSets.values.any { it.containsValue(path) } ||
+        handles.isOpen(path) ||
             uploadSlots.containsKey(path) ||
             downloads.waiterCount(path) > 0 ||
-            (lastAccess[path]?.let { System.currentTimeMillis() - it < cacheAccessGraceMs } ?: false)
+            graceEndsAt(path) > clock()
 
     /**
      * archive#450: bring the cache directory under [cacheMaxBytes], least recently used first, copies that are
@@ -2195,12 +2199,9 @@ class HydrationImpl(
      * budget. A disabled cache (below 0, #404) has no budget to stay under: the pass runs to the end of its
      * candidates, so every copy the rules let go, goes.
      *
-     * archive#728: unconditional here — the start sweep and a caller that wants the truth go through it; the
-     * triggered path is [evictCacheIfDue]. Candidates are classified in LRU order in batches of
-     * [EVICTION_DISPOSITION_BATCH], one `alive_entries` query per batch ([StateDatabase.getEntriesByPaths])
-     * instead of one per cache file, and the pass stops as soon as the budget is met: a cache that is a
-     * little over budget never asks about the files it does not need. Every walk ends by reconciling the
-     * accounting with what it found.
+     * archive#728: unconditional here; the triggered path is [evictCacheIfDue]. Candidates are classified in LRU order,
+     * one `alive_entries` query per [EVICTION_DISPOSITION_BATCH] files, and the pass stops as soon as the budget is met.
+     * Every walk ends by reconciling the accounting with what it found.
      */
     suspend fun evictCache(): CacheEvictionReport = evictionMutex.withLock { walkAndEvictLocked() }
 
@@ -2227,7 +2228,7 @@ class HydrationImpl(
                 total -= evictDisposable(batch, rows, total - cacheMaxBytes, evicted)
             }
         }
-        lastWalkAtMs.set(System.currentTimeMillis())
+        lastWalkAtMs.set(clock())
         reconcileAccounting(files, evicted)
         cacheSeeded = true // archive#658: only now does the running total vouch for the cache (not while the pass is still evicting)
         return CacheEvictionReport(cacheMaxBytes, before, total, evicted.size)
@@ -2283,7 +2284,7 @@ class HydrationImpl(
             if (!stillThere) forgetCacheFile(path)
         }
         // gkrost/unidrive-cli#746 finding 4: a path with no copy leaves the access map once its grace window has passed.
-        val now = System.currentTimeMillis()
+        val now = clock()
         lastAccess.entries.removeIf { (path, at) -> path !in seen && now - at >= cacheAccessGraceMs }
     }
 
@@ -2389,7 +2390,7 @@ class HydrationImpl(
         }
         for (row in pendingUploadSplit().waiting) {
             pendingPaths += PathNormalizer.nfc(row.path)
-            if (row.lastErrorAt != null) failed++ else if (stateDb.holdsSpaceDeferral(row.path)) deferred++
+            if (row.lastErrorAt != null) failed++ else if (row.holdsSpaceDeferral()) deferred++
             since(row.lastSynced.toEpochMilli())
         }
         // Slots without such a row: dirty overwrites. A slot of a row counted above adds nothing.
@@ -2462,7 +2463,7 @@ class HydrationImpl(
                     if (cacheSeeded) return@withLock
                     val files = withContext(Dispatchers.IO) { listCacheFiles() }
                     reconcileAccounting(files, emptySet())
-                    lastWalkAtMs.set(System.currentTimeMillis())
+                    lastWalkAtMs.set(clock())
                     cacheSeeded = true
                 }
             } catch (e: CancellationException) {
@@ -2517,6 +2518,7 @@ class HydrationImpl(
                 accountCacheFile(path, bytes)
                 stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = false))
                 // A pin brings bytes in without any handle to close, so the budget pass that a close triggers never came for it.
+                releasedCopies.release(path)
                 requestEviction()
                 return HydrateResult.Ok
             } catch (_: java.io.IOException) {
@@ -2541,8 +2543,8 @@ class HydrationImpl(
             accountCacheFile(path, bytes)
             stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched))
             if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_HYDRATE) // gkrost/unidrive-cli#606: the verb's download placed the content
-            // gkrost/unidrive-cli#391: a pin brings bytes in without any handle to close, so the budget pass that a close
-            // triggers never came for it; a pin of a big set ran the cache over its budget until some unrelated close.
+            // gkrost/unidrive-cli#391: as above; a pin of a big set ran the cache over its budget until some unrelated close.
+            releasedCopies.release(path)
             requestEviction()
             HydrateResult.Ok
         } catch (e: CancellationException) {
@@ -2579,7 +2581,7 @@ class HydrationImpl(
             downloads.await(path, waiter) {
                 try {
                     // gkrost/unidrive-cli#746 finding 1: the fresh copy is in use before the reader registers its handle.
-                    SharedRead(mount.ensureHydratedReporting(path, tx), tx).also { touch(path) }
+                    SharedRead(mount.ensureHydratedReporting(path, tx), tx, path).also { touch(path) }
                 } catch (e: Exception) {
                     tx.endDownloadFailed(e)
                     throw e
@@ -2621,9 +2623,7 @@ class HydrationImpl(
         val entry = stateDb.getEntry(path)
             ?: return DehydrateResult.Failed(HydrationError.UnknownPath)
 
-        // Check the open-set across ALL connections
-        val anyOpen = openSets.values.any { perConn -> perConn.containsValue(path) }
-        if (anyOpen) return DehydrateResult.Busy
+        if (handles.isOpen(path)) return DehydrateResult.Busy
 
         // archive#301: refuse while an upload of this path is queued or in flight — the
         // FUSE handle is closed (so the open-set is empty) but the bytes have not
@@ -2704,7 +2704,9 @@ class HydrationImpl(
         return mount.contentMatchesLocal(real, localPath)
     }
 
-    override suspend fun list(prefix: String): ListResult {
+    override suspend fun list(prefix: String): ListResult = list(prefix, null)
+
+    override suspend fun list(prefix: String, window: ListWindow?): ListResult {
         // Normalise: "/" and "" both mean root; trailing slash equiv to no trailing slash.
         val normalised = prefix.trimEnd('/').let { if (it == "") "" else it }
         return try {
@@ -2712,7 +2714,10 @@ class HydrationImpl(
             // A path in a view lists the view (its references joined to the rows); the top level lists the views' roots too.
             views.listing(normalised, entryOf)?.let { return ListResult.Ok(it) }
             // gkrost/unidrive-cli#27: a folder the first scan has not brought in yet is read from the provider.
-            val rows = mount.listFolderLive(normalised) ?: stateDb.listDirectChildren(normalised)
+            val rows =
+                mount.listFolderLive(normalised)
+                    ?: window?.let { stateDb.directChildrenPage(normalised, it.after, it.atMost) }
+                    ?: stateDb.listDirectChildren(normalised)
             // gkrost/unidrive-cli#445: whether these rows are the whole folder, asked after the live listing above.
             val coverage = mount.listingCoverage(normalised)
             ListResult.Ok(
@@ -3244,7 +3249,7 @@ class HydrationImpl(
         }
         val keepBelow = { row: org.krost.unidrive.sync.model.SyncEntry ->
             row.path !in vetted ||
-                (row.path in vettedClean && (holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || openSets.values.any { it.containsValue(row.path) }))
+                (row.path in vettedClean && (holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || handles.isOpen(row.path)))
         }
 
         return runCatching {
@@ -3338,7 +3343,7 @@ class HydrationImpl(
         stateDb.getEntry(path)?.let { !it.isFolder && (it.remoteId == null || holdsUnsyncedBytes(it) || hasUploadSlot(it.path)) } == true
 
     // archive#1040 M4: the renames whose cache copy still has to follow them (see [RenameRollForward]).
-    private val renames = RenameRollForward(stateDb, mount) { oldNorm, newNorm -> moveCacheFile(oldNorm, newNorm) }
+    private val renames = RenameRollForward(stateDb, mount) { oldNorm, newNorm -> handles.following(oldNorm, newNorm) { moveCacheFile(oldNorm, newNorm) } }
 
     // Follow a renamed file's hydration cache from old to new path. A missing
     // cache file is tolerated (a zero-byte temp that was never written, or an
@@ -3377,7 +3382,7 @@ class HydrationImpl(
     private val rmdirWindow = RmdirWindow() // gkrost/unidrive-cli#746 finding 3, live drive E3
     // gkrost/unidrive-cli#824: a strict rmdir settles rows below that only lag a folder the cloud already emptied or deleted.
     private val staleRows = RmdirStaleRowSettle(stateDb, mount, log, ::evictCacheFile, { evictCacheTree(it) }) { row ->
-        holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || openSets.values.any { it.containsValue(row.path) }
+        holdsUnsyncedBytes(row) || hasUploadSlot(row.path) || handles.isOpen(row.path)
     }
     private val conflictCopies = ConflictCopies(stateDb, mount, log) // test drive 2: a lost edit is kept as a conflict copy
     private val refusals = UploadRefusals(this) // archive#493: the refusal checks, beside this file
@@ -3594,7 +3599,7 @@ class HydrationImpl(
     }
 
     // A row the client refused for its twin (refuseName): not waiting for an upload, and never replayed while the refusal stands.
-    private fun refusedForTwin(path: String): Boolean = stateDb.nameBlock(path)?.reason == HydrationError.NAME_COLLIDES_TOKEN
+    private fun refusedForTwin(path: String): Boolean = stateDb.nameBlock(path).refusesTwin()
 
     override suspend fun rename(
         oldPath: String,
@@ -4023,7 +4028,7 @@ class HydrationImpl(
             val intent = renames.begin(oldNorm, newNorm, null, ghost = false)
             if (!sourceEntry.isFolder && oldNorm.equals(newNorm, ignoreCase = true)) rememberCaseRename(oldNorm, newNorm)
             return runCatching {
-                moveCacheFile(oldNorm, newNorm)
+                handles.following(oldNorm, newNorm) { moveCacheFile(oldNorm, newNorm) }
                 rekeyUploadSlot(oldNorm, newNorm)
                 stateDb.renamePrefix(oldNorm, newNorm)
                 // gkrost/unidrive-cli#584: the row was read as never uploaded, and the upload that was running may have landed its
@@ -4288,6 +4293,7 @@ class HydrationImpl(
             for (path in paths.toSet()) {
                 ensureActive()
                 accountCacheFileOnDisk(path)
+                releasedCopies.release(path)
             }
         }
     }

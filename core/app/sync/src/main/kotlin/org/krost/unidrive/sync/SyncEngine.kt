@@ -267,7 +267,9 @@ open class SyncEngine(
         ExcludePatterns.accepted(
             (SyncConfig.DEFAULT_EXCLUDE_PATTERNS + excludePatterns).distinct(),
         )
-    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, ::markAwaitingContent) }
+    private val plannedMoves by lazy { PlannedMoves(db, placeholder, syncRoot) }
+    private val uploadOnlyNames by lazy { UploadOnlyNames(db, syncRoot, ::remoteItemIfPresent, ::moveInCloud, ::recordMoveRemote, reporter::onWarning) }
+    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
     // reports deleted, or whose path is now a folder, does not count as being in the cloud.
     @Volatile
@@ -584,7 +586,13 @@ open class SyncEngine(
 
     private fun applyScopeTransition() = remoteGather.applyScopeTransition()
 
-    private fun promotePendingCursor() = remoteGather.promotePendingCursor()
+    private fun promotePendingCursor(applying: Boolean) {
+        if (!applying) {
+            remoteGather.promotePendingCursor()
+        } else if (!cursorState.promoteRefreshed() && cursorState.pendingCursor != cursorState.deltaCursor) {
+            log.info("Apply leaves the delta cursor where it is: the last refresh did not finish, so the next sync gets its changes again")
+        }
+    }
 
     private fun resolveItemPath(item: CloudItem): CloudItem? = remoteGather.resolveItemPath(item)
 
@@ -792,6 +800,19 @@ open class SyncEngine(
         }
     }
 
+    private fun finishPlannedMoves(scope: List<String>): Boolean {
+        plannedMoves.held = isSyncRootEffectivelyEmpty()
+        if (plannedMoves.held) return false
+        return plannedMoves.finish({ reconciler.unappliedRemoteChanges.skip(it, scope) }) { from, to, move ->
+            withEchoSuppression(from) { withEchoSuppression(to, move) }
+        }
+    }
+
+    private fun keepsCloudName(
+        row: SyncEntry,
+        scope: List<String>,
+    ) = reconciler.unappliedRemoteChanges.skip(row, scope) || guard.isReadOnlyPath(row.path)
+
     private suspend fun doSyncOnce(
         dryRun: Boolean,
         forceDelete: Boolean,
@@ -992,6 +1013,12 @@ open class SyncEngine(
         } else {
             java.nio.file.Files.createDirectories(syncRoot)
         }
+        val movesLeft =
+            if (syncDirection == SyncDirection.UPLOAD) {
+                uploadOnlyNames.restore({ keepsCloudName(it, runScope) }, reconciler.unappliedRemoteChanges::rowItem.takeIf { dryRun })
+            } else {
+                !dryRun && finishPlannedMoves(runScope)
+            }
 
         applyScopeTransition()
 
@@ -1045,7 +1072,7 @@ open class SyncEngine(
         val allRemoteChanges: Map<String, CloudItem>
         // A dry-run always takes the accumulate-then-reconcile path: streaming dispatches transfers from
         // inside the gather, which a preview must never do.
-        val streamingViable = streamingReconciliation && !skipRemoteGather && !shrinkGateMayApply
+        val streamingViable = streamingReconciliation && !skipRemoteGather && !shrinkGateMayApply && !movesLeft
         // The mirror's rules ask whether the cloud holds a rule file this computer does not. On a streaming
         // pass that question is asked by the local scan, which otherwise runs before the listing exists and
         // would cache "no rule file" for the whole pass. Hold the scan until the listing is published.
@@ -1258,6 +1285,7 @@ open class SyncEngine(
             }
 
         var actions = if (syncDirection == SyncDirection.BIDIRECTIONAL) allActions else allActions.filter { syncDirection.applies(it, propagateDeletes) }
+        if (syncDirection == SyncDirection.UPLOAD) actions = uploadOnlyNames.withoutWaiting(actions) { keepsCloudName(it, runScope) }
 
         // UD-201: pass both pre-filter (reconciler verdict) and post-filter
         // (executor input) counts so reporters can distinguish "reconciler
@@ -1279,7 +1307,7 @@ open class SyncEngine(
 
         if (actions.isEmpty()) {
             // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
-            promotePendingCursor()
+            promotePendingCursor(applying = skipRemoteGather)
             val duration = System.currentTimeMillis() - startTime
             reporter.onSyncComplete(0, 0, 0, duration)
             return
@@ -1335,7 +1363,7 @@ open class SyncEngine(
                     reporter.onActionProgress(index, actions.size, label, displayPath(action))
                 }
             // UD-260: promote pending cursor (best-effort semantic on incomplete gathers: see promotePendingCursor).
-            promotePendingCursor()
+            promotePendingCursor(applying = skipRemoteGather)
             val duration = System.currentTimeMillis() - startTime
             reporter.onSyncComplete(downloaded.get(), uploaded.get(), conflicts.get(), duration, counts)
             return
@@ -1602,6 +1630,7 @@ open class SyncEngine(
         // remain pending in the DB as remoteId=null / isHydrated=false rows. The
         // pending_cursor stays unpromoted so the next `apply` (or `sync`) finalises.
         if (skipTransfers) {
+            if (!deferDeletes) cursorState.confirmRefreshed()
             completeRefresh(actions, bytesInPassTwo, conflicts.get(), passOneFailures.get(), startTime)
             return
         }
@@ -1718,7 +1747,7 @@ open class SyncEngine(
         if (deferDeletes) {
             log.warn("#108: holding delta cursor this cycle (deletes deferred); tombstones replay next sync")
         } else {
-            promotePendingCursor()
+            promotePendingCursor(applying = skipRemoteGather)
         }
 
         // Reap remote directories emptied by this pass's file deletions (why, and how safely: [reapEmptyRemoteDirs]).
@@ -2729,7 +2758,7 @@ open class SyncEngine(
         } else {
             db.upsertEntry(entry)
         }
-        if (item.isFolder) db.clearPendingLocal(action.path)
+        if (item.isFolder) plannedMoves.landed(action.path)
         // The kept edit of a download goes up in this pass, as applyDownload's does; the next scan uploads any other.
         keptLocalEdit?.takeIf { syncDirection != SyncDirection.DOWNLOAD }?.let { uploadKeptLocalEdit(it, item.path.substringBeforeLast('/')) }
     }
@@ -2955,8 +2984,7 @@ open class SyncEngine(
             // #567: the row is committed off the event loop, with the commits of the transfers beside it; this call
             // returns only once it is durable, as the plain upsert did. The placement's statistics row shares that commit (#1714).
             transferRows.upsertEntry(withDownloadedHash(entry, checkNotNull(downloadReceipt), downloadedHash, before)) { db.recordHydrationPlacement(action.path, PLACED_BY_SYNC) }
-            // The bytes of a renamed item are at the row's path: the failed local move this mark remembers is made up.
-            if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) db.clearPendingLocal(action.path)
+            if (db.pendingLocalMarkAt(action.path)?.let { PendingLocal.moveFrom(it) } != null) plannedMoves.landed(action.path)
             auditLog?.emit(
                 action = "Download",
                 path = action.path,
@@ -3355,28 +3383,41 @@ open class SyncEngine(
         }
 
     private suspend fun applyMoveRemote(action: SyncAction.MoveRemote) {
+        val oldEntry = db.getEntry(action.fromPath)
+        recordMoveRemote(action, oldEntry, moveInCloud(action, oldEntry))
+    }
+
+    private suspend fun moveInCloud(
+        action: SyncAction.MoveRemote,
+        oldEntry: SyncEntry?,
+    ): CloudItem {
         // archive#115: action.fromPath / action.path are REAL-LOCAL (DB + resolveLocal
         // ops below key on them). The REMOTE move runs in the canonical
         // namespace: source = source row's `remotePath ?: fromPath`, dest =
         // action.remoteTarget ?: action.path. Non-aliased rows have remotePath
         // null and remoteTarget null → identical to pre-archive#115 behaviour.
-        val oldEntry = db.getEntry(action.fromPath)
         val remoteFrom = oldEntry?.remotePath ?: action.fromPath
         val remoteTo = action.remoteTarget ?: action.path
         // UD-753: per-operation log at the engine (was repeated across provider services).
         log.debug("Move: {} -> {} (remote {} -> {})", action.fromPath, action.path, remoteFrom, remoteTo)
+        return try {
+            // archive#402: aim the move at the twin the row tracks, not at whichever
+            // same-named sibling getMetadata's path lookup finds first. [action.remoteId] is a cloud id: a
+            // pending row has none and is never planned for a remote move (gkrost/unidrive-cli#845).
+            provider.moveById(action.remoteId, remoteFrom, remoteTo, oldEntry?.moveToken)
+        } catch (e: Exception) {
+            (e as? org.krost.unidrive.NameRefusedException)?.let { db.markNameBlocked(action.fromPath, it.reason, it.sibling) }
+            auditLog?.emit(action = "Move", path = action.path, fromPath = action.fromPath, result = "failed:${e.javaClass.simpleName}: ${e.message}")
+            throw e
+        }
+    }
+
+    private fun recordMoveRemote(
+        action: SyncAction.MoveRemote,
+        oldEntry: SyncEntry?,
+        result: CloudItem,
+    ) {
         val isFolder = oldEntry?.isFolder ?: false
-        val result =
-            try {
-                // archive#402: aim the move at the twin the row tracks, not at whichever
-                // same-named sibling getMetadata's path lookup finds first. [action.remoteId] is a cloud id: a
-                // pending row has none and is never planned for a remote move (gkrost/unidrive-cli#845).
-                provider.moveById(action.remoteId, remoteFrom, remoteTo, oldEntry?.moveToken)
-            } catch (e: Exception) {
-                (e as? org.krost.unidrive.NameRefusedException)?.let { db.markNameBlocked(action.fromPath, it.reason, it.sibling) }
-                auditLog?.emit(action = "Move", path = action.path, fromPath = action.fromPath, result = "failed:${e.javaClass.simpleName}: ${e.message}")
-                throw e
-            }
         val localPath = placeholder.resolveLocal(action.path)
         val mtime = if (Files.exists(localPath)) Files.getLastModifiedTime(localPath).toMillis() else 0L
         val size =
@@ -3392,17 +3433,9 @@ open class SyncEngine(
         // uploaded then instead of looking in sync.
         val baseline = oldEntry?.takeIf { !isFolder }
         db.deleteEntry(action.fromPath)
-        // UD-901d: renamePrefix() must run BEFORE the destination upsert.
-        // renamePrefix's UD-901c cleanup phase deletes every row at the
-        // new prefix (including `newPrefix.removeSuffix("/")` — the folder
-        // root row itself) to clear out pre-existing LocalScanner UD-901
-        // placeholder rows that would otherwise collide with the UPDATE.
-        // If we upserted first and renamed second, the cleanup would wipe
-        // the canonical destination row we just wrote, leaving the moved
-        // folder with no remoteId/metadata in state.db — every subsequent
-        // scan would treat the folder as untracked and try to re-create
-        // it remotely. Upserting AFTER the rename keeps cleanup honest
-        // and the canonical row intact.
+        // UD-901d: renamePrefix() must run BEFORE the destination upsert: its UD-901c cleanup deletes every row at the new
+        // prefix, the folder's own included (LocalScanner's UD-901 placeholders would collide). Upserted first, the moved
+        // folder would lose its row, and every later scan would create it in the cloud again.
         if (isFolder) {
             db.renamePrefix(action.fromPath, action.path)
         }
@@ -3440,6 +3473,7 @@ open class SyncEngine(
     }
 
     private fun applyMoveLocal(action: SyncAction.MoveLocal) {
+        if (plannedMoves.keeps(action.path)) return
         val oldLocal = placeholder.resolveLocal(action.fromPath)
         val newLocal = placeholder.resolveLocal(action.path)
         // archive#424: updateRemoteEntries re-keys a renamed item's row to its new path (by remote id) before

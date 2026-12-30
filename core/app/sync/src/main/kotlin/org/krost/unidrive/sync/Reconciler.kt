@@ -216,11 +216,8 @@ class Reconciler(
         // while ~86k single-row SELECTs ran. The duration line at exit gives
         // operators a baseline to spot future regressions.
         val reconcileStart = System.currentTimeMillis()
-        log.info(
-            "Reconcile started: {} remote, {} local",
-            remoteChanges.size,
-            localChanges.size,
-        )
+        log.info("Reconcile started: {} remote, {} local", remoteChanges.size, localChanges.size)
+        if (nothingToPlan(db, remoteChanges, localChanges)) return idlePlan(log, reporter, reconcileStart).also { lastUnhydratedFolderDeletes = emptyList() }
 
         // UD-240g: bulk-load DB entries once at the top of reconcile and route every
         // subsequent lookup through in-memory maps. The pre-fix path issued one
@@ -663,10 +660,8 @@ class Reconciler(
      * of [reconcile] without re-running the main path loop (that's
      * already been done per page in [resolveSlice]).
      *
-     * Recovery loops still iterate `db.getAllEntries()` once here — same
-     * as today's single-shot [reconcile]. The `coveredPaths` set absorbs
-     * everything [resolveSlice] already emitted so the synthesis only
-     * fires for genuinely-uncovered orphans.
+     * Recovery loops iterate `db.getAllEntries()` once here, as [reconcile] does. The `coveredPaths` set absorbs
+     * everything [resolveSlice] already emitted so the synthesis only fires for genuinely-uncovered orphans.
      */
     fun finalizeStreaming(
         streamedActions: List<SyncAction>,
@@ -681,14 +676,14 @@ class Reconciler(
         // archive#115: the stable top-level names the pages used; the local-only paths are alias-mapped with the same set.
         stableRemoteTopLevelNames: Set<String>? = null,
     ): List<SyncAction> {
+        if (streamedActions.isEmpty() && nothingToPlan(db, fullRemote, fullLocal)) return emptyList<SyncAction>().also { lastUnhydratedFolderDeletes = emptyList() }
         val allDbEntries = db.getAllEntries()
         val entryByPath = allDbEntries.associateBy { it.path }
         val entriesByCaseKey = allDbEntries.groupBy { caseKey(it.path) }
         val caseCollisionKeys = entriesByCaseKey.filterValues { entries -> entries.size > 1 }.keys
         val entryByRemoteId = allDbEntries.mapNotNull { e -> e.remoteId?.let { it to e } }.toMap()
 
-        // archive#115: alias context, the stable set the pages used. Action paths stay real-local; the canonical
-        // remote path is carried out-of-band via remoteTarget.
+        // archive#115: alias context, the stable set the pages used: action paths stay real-local, remoteTarget carries the canonical one.
         val alias = buildAliasContext(fullRemote, stableRemoteTopLevelNames)
         // fullLocal is real-local-keyed; the remote keys are reverse-mapped like reconcile does.
         val fullRemoteLocal =
@@ -1628,12 +1623,11 @@ class Reconciler(
         }
         if (candidates.isEmpty()) return
 
-        // Taken out of the plan after the loop in one pass, not by a linear scan of the plan per rename: the candidates
-        // a move replaces (removed by identity), and the deletes planned at the old paths. The loop never adds a
-        // delete and never reads one, so removing them later removes the same ones.
+        // Taken out of the plan after the loop, in one pass: the candidates a move replaces (by identity), and what is planned for the
+        // moved item at its old path: a delete, or a download-only pass's download (#1760). The loop neither adds nor reads those.
         val replacedCandidates = identitySet<SyncAction>()
         val carried = CarriedRenameChildren() // #743 finding 7: below the renamed folders' old paths, one pass
-        val movedFromPaths = HashSet<String>()
+        val movedFromPaths = HashMap<String, String>()
         val plannedMoves = actions.mapNotNullTo(HashSet()) { (it as? SyncAction.MoveLocal)?.let { m -> m.fromPath to m.path } }
         for (candidate in candidates) {
             // The remote delta key is canonical; the candidate path is real-local.
@@ -1654,7 +1648,7 @@ class Reconciler(
             // The old path's remote id is the item that now lives at the new path. A DeleteRemote of the old
             // path (the folder was deleted locally, so the scan reports the child deleted too) addresses that
             // id and would destroy the renamed item. The move keeps it.
-            movedFromPaths.add(oldEntry.path)
+            movedFromPaths[oldEntry.path] = remoteItem.id
             // Another live item took the folder's old place (the trash root moves aside for a folder of its name): what
             // is planned below that place is that item's, not left over from the move.
             val oldPlaceTaken = remoteChanges[oldEffectiveRemote]?.let { !it.deleted && it.id != remoteItem.id } == true
@@ -1673,11 +1667,7 @@ class Reconciler(
         }
         if (replacedCandidates.isNotEmpty()) {
             actions.removeAll { action ->
-                action in replacedCandidates ||
-                    (
-                        (action is SyncAction.DeleteLocal || action is SyncAction.DeleteRemote) &&
-                            action.path in movedFromPaths
-                    )
+                action in replacedCandidates || leftAtOldPath(action, movedFromPaths)
             }
         }
         carried.dropFrom(actions)
@@ -1828,6 +1818,23 @@ internal fun foldersWithLiveRemoteItemsBelow(actions: List<SyncAction>): Set<Str
         while (parent.isNotEmpty() && holders.add(parent)) parent = parent.substringBeforeLast('/', "")
     }
     return holders
+}
+
+// #1715: with no change on either side only a row that awaits recovery can become an action, so the table is not loaded.
+private fun nothingToPlan(
+    db: StateDatabase,
+    remoteChanges: Map<String, CloudItem>,
+    localChanges: Map<String, ChangeState>,
+): Boolean = remoteChanges.isEmpty() && localChanges.isEmpty() && !db.mayAwaitRecovery()
+
+private fun idlePlan(
+    log: org.slf4j.Logger,
+    reporter: ProgressReporter,
+    startedAt: Long,
+): List<SyncAction> {
+    reporter.onReconcileProgress(0, 0)
+    log.info("Reconcile complete: 0 actions in {}ms", System.currentTimeMillis() - startedAt)
+    return emptyList()
 }
 
 // #99: a scoped run never deletes in the cloud above its scope. A scope ancestor that is gone

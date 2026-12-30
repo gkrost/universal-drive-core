@@ -22,8 +22,7 @@ import kotlin.test.assertTrue
  * delta cursor moves only at the end of a pass, so the next pass is delivered the same changes again: it must end where
  * an undisturbed pass ends. Every test runs with one row per transaction, so that every boundary between two rows is a crash point.
  *
- * Dying after the LAST transaction with a rename pending is not covered: that is the single transaction's own old gap (the
- * rows stand at the new path, the files at the old one, and the next pass reads the user moving them back).
+ * Dying after the LAST transaction of the swap is not covered: an undisturbed pass does not follow a swap either (#1753).
  */
 class MirrorMergeCrashTest {
     private val worlds = mutableListOf<World>()
@@ -126,6 +125,7 @@ class MirrorMergeCrashTest {
         val after: World.() -> List<CloudItem>,
         val local: World.() -> Unit = {},
         val moves: Boolean = false,
+        val swaps: Boolean = false,
     )
 
     private val scenarios =
@@ -190,6 +190,7 @@ class MirrorMergeCrashTest {
                 { listOf(file("/a", "a1"), file("/b", "b11"), file("/c", "c1")) },
                 { listOf(file("/a", "b11", 1, "id-/b"), file("/b", "a1", 1, "id-/a"), file("/c", "c2", 2)) },
                 moves = true,
+                swaps = true,
             ),
             Scenario(
                 "a renamed folder delivered with its children",
@@ -257,7 +258,7 @@ class MirrorMergeCrashTest {
                     val commits = undisturbed.commitsOfAPass()
                     undisturbed.passWithNothingNew()
                     assertTrue(commits > 2, "${scenario.name}: the merge runs in chunks")
-                    for (at in 0..(if (scenario.moves) commits - 1 else commits)) {
+                    for (at in 0..(if (scenario.swaps) commits - 1 else commits)) {
                         val w = prepared(scenario, streaming)
                         w.passThatDiesAfter(at)
                         w.engine().syncOnce()

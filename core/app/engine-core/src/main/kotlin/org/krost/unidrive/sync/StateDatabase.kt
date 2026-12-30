@@ -1657,13 +1657,8 @@ class StateDatabase(
         }
 
     /**
-     * Direct children (one level only) of [parentPath] from the alive view.
-     * `parentPath = ""` selects root-level rows (paths like `/foo`); any
-     * non-empty prefix selects rows whose path is exactly `<prefix>/<name>`
-     * with no further slashes. Path-based, not parent_uuid-based: the
-     * hydration SPI's caller (FUSE co-daemon) addresses everything by path
-     * and folder rows aren't always populated when leaf rows are.
-     *
+     * Direct children (one level only) of [parentPathRaw] from the alive view; `""` is the root. By path, not by
+     * parent_uuid: callers address by path, and a folder can lack its row. One page of them: [directChildrenPage].
      * One seek of `idx_sync_entries_dir_alive`: [DIRECT_CHILDREN_BY_PATH] binds the parent, with its trailing
      * slash, to the folder expression. The comparison is BINARY, so names that differ only in case stay apart.
      */
@@ -2757,13 +2752,13 @@ class StateDatabase(
         }
 
     /**
-     * One row awaiting upload, as [pendingUploadRows] reports it: when it was written ([lastSynced]) and
-     * when an upload of it last failed ([lastErrorAt], null = no attempt has failed since).
+     * One row awaiting upload, as [pendingUploadRows] reports it: when it was written ([lastSynced]), when an upload of it last
+     * failed ([lastErrorAt], null = no attempt has failed since), and its [uploadRefusal] and [nameBlock] (null = none).
      */
     data class PendingUploadRow(
         val path: String,
         val lastSynced: Instant,
-        val lastErrorAt: Instant?,
+        val lastErrorAt: Instant?, val uploadRefusal: String? = null, val nameBlock: NameBlock? = null,
     )
 
     /**
@@ -2842,13 +2837,13 @@ class StateDatabase(
         read("pendingUploadRows") { c ->
             val out = mutableListOf<PendingUploadRow>()
             c.createStatement().use { stmt ->
-                val rs = stmt.executeQuery("SELECT path, last_synced, last_error_at FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS")
+                val rs = stmt.executeQuery("SELECT path, last_synced, last_error_at, upload_refused, name_block FROM sync_entries ${sparseIndex("idx_sync_entries_pending_upload")} WHERE $PENDING_UPLOAD_ROWS")
                 while (rs.next()) {
                     out +=
                         PendingUploadRow(
                             path = rs.getString(1),
                             lastSynced = IsoInstants.parse(rs.getString(2)),
-                            lastErrorAt = rs.getString(3)?.let { IsoInstants.parse(it) },
+                            lastErrorAt = rs.getString(3)?.let { IsoInstants.parse(it) }, uploadRefusal = rs.getString(4), nameBlock = rs.getString(5)?.let(::parseNameBlock),
                         )
                 }
             }
@@ -3615,7 +3610,7 @@ class StateDatabase(
         entry.changedAtMs?.let { setLong(29, it) } ?: setNull(29, java.sql.Types.BIGINT)
     }
 
-    private fun ResultSet.toSyncEntry(): SyncEntry {
+    internal fun ResultSet.toSyncEntry(): SyncEntry {
         val storedId = getString("remote_id")
         // The storage-layer synthetic key reads back as Kotlin's null `remoteId`: the column says pending, not the key's
         // spelling (an S3 key may start with `local:`).

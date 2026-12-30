@@ -4,6 +4,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class ConnectionHandlesTest {
@@ -75,5 +76,65 @@ class ConnectionHandlesTest {
         open("w", read = false)
         assertEquals(false, wide.hasWrite("owner", "r", "/file"))
         assertEquals(true, wide.hasWrite("owner", "w", "/file"))
+    }
+
+    private suspend fun ConnectionHandles.hold(connection: String, id: String, path: String, read: Boolean = true) =
+        admit(connection, id, { error(it.message) }) { register(connection, id, path, read) }
+
+    @Test
+    fun `a renamed file is open under its new name, and the client's name still finds its write handle`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c", "h", "/dir/a", read = false)
+        handles.hold("c", "near", "/dir2/a")
+        handles.following("/dir", "/new") {}
+
+        assertEquals(listOf(true, false, true), listOf("/new/a", "/dir/a", "/dir2/a").map(handles::isOpen))
+        assertEquals(listOf(true, false), listOf("/dir/a", "/new/a").map { handles.hasWrite("c", "h", it) })
+        assertEquals("/new/a", handles.close("c", "h", ownReadOnly = false))
+        assertEquals(false, handles.isOpen("/new/a"))
+    }
+
+    @Test
+    fun `a move that fails puts the names back as they were`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c", "once", "/a")
+        handles.following("/a", "/b") {}
+        handles.hold("c", "never", "/b")
+
+        assertFailsWith<IllegalStateException> { handles.following("/b", "/c") { error("the copy is held") } }
+
+        assertEquals(listOf(true, false), listOf("/b", "/c").map(handles::isOpen))
+        assertEquals("/b", handles.close("c", "once", ownReadOnly = false))
+        assertEquals("/b", handles.close("c", "never", ownReadOnly = false))
+    }
+
+    @Test
+    fun `a handle that names its file anew follows that name`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.hold("c", "h", "/a")
+        handles.following("/a", "/b") {}
+        handles.hold("c", "h", "/b", read = false) // the open_write of the release, under the same id
+        handles.following("/b", "/c") {}
+
+        assertEquals(listOf(false, false, true), listOf("/a", "/b", "/c").map(handles::isOpen))
+    }
+
+    @Test
+    fun `no name outlives the handle it belongs to`() = runBlocking {
+        val handles = ConnectionHandles()
+        handles.following("/closed", "/moved") {}
+        assertEquals(0, handles.renamedCount)
+        handles.hold("c", "h1", "/dir/a")
+        handles.hold("c", "h2", "/dir/b")
+        handles.hold("gone", "h3", "/dir/a")
+        handles.following("/dir", "/new") {}
+        assertEquals(3, handles.renamedCount)
+
+        handles.close("c", "h1", ownReadOnly = false)
+        assertEquals(2, handles.renamedCount)
+        assertEquals(mapOf("h3" to "/new/a"), handles.disconnect("gone"))
+        handles.disconnect("c")
+
+        assertEquals(0, handles.renamedCount)
     }
 }

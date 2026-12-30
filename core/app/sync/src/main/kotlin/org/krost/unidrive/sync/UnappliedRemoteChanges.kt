@@ -47,7 +47,7 @@ internal class UnappliedRemoteChanges(
             occupied.add(remoteToLocal(key))
         }
         for ((entry, mark) in marked) {
-            if (skip(entry, syncPaths)) continue
+            if (PendingLocal.isPlanned(mark) || skip(entry, syncPaths)) continue
             if (PendingLocal.attempts(mark) >= maxPendingAttempts) {
                 recoverExhausted(actions, entry, mark)
                 continue
@@ -60,22 +60,15 @@ internal class UnappliedRemoteChanges(
         }
     }
 
-    // Handles a mark whose retry bound is spent (see the comment inside).
     private fun recoverExhausted(
         actions: MutableList<SyncAction>,
         entry: SyncEntry,
         mark: String,
     ) {
-        // An exhausted move leaves the row at its new path with no local bytes: the rename's
-        // re-key preserved the hydration flag (archive#595), so the scan reads the missing file
-        // as a user delete and plans the row's DeleteRemote — the delete that addresses the
-        // renamed item the move was to keep. Nothing local remains to keep, so the item is
-        // fetched to the row's path instead (a file, empty or not) or created there (a folder),
-        // the same recovery an unhydrated orphan gets; the plan's folder-delete guard sees that
-        // action and holds a delete of a folder that still carries it. The mark stays: it is
-        // cleared where the recovery lands (applyDownload, applyCreatePlaceholder), so a pass
-        // that does not run it (a refresh skips Pass 2) keeps the knowledge that this absence
-        // is a failed rename, not a delete.
+        // An exhausted move leaves the row hydrated (archive#595) at its new path with no local bytes: the scan reads a user
+        // delete, and its DeleteRemote addresses the renamed item. So the item is fetched to the row's path, or created there
+        // (a folder); the folder-delete guard sees that action. The mark is cleared where the recovery lands (applyDownload,
+        // applyCreatePlaceholder), so a pass that does not run it (a refresh) still knows that this is no delete.
         val fromPath = PendingLocal.moveFrom(mark)
         if (fromPath != null && isAbsentLocally(fromPath) && isAbsentLocally(entry.path)) {
             actions.removeAll { it is SyncAction.DeleteRemote && it.path == entry.path }
@@ -210,7 +203,7 @@ internal class UnappliedRemoteChanges(
         log.debug("Retrying an unapplied remote move {} -> {}", fromPath, to)
     }
 
-    private fun skip(
+    fun skip(
         entry: SyncEntry,
         syncPaths: List<String>,
     ): Boolean {
@@ -275,7 +268,7 @@ internal class UnappliedRemoteChanges(
             else -> false
         }
 
-    private fun rowItem(entry: SyncEntry): CloudItem =
+    fun rowItem(entry: SyncEntry): CloudItem =
         CloudItem(
             id = entry.remoteId ?: "",
             name = entry.path.substringAfterLast('/'),
