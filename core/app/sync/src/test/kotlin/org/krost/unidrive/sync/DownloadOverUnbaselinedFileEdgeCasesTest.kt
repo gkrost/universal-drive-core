@@ -414,7 +414,7 @@ class DownloadOverUnbaselinedFileEdgeCasesTest {
             Files.write(local, remoteBytes)
 
             val needsCopy =
-                isLocalFileWithoutBaseline(null, local, remoteItem()) { throw java.io.IOException("unreadable") }
+                isLocalFileWithoutBaseline(null, local, remoteItem().size) { throw java.io.IOException("unreadable") }
 
             assertTrue(needsCopy, "an unprovable file is kept aside")
             assertContentEquals(remoteBytes, Files.readAllBytes(local))

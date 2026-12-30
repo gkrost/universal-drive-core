@@ -10,9 +10,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import org.krost.unidrive.AuthenticationException
 import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.FrozenNames
+import org.krost.unidrive.io.stagingSiblingName
+import org.krost.unidrive.sync.ConflictLog
+import org.krost.unidrive.sync.HashVerifier
 import org.krost.unidrive.sync.PLACED_BY_HYDRATE
 import org.krost.unidrive.sync.PlaceholderManager
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.UnvouchedBytes
+import org.krost.unidrive.sync.judgeUnvouchedBytes
+import org.krost.unidrive.sync.keepAsideAsConflictCopy
 import org.krost.unidrive.sync.recordHydrationPlacement
 import picocli.CommandLine
 import picocli.CommandLine.Command
@@ -23,6 +30,7 @@ import picocli.CommandLine.ParentCommand
 import picocli.CommandLine.Spec
 import java.time.Instant
 import java.util.concurrent.Callable
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 @Command(name = "get", description = ["Download file content (hydrate)"], mixinStandardHelpOptions = true)
@@ -72,6 +80,7 @@ class GetCommand : Callable<Int> {
         val normalizedPath = if (path.startsWith("/")) path else "/$path"
         val entry = db.getEntry(normalizedPath)
         val placeholder = PlaceholderManager(config.syncRoot)
+        val keepAside = keepAsideOneAtATime(placeholder, db, daemonConflictLog(profile.name, parent.providerConfigDir()))
 
         try {
             runBlocking(Priority.Foreground) {
@@ -113,6 +122,7 @@ class GetCommand : Callable<Int> {
                     val skipCount =
                         java.util.concurrent.atomic
                             .AtomicInteger(0)
+                    val keptCount = AtomicInteger(0)
                     val semaphore = Semaphore(concurrency)
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         val dbMutex = Mutex()
@@ -123,12 +133,8 @@ class GetCommand : Callable<Int> {
                                     val localPath = placeholder.resolveLocal(child.path)
                                     val bytes =
                                         try {
-                                            val rid = child.remoteId
-                                            if (rid != null) {
-                                                provider.downloadById(rid, child.path, localPath)
-                                            } else {
-                                                provider.download(child.path, localPath)
-                                            }
+                                            fetchKeepingEdits(provider, child.path, localPath, child, keepAside)
+                                                ?: run { keptCount.incrementAndGet(); exitCode = SKIPPED_EXIT; return@withPermit }
                                         } catch (e: Exception) {
                                             println("  ${child.path}... skipped (${e.message})")
                                             skipCount.incrementAndGet()
@@ -169,9 +175,10 @@ class GetCommand : Callable<Int> {
                     val ok = okCount.get()
                     val skip = skipCount.get()
                     val total = children.size
+                    val kept = if (keptCount.get() > 0) "${keptCount.get()} kept: local changes that were never synced, " else ""
                     println(
                         "Downloaded ${CliProgressReporter.formatSize(totalBytes.get())} total  " +
-                            "($ok/$total ok, $skip skipped, $excludedCount excluded)",
+                            "($ok/$total ok, $skip skipped, $kept$excludedCount excluded)",
                     )
                     if (skip > 0) {
                         println("Tip: re-run the same command to retry skipped files.")
@@ -179,7 +186,7 @@ class GetCommand : Callable<Int> {
                         exitCode = SKIPPED_EXIT
                     }
                 } else {
-                    exitCode = getFile(provider, db, placeholder, normalizedPath, entry)
+                    exitCode = getFile(provider, db, placeholder, normalizedPath, entry, keepAside)
                 }
             }
         } catch (e: AuthenticationException) {
@@ -198,6 +205,7 @@ class GetCommand : Callable<Int> {
         placeholder: PlaceholderManager,
         normalizedPath: String,
         entry: org.krost.unidrive.sync.model.SyncEntry?,
+        keepAside: KeepAside,
     ): Int {
         val localPath = placeholder.resolveLocal(normalizedPath)
         if (occupiedByNonFile(localPath)) return refuseNonFile(normalizedPath)
@@ -206,15 +214,11 @@ class GetCommand : Callable<Int> {
             return 0
         }
 
-        println("Downloading $normalizedPath...")
-        val entryRemoteId = entry?.remoteId
+        val unlisted = if (entry == null) provider.getMetadata(normalizedPath) else null
         val bytes =
-            if (entryRemoteId != null) {
-                provider.downloadById(entryRemoteId, normalizedPath, localPath)
-            } else {
-                provider.download(normalizedPath, localPath)
-            }
-        val modified = entry?.remoteModified ?: provider.getMetadata(normalizedPath).modified
+            fetchKeepingEdits(provider, normalizedPath, localPath, entry, keepAside, unlisted) { println("Downloading $normalizedPath...") }
+                ?: return SKIPPED_EXIT
+        val modified = entry?.remoteModified ?: unlisted?.modified
         placeholder.restoreMtime(normalizedPath, modified)
 
         if (entry != null) {
@@ -271,6 +275,59 @@ private fun refuseOccupied(
         files.filterNot { excluded(it.path) }.partition { occupiedByNonFile(placeholder.resolveLocal(it.path)) }
     blocked.forEach { refuseNonFile(it.path) }
     return blocked.size to wanted
+}
+
+internal typealias KeepAside = suspend (path: String, local: java.nio.file.Path) -> String?
+
+private fun keepAsideOneAtATime(
+    placeholder: PlaceholderManager,
+    db: StateDatabase,
+    conflictLog: ConflictLog,
+): KeepAside {
+    val turn = Mutex()
+    return { path, local -> turn.withLock { placeholder.keepAsideAsConflictCopy(path, local, db, conflictLog) } }
+}
+
+internal suspend fun fetchKeepingEdits(
+    provider: CloudProvider,
+    path: String,
+    local: java.nio.file.Path,
+    row: org.krost.unidrive.sync.model.SyncEntry?,
+    keepAside: KeepAside,
+    unlisted: org.krost.unidrive.CloudItem? = null,
+    announce: () -> Unit = {},
+): Long? {
+    val remoteId = row?.remoteId
+    val remoteSize = row?.remoteSize ?: checkNotNull(unlisted).size
+    val remoteHash = row?.remoteHash ?: unlisted?.hash
+    suspend fun judge() = judgeUnvouchedBytes(local, row, remoteSize) { HashVerifier.compare(local, remoteHash, provider.hashAlgorithm()) }
+
+    fun refused(verdict: UnvouchedBytes?): Boolean {
+        val edited = verdict == UnvouchedBytes.EDITED
+        if (edited) System.err.println("get: $path has local changes that were never synced; nothing was downloaded.")
+        return edited
+    }
+    if (refused(judge())) return null
+    announce()
+    local.parent?.let { java.nio.file.Files.createDirectories(it) }
+    val staging = local.resolveSibling(stagingSiblingName(local.fileName.toString(), ".mirror${FrozenNames.STAGING_SUFFIX}"))
+    try {
+        val bytes = if (remoteId != null) provider.downloadById(remoteId, path, staging) else provider.download(path, staging)
+        val verdict = judge()
+        if (refused(verdict)) return null
+        if (verdict == UnvouchedBytes.UNPROVEN) {
+            keepAside(path, local)?.let { System.err.println("get: $path was here already and could not be compared with the cloud's file; it is kept as $it") }
+        }
+        java.nio.file.Files.move(
+            staging,
+            local,
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+        )
+        return bytes
+    } finally {
+        java.nio.file.Files.deleteIfExists(staging)
+    }
 }
 
 private fun refuseNonFile(path: String): Int {

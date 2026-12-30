@@ -1,6 +1,5 @@
 package org.krost.unidrive.sync
 
-import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.model.SyncEntry
 import java.nio.file.Files
 import java.nio.file.Path
@@ -30,7 +29,7 @@ import java.nio.file.Path
 internal suspend fun isLocalFileWithoutBaseline(
     row: SyncEntry?,
     localPath: Path,
-    remote: CloudItem,
+    remoteSize: Long,
     // true: the bytes equal the remote's; false: they differ; null: nothing comparable (no hash).
     compareContent: suspend () -> Boolean?,
 ): Boolean {
@@ -47,7 +46,7 @@ internal suspend fun isLocalFileWithoutBaseline(
     if (size == 0L || stub) return false
     // A hash that cannot be computed proves nothing: the file is kept.
     val same =
-        if (size != remote.size) {
+        if (size != remoteSize) {
             false
         } else {
             try {
