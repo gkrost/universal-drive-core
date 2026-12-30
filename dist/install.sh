@@ -231,15 +231,37 @@ echo "  ${INSTALL_BIN}/unidrive"
 # Everything the daemon opens is below the scratch dir (config, home, IPC socket, hydration cache, logs): it never
 # meets the user's config, vault, state or running daemon.
 # The daemon is stopped by signal, not by `daemon stop`: the JVM that ends last writes the cache, and that must be the
-# daemon. `pin` runs only while the daemon lives; without one it would start another that outlives this script.
+# daemon. `pin` runs only while the daemon lives; without one it would start another that outlives this script. A daemon
+# that dies in the gap between the script's liveness check and pin's own probe has pin start one anyway
+# (gkrost/unidrive-cli#142's auto-spawn), so pin counts only when the training daemon outlives it, and the EXIT trap ends
+# whatever still holds the throwaway profile: the PID its lock sidecar names is killed only when that PID's command line
+# carries the scratch config dir, so a reused PID is left alone.
 # Best effort: after a failure in ANY step the poor cache a failed run may have written is removed, one warning is
 # printed, the first real command trains the cache instead, and the install continues (gkrost/unidrive-cli#1401):
 # every step is && chained in a guarded subshell (the || guard suspends errexit inside its left operand, so set -e
 # alone would keep running), and the EXIT trap ends the daemon and removes the scratch dir on every path.
 (
     daemon=""
+    lockpid=""
     TRAIN_DIR="$(mktemp -d)" &&
-    trap '[[ -z "${daemon}" ]] || { kill "${daemon}" && wait "${daemon}"; } 2>/dev/null || true; rm -rf "${TRAIN_DIR}"' EXIT &&
+    trap '[[ -z "${daemon}" ]] || { kill "${daemon}" && wait "${daemon}"; } 2>/dev/null || true
+        # pin may have auto-spawned a daemon of the throwaway profile (gkrost/unidrive-cli#142) when the training
+        # daemon died under it: the profile lock sidecar names the holder, and a live holder whose command line
+        # carries the scratch config dir is ended and waited out here, before the scratch dir and the poor cache go.
+        lockpid="$(cut -d" " -f1 "${TRAIN_DIR}/cfg/train/.lock.pid" 2>/dev/null || true)"
+        if [[ -n "${lockpid}" ]] && kill -0 "${lockpid}" 2>/dev/null \
+            && tr "\0" " " <"/proc/${lockpid}/cmdline" 2>/dev/null | grep -qF -- "${TRAIN_DIR}/cfg"; then
+            kill "${lockpid}" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+                kill -0 "${lockpid}" 2>/dev/null || break
+                sleep 0.1
+            done
+            # The -9 only for a holder that still is one: the PID may have been reused while this waited.
+            if tr "\0" " " <"/proc/${lockpid}/cmdline" 2>/dev/null | grep -qF -- "${TRAIN_DIR}/cfg"; then
+                kill -9 "${lockpid}" 2>/dev/null || true
+            fi
+        fi
+        rm -rf "${TRAIN_DIR}"' EXIT &&
     mkdir -p "${TRAIN_DIR}/cfg" "${TRAIN_DIR}/remote" "${TRAIN_DIR}/sync" "${TRAIN_DIR}/home" &&
     mkdir -m 700 "${TRAIN_DIR}/ipc" &&
     echo train > "${TRAIN_DIR}/remote/a.txt" &&
@@ -255,7 +277,7 @@ echo "  ${INSTALL_BIN}/unidrive"
         while [[ ! -S "${TRAIN_DIR}/ipc/unidrive-train.sock" ]] && kill -0 "${daemon}" 2>/dev/null; do sleep 0.1; done
         kill -0 "${daemon}" 2>/dev/null
     } &&
-    timeout 60 "${cli[@]}" pin /a.txt >/dev/null 2>&1 </dev/null
+    timeout 60 "${cli[@]}" pin /a.txt >/dev/null 2>&1 </dev/null && kill -0 "${daemon}" 2>/dev/null
 ) || {
     rm -f "${INSTALL_LIB}/unidrive.jsa"
     echo "WARNING: startup-cache training failed; the first real command trains the cache instead" >&2

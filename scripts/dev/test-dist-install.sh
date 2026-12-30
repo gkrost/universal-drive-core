@@ -25,6 +25,9 @@ printf 'not a jar, but install.sh only copies it\n' > "$tmp/fake.jar"
 # Stub java: the launcher execs UNIDRIVE_JAVA; `-version` answers like a JDK 25 so the installer's runtime check
 # passes. The full training invocation is logged, and UNIDRIVE_TEST_JAVA_EXIT=1 makes the training run fail.
 # `daemon run` binds the profile's socket, writes the startup cache when it is told to stop and logs that, as the JVM does.
+# A `pin` with UNIDRIVE_TEST_REAL_JAVA set runs as the real CLI instead (only a real client auto-spawns a daemon,
+# gkrost/unidrive-cli#142): the flags and the fake -jar the launcher added are dropped, the real jar takes their place,
+# and the env the installer set (scratch HOME, IPC dir, user.home) carries over.
 cat > "$tmp/java-stub" <<'EOF'
 #!/usr/bin/env bash
 [[ -n "${UNIDRIVE_TEST_JAVA_LOG:-}" ]] && printf '%s\n' "$*" >> "${UNIDRIVE_TEST_JAVA_LOG}"
@@ -32,12 +35,24 @@ if [[ "${1:-}" == "-version" ]]; then
     echo 'openjdk version "25"' >&2
     exit 0
 fi
+if [[ -n "${UNIDRIVE_TEST_REAL_JAVA:-}" && " $* " == *" pin "* ]]; then
+    args=("$@")
+    for i in "${!args[@]}"; do
+        if [[ "${args[$i]}" == "-jar" ]]; then exec "${UNIDRIVE_TEST_REAL_JAVA}" -jar "${UNIDRIVE_TEST_REAL_JAR}" \
+            "${args[@]:$((i + 2))}"; fi
+    done
+fi
 if [[ " $* " == *" daemon run "* && "${UNIDRIVE_TEST_JAVA_EXIT:-0}" == 0 ]]; then
     printf 'env HOME=%s\nenv IPC=%s\nenv CACHE=%s\nenv OPTS=%s\n' "$HOME" "${UNIDRIVE_IPC_DIR:-}" "${XDG_CACHE_HOME:-}" \
         "${JAVA_TOOL_OPTIONS:-}" >> "${UNIDRIVE_TEST_JAVA_LOG}"
     exec python3 - "${UNIDRIVE_IPC_DIR}/unidrive-train.sock" "${UNIDRIVE_TEST_JAVA_LOG}" "$@" <<'PY'
-import signal, socket, sys, time
+import os, signal, socket, sys, time
 cache = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("-XX:SharedArchiveFile="))
+if os.environ.get("UNIDRIVE_TEST_DAEMON_DIES") == "1":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    socket.socket(socket.AF_UNIX).bind(sys.argv[1])
+    time.sleep(1)  # the socket check passes while it lives; then it ends with no cache written
+    sys.exit(0)
 def stop(*_):
     time.sleep(0.3)
     open(cache, "w").write("daemon")
@@ -171,6 +186,38 @@ if [[ ${inside} -eq 4 ]]; then
     ok "training_daemon_uses_only_the_scratch_dir"
 else
     bad "training_daemon_uses_only_the_scratch_dir" "inside=${inside} $(grep '^env' "${case4}/training.log" 2>/dev/null | tr '\n' ' ')"
+fi
+
+# --- a_daemon_that_dies_after_binding_starts_no_daemon_that_outlives_the_install: the training daemon ends right after
+# the socket check, so `pin` runs with none serving and auto-spawns one of the throwaway profile itself
+# (gkrost/unidrive-cli#142). With the fix the install counts `pin` only when the training daemon outlives it and the
+# EXIT trap ends the spawned holder by its lock sidecar: no process is left, no archive is kept, one warning. The pin
+# client is the repo's own shadow jar on the host's Java 25+ (a stubbed client cannot auto-spawn); build it with
+# (cd core && ./gradlew :app:cli:shadowJar -q) before running this script.
+case8="${tmp}/case-autospawn"
+# shellcheck disable=SC2012  # ls -1 is fine; filenames are project-controlled
+real_jar=$(ls -1 "${repo}/core/app/cli/build/libs/"unidrive-*.jar 2>/dev/null | sort -V | tail -1)
+if [[ -z "${real_jar}" ]]; then
+    echo "skip a_daemon_that_dies_after_binding_starts_no_daemon_that_outlives_the_install (no shadow jar under core/app/cli/build/libs)"
+else
+    mkdir -p "${case8}/scratch"
+    if UNIDRIVE_TEST_DAEMON_DIES=1 UNIDRIVE_TEST_REAL_JAVA="$(command -v java)" UNIDRIVE_TEST_REAL_JAR="${real_jar}" \
+        run_install "$case8" "${case8}/scratch"; then status=0; else status=$?; fi
+    trained=$(grep -cF 'daemon run train' "${case8}/training.log" 2>/dev/null || true)
+    pins=$(grep -cF 'pin /a.txt' "${case8}/training.log" 2>/dev/null || true)
+    warnings=$(grep -cF 'startup-cache training failed' "${case8}/install.out" 2>/dev/null || true)
+    scratch_entries=$(find "${case8}/scratch" -mindepth 1 2>/dev/null | wc -l)
+    sleep 1
+    left=$(pgrep -f "${case8}/scratch" || true)
+    if [[ ${status} -eq 0 && "${trained}" -eq 1 && "${pins}" -eq 1 && "${warnings}" -eq 1 && "${scratch_entries}" -eq 0 \
+        && -z "${left}" && ! -e "${case8}/case-home/.local/lib/unidrive/unidrive.jsa" ]] \
+        && units_installed "${case8}/case-home"; then
+        ok "a_daemon_that_dies_after_binding_starts_no_daemon_that_outlives_the_install"
+    else
+        bad "a_daemon_that_dies_after_binding_starts_no_daemon_that_outlives_the_install" \
+            "exit=${status} trained=${trained} pins=${pins} warnings=${warnings} scratch=${scratch_entries} left=${left//[$'\n']/ } :: $(tail -3 "${case8}/install.out" 2>/dev/null | tr '\n' ' ')"
+        for pid in ${left}; do kill -9 "${pid}" 2>/dev/null || true; done
+    fi
 fi
 
 # The user's own units are named after the old product name; spelled in two parts so the product-name ratchet, which
