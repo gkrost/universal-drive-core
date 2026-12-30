@@ -27,10 +27,10 @@ internal fun sortReconcileActions(actions: List<SyncAction>): List<SyncAction> {
             { it.path },
         ),
     )
+    // #1758: a folder's local move needs its target free, so the folder creates below that target wait for it.
     return createsAfterFolderMoves(sorted)
 }
 
-/** #1758: a folder's local move needs its target free, so the folder creates below that target wait for it. */
 private fun createsAfterFolderMoves(sorted: List<SyncAction>): List<SyncAction> {
     val moveTo = sorted.filterIsInstance<SyncAction.MoveLocal>().filter { it.remoteItem.isFolder }.associateBy { it.path }
     if (moveTo.isEmpty()) return sorted
