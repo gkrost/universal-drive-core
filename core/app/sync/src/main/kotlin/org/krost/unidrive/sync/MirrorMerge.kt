@@ -14,6 +14,7 @@ import org.krost.unidrive.sync.model.SyncEntry
 internal class MirrorMerge(
     private val db: StateDatabase,
     private val gather: RemoteGather,
+    private val moves: PlannedMoves,
     private val markAwaiting: (List<Pair<SyncEntry, CloudItem>>) -> Unit,
 ) {
     var chunkRows = CHUNK_ROWS
@@ -27,7 +28,7 @@ internal class MirrorMerge(
     ) {
         if (changes.size <= chunkRows) {
             db.batch {
-                gather.updateRemoteEntries(changes)
+                moves.record(changes.values.map { it.id }) { gather.updateRemoteEntries(changes) }
                 markAwaiting(awaiting)
             }
             afterCommit()
@@ -54,7 +55,8 @@ internal class MirrorMerge(
             delay(ScanWriteBatch.YIELD_MS)
         }
         db.batch {
-            gather.updateRemoteEntries(changes.filterKeys { it in together }, aliases, changes)
+            val moving = changes.filterKeys { it in together }
+            moves.record(moving.values.map { it.id }) { gather.updateRemoteEntries(moving, aliases, changes) }
             markAwaiting(waiting.values.flatten())
         }
         afterCommit()

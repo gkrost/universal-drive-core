@@ -267,7 +267,8 @@ open class SyncEngine(
         ExcludePatterns.accepted(
             (SyncConfig.DEFAULT_EXCLUDE_PATTERNS + excludePatterns).distinct(),
         )
-    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, ::markAwaitingContent) }
+    private val plannedMoves by lazy { PlannedMoves(db, placeholder, syncRoot) }
+    internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
     // reports deleted, or whose path is now a folder, does not count as being in the cloud.
     @Volatile
@@ -792,6 +793,11 @@ open class SyncEngine(
         }
     }
 
+    private fun finishPlannedMoves(scope: List<String>): Boolean =
+        plannedMoves.finish({ reconciler.unappliedRemoteChanges.skip(it, scope) }) { from, to, move ->
+            withEchoSuppression(from) { withEchoSuppression(to, move) }
+        }
+
     private suspend fun doSyncOnce(
         dryRun: Boolean,
         forceDelete: Boolean,
@@ -992,6 +998,7 @@ open class SyncEngine(
         } else {
             java.nio.file.Files.createDirectories(syncRoot)
         }
+        val movesLeft = !dryRun && syncDirection != SyncDirection.UPLOAD && finishPlannedMoves(runScope)
 
         applyScopeTransition()
 
@@ -1045,7 +1052,7 @@ open class SyncEngine(
         val allRemoteChanges: Map<String, CloudItem>
         // A dry-run always takes the accumulate-then-reconcile path: streaming dispatches transfers from
         // inside the gather, which a preview must never do.
-        val streamingViable = streamingReconciliation && !skipRemoteGather && !shrinkGateMayApply
+        val streamingViable = streamingReconciliation && !skipRemoteGather && !shrinkGateMayApply && !movesLeft
         // The mirror's rules ask whether the cloud holds a rule file this computer does not. On a streaming
         // pass that question is asked by the local scan, which otherwise runs before the listing exists and
         // would cache "no rule file" for the whole pass. Hold the scan until the listing is published.
