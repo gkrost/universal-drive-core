@@ -23,7 +23,7 @@ internal fun editedSinceScan(
     return stat.first != mtime || stat.second != size
 }
 
-suspend fun holdsUnsyncedBytes(
+internal suspend fun holdsUnvouchedBytes(
     localPath: Path,
     row: SyncEntry?,
     remoteSize: Long,
@@ -32,4 +32,27 @@ suspend fun holdsUnsyncedBytes(
     if (!Files.isRegularFile(localPath)) return false
     if (row != null && editedSinceScan(localPath, row)) return true
     return isLocalFileWithoutBaseline(row, localPath, remoteSize, compareContent)
+}
+
+enum class UnvouchedBytes {
+    EDITED,
+    UNPROVEN,
+}
+
+/** EDITED: off the row's baseline, or compared and different. UNPROVEN: no baseline, nothing to compare. Null: replaceable. */
+suspend fun judgeUnvouchedBytes(
+    localPath: Path,
+    row: SyncEntry?,
+    remoteSize: Long,
+    compareContent: suspend () -> Boolean?,
+): UnvouchedBytes? {
+    if (!holdsUnvouchedBytes(localPath, row, remoteSize, compareContent)) return null
+    if (row?.localMtime != null && row.localSize != null) return UnvouchedBytes.EDITED
+    val comparable =
+        try {
+            compareContent() != null
+        } catch (_: java.io.IOException) {
+            true
+        }
+    return if (comparable) UnvouchedBytes.EDITED else UnvouchedBytes.UNPROVEN
 }

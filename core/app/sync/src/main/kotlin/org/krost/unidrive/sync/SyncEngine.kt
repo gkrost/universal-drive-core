@@ -3062,7 +3062,7 @@ open class SyncEngine(
         localPath: Path,
         remote: CloudItem,
     ): Boolean =
-        holdsUnsyncedBytes(localPath, db.getEntry(path), remote.size) {
+        holdsUnvouchedBytes(localPath, db.getEntry(path), remote.size) {
             offLoop { HashVerifier.compare(localPath, remote.hash, provider.hashAlgorithm()) }
         }
 
@@ -3081,32 +3081,18 @@ open class SyncEngine(
             null
         }
 
-    // Moves a regular file that is at a download's destination without a row baseline aside as a conflict-local
-    // copy (#513 review: one that APPEARED during the transfer after the destination was proven empty; #742: one
-    // there when the download started), before the placement replaces it. [circumstance] completes the warning
-    // "Conflict: <path> ...". Returns the copy's path, or null when nothing is there.
+    // Moves the file at a download's destination aside before the placement replaces it (#513 review: one that APPEARED
+    // during the transfer; #742: one there when it started). [circumstance] completes the warning "Conflict: <path> ...".
     private suspend fun keepAppearedFileAside(
         path: String,
         localPath: Path,
         circumstance: String = "appeared during the download that was cleared for its empty destination",
         remoteState: ChangeState = ChangeState.MODIFIED,
     ): String? {
-        if (!Files.isRegularFile(localPath)) return null
         val conflictPath =
-            keepBothCopyPath(path, conflictStamp()) { candidate ->
-                Files.exists(placeholder.resolveLocal(candidate), java.nio.file.LinkOption.NOFOLLOW_LINKS) || db.getEntry(candidate) != null
-            }
-        withEchoSuppression(conflictPath) {
-            Files.move(localPath, placeholder.resolveLocal(conflictPath))
-        }
+            placeholder.keepAsideAsConflictCopy(path, localPath, db, conflictLog, conflictClock, remoteState) { copy, move -> withEchoSuppression(copy, move) }
+                ?: return null
         reporter.onWarning("Conflict: $path $circumstance; the file is kept as $conflictPath")
-        conflictLog?.record(
-            path = path,
-            localState = ChangeState.MODIFIED.name,
-            remoteState = remoteState.name,
-            policy = "KEEP_BOTH",
-            loserFile = null,
-        )
         return conflictPath
     }
 
@@ -4246,13 +4232,7 @@ open class SyncEngine(
         }
     }
 
-    // archive#738: the stamp carries seconds, and keepBothCopyPath adds a " (2)" counter when the name is
-    // still taken, so a second conflict on the same file never lands on the first one's copy.
-    private fun conflictStamp(): String =
-        java.time.format.DateTimeFormatter
-            .ofPattern("yyyyMMdd'T'HHmmss")
-            .withZone(conflictClock.zone)
-            .format(Instant.now(conflictClock))
+    private fun conflictStamp(): String = conflictStamp(conflictClock)
 
     private suspend fun applyKeepBoth(action: SyncAction.Conflict) {
         val timestamp = conflictStamp()
