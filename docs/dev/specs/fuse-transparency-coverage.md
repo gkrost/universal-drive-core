@@ -1,6 +1,6 @@
 # FUSE transparency — coverage map and decisions
 
-**Status:** historical coverage map of 2026-10, partly outdated. Since then: S3, localfs and Dropbox providers exist (`core/providers/`); SFTP and WebDAV do not (#44, #43, open). `setattr` and truncate: the JVM side is done (`setattr-truncate-design.md`; the remaining optimisation of truncate to N > 0 on a cloud-only file is unidrive-mount-linux#41, open). The decision that the tracking-set engine takes over was not carried out: `core/app/sync-tracking` is optional (epic #5, open, post-MVP) and `SyncEngine` still serves the mount. The `statfs`, xattr and `nlink` gaps are in the mount repository's tracker.
+**Status:** historical coverage map of 2026-10, partly outdated. Since then: S3, localfs and Dropbox providers exist (`core/providers/`); SFTP and WebDAV do not (#44, #43, open). `setattr` and truncate: the JVM side is done (`setattr-truncate-design.md`; the remaining optimisation of truncate to N > 0 on a cloud-only file is unidrive-mount-linux#41, closed 2026-12-17 as not planned). The decision that the tracking-set engine takes over was not carried out: `core/app/sync-tracking` is optional (epic #5, open, post-MVP) and a mount daemon runs on the shared core (`EngineCoreHost`). The `statfs`, xattr and `nlink` gaps are in the mount repository's tracker.
 
 What "total local FUSE-filesystem transparency" means for the Linux `unidrive mount`,
 which dimensions are already covered, which gaps remain (and where they're filed),

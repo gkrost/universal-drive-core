@@ -108,7 +108,8 @@ Runtime flags and caches (the launcher templates `dist/launcher/unidrive.sh.tmpl
   pick the AOT cache when it exists and fall back to the auto-created archive; the Linux
   launcher implements the fallback only (`dist/launcher/unidrive.sh.tmpl:142-144`). JDK 27
   refuses both caches in one JVM, so exactly one applies; a deploy that replaces the jar deletes
-  the stale archives in the same step (`dist/install.sh:178`). (#619, arming conditions #572.)
+  the stale archives in the same step (`dist/install.sh`). The installer then fills the archive
+  from a throwaway mount daemon, which loads more classes than a one-shot command (#1720). (#619, arming conditions #572.)
 - `-XX:G1PeriodicGCInterval=300000` on the daemon command only (`DaemonAutospawn.kt:57`,
   `dist/launcher/unidrive.sh.tmpl:112`, `dist/launcher/unidrive.ps1.tmpl:123`) — the idle heap
   return of #1189, off the CLI one-shots as finding 8 proposed.
