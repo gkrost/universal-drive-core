@@ -40,20 +40,19 @@ private fun fillsOrBelow(
  * renamed item planned its move and its download once per page, while the buffered gather plans the newest version
  * once: only the last move of a pair of names and the last download of a name are kept (pages arrive in order). A
  * delete planned at the old name of a move is dropped, as the buffered rename detection drops it: it addresses the item
- * that now lives at the new name.
+ * that now lives at the new name. So is that item's own download there ([leftAtOldPath]).
  */
 internal fun asBufferedPlan(actions: List<SyncAction>): MutableList<SyncAction> {
     val moves = actions.filterIsInstance<SyncAction.MoveLocal>()
     if (moves.isEmpty()) return actions.toMutableList()
-    val movedFrom = moves.mapTo(HashSet()) { it.fromPath }
+    val movedFrom = moves.associate { it.fromPath to it.remoteItem.id }
     val lastMove = moves.associateBy { it.fromPath to it.path }
     val lastDownload = actions.filterIsInstance<SyncAction.DownloadContent>().associateBy { it.path }
     return actions.filterTo(ArrayList()) { action ->
         when (action) {
             is SyncAction.MoveLocal -> lastMove[action.fromPath to action.path] === action
-            is SyncAction.DownloadContent -> lastDownload[action.path] === action
-            is SyncAction.DeleteRemote, is SyncAction.DeleteLocal -> action.path !in movedFrom
-            else -> true
+            is SyncAction.DownloadContent -> lastDownload[action.path] === action && !leftAtOldPath(action, movedFrom)
+            else -> !leftAtOldPath(action, movedFrom)
         }
     }
 }
@@ -74,4 +73,15 @@ internal fun movedAwayWithLocalEdit(
         val move = action as? SyncAction.MoveLocal
         val entry = move?.let { entryByRemoteId[it.remoteItem.id] }?.takeIf { it.path == move.fromPath }
         move?.fromPath?.takeIf { entry != null && fullLocal[it] == ChangeState.MODIFIED && contentChanged(move.remoteItem, entry) }
+    }
+
+/** Whether [action] is planned at the old path of an item that moves away: [movedFrom] maps that path to the item's id. */
+internal fun leftAtOldPath(
+    action: SyncAction,
+    movedFrom: Map<String, String>,
+): Boolean =
+    when (action) {
+        is SyncAction.DeleteLocal, is SyncAction.DeleteRemote -> action.path in movedFrom
+        is SyncAction.DownloadContent -> movedFrom[action.path] == action.remoteItem.id
+        else -> false
     }

@@ -1623,12 +1623,11 @@ class Reconciler(
         }
         if (candidates.isEmpty()) return
 
-        // Taken out of the plan after the loop in one pass, not by a linear scan of the plan per rename: the candidates
-        // a move replaces (removed by identity), and the deletes planned at the old paths. The loop never adds a
-        // delete and never reads one, so removing them later removes the same ones.
+        // Taken out of the plan after the loop, in one pass: the candidates a move replaces (by identity), and what is planned for the
+        // moved item at its old path: a delete, or a download-only pass's download (#1760). The loop neither adds nor reads those.
         val replacedCandidates = identitySet<SyncAction>()
         val carried = CarriedRenameChildren() // #743 finding 7: below the renamed folders' old paths, one pass
-        val movedFromPaths = HashSet<String>()
+        val movedFromPaths = HashMap<String, String>()
         val plannedMoves = actions.mapNotNullTo(HashSet()) { (it as? SyncAction.MoveLocal)?.let { m -> m.fromPath to m.path } }
         for (candidate in candidates) {
             // The remote delta key is canonical; the candidate path is real-local.
@@ -1649,7 +1648,7 @@ class Reconciler(
             // The old path's remote id is the item that now lives at the new path. A DeleteRemote of the old
             // path (the folder was deleted locally, so the scan reports the child deleted too) addresses that
             // id and would destroy the renamed item. The move keeps it.
-            movedFromPaths.add(oldEntry.path)
+            movedFromPaths[oldEntry.path] = remoteItem.id
             // Another live item took the folder's old place (the trash root moves aside for a folder of its name): what
             // is planned below that place is that item's, not left over from the move.
             val oldPlaceTaken = remoteChanges[oldEffectiveRemote]?.let { !it.deleted && it.id != remoteItem.id } == true
@@ -1668,11 +1667,7 @@ class Reconciler(
         }
         if (replacedCandidates.isNotEmpty()) {
             actions.removeAll { action ->
-                action in replacedCandidates ||
-                    (
-                        (action is SyncAction.DeleteLocal || action is SyncAction.DeleteRemote) &&
-                            action.path in movedFromPaths
-                    )
+                action in replacedCandidates || leftAtOldPath(action, movedFromPaths)
             }
         }
         carried.dropFrom(actions)
