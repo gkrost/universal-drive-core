@@ -149,6 +149,6 @@ Option **(b)** — short attr/entry TTL — remains a valid cheaper interim unti
 
 ## 10. Phasing
 
-- **Phase 1 (this plan):** `enumerateRemoteIntoState` + complete-enum suppression + cache eviction + `sync.enumerate` verb + `RefreshRpcHandler` auto-routing. Makes `unidrive refresh` work on mounts (the phase's plan is not in this repository). (not in this repository).
+- **Phase 1 (this plan):** `enumerateRemoteIntoState` + complete-enum suppression + cache eviction + `sync.enumerate` verb + `RefreshRpcHandler` auto-routing. Makes `unidrive refresh` work on mounts (the phase's plan is not in this repository).
 - **Phase 2:** `--poll-interval` daemon timer (+ G3 spec amendment) + the corroboration guard (§3.2) + optional `passive` config.
 - **Phase 3:** FUSE cache invalidation in `unidrive-mount-linux` (event-push). Sibling-repo BACKLOG entry.
