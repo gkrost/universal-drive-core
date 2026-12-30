@@ -1450,8 +1450,8 @@ class InternxtApiServiceTest {
 
     /**
      * Pre-write a `.enc` ciphertext placeholder for the resume tests that
-     * skip re-encrypt. Content doesn't matter — the production code only
-     * checks Files.size against the tombstone's encryptedSize.
+     * skip re-encrypt. The bytes don't matter, but the seeded record is given
+     * their hash: a resume compares it (#1719).
      */
     private fun seedEnc(
         store: UploadTombstoneStore,
@@ -1461,6 +1461,8 @@ class InternxtApiServiceTest {
         val encPath = store.ciphertextPath(pathHash)
         java.nio.file.Files.createDirectories(encPath.parent)
         java.nio.file.Files.write(encPath, ByteArray(sizeBytes.toInt()) { 0x42 })
+        val record = store.read(pathHash) ?: error("the record is seeded before its staged file")
+        store.write(pathHash, record.copy(hashHex = UploadTombstoneStore.contentFingerprint(encPath)))
     }
 
     @Test
@@ -1748,7 +1750,6 @@ class InternxtApiServiceTest {
             try {
                 val store = UploadTombstoneStore(tmp.resolve("upload-tombstones"))
                 val pathHash = UploadTombstoneStore.pathHash(local.toAbsolutePath().toString())
-                val pinnedSha256Hex = "cc".repeat(32)
                 val now = System.currentTimeMillis()
                 store.write(
                     pathHash,
@@ -1765,7 +1766,7 @@ class InternxtApiServiceTest {
                         shardUuid = "shard-uuid-already-put",
                         bridgePutUrl = "https://shard-host.invalid/put-target",
                         encryptedSize = 48L,
-                        hashHex = pinnedSha256Hex,
+                        hashHex = "cc".repeat(32),
                         stage = UploadTombstone.Stage.PUT_DONE,
                         startedAtMillis = now,
                         tombstoneWrittenAtMillis = now,
@@ -1779,7 +1780,8 @@ class InternxtApiServiceTest {
 
                 val sent = counters.capturedFinishShardHash.single()
                 assertEquals(40, sent.length, "the hash on the wire is 40 hex, not the pinned 64")
-                assertEquals(Ripemd160.digest(ByteArray(32) { 0xcc.toByte() }).joinToString("") { "%02x".format(it) }, sent)
+                val pinnedSha256 = java.security.MessageDigest.getInstance("SHA-256").digest(ByteArray(48) { 0x42 })
+                assertEquals(Ripemd160.digest(pinnedSha256).joinToString("") { "%02x".format(it) }, sent)
             } finally {
                 java.nio.file.Files.deleteIfExists(local)
                 tmp.toFile().deleteRecursively()

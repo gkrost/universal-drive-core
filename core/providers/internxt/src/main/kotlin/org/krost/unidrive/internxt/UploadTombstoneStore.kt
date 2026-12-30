@@ -24,9 +24,9 @@ import java.util.HexFormat
  *
  * Atomicity: the JSON sidecar goes through [OwnerOnlyAtomicWrite.replace] — a `.tmp` sibling that is owner-only
  * before its first byte and forced to disk, then an atomic rename where the file system can (a plain replace
- * where it cannot), so a crash mid-write never leaves a half-parsed or empty tombstone visible. The ciphertext
- * temp file is overwritten in place; if a crash truncates it the resume path detects the size mismatch
- * against `encrypted_size` and rotates the tombstone.
+ * where it cannot), so a crash mid-write never leaves a half-parsed or empty tombstone visible. The ciphertext temp
+ * file is overwritten in place and not forced; a resume compares its size and hash with the record
+ * ([vouchesFor]) and rotates the tombstone when a crash left other bytes.
  *
  * Staleness is the caller's call. The store hands back what's on disk and
  * exposes [discard] for the caller to drop a tombstone whose preconditions
@@ -339,6 +339,13 @@ internal class UploadTombstoneStore(
             return HexFormat.of().formatHex(digest.digest())
         }
     }
+}
+
+// Whether [staged] holds the ciphertext this record pins (#1719). Once the finish answered nothing reads it again, so it is not hashed.
+internal fun UploadTombstone.vouchesFor(staged: Path): Boolean {
+    val finished = stage == UploadTombstone.Stage.FINISH_DONE && (bridgeFileId != null || multipart?.bucketEntryId != null)
+    val sizeMatches = hashHex != null && Files.exists(staged) && Files.size(staged) == encryptedSize
+    return sizeMatches && (finished || UploadTombstoneStore.contentFingerprint(staged) == hashHex)
 }
 
 /**
