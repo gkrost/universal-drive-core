@@ -2372,8 +2372,7 @@ open class SyncEngine(
                                     scope,
                                     pageSlice.stableRemoteTopLevelNames,
                                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
-                                    landedRemoteId = buffer::landedIdAt,
-                                    onTaken = buffer.taken::put,
+                                    landedRemoteId = buffer,
                                 )
                             val safeNow = buffer.classify(pageActions)
                             safeNow.filterTo(safeAccumulator) { accumulatedOnce.add(it) }

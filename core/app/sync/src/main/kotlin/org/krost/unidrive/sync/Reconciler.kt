@@ -540,8 +540,7 @@ class Reconciler(
         // Remote id of the content a streamed download already dispatched at a path this gather. Its row and
         // file are written when the transfer ends, so a tombstone of that id must not read "no row, nothing on
         // disk" as an applied delete: the download lands afterwards and would stay.
-        landedRemoteId: (String) -> String? = { null },
-        onTaken: (path: String, id: String) -> Unit = { _, _ -> },
+        landedRemoteId: LandedIds = LandedIds { null },
     ): List<SyncAction> {
         // archive#115: alias context, using the stable full-scan top-level set when
         // provided by the streaming gather. Action paths stay real-local; the
@@ -553,7 +552,7 @@ class Reconciler(
             if (alias.isEmpty) pageRemote
             else pageRemote.entries.associate { (k, v) -> alias.remoteToLocal(k) to v }
 
-        return resolvePaths(pageRemoteLocal, pageRemoteLocal.keys, localChanges, syncPaths, alias, downloadOnly, landedRemoteId, onTaken)
+        return resolvePaths(pageRemoteLocal, pageRemoteLocal.keys, localChanges, syncPaths, alias, downloadOnly, landedRemoteId)
     }
 
     // Local changes no page carried, resolved once as "remote unchanged" (like [reconcile]) after all pages are in.
@@ -566,7 +565,7 @@ class Reconciler(
     ): List<SyncAction> {
         val localOnly = fullLocal.filterKeys { it !in carried }
         if (localOnly.isEmpty()) return emptyList()
-        return resolvePaths(emptyMap(), localOnly.keys, localOnly, syncPaths, alias, downloadOnly, { null })
+        return resolvePaths(emptyMap(), localOnly.keys, localOnly, syncPaths, alias, downloadOnly) { null }
     }
 
     private fun resolvePaths(
@@ -576,8 +575,7 @@ class Reconciler(
         syncPaths: List<String>,
         alias: AliasContext,
         downloadOnly: Boolean,
-        landedRemoteId: (String) -> String?,
-        onTaken: (path: String, id: String) -> Unit = { _, _ -> },
+        landedRemoteId: LandedIds,
     ): List<SyncAction> {
         val pinRules = db.getPinRules()
         val actions = mutableListOf<SyncAction>()
@@ -595,8 +593,7 @@ class Reconciler(
         for (path in allPaths) {
             val remoteItem = pageRemoteLocal[path]
             val localState = localChanges[path] ?: ChangeState.UNCHANGED
-            val entry = entryByPath[path]
-            if (remoteItem?.deleted == false && entry?.remoteId != null && entry.remoteId != remoteItem.id) onTaken(path, remoteItem.id)
+            val entry = entryByPath[path].also { landedRemoteId.noteTaken(path, remoteItem, it) }
 
             val remoteState =
                 when {
@@ -1987,10 +1984,10 @@ private fun deleteOfInFlightDownload(
     remoteState: ChangeState,
     entry: SyncEntry?,
     tombstone: CloudItem,
-    landedRemoteId: (String) -> String?,
+    landedRemoteId: LandedIds,
 ): Boolean =
     remoteState == ChangeState.DELETED && localState == ChangeState.UNCHANGED && entry == null &&
-        landedRemoteId(path)?.let { tombstone.id.isEmpty() || it == tombstone.id } == true
+        landedRemoteId.landedIdAt(path)?.let { tombstone.id.isEmpty() || it == tombstone.id } == true
 
 // A set that tells its members apart by identity: the actions of a plan are data classes, and two equal ones are
 // still two entries of the plan.
