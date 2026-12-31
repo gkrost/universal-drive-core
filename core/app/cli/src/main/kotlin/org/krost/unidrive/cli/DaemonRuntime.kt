@@ -87,23 +87,23 @@ class DaemonRuntime(
     private val providerFactory: () -> CloudProvider,
     private val syncPaths: List<String> = emptyList(),
     private val excludePatterns: List<String> = emptyList(),
-    // > 0: one enumerate per interval on serveScope, under the sync.enumerate in-flight guard. 0 = off, the default
-    // so that tests do not poll.
+    // `daemon_poll_seconds`. > 0: one enumerate per interval on serveScope, under the sync.enumerate in-flight guard.
+    // 0 = off, the default so that tests do not poll.
     private val pollIntervalMs: Long = 0,
     // Interval of the health log line; 0 = off.
     private val healthIntervalMs: Long = 0,
-    // Bytes; 0 = unlimited, below 0 = no content cache.
+    // `hydration_cache_max_bytes`; 0 = unlimited, below 0 = no content cache.
     private val hydrationCacheMaxBytes: Long = HydrationImpl.DEFAULT_CACHE_MAX_BYTES,
-    // null = the provider's audited cap, clamped at the engine's guard. Does not change daemon.status
+    // `max_concurrent_transfers`; null = the provider's audited cap, clamped at the engine's guard. Does not change daemon.status
     // `transfer_budget` (the download width).
     private val maxConcurrentTransfersOverride: Int? = null,
     private val maxConcurrentLargeDownloadsOverride: Int? = null,
-    // Bound of the waiting uploads before open_write back-pressures.
+    // `upload_queue_depth`: bound of the waiting uploads before open_write back-pressures.
     private val uploadQueueDepth: Int = HydrationImpl.DEFAULT_UPLOAD_QUEUE_DEPTH,
-    // How long a cache file stays un-evictable after its last use.
+    // `cache_access_grace_ms`: how long a cache file stays un-evictable after its last use.
     private val cacheAccessGraceMs: Long = HydrationImpl.CACHE_ACCESS_GRACE_MS,
     private val tombstoneRetentionDays: Int = DEFAULT_TOMBSTONE_RETENTION_DAYS, // #863
-    // The cold downloads' no-progress limit and its source.
+    // `download_stall_timeout`: the cold downloads' no-progress limit and its source.
     private val downloadStallTimeout: org.krost.unidrive.sync.DownloadStallTimeout = org.krost.unidrive.sync.DownloadStallTimeout.DEFAULT,
     private val deleteGuards: DeleteGuards = DeleteGuards(),
     // Resolved and gated by `daemon run`. A mount daemon serves the hydration verbs, sync.enumerate and the poller;
@@ -112,7 +112,7 @@ class DaemonRuntime(
     // The profile's config folder: the IPC token files are written here at every start, before the socket listens
     // (docs/dev/specs/ipc-authentication.md).
     private val ipcTokenDir: Path = lockFile.parent,
-    // Milliseconds; 0 = daemon.status `quota` renders from the cache only and never refreshes.
+    // `quota_refresh_minutes` in ms; 0 = daemon.status `quota` renders from the cache only and never refreshes.
     private val quotaRefreshMs: Long = 15 * 60_000L,
     // false keeps the `quota` field absent from daemon.status.
     private val providerHasQuota: Boolean = true,
@@ -985,7 +985,7 @@ class DaemonRuntime(
         const val HISTORY_FILE_NAME = "history.db"
 
         // IPC wire-protocol version (daemon.status protocol_version), checked by the other clients. Bump ONLY on a
-        // breaking change; 2 added the authentication of every connection (IpcAuth). The golden corpus under src/test/resources/ipc-contract/ pins the shape.
+        // breaking change; 2 authenticates every connection (IpcAuth). src/test/resources/ipc-contract/ pins the shape.
         const val IPC_PROTOCOL_VERSION: Int = IpcAuth.PROTOCOL_VERSION
 
         // Raised by one with every additive IPC change (verb, capability or field), so a client can order engine builds.
