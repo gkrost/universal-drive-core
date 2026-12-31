@@ -7,12 +7,9 @@ import org.krost.unidrive.sync.forgetParentGoneAcknowledgement
 import org.krost.unidrive.sync.refusedParentGone
 
 /**
- * gkrost/unidrive-cli#951: the way out of a final `parent_gone` refusal that needs no user. Observed evidence that the cloud
- * folder exists again clears the refusals of the rows that were refused for exactly that folder, and each is offered once:
- *  - a listing that shows the folder alive again ([onEnumerated]: its row new or changed in the enumeration's merge),
- *  - a successful upload into the folder or below it ([onUploaded]: the folder is above the uploaded file), and
- *  - a successful listing of the folder itself, or of one below it ([onFolderListed]).
- * Each is an event: no timer, resume or start triggers an offer, so it cannot loop. A folder that is gone again refuses the
+ * Ends a final `parent_gone` refusal without the user: evidence that the folder exists again clears the refusals of its
+ * rows and offers each once. Evidence: a listing shows it alive ([onEnumerated]), an upload into or below it succeeds
+ * ([onUploaded]), or it or a folder below is listed ([onFolderListed]). Only events, no timer, so it cannot loop.
  * offer again, and that refusal is as final as the first.
  */
 internal class ParentBackOffers(
@@ -20,7 +17,7 @@ internal class ParentBackOffers(
 ) {
     private val log = org.slf4j.LoggerFactory.getLogger(ParentBackOffers::class.java)
 
-    /** [paths] are the paths the enumeration just changed in state.db. */
+    /** Paths the enumeration just changed. */
     fun onEnumerated(paths: Set<String>) {
         offerAll(
             impl.stateDb.refusedParentGone(
@@ -31,16 +28,16 @@ internal class ParentBackOffers(
         )
     }
 
-    /** The upload of [path] landed (or found its bytes in the cloud already): every folder above it exists. */
+    /** Every folder above it exists. */
     fun onUploaded(path: String) = onFolderListed(impl.mount.remotePathOf(path).substringBeforeLast('/', ""))
 
-    /** The provider listed the cloud folder [remotePath]: it and every folder above it exist. */
+    /** It and every folder above exist. */
     fun onFolderListed(remotePath: String) {
         val segments = remotePath.split('/').filter { it.isNotEmpty() }
         offerAll(impl.stateDb.refusedParentGone((1..segments.size).map { "/" + segments.take(it).joinToString("/") }))
     }
 
-    /** `uploads.parent_gone.resolve` recreate (#1104): offers these rows once, as the evidence events do; returns how many. */
+    /** `uploads.parent_gone.resolve` recreate; returns how many. */
     fun offerRows(rows: List<RefusedRow>): Int = rows.distinctBy { it.path }.also(::offerAll).size
 
     private fun offerAll(refused: List<RefusedRow>) {
@@ -56,8 +53,8 @@ internal class ParentBackOffers(
         val entry = impl.stateDb.getEntry(path) ?: return
         val waiting = if (entry.remoteId == null) entry.isHydrated else impl.isDirtyReplayCandidate(entry)
         if (!waiting || impl.isUploading(path) || !impl.replayable(path)) return
-        if (!impl.stateDb.clearUploadRefusal(path, ifStamp = row.stamp)) return // another event offered it first, or a newer refusal replaced this one
-        // Seen alive again: a folder the user kept local is a live one again (#1104).
+        if (!impl.stateDb.clearUploadRefusal(path, ifStamp = row.stamp)) return // offered by another event, or a newer refusal
+        // A folder the user kept local is live again.
         row.stamp.substringAfter("|parent_gone: ", "").ifEmpty { null }?.let(impl.stateDb::forgetParentGoneAcknowledgement)
         LogPath.info(log, "upload of {}: its folder exists in the cloud again, offered once", LogPath.hashed(path))
         val cachePath = impl.mount.resolveCachePath(path)
