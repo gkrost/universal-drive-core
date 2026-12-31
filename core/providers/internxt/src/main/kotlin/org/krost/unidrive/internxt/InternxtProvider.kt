@@ -4557,7 +4557,7 @@ class InternxtProvider(
                     getContents(folderUuid)
                 } catch (e: InternxtApiException) {
                     if (e.statusCode in SERVER_UNAVAILABLE_STATUSES) {
-                        log.warn("Skipping folder {} ({})", folderUuid, e.statusCode, e)
+                        LogPath.warn(log, "Skipping folder {} ({})", folderUuid, e.statusCode, LogPath.atDebug(e))
                         skipped.incrementAndGet()
                         return
                     }
@@ -4688,7 +4688,7 @@ class InternxtProvider(
                         listing(folderUuid)
                     } catch (e: InternxtApiException) {
                         if (e.statusCode in SERVER_UNAVAILABLE_STATUSES) {
-                            log.warn("Skipping folder {} ({})", folderUuid, e.statusCode, e)
+                            LogPath.warn(log, "Skipping folder {} ({})", folderUuid, e.statusCode, LogPath.atDebug(e))
                             skipped.incrementAndGet()
                             done.incrementAndGet()
                             report()

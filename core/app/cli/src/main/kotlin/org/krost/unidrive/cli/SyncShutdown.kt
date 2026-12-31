@@ -2,6 +2,7 @@ package org.krost.unidrive.cli
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -95,7 +96,7 @@ internal class SyncShutdown(
         try {
             for (step in Step.entries) {
                 val action = steps[step] ?: continue
-                runCatching(action).onFailure { log.warn("sync shutdown: closing {} failed: {}", step, it.toString()) }
+                runCatching(action).onFailure { LogPath.warn(log, "sync shutdown: closing {} failed: {}", step, it.javaClass.simpleName, LogPath.atDebug(it)) }
             }
         } finally {
             runCatching(unlock).onFailure { log.warn("sync shutdown: releasing the profile lock failed: {}", it.toString()) }

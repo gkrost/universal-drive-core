@@ -577,7 +577,7 @@ class DaemonRuntime(
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (e: Exception) {
-                                            log.warn("enumerate-on-subscribe failed", e)
+                                            LogPath.warn(log, "enumerate-on-subscribe failed ({})", e.javaClass.simpleName, LogPath.atDebug(e))
                                         }
                                     }
                                 }
@@ -628,7 +628,7 @@ class DaemonRuntime(
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                log.warn("pending-upload replay failed", e)
+                                LogPath.warn(log, "pending-upload replay failed ({})", e.javaClass.simpleName, LogPath.atDebug(e))
                             }
                         }
                     }
@@ -704,7 +704,7 @@ class DaemonRuntime(
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                log.warn("content-id backfill failed", e)
+                                LogPath.warn(log, "content-id backfill failed ({})", e.javaClass.simpleName, LogPath.atDebug(e))
                             }
                         }
                     }
@@ -1031,7 +1031,7 @@ class DaemonRuntime(
             // An IPC startup refusal is already reported as its one line.
             throw e
         } catch (e: Exception) {
-            log.error("daemon: lifecycle error", e)
+            LogPath.error(log, "daemon: lifecycle error ({})", e.javaClass.simpleName, LogPath.atDebug(e))
             throw e
         } finally {
             cleanup()

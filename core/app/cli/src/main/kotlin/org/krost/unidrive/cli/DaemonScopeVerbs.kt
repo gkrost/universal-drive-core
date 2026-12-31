@@ -8,6 +8,8 @@ import org.krost.unidrive.engine.MountWiring
 import org.krost.unidrive.engine.ScopeSwap
 import org.krost.unidrive.engine.ScopeWriteGate
 import org.krost.unidrive.hydration.HydrationEvent
+import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.IpcServer
 import org.slf4j.LoggerFactory
 
@@ -46,7 +48,7 @@ internal fun registerScopeVerbs(
                     serveScope.launch {
                         runCatching { enumerate() }.onFailure { e ->
                             if (e is CancellationException) throw e
-                            log.warn("enumerate after a wider scope failed", e)
+                            LogPath.warn(log, "enumerate after a wider scope failed ({})", e.nameAndStatus(), LogPath.atDebug(e))
                         }
                     }
                 }

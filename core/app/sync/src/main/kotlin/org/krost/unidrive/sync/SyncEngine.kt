@@ -4716,7 +4716,7 @@ open class SyncEngine(
                 LogPath.hashed(remotePath),
                 e.javaClass.simpleName,
                 LogPath.atDebug(e.message),
-                e,
+                LogPath.atDebug(e),
             )
             return false
         }
