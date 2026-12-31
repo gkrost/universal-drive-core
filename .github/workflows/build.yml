@@ -288,7 +288,7 @@ jobs:
       - name: Every module is in exactly one group
         run: |
           python3 -I scripts/ci/check-groups.py
-          python3 -I -m unittest discover -s scripts/ci -p 'test_check_groups.py'
+          python3 -I -m unittest discover -s scripts/ci -p 'test_*.py'
 
       # Cache ~/.gradle so runs do not re-download dependencies — repeated
       # fresh downloads from the shared CI egress IPs are what draw Maven

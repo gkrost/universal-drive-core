@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of check-groups.py and of the verdict script in build.yml's job `check` (#1722).
 
-Run: python3 -I -m unittest discover -s scripts/ci -p 'test_check_groups.py'
+Run: python3 -I -m unittest discover -s scripts/ci -p 'test_*.py'
 """
 
 import importlib.util
@@ -38,6 +38,23 @@ class Groups(unittest.TestCase):
 
     def test_a_module_in_no_group_fails(self):
         self.assertEqual(["providers:c is in no group"], check_groups.problems(SETTINGS, workflow(second="app:b")))
+
+    def test_a_module_included_with_a_space_before_the_parenthesis_fails(self):
+        self.assertEqual(
+            ["app:extra is in no group"], check_groups.problems(SETTINGS + 'include ("app:extra")\n', workflow())
+        )
+
+    def test_a_module_folder_that_no_include_names_fails(self):
+        settings = SETTINGS + 'listOf("app:extra").forEach { include(it) }\n'
+        self.assertEqual(
+            ["app:extra has a build file but is in no group"],
+            check_groups.problems(settings, workflow(), ["app:a", "app:b", "app:extra", "providers:c"]),
+        )
+
+    def test_the_module_folders_of_this_repository_are_the_included_ones(self):
+        root = HERE.parents[1]
+        settings = (root / "core/settings.gradle.kts").read_text(encoding="utf-8")
+        self.assertEqual(sorted(name for name in check_groups.settings_modules(settings)), check_groups.module_folders(root))
 
     def test_a_module_in_two_groups_fails(self):
         self.assertEqual(
