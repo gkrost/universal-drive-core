@@ -412,7 +412,7 @@ class LocalScannerRollingCommitTest {
                         },
                         after = { i ->
                             if (i == 1) {
-                                Thread.sleep(300) // time for the other writer, if the chunk was committed
+                                thread!!.join(4_000) // the other writer gets in if the chunk was committed; else it still waits for the lock
                                 returned.set(true)
                             }
                         },
