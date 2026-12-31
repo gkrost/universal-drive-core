@@ -422,7 +422,7 @@ sealed class CreateResult {
     data object PathExists : CreateResult()
 }
 
-/** The answer of `hydration.refuse_name` (gkrost/unidrive-cli#24). */
+/** The answer of `hydration.refuse_name`. */
 sealed class RefuseNameResult {
     data object Ok : RefuseNameResult()
 

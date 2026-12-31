@@ -1967,7 +1967,6 @@ class HydrationImpl(
 
     /**
      * The upload queue as `daemon.status.uploads` reports it.
-     *  - [pending]: paths whose bytes are not in the cloud yet and that an upload will take: the
      *  - [pending]: paths whose bytes are not in the cloud and that an upload will take: `local:` rows plus paths with
      *    an upload slot (dirty overwrites), replays included. Keep-local and out-of-scope paths are not.
      *  - [inFlight]: attempts holding a permit (subset of [pending]).
@@ -3330,7 +3329,6 @@ class HydrationImpl(
         return unsettled
     }
 
-    // One recorded replace; returns whether its record can go.
     // Returns whether the record can go.
     // - nothing, or another file, at the parking name: never parked, or already gone;
     // - source at the destination: finished, the parked file is deleted;

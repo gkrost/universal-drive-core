@@ -10,7 +10,6 @@ import org.krost.unidrive.sync.refusedParentGone
  * Ends a final `parent_gone` refusal without the user: evidence that the folder exists again clears the refusals of its
  * rows and offers each once. Evidence: a listing shows it alive ([onEnumerated]), an upload into or below it succeeds
  * ([onUploaded]), or it or a folder below is listed ([onFolderListed]). Only events, no timer, so it cannot loop.
- * offer again, and that refusal is as final as the first.
  */
 internal class ParentBackOffers(
     private val impl: HydrationImpl,
