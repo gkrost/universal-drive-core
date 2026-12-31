@@ -1491,7 +1491,7 @@ class RemoteGather(
     ): Boolean {
         if (!enabled || renamedFrom != null) return false
         if (existing == null || !existing.isPendingUpload) return false
-        log.info("remote merge: an item arrived at the path of a pending upload; the upload settles it (create collision)")
+        log.info("remote merge: the cloud lists an item at the path of a pending upload; the row stays as it is until the upload has ended")
         return true
     }
 
