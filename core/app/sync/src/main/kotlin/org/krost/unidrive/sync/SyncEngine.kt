@@ -2253,7 +2253,7 @@ open class SyncEngine(
         // The entries the provider could not read (DeltaPage.skippedPaths): persisted with the
         // completeness flag so the status can name the blocked folder (archive#1234).
         val skippedPaths = LinkedHashSet<String>()
-        val activeScan = db.getActiveScan(staleThreshold = java.time.Duration.ofHours(SCAN_CHECKPOINT_STALE_HOURS))
+        val activeScan = db.getActiveScan(staleThreshold = java.time.Duration.ofHours(SCAN_CHECKPOINT_STALE_HOURS)).also { unreachable.startedAt = remoteGather.listingStartedAt(gatherStartedAt, it) }
         val scanId =
             activeScan?.scanId
                 ?: db.beginScan(initialMarker = null)

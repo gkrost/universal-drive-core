@@ -104,4 +104,51 @@ class ProvenGoneTest {
         gather.recentlyUploaded["/d/s/x"] = Instant.now().minus(RemoteGather.RECENT_UPLOAD_REAP_GRACE).minusSeconds(5)
         assertEquals(true, isGone(true), "sent long ago")
     }
+
+    @Test
+    fun `a delta says nothing about what is in a folder it names, a full listing does`() {
+        val moved = item("/z", "D")
+        assertEquals(false, isGone(true, items = listOf(moved)), "it went along")
+        assertEquals(true, isGone(true, items = listOf(moved, item("/z/s/x", "OTHER"))), "another item has its place")
+        assertEquals(true, isGone(true, items = listOf(moved, item("/z/s", "OTHER"))), "another item has the place of the folder it was in")
+        gather.cursorState.setLastGatherFull(true)
+        assertEquals(true, isGone(true, items = listOf(moved)), "a full listing would show it")
+    }
+
+    @Test
+    fun `an item is there when it is named otherwise beside its tombstone`() {
+        val tombstone = item("/d/s/x", "X", deleted = true)
+        assertEquals(false, isGone(true, items = listOf(tombstone), unreachable = setOf("X")))
+        assertEquals(false, isGone(true, items = listOf(tombstone), twins = setOf("X")))
+        gather.resolveItemPath(item("/d/../x", "X"))
+        assertEquals(false, isGone(true, items = listOf(tombstone)))
+    }
+
+    @Test
+    fun `an item refused for its name and deleted later is gone, also when its tombstone has no path`() {
+        gather.resolveItemPath(item("/d/../x", "X"))
+        gather.resolveItemPath(item("", "X", deleted = true))
+        assertEquals(true, isGone(false, items = listOf(item("", "X", deleted = true))))
+    }
+
+    @Test
+    fun `an unreachable folder keeps what is in it when the folder around it is deleted`() =
+        assertEquals(false, isGone(true, items = listOf(item("/d", "D", deleted = true)), unreachable = setOf("S")))
+
+    @Test
+    fun `a folder is there as long as something in it is not proven gone`() {
+        val inner = row("/d/s", "S", folder = true)
+        listOf(folder, inner, file).forEach(db::upsertEntry)
+
+        fun goneOf(
+            unreachable: Set<String>,
+            vararg items: CloudItem,
+        ): Set<String> {
+            gather.recordUnreachable(GatheredUnreachable().also { it.add(DeltaPage(items.toList(), "c", hasMore = false, unreachableIds = unreachable)) }, fullListing = false)
+            return gather.provenGone(db, listOf(folder, inner, file), items.associateBy { it.path }, complete = true)
+        }
+        assertEquals(setOf("D", "S", "X"), goneOf(emptySet()))
+        assertEquals(emptySet(), goneOf(setOf("X")))
+        assertEquals(setOf("D"), goneOf(setOf("X"), item("/z", "S")), "the file went out of it with its folder")
+    }
 }

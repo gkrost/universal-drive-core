@@ -786,7 +786,7 @@ class RemoteGather(
         // hooks into provider.delta(); on a successful return the staging
         // slice is cleared. A throw mid-scan leaves both the slice and the
         // checkpoint intact so the next launch can pick up from there.
-        val activeScan = db.getActiveScan(staleThreshold = java.time.Duration.ofHours(SCAN_CHECKPOINT_STALE_HOURS)).also { localMoves.listingBegan(listingStartedAt(gatherStartedAt, it)) }
+        val activeScan = db.getActiveScan(staleThreshold = java.time.Duration.ofHours(SCAN_CHECKPOINT_STALE_HOURS)).also { scan -> unreachable.startedAt = listingStartedAt(gatherStartedAt, scan).also(localMoves::listingBegan) }
         val scanId =
             activeScan?.scanId
                 ?: db.beginScan(initialMarker = null)
@@ -1149,6 +1149,8 @@ class RemoteGather(
             log.debug("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, item.path, refusal)
             return null
         }
+        // A tombstone may come without a path: the provider does not hold the item any more.
+        if (item.deleted) refusedPathIds.remove(item.id)
         // archive#171: canonicalize the remote path to NFC so it matches the NFC local key
         // in the reconciler (copy only when the form actually changes).
         if (item.path != "/" && item.path.isNotEmpty() && refusal == null) {
