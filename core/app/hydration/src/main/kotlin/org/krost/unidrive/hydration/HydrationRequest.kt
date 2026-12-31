@@ -8,22 +8,16 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * One request line of the hydration verbs, parsed once as the JSON object it is. The fields are read by name from the TOP level
- * only, so a nested member or a value that merely spells a key is never mistaken for it. A member that is absent, or has another
- * type than the accessor asks for, reads as null (the caller applies its default or refuses with `missing_*`).
- *
- * A line that is not one JSON object has no request ([parse] is null) and is answered `missing_verb`. A member named twice keeps the
- * last, as `IpcServer.parseVerb` reads it (it refuses a repeated `verb`; the request fields are never repeated by a client).
- * The parser recurses once per level of nesting, so a line nested deeper than [MAX_DEPTH] (a request is a few levels deep; IpcServer
- * refuses the same line before a handler sees it) has no request either.
+ * One request line, parsed once. Fields are read from the TOP level only; an absent or wrongly typed member reads as
+ * null. A line that is not one JSON object, or nests deeper than [MAX_DEPTH] (the parser recurses), is null and
+ * answered `missing_verb`. A repeated member keeps the last, as `IpcServer.parseVerb` reads it.
  */
 internal class HydrationRequest private constructor(private val members: JsonObject) {
-    /** A top-level string member's decoded text; null for a missing member or any other JSON type (null included). */
+    /** Null for missing or any other type. */
     fun string(key: String): String? = (members[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /**
-     * A top-level array-of-strings member's decoded texts; null for a missing member, any other JSON type, or an array
-     * holding anything but strings (a client that sends `[]` or a list of ids reads as an empty list).
+     * Null for missing, another type or a non-string element.
      */
     fun strings(key: String): List<String>? =
         (members[key] as? JsonArray)
@@ -31,8 +25,7 @@ internal class HydrationRequest private constructor(private val members: JsonObj
             ?.map { (it as JsonPrimitive).content }
 
     /**
-     * An OPTIONAL flag. The bare JSON literals `true` / `false` (what System.Text.Json and serde_json emit) and, defensively,
-     * the quoted words in any case. A missing member, a null or any other value is null, so the caller applies its default.
+     * JSON `true`/`false` or the quoted words; anything else is null.
      */
     fun bool(key: String): Boolean? {
         val value = members[key] as? JsonPrimitive ?: return null
@@ -45,8 +38,7 @@ internal class HydrationRequest private constructor(private val members: JsonObj
     }
 
     /**
-     * An OPTIONAL whole-number member in [range]: [default] when absent, null when present and anything else (a string,
-     * null, a fraction, an exponent, a sign, a number past [range]).
+     * [default] when absent, null when not a plain whole number in [range].
      */
     fun count(key: String, default: Int, range: IntRange): Int? {
         val member = members[key] ?: return default
@@ -55,15 +47,14 @@ internal class HydrationRequest private constructor(private val members: JsonObj
         return digits.toLong().takeIf { it in range.first..range.last }?.toInt()
     }
 
-    /** True when the request names [key] at the top level, whatever its value (null included). */
+    /** Present, null included. */
     fun has(key: String): Boolean = key in members
 
-    /** True when the request names [key] at the top level with a value other than null (a client's serializer may write null for unset). */
+    /** Present and not null (a serializer may write null for unset). */
     fun given(key: String): Boolean = members[key].let { it != null && it !is JsonNull }
 
     /**
-     * A non-negative whole-number member as a Long (a stream sequence number, gkrost/unidrive-cli#437); null when absent or
-     * anything else (a string, null, a fraction, an exponent, a sign, a number past Long).
+     * Non-negative Long (a stream sequence number), else null.
      */
     fun wholeNumber(key: String): Long? {
         val digits = (members[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content ?: return null
@@ -72,8 +63,7 @@ internal class HydrationRequest private constructor(private val members: JsonObj
     }
 
     /**
-     * An OPTIONAL whole-number member as a Long, sign included (a file's modification time may predate the epoch); null
-     * when absent or anything else (a string, null, a fraction, an exponent, garbage, a number past Long).
+     * Signed Long (a modification time may predate the epoch), else null.
      */
     fun signedWholeNumber(key: String): Long? {
         val text = (members[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content ?: return null
@@ -82,13 +72,13 @@ internal class HydrationRequest private constructor(private val members: JsonObj
     }
 
     companion object {
-        // A count longer than this cannot be an Int; read it no further.
+        // Longer cannot be an Int.
         private const val MAX_COUNT_DIGITS = 10
 
-        // A whole number longer than this cannot be a Long; read it no further.
+        // Longer cannot be a Long.
         private const val MAX_LONG_DIGITS = 19
 
-        // The depth IpcServer.parseVerb allows a request line.
+        // The depth IpcServer.parseVerb allows.
         private const val MAX_DEPTH = 64
 
         fun parse(line: String): HydrationRequest? {
@@ -102,7 +92,7 @@ internal class HydrationRequest private constructor(private val members: JsonObj
             }
         }
 
-        // Brackets inside strings do not nest; an escape inside a string hides the character after it.
+        // Brackets inside strings do not nest.
         private fun nestsDeeperThan(line: String, limit: Int): Boolean {
             var depth = 0
             var inString = false

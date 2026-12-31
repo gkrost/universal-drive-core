@@ -14,25 +14,21 @@ import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
 /**
- * gkrost/unidrive-cli#23: one download per path, shared by every read and hydrate that waits for it, and stopped when the
- * last of them stops waiting.
+ * One download per path, shared by every read and hydrate waiting for it.
  *
- * A wait ends in one of three ways: the download ends (its result or its failure goes to every waiter), the waiter is
- * cancelled ([cancel] by path or handle id, [cancelConnection] when its IPC connection closed), or the waiter's own coroutine
- * is cancelled. A waiter that leaves while others still wait changes nothing for them; the last one to leave a running
- * download cancels it, so its bytes stop coming and the mount removes its staging file. Before, the path's hydrate lock made
- * a second reader wait for the first one's download without being part of it: a cancel could only stop both or neither.
+ * A wait ends when the download ends (result or failure to every waiter), or the waiter is cancelled ([cancel],
+ * [cancelConnection], or its coroutine). The last one to leave a running download cancels it, so the bytes stop and the
+ * staging file goes.
  *
- * The download runs as a child of [parent] (the hydration layer's background scope, which a daemon stop cancels) on the
- * dispatcher, and with the log context, of the caller that started it. Its failure is handed to the waiters, never to [parent].
+ * It runs as a child of [parent] (cancelled by a daemon stop), with the dispatcher and log context of its starter. Its
+ * failure goes to the waiters, never to [parent].
  */
 internal class SharedDownloads<T>(
     private val parent: Job?,
-    // gkrost/unidrive-cli#438: a download that finished its work after its last waiter left has a result nobody takes. It
-    // is handed here, once, so that whatever the result stands for (a history row still running) can be ended.
+    // A download finishing after its last waiter left hands its result here once, to end what it stands for.
     private val onUnclaimed: (T) -> Unit = {},
 ) {
-    /** One caller waiting for a download: the IPC connection it came from and, for an `open_read`, its handle id. */
+    /** A caller: its connection and, for an `open_read`, its handle id. */
     class Waiter(
         val connectionId: String?,
         val handleId: String?,
@@ -45,7 +41,7 @@ internal class SharedDownloads<T>(
             val value: T,
         ) : Outcome<T>
 
-        /** The waiter was cancelled ([cancel], [cancelConnection]) before the download ended. */
+        /** Cancelled before the download ended. */
         data object Cancelled : Outcome<Nothing>
     }
 
@@ -53,30 +49,29 @@ internal class SharedDownloads<T>(
         val job: Deferred<Result<T>>,
         val produced: AtomicReference<T?>,
     ) {
-        // Set once the last waiter has left without taking the result.
+        // The last waiter left without the result.
         @Volatile var abandoned = false
 
-        // Guarded by the monitor of the SharedDownloads that holds it.
+        // Guarded by the enclosing SharedDownloads' monitor.
         val waiters = LinkedHashSet<Waiter>()
     }
 
     private val downloads = HashMap<String, Download<T>>()
 
-    /** How many callers wait for the download of [path] now. */
+    /** Callers waiting for [path]. */
     @Synchronized
     fun waiterCount(path: String): Int = downloads[path]?.waiters?.size ?: 0
 
     /**
-     * Waits for the download of [path]: joins the one that runs, or starts [download]. [Outcome.Cancelled] when [waiter] was
-     * cancelled first; a failure of the download is thrown. The last waiter to be cancelled waits a short while for the
-     * cancelled download to end, so that its answer comes after the partial bytes are gone.
+     * Joins the running download or starts [download]. A failure is thrown. The last cancelled waiter waits briefly for
+     * the download to end, so its answer comes after the partial bytes are gone.
      */
     suspend fun await(
         path: String,
         waiter: Waiter,
         download: suspend () -> T,
     ): Outcome<T> {
-        // The caller's context without its job: its dispatcher and its log context (MDC) go with the download.
+        // Without the job: dispatcher and MDC go with the download.
         val callerContext = currentCoroutineContext().minusKey(Job)
         val shared =
             synchronized(this) {
@@ -91,8 +86,7 @@ internal class SharedDownloads<T>(
             outcome =
                 select {
                     shared.job.onAwait {
-                        // Taking the result claims it: a reader that leaves later without it (cancelled after it) must
-                        // not hand to [onUnclaimed] a result another waiter already owns.
+                        // Taking the result claims it, so a later leaver does not hand it to [onUnclaimed].
                         shared.produced.getAndSet(null)
                         Outcome.Done(it.getOrThrow())
                     }
@@ -100,21 +94,20 @@ internal class SharedDownloads<T>(
                 }
         } finally {
             abandoned = leave(path, shared, waiter)
-            // The last waiter left without the result (cancelled, or its own coroutine ended): a download that already
-            // finished produced a result nobody takes. One that finishes while it unwinds hands it over itself (see start).
+            // A finished download nobody took; one finishing while it unwinds hands it over itself (see start).
             if (outcome !is Outcome.Done && shared.abandoned) shared.produced.getAndSet(null)?.let(onUnclaimed)
         }
         if (outcome is Outcome.Cancelled) abandoned?.let { withTimeoutOrNull(ABANDONED_DOWNLOAD_WAIT_MS) { it.join() } }
         return outcome!!
     }
 
-    // Lazy: started outside the monitor. runCatching: a failed child would cancel the parent scope (and every upload in it).
+    // Lazy: started outside the monitor. runCatching: a failed child would cancel the parent scope and every upload.
     private fun start(
         callerContext: CoroutineContext,
         download: suspend () -> T,
     ): Download<T> {
         // gkrost/unidrive-cli#438 finding 8: a parent that has ended (the daemon is stopping) refuses the download: started
-        // without it, it would run as a root coroutine nobody cancels or joins and write state.db after the stop closed it.
+        // Without this check a stopped parent would leave a root coroutine writing state.db after its close.
         check(parent?.isActive != false) { "the daemon is stopping" }
         val context = callerContext + (parent ?: EmptyCoroutineContext)
         val produced = AtomicReference<T?>()
@@ -129,7 +122,7 @@ internal class SharedDownloads<T>(
         return Download(job, produced).also { holder[0] = it }
     }
 
-    // [waiter] stops waiting for [shared]. The last one out of a download that still runs cancels it.
+    // The last waiter of a running download cancels it.
     @Synchronized
     private fun leave(
         path: String,
@@ -145,7 +138,7 @@ internal class SharedDownloads<T>(
         return shared.job
     }
 
-    /** Cancels the waits for the download of [path]: all of them, or with [handleId] only those of that handle id. */
+    /** All waits on [path], or only [handleId]'s. */
     fun cancel(
         path: String,
         handleId: String? = null,
@@ -154,14 +147,14 @@ internal class SharedDownloads<T>(
         return targets.count { it.cancelled.complete(Unit) } > 0
     }
 
-    /** Cancels every wait that came from the IPC connection [connectionId] (it closed). */
+    /** Every wait of a closed connection. */
     fun cancelConnection(connectionId: String): Boolean {
         val targets = synchronized(this) { downloads.values.flatMap { d -> d.waiters.filter { it.connectionId == connectionId } } }
         return targets.count { it.cancelled.complete(Unit) } > 0
     }
 
     private companion object {
-        // How long the last cancelled waiter waits for the download to unwind (a provider call ends at its next suspension).
+        // A provider call ends at its next suspension.
         const val ABANDONED_DOWNLOAD_WAIT_MS = 5_000L
     }
 }
