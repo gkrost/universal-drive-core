@@ -13,8 +13,7 @@ import java.io.IOException
 
 private val log = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.internxt.TrashPurge")
 
-// The statuses a purge attempt is tried again for, after a fresh listing: the rate limit and the unavailable server (no
-// effect to repeat), and the gateway errors 500/502/504, whose origin may have committed the delete.
+// Retried after a fresh listing: 429/503 (no effect to repeat) and 500/502/504, whose origin may have committed.
 private val PURGE_RETRIED_STATUSES = setOf(429, 500, 502, 503, 504)
 private val PURGE_AMBIGUOUS_STATUSES = setOf(500, 502, 504)
 private const val PURGE_MAX_ATTEMPTS = 3
@@ -34,15 +33,12 @@ internal fun trashItemsBody(items: List<Pair<String, String>>): String =
 
 /**
  * The selective purge of [InternxtProvider.purgeTrash]. `DELETE /storage/trash` deletes by uuid with no trashed-status
- * condition, so the trash is listed again ([listTrash], a fresh walk of the server's pages) right before every delete
- * request, and only the requested items still in that listing (same uuid, same kind) are sent; the others are skipped and
- * answered as such. The items go in calls of at most [TRASH_BATCH_MAX], each behind its own fresh listing.
+ * condition, so the trash is listed again right before every delete request and only requested items still in it (same
+ * uuid and kind) are sent, in calls of at most [TRASH_BATCH_MAX].
  *
- * A refused delete is never sent again as it was: a 429/5xx answer is followed by a new listing, and only what is still in
- * the trash is sent again (at most [PURGE_MAX_ATTEMPTS] attempts per call). An item gone from the trash after a 500/502/504
- * of our own delete is counted as purged: that attempt most likely committed (the server deletes a request in chunks of
- * 10, so part of it may have). After the last attempt failed so, the trash is listed once more and only what is still
- * there makes the purge fail. Any other failure reaches the caller; once items were purged, it says how many.
+ * A refused delete is never resent as it was: after a 429/5xx only what is still listed is sent again (at most
+ * [PURGE_MAX_ATTEMPTS] attempts). An item gone after a 500/502/504 of our delete counts as purged (the server deletes
+ * in chunks of 10, so part may have committed). Any other failure reaches the caller, saying how many were purged.
  */
 internal suspend fun purgeInternxtTrashItems(
     api: InternxtApiService,
@@ -64,8 +60,8 @@ internal suspend fun purgeInternxtTrashItems(
     return TrashPurgeOutcome(purged, skipped)
 }
 
-// A failure once items are gone for good names how many: the same command run again refuses those as not in the trash, so
-// the caller must learn it here. An I/O failure is worded by its type only (its message could quote a response).
+// A failure after items are gone names how many, as a rerun refuses those. An I/O failure is worded by type only (its
+// message could quote a response).
 private fun afterPartialPurge(
     e: Exception,
     reason: String?,
@@ -85,8 +81,8 @@ private fun afterPartialPurge(
 
 private fun TrashItem.purgeKey(): Pair<String, Boolean> = id to isFolder
 
-// One delete call's items: list, send what is still trashed, and on a retried refusal list again before the next send.
-// After the last attempt's 500/502/504 the trash is listed once more without a send: what is gone counts as purged.
+// One delete call: list, send what is still trashed, list again before any resend. After a last 500/502/504 one more
+// listing without a send.
 private suspend fun purgeOneCall(
     api: InternxtApiService,
     call: List<TrashItem>,

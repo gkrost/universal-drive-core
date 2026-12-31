@@ -6,13 +6,9 @@ import org.krost.unidrive.DaemonThreadSerialScheduler
 import org.slf4j.LoggerFactory
 import java.net.URI
 
-/**
- * The slice of socket.io's [Socket] that [NotificationsClient] uses. A seam so
- * the client's reconnect / refresh / logging behaviour is testable without a
- * network (a fake socket that fails N times, a fake clock).
- */
+/** The slice of socket.io's [Socket] that [NotificationsClient] uses; a test seam. */
 internal interface NotificationsSocket {
-    /** Register [listener] for [event]; it receives the event's arguments. */
+    /** [listener] receives the event's arguments. */
     fun on(
         event: String,
         listener: (List<Any?>) -> Unit,
@@ -79,11 +75,7 @@ private class SocketIoNotificationsSocket(
     }
 }
 
-/**
- * Where [NotificationsClient] runs work that must not block socket.io's event
- * thread (the token supplier is a suspend function doing an HTTP round-trip)
- * and delayed retries. A seam so tests drive time by hand.
- */
+/** Where work that must not block socket.io's event thread and delayed retries run; a test seam. */
 internal interface NotificationsScheduler {
     /** Run [task] on another thread as soon as possible. */
     fun execute(task: Runnable)
@@ -98,10 +90,7 @@ internal interface NotificationsScheduler {
     fun shutdown()
 }
 
-/**
- * The notifications worker: the engine behind the seam is the one
- * [DaemonThreadSerialScheduler] (gkrost/unidrive-cli#456).
- */
+/** The notifications worker, on [DaemonThreadSerialScheduler]. */
 internal class ThreadNotificationsScheduler : NotificationsScheduler {
     private val worker = DaemonThreadSerialScheduler("unidrive-internxt-notifications-refresh")
 
