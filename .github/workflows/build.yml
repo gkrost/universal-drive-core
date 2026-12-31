@@ -288,6 +288,14 @@ jobs:
         working-directory: core
         run: ./gradlew check --no-daemon
 
+      # #1722: where the test time goes, so that the next slow class is seen when it lands. After a failed check too (the
+      # classes that ran). Advisory: it cannot fail the job.
+      - name: Slowest test classes (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python3 -I scripts/ci/slowest-test-classes.py core >> "$GITHUB_STEP_SUMMARY"
+
       # The three comparisons with the base branch, in one Gradle start (#1722). --continue: each reports, whichever
       # fails first. `check` runs both ratchets without a base; the baseline-raise label marks a deliberate raise and
       # skips all three, so the ratchet in `check` then sizes the pull request against its own (raised) baseline.
