@@ -43,6 +43,8 @@ import org.krost.unidrive.engine.localNameIssue
 import org.krost.unidrive.engine.idIndex
 import org.krost.unidrive.engine.loneSurrogatePathIssue
 import org.krost.unidrive.engine.Transfers
+import org.krost.unidrive.engine.deletedUnderTakenPath
+import org.krost.unidrive.engine.expandReplacedFolders
 import org.krost.unidrive.engine.provenGone
 import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.audit.asSink
@@ -598,7 +600,11 @@ open class SyncEngine(
         return kept
     }
 
-    private suspend fun gatherRemoteChanges(readOnly: Boolean = false): Map<String, CloudItem> = remoteGather.gather(readOnly = readOnly)
+    private suspend fun gatherRemoteChanges(readOnly: Boolean = false): Map<String, CloudItem> =
+        mutableMapOf<String, CloudItem>().also {
+            remoteGather.gather(readOnly = readOnly, changes = it)
+            remoteGather.expandReplacedFolders(db, it)
+        }
 
     private fun applyScopeTransition() = remoteGather.applyScopeTransition()
 
@@ -1293,7 +1299,8 @@ open class SyncEngine(
             allRemoteChanges.filterKeys { isTracked(it) && loneSurrogatePathIssue(it) == null },
             rowsAwaitingContent(reconciledActionsWritable),
             reconciledActionsWritable,
-        ) { rows -> remoteGather.provenGone(db, rows, allRemoteChanges, complete = cursorState.pendingComplete.strict == true) }
+            GoneProof({ remoteGather.provenGone(db, it, allRemoteChanges, complete = cursorState.pendingComplete.strict == true) }, { remoteGather.deletedUnderTakenPath(it, allRemoteChanges) }),
+        )
         val movesHere = syncDirection != SyncDirection.UPLOAD && !plannedMoves.held
         if (movesHere && !dryRun) localMoves.begin { unfinishedMoves.holds(it) || reconciler.unappliedRemoteChanges.skip(it, runScope) }
         val reconciledActionsFollowed = if (movesHere && plannedMoves.movedRows) db.followRows(reconciledActionsWritable, plannedMoves, remoteChanges) { scanner.isUnderRefusedLocalEntry(it.path) || reconciler.unappliedRemoteChanges.skip(it, runScope) } else reconciledActionsWritable
@@ -2652,26 +2659,9 @@ open class SyncEngine(
         // excluded from reaping (same ordering as the buffered gather).
         val collisionLoserIds = reportGatheredCollisions(collisions, dryRun = false).also { unreachable.twins = it }
 
+        val listedKeys = HashSet(changes.keys)
         if (isFullSync && allComplete) {
-            val listedKeys = HashSet(changes.keys)
             detectMissingAfterFullSync(changes, collisionLoserIds, remoteGather.listingStartedAt(gatherStartedAt, activeScan), unreachable.held)
-            // The absence sweep adds tombstones for rows no listing page carried, so no page slice reconciled them.
-            // Plan them here with the same resolution the pages get (a deferred DeleteLocal, an edited or hydrated
-            // file kept), or a streamed pass would never apply a remote deletion that only a full listing shows.
-            val sweepTombstones = changes.filterKeys { it !in listedKeys }
-            if (sweepTombstones.isNotEmpty()) {
-                val sweepLocalPaths =
-                    sweepTombstones.values.mapNotNullTo(HashSet()) { db.getEntryByRemoteId(it.id)?.path }
-                val sweepActions =
-                    reconciler.resolveSlice(
-                        sweepTombstones,
-                        resolvedLocal.get().filterKeys { it in sweepLocalPaths },
-                        scope,
-                        stableRemoteTopLevelNames,
-                        downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
-                    )
-                safeAccumulator.addAll(buffer.classify(sweepActions))
-            }
         } else if (isFullSync) {
             val msg =
                 "UD-360: at least one delta page returned complete=false; " +
@@ -2681,6 +2671,24 @@ open class SyncEngine(
             reporter.onWarning(msg)
         }
         remoteGather.recordUnreachable(unreachable, isFullSync)
+        remoteGather.expandReplacedFolders(db, changes)
+        // The absence sweep adds tombstones for rows no listing page carried, so no page slice reconciled them.
+        // Plan them here with the same resolution the pages get (a deferred DeleteLocal, an edited or hydrated
+        // file kept), or a streamed pass would never apply a remote deletion that only a full listing shows.
+        val sweepTombstones = changes.filterKeys { it !in listedKeys }
+        if (sweepTombstones.isNotEmpty()) {
+            val sweepLocalPaths =
+                sweepTombstones.values.mapNotNullTo(HashSet()) { db.getEntryByRemoteId(it.id)?.path }
+            val sweepActions =
+                reconciler.resolveSlice(
+                    sweepTombstones,
+                    resolvedLocal.get().filterKeys { it in sweepLocalPaths },
+                    scope,
+                    stableRemoteTopLevelNames,
+                    downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
+                )
+            safeAccumulator.addAll(buffer.classify(sweepActions))
+        }
         // Record the gather's full-enumeration verdict (see gatherRemoteChanges).
         cursorState.setLastGatherFull(isFullSync)
         if (!allComplete) {

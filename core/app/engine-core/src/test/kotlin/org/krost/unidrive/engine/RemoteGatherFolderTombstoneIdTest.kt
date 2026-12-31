@@ -1,6 +1,7 @@
 package org.krost.unidrive.engine
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.DeltaPage
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
@@ -115,6 +116,33 @@ class RemoteGatherFolderTombstoneIdTest {
         assertEquals(setOf("/D/a.txt", "/D/S", "/D/S/b.txt"), changes.keys - "/D")
         assertEquals(mapOf("/D/a.txt" to "file-a", "/D/S" to "folder-s", "/D/S/b.txt" to "file-b"), (changes - "/D").mapValues { it.value.id })
     }
+
+    /** #1794: a live item at `/D` took the tombstone out of the map; the pages of the gather still tell it. */
+    private fun expandWithNewFolderAtItsPath(vararg others: CloudItem, unreachable: Set<String> = emptySet()): Set<String> {
+        tracked()
+        val new = folderTombstone("folder-new").copy(deleted = false)
+        val gather = gather()
+        gather.recordUnreachable(GatheredUnreachable().also { it.add(DeltaPage(listOf(folderTombstone("folder-d"), new) + others, "c", hasMore = false, unreachableIds = unreachable)) }, fullListing = false)
+        val changes = (listOf(new) + others).associateByTo(linkedMapOf()) { it.path }
+        gather.expandDeletedFolders(changes)
+        return changes.filterValues { it.deleted }.keys
+    }
+
+    @Test
+    fun `a folder tombstone that a live item took out of the map expands to the rows below the deleted folder`() =
+        assertEquals(setOf("/D/a.txt", "/D/S", "/D/S/b.txt"), expandWithNewFolderAtItsPath())
+
+    @Test
+    fun `it leaves what is in a folder that was moved out of the deleted one`() =
+        assertEquals(setOf("/D/a.txt"), expandWithNewFolderAtItsPath(folderTombstone("folder-s").copy(name = "S", path = "/S", deleted = false)))
+
+    @Test
+    fun `it leaves an item that the listing names as unreachable`() =
+        assertEquals(setOf("/D/a.txt", "/D/S"), expandWithNewFolderAtItsPath(unreachable = setOf("file-b")))
+
+    @Test
+    fun `it expands nothing when the folder is back elsewhere`() =
+        assertEquals(emptySet(), expandWithNewFolderAtItsPath(folderTombstone("folder-d").copy(name = "E", path = "/E", deleted = false)))
 
     @Test
     fun `guard - a folder tombstone of another item than the tracked folder expands nothing`() {

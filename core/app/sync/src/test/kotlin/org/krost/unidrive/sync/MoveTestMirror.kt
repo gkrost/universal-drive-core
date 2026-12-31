@@ -41,6 +41,9 @@ internal class MoveTestMirror(
 
     /** Every upload the engine asked for, also one whose file was gone. */
     val tried = mutableListOf<String>()
+
+    /** Of these, the ones that were to replace an item the cloud has, or had. */
+    val replacing = mutableListOf<String>()
     val fetched = mutableListOf<String>()
     private var passes = 0
     private var held = emptyList<CloudItem>()
@@ -94,6 +97,10 @@ internal class MoveTestMirror(
         val provider = FakeCloudProvider()
         cloud.forEach { (path, content) -> provider.files[path] = content.toByteArray() }
         val cursor = "cursor-${++passes}"
+        provider.refuseUpload = { path, id, _ ->
+            if (id != null) replacing += path
+            false
+        }
         provider.deltaComplete = listsAll
         provider.deltaUnreachableIds = unreachable
         provider.deltaItems = pages.flatMap { it }

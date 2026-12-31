@@ -143,7 +143,7 @@ class ItemAtLeftNameTest {
                 val after = stays + o.at("/n") + ox.at("/n/x")
                 hold(after)
                 pass(gone(n) + o.at("/n"))
-                assertEquals(emptyList(), tried, "not over the item that is gone: ${state()}")
+                assertEquals(emptyList(), replacing, "not over the item that is gone: ${state()}")
                 quietPasses(3)
                 assertSettled(after, sent = listOf("up /n/y"), extra = mapOf("/n/y" to "my edit"))
             }

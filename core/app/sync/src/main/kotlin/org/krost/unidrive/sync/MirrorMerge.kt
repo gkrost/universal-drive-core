@@ -28,11 +28,13 @@ internal class MirrorMerge(
         changes: Map<String, CloudItem>,
         awaiting: List<Pair<SyncEntry, CloudItem>>,
         plan: List<SyncAction> = emptyList(),
-        provenGone: (Collection<SyncEntry>) -> Set<String> = { emptySet() },
+        proof: GoneProof? = null,
     ) {
+        val newFolders = plan.filterIsInstance<SyncAction.CreatePlaceholder>().filter { it.remoteItem.isFolder }.associate { it.remoteItem.id to it.path }
         if (changes.size <= chunkRows) {
             db.batch {
-                moves.record(changes, changes, plan, provenGone) { gather.updateRemoteEntries(changes) }
+                moves.record(changes, changes, plan, proof) { gather.updateRemoteEntries(changes) }
+                oweFolders(newFolders, changes.values)
                 markAwaiting(awaiting)
                 forgetDeletesOf(changes)
             }
@@ -54,6 +56,7 @@ internal class MirrorMerge(
                     val (alone, others) = chunk.partition { (path, item) -> path !in places && touchesOnlyItsRow(path, item, rows[item.id]) }
                     others.mapTo(together) { it.key }
                     gather.updateRemoteEntries(alone.associate { it.key to it.value }, aliases, changes)
+                    oweFolders(newFolders, alone.map { it.value })
                     markAwaiting(alone.flatMap { waiting.remove(it.value.id).orEmpty() })
                 } while (next < chunks.size && clock() - since < holdMs)
             }
@@ -62,11 +65,19 @@ internal class MirrorMerge(
         }
         db.batch {
             val moving = changes.filterKeys { it in together }
-            moves.record(moving, changes, plan, provenGone) { gather.updateRemoteEntries(moving, aliases, changes) }
+            moves.record(moving, changes, plan, proof) { gather.updateRemoteEntries(moving, aliases, changes) }
+            oweFolders(newFolders, moving.values)
             markAwaiting(waiting.values.flatten())
             forgetDeletesOf(changes)
         }
         afterCommit()
+    }
+
+    private fun oweFolders(
+        planned: Map<String, String>,
+        merged: Collection<CloudItem>,
+    ) {
+        for (path in merged.mapNotNull { planned[it.id] }) if (db.pendingLocalMarkAt(path) == null) db.setPendingLocal(path, PendingLocal.untried(PendingLocal.MKDIR))
     }
 
     // The plan does the same, but not for a path it skips: an excluded one, or one outside this run's scope.

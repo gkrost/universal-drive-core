@@ -1310,39 +1310,17 @@ class RemoteGather(
     fun expandDeletedFolders(changes: MutableMap<String, CloudItem>) {
         if (cursorState.lastGatherFull.strict == true) return
         expandFolderTombstones(changes)
+        expandReplacedFolders(db, changes)
     }
 
     /**
-     * The expansion of [expandDeletedFolders] whatever the last gather was: each alive row below a folder tombstone of
-     * [changes] that [changes] does not mention gets a tombstone of its own. archive#580: the mount's tombstone of a folder the
-     * provider confirmed gone by its id ([GoneFolderTombstone]) has no listing behind it, full or not.
+     * The expansion of [expandDeletedFolders] whatever the last gather was, for the folder tombstones of [changes].
+     * archive#580: the mount's tombstone of a folder the provider confirmed gone by its id ([GoneFolderTombstone]) has no listing behind it, full or not.
      */
-    fun expandFolderTombstones(changes: MutableMap<String, CloudItem>) {
-        val folders = changes.entries.filter { it.value.deleted && it.value.isFolder }
-        if (folders.isEmpty()) return
-        val deliveredAlive = changes.values.asSequence().filterNot { it.deleted }.mapTo(HashSet()) { it.id }
-        for ((key, tombstone) in folders) {
-            val folder = (db.getEntry(key) ?: db.getEntryByRemotePath(key))?.takeIf { it.isFolder && (tombstone.id.isEmpty() || it.remoteId == tombstone.id) } ?: continue // no id: a delete of the path (an id-less folder tombstone with isFolder=true; Dropbox's carries no kind, so its rows wait for a full listing)
-            for (row in db.getEntriesByPrefix(folder.path.trimEnd('/') + "/")) {
-                val id = row.remoteId ?: continue
-                val rowKey = DuplicateNames.keyOf(row.path, row.remotePath) ?: (row.remotePath ?: row.path)
-                if (id in deliveredAlive || rowKey in changes) continue
-                changes[rowKey] =
-                    CloudItem(
-                        id = id,
-                        name = rowKey.substringAfterLast('/'),
-                        path = rowKey,
-                        size = 0,
-                        isFolder = row.isFolder,
-                        modified = null,
-                        created = null,
-                        hash = null,
-                        mimeType = null,
-                        deleted = true,
-                    )
-            }
-        }
-    }
+    fun expandFolderTombstones(changes: MutableMap<String, CloudItem>) =
+        addTombstonesBelow(db, changes, changes.entries.filter { it.value.deleted && it.value.isFolder }.mapNotNull { (key, tombstone) ->
+            (db.getEntry(key) ?: db.getEntryByRemotePath(key))?.takeIf { it.isFolder && (tombstone.id.isEmpty() || it.remoteId == tombstone.id) } // no id: a delete of the path (an id-less folder tombstone with isFolder=true; Dropbox's carries no kind, so its rows wait for a full listing)
+        })
 
     /**
      * What one [updateRemoteEntries] pass changed, as the view consumers need it (archive#595):

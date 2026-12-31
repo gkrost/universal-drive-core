@@ -74,6 +74,16 @@ class ProvenGoneTest {
     }
 
     @Test
+    fun `a delete is lost only when a live item has its path`() {
+        val tombstone = item("/d/s/x", "X", deleted = true)
+        for ((atItsPath, lost) in listOf(tombstone to emptySet(), item("/d/s/x", "NEW") to setOf("X"))) {
+            isGone(false, items = listOf(tombstone))
+            assertEquals(lost, gather.deletedUnderTakenPath(listOf(file), mapOf("/d/s/x" to atItsPath)))
+        }
+        assertEquals(emptySet(), gather.deletedUnderTakenPath(listOf(file), emptyMap()))
+    }
+
+    @Test
     fun `an item or folder that was deleted and is back is there`() {
         assertEquals(false, isGone(true, items = listOf(item("/d/s/x", "X", deleted = true), item("/z", "X"))))
         assertEquals(false, isGone(false, items = listOf(item("/d", "D", deleted = true), item("/z", "D"))))
