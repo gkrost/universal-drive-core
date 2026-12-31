@@ -29,6 +29,13 @@ class CacheWriters(unittest.TestCase):
         guards = re.findall(r"^ +if: (github\.ref == 'refs/heads/main')$", ACTION, re.M)
         self.assertEqual(2, len(guards), "both steps of the action, the date and the lookup, carry the main guard")
 
+    def test_the_codeql_gradle_step_is_read_only(self):
+        codeql = (GITHUB / "workflows/codeql.yml").read_text(encoding="utf-8")
+        self.assertEqual(1, len(re.findall(r"uses: gradle/actions/setup-gradle@", codeql)))
+        rest = re.split(r"uses: gradle/actions/setup-gradle@[0-9a-f]+", codeql, maxsplit=1)[1]
+        step = re.split(r"^    - ", rest, maxsplit=1, flags=re.M)[0]
+        self.assertIn("cache-read-only: true", step, "the pinned setup-gradle writes on the default branch by default")
+
     def test_a_second_run_of_the_day_does_not_write(self):
         self.assertIn("steps.marker.outputs.cache-hit != 'true' }}", ACTION)
         key = re.search(r"^ +key: (.+)$", ACTION, re.M).group(1)
