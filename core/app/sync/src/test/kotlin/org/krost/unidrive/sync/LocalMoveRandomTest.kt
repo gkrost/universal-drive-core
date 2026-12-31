@@ -110,7 +110,7 @@ class LocalMoveRandomTest {
     private fun check(
         cases: List<Case>,
         scenario: suspend MoveTestMirror.(Case) -> Unit,
-    ) = runTest {
+    ) = runTest(timeout = MANY_PASSES_LIMIT) {
         for (case in cases) {
             try {
                 MoveTestMirror(case.streaming).use { it.scenario(case) }
