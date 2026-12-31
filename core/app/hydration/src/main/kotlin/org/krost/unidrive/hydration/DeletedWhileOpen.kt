@@ -16,10 +16,9 @@ import java.util.Properties
 import java.util.UUID
 
 /**
- * #1767: the files that went from the cloud while a handle here was open on them. The row follows the delete at once; the copy is
- * moved out of the way of whatever takes the name next, with a note beside it that outlives the daemon, and the handles follow it.
- * An edit handed over through such a handle, or found in the copy once nothing has it open, comes back as a new file under the old
- * name, or as a conflict copy when that is taken ([ConflictCopies]). A copy that still holds the bytes it was served with is deleted.
+ * Files that left the cloud while a handle here was open on them. The row follows the delete at once; the copy is moved
+ * aside with a note that outlives the daemon, and the handles follow. An edit (through a handle, or found once nothing
+ * has it open) comes back as a new file under the old name, or a conflict copy if taken. An unchanged copy is deleted.
  */
 internal class DeletedWhileOpen(private val impl: HydrationImpl) {
     private val db = impl.stateDb
@@ -59,7 +58,7 @@ internal class DeletedWhileOpen(private val impl: HydrationImpl) {
         }
     }
 
-    // A row that moved is a rename, unless it moved into the trash, where nothing can be written.
+    // A moved row is a rename, unless into the trash, where nothing is written.
     private fun isGone(row: SyncEntry): Boolean {
         val id = row.remoteId ?: return false
         val now = db.getEntryByRemoteId(id)?.path ?: row.path
@@ -74,13 +73,13 @@ internal class DeletedWhileOpen(private val impl: HydrationImpl) {
                 db.upsertEntry(own.copy(status = EntryStatus.DELETED, editBase = null, lastSynced = Instant.now()))
             } else {
                 own?.let { db.upsertEntry(it.copy(isHydrated = false, editBase = null), keepMarks = true) }
-                // The item that took the name was merged into this row: it has the row's baseline, but not its bytes.
+                // The item that took the name was merged into this row: the baseline is the row's, the bytes are not.
                 db.getEntry(row.path)?.takeIf { it.localMtime == row.localMtime && it.localSize == row.localSize }?.let { db.markUnhydrated(it.path) }
             }
             true
         }
 
-    /** Runs the [commit] of an `open_write` on the file the handle has open, wherever a rename or a delete elsewhere has put its copy. */
+    /** Runs an `open_write`'s [commit] on the file the handle has open, wherever its copy moved. */
     suspend fun writing(
         connection: String,
         handle: String,
@@ -95,7 +94,7 @@ internal class DeletedWhileOpen(private val impl: HydrationImpl) {
             if (synchronized(this) { at in kept }) at = broughtBack(at) ?: impl.handles.resolve(connection, handle, path) ?: return unknown
             val neverInCloud = db.getEntry(at)?.remoteId == null
             val result = commit(at, if (at == path) cachePath else fileOf(at), baseEtag.takeUnless { neverInCloud })
-            // The delete may have come after the look above: the handle then leads somewhere else now.
+            // The delete may have come after the look above.
             if (result != unknown || impl.handles.resolve(connection, handle, path).let { it == null || it == at }) return result
         }
     }
@@ -119,7 +118,7 @@ internal class DeletedWhileOpen(private val impl: HydrationImpl) {
         impl.closeHandle(CONNECTION, handle)
     }
 
-    /** At the start: what an earlier daemon left. An edit becomes a waiting upload, which the replay then sends. */
+    /** At start: an edit left behind becomes a waiting upload for the replay. */
     @Synchronized
     fun recover() {
         val folder = fileOf(FOLDER)
@@ -148,7 +147,7 @@ internal class DeletedWhileOpen(private val impl: HydrationImpl) {
         return path
     }
 
-    // The row comes before the move: stopped in between, the next start still finds the copy and its note.
+    // Row before move: stopped in between, the next start still finds copy and note.
     @Synchronized
     private fun bringBack(aside: String): String? {
         val gone = kept[aside] ?: return null
@@ -220,7 +219,7 @@ private fun neverUploaded(path: String): SyncEntry {
     )
 }
 
-/** The file at [path] as its row last knew it: what a copy must still be to follow the delete. */
+/** The file as its row last knew it. */
 private class GoneFile(
     val path: String,
     private val size: Long,
@@ -231,7 +230,7 @@ private class GoneFile(
 ) {
     var changedAt: Any? = null
 
-    /** The size and a recorded hash decide. Where no hash can, the times do: the file system's own change time too, while this daemon runs. */
+    /** Size and recorded hash decide; without a hash the times (also ctime while this daemon runs). */
     fun isStillIn(
         copy: Path,
         algorithm: HashAlgorithm?,

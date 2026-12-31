@@ -6117,10 +6117,13 @@ class SyncEngineTest {
                         engineForScope(standingScope = listOf("/Docs"), syncPaths = listOf("/Other")).syncOnce(dryRun = true)
                     }
                 }
+            val drift = messages.first { it.contains("outside the standing scope") }
             assertTrue(
-                messages.any { it.contains("[/Other]") && it.contains("[/Docs]") && it.contains("outside the standing scope") },
-                "the drift must be logged naming the path and the standing scope: $messages",
+                LogPath.of("/Other") in drift && LogPath.of("/Docs") in drift && "/Other" !in drift && "/Docs" !in drift,
+                "#1161: the drift names the path and the standing scope only as their hashes: $drift",
             )
+            val extended = messages.first { it.contains("would extend effective_scope") }
+            assertTrue(LogPath.of("/Other") in extended && "/Other" !in extended, extended)
         }
 
     @Test

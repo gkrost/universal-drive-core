@@ -8,82 +8,74 @@ import org.krost.unidrive.sync.PathNormalizer
 import org.slf4j.Logger
 
 /**
- * gkrost/unidrive-cli#22: the mount creates a `sync_path` scope root that only the local side has, as the sync does since
- * PR #299. Which roots qualify is the gather's rule (`RemoteGather.creatableScopeRoots`): a folder in the local root, spelled
- * exactly so, that state.db knows from no remote item. A root that synced before and is gone from the cloud is not one
- * of them and is never created here.
+ * Creates a `sync_path` scope root that only the local side has. Which roots qualify is
+ * `RemoteGather.creatableScopeRoots`; a root that synced before and is gone from the cloud is never created.
  *
- * It runs after an enumeration that succeeded ([MountEngine.enumerateRemoteIntoState]), so a root the cloud has is
- * already a row and not asked for. Each root is created once, topmost missing folder first, and every level is looked up
- * in its parent's listing before anything is created:
- *  - a folder of exactly that name is taken into its row (another device, or this one, made it in the meantime);
- *  - a folder whose name differs only in case, or a file of that name, stops it: nothing is created ([Outcome.NameTaken]);
- *  - a folder the drive refuses by its name is recorded as a blocked folder, which the status reports ([Outcome.Refused]).
- *
- * Those three are settled for this daemon run: the root is not asked for again until the next start. A failure that is
- * none of them (an outage, a listing that fails) is left for the next enumeration ([Outcome.Failed]), which the poller
- * spaces out. A root that fails [MAX_CONSECUTIVE_FAILURES] enumerations in a row (a quota, a read-only account or a refused
- * permission look like an outage from here) is given up on as well, until the next start; a success resets the count.
+ * Runs after a successful enumeration, topmost missing folder first, each level looked up in its parent's listing: a
+ * folder of that exact name is adopted; a case-variant or a file stops it ([Outcome.NameTaken]); a name the drive
+ * refuses is recorded as a blocked folder ([Outcome.Refused]). These are settled for the daemon run. Other failures
+ * retry after the next enumeration ([Outcome.Failed]), up to [MAX_CONSECUTIVE_FAILURES] in a row (quota, read-only or
+ * permission refusals look like outages here).
  */
 internal class ScopeRootCreator(
     private val ops: Ops,
     private val log: Logger,
 ) {
-    /** What the creator needs from the mount; [MountEngine] implements it over the provider and state.db. */
+    /** Implemented by [MountEngine]. */
     interface Ops {
-        /** The scope roots the gather would let the provider find missing. */
+        /** Scope roots the gather would let the provider find missing. */
         fun creatableRoots(): Set<String>
 
-        /** True when state.db has a row at [path] that the cloud backs (a remote id). */
+        /** A row with a remote id. */
         fun hasRemoteRow(path: String): Boolean
 
-        /** True when the drive refused [path] by name before (a blocked row): it is retried at the next start, not here. */
+        /** Refused by name before; retried at the next start. */
         fun isNameBlocked(path: String): Boolean
 
-        /** The live children of the remote folder of [path]. */
+        /** Live children of the remote folder. */
         suspend fun listChildren(path: String): List<CloudItem>
 
-        /** Creates the folder [path] and writes its row. */
+        /** Creates and writes the row. */
         suspend fun createFolder(path: String): CloudItem
 
-        /** Takes the folder the cloud holds at [path] into its row; see [MountEngine.existingFolderAt]. */
+        /** See [MountEngine.existingFolderAt]. */
         suspend fun adoptExisting(path: String): ExistingFolder
 
-        /** Records [path] as a folder the drive refuses by name. */
+        /** A folder the drive refuses by name. */
         fun recordRefused(
             path: String,
             reason: String,
             sibling: String?,
         )
 
-        /** Tells the clients that the folder [parent] has a new child. */
+        /** Tells clients [parent] has a new child. */
         fun folderChanged(parent: String)
     }
 
     /** What became of a scope root. */
     sealed interface Outcome {
-        /** The folders created for it, topmost first (empty when every level was there already). */
+        /** Folders created, topmost first (empty: all were there). */
         data class Created(val folders: List<String>) : Outcome
 
-        /** The name is taken in its parent by a folder spelled otherwise, or by a file: nothing was created. */
+        /** Taken by a folder spelled otherwise or a file. */
         data class NameTaken(val at: String, val remoteName: String) : Outcome
 
-        /** The drive refused the folder [at] by its name. */
+        /** Refused by name. */
         data class Refused(val at: String, val reason: String) : Outcome
 
-        /** Not settled: tried again after the next enumeration. */
+        /** Tried again after the next enumeration. */
         data class Failed(val message: String) : Outcome
     }
 
     private val outcomes = java.util.concurrent.ConcurrentHashMap<String, Outcome>()
 
-    // Consecutive Failed outcomes per root; a root at MAX_CONSECUTIVE_FAILURES is not asked for again in this run.
+    // Consecutive failures per root.
     private val failures = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    /** The outcome of every scope root this run looked at. */
+    /** Every root this run looked at. */
     fun outcomes(): Map<String, Outcome> = outcomes.toMap()
 
-    /** Creates the scope roots that are still missing; returns the outcome of each root it looked at in this call. */
+    /** Creates the missing roots; returns those looked at in this call. */
     suspend fun createMissing(): Map<String, Outcome> {
         val asked = LinkedHashMap<String, Outcome>()
         val roots =
@@ -107,7 +99,7 @@ internal class ScopeRootCreator(
         return asked
     }
 
-    // A root nobody settled that has not used up its failures.
+    // Unsettled and with failures left.
     private fun isOpen(root: String): Boolean {
         val outcome = outcomes[root]
         return outcome == null || (outcome is Outcome.Failed && (failures[root] ?: 0) < MAX_CONSECUTIVE_FAILURES)
@@ -145,15 +137,15 @@ internal class ScopeRootCreator(
         data class Stop(val outcome: Outcome) : LevelResult
     }
 
-    // Null when the folder [level] was created.
+    // Null when created.
     @Suppress("TooGenericExceptionCaught") // a failed create is probed for a racing creator, then rethrown
     private suspend fun createLevel(
         level: String,
         parentWasCreated: Boolean,
     ): LevelResult? {
         val name = PathNormalizer.nfc(level.substringAfterLast('/'))
-        // A parent created a moment ago has no children to look at.
-        // The exact spelling wins over a case-variant twin, whatever the listing order (a case-sensitive provider can hold both).
+        // A parent just created has no children. The exact spelling wins over a case twin (a case-sensitive provider can
+        // hold both).
         val sameName =
             if (parentWasCreated) {
                 null
@@ -178,7 +170,7 @@ internal class ScopeRootCreator(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Another creator may have been first (a 409): the folder that is there now is taken. Anything else is the failure.
+            // Another creator may have been first (409): take the folder that is there.
             if (ops.adoptExisting(level) is ExistingFolder.Adopted) LevelResult.Present else throw e
         }
     }
@@ -201,14 +193,14 @@ internal class ScopeRootCreator(
 
     private fun parentOf(path: String): String = path.substringBeforeLast('/').ifEmpty { "/" }
 
-    // "/a/b/c" -> ["/a", "/a/b", "/a/b/c"]
+    // "/a/b" -> ["/a", "/a/b"]
     private fun levelsOf(root: String): List<String> {
         val segments = root.split('/').filter { it.isNotEmpty() }
         return segments.indices.map { "/" + segments.take(it + 1).joinToString("/") }
     }
 
     private companion object {
-        /** Failed enumerations in a row after which a root is left alone until the next daemon start. */
+        /** After this many in a row the root is left until the next start. */
         const val MAX_CONSECUTIVE_FAILURES = 3
     }
 }

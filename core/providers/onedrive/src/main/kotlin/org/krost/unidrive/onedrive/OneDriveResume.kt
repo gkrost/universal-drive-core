@@ -21,8 +21,8 @@ import java.nio.file.Path
 private val log = LoggerFactory.getLogger("org.krost.unidrive.onedrive.OneDriveResume")
 
 /**
- * What a kept partial of [item] belongs to (#845): the item, the version of it (its etag and quickXorHash, whichever Graph
- * sent) and its size. Null when the item names no version to hold a prefix to, or no size: such a download is not resumed.
+ * What a kept partial of [item] belongs to: the item, its version (etag and quickXorHash, whichever Graph sent) and size.
+ * Null without a version or a size: such a download is not resumed.
  */
 internal fun oneDriveResumeIdentity(
     item: DriveItem,
@@ -41,21 +41,20 @@ internal fun oneDriveResumeOffset(
 ): Long = oneDriveResumeIdentity(item, itemId)?.let { ResumableStaging.keptOffset(destination, it) } ?: 0L
 
 /**
- * Writes the body of a successful download [response] to [destination]. [requestedFrom] is the offset the request asked for
- * with `Range: bytes=N-` (0: no Range was sent).
+ * Writes the body of a successful download [response] to [destination]. [requestedFrom] is the offset of the request's
+ * `Range: bytes=N-` (0: none was sent).
  *
- * The bytes go to a partial that is kept when the transfer breaks, so the next attempt asks for the rest (#845). A resumed
- * result is checked whole against the item's quickXorHash before it is published: a prefix that is not the bytes of this
- * version is thrown away and the transfer fails as a transport error, so the retry starts from zero.
+ * The bytes go to a partial that is kept when the transfer breaks, so the next attempt asks for the rest. A resumed result is
+ * checked whole against the item's quickXorHash before it is published; a mismatch drops the prefix and fails as a transport
+ * error, so the retry starts from zero. Without a usable partial (held by another download, a name with no room, no version
+ * known) it is a plain staged download.
  *
  * Null: the answer to the Range request cannot be used (a 206 for another range); the prefix is dropped and the caller asks
- * again without Range. With no partial to use (another download holds it, a name with no room, no version known) it is the
- * plain staged download of [writeStagedDownload].
+ * again without Range.
  *
- * [slowRedial] measures the body for the slow-stream re-dial (#1415 R2). Only a body that continues a kept partial can be
- * re-dialled without starting over; such a body may end with [org.krost.unidrive.http.SlowStreamException] after the bytes so
- * far were put in the file and recorded; never when not [redialAllowed] (after a refused Range every request asks from zero, so
- * a re-dial would start over). Every measured body counts as an open download stream until it ends.
+ * [slowRedial] measures the body. Only a body that continues a kept partial can be re-dialled without starting over, and only
+ * when [redialAllowed] (after a refused Range every request asks from zero); such a body may end with
+ * [org.krost.unidrive.http.SlowStreamException] after the bytes so far are in the file and recorded.
  */
 @Suppress("ThrowsCount") // each refusal is its own typed failure
 internal suspend fun writeOneDriveBody(
@@ -129,10 +128,8 @@ private suspend fun writePlain(
     }
 
 /**
- * A quickXorHash fed with the kept prefix, read through the staging's own channel (as Internxt's resume replays its
- * prefix). gkrost/unidrive-cli#1088: a second handle ([QuickXorHash.of] on [ResumableStaging.partialPath]) cannot read the
- * file on Windows while the staging holds its lock, because the lock is mandatory there; the read failed, and every resume
- * ended in a download from zero. Call before the append, while the staging's offset is still the prefix.
+ * A quickXorHash fed with the kept prefix through the staging's own channel: on Windows the staging's lock is mandatory, so a
+ * second handle cannot read the partial. Call before the append, while the offset is still the prefix.
  */
 private fun prefixHash(partial: ResumableStaging): QuickXorHash {
     val hash = QuickXorHash()
@@ -141,8 +138,8 @@ private fun prefixHash(partial: ResumableStaging): QuickXorHash {
 }
 
 /**
- * [GraphApiService.downloadFileReading] for the whole call, retries included: a partial a failure leaves behind is deleted
- * when retrying cannot use it (a permanent failure, or a staging name no later call asks for), and kept otherwise.
+ * [GraphApiService.downloadFileReading] with its retries: a partial a failure leaves behind is deleted when retrying cannot
+ * use it (a permanent failure, or a staging name no later call asks for), else kept.
  */
 internal suspend fun GraphApiService.downloadFileResumable(
     itemId: String,

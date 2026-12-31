@@ -11,11 +11,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.engine.RemoteEnumeration
 import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.isTrue
 import org.krost.unidrive.ipc.EnumerateStartedReply
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.RefreshDoneEvent
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.EnumerateResult
 import org.krost.unidrive.sync.IpcServer
 import org.krost.unidrive.sync.StateDatabase
@@ -141,7 +143,7 @@ class RefreshRpcHandler(
                         runCatching { emit(shutdownLine) }.onFailure { log.debug("refresh.done for the cancelled run reached no subscriber: job_id=$jobId", it) }
                         throw e
                     } catch (e: Exception) {
-                        log.warn("refresh.run failed: job_id=$jobId", e)
+                        LogPath.warn(log, "refresh.run failed: job_id=$jobId ({})", e.nameAndStatus(), LogPath.atDebug(e))
                         // The engine's scope/empty-local guards throw IllegalStateException
                         // before any provider call — a client scripting on the token must
                         // not read them as provider failures (archive#532).
@@ -203,7 +205,7 @@ class RefreshRpcHandler(
         } else if (result.ok) {
             RefreshDoneEvent(jobId = jobId, ok = true, forceDeleteIgnored = forceDelete).encode()
         } else {
-            log.warn("refresh.run enumerate failed: job_id=$jobId error=${result.error}")
+            LogPath.warn(log, "refresh.run enumerate failed: job_id=$jobId error={}", LogPath.atDebug(result.error))
             RefreshDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = result.error?.let(UrlRedaction::redact) ?: "").encode()
         }
     }

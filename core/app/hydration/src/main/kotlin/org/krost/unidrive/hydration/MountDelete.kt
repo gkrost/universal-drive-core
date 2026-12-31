@@ -14,10 +14,9 @@ import org.slf4j.Logger
 import java.time.Instant
 
 /**
- * The mount's remote delete ([MountEngine.deleteRemote]) and the folder guard in front of it, moved out of [MountEngine]
- * unchanged (gkrost/unidrive-cli#534: the size ratchet). [remotePathOf] is [MountEngine.remotePathOf]; [neverOnDrive] says a
- * folder row without a cloud id was refused by name or excluded, so it has no cloud copy; [folders] answers when a folder was
- * last listed whole ([LiveFolderList.lastWholeListing]) and gives an unobserved child its row (gkrost/universal-drive-core#1385).
+ * The mount's remote delete ([MountEngine.deleteRemote]) and the folder guard in front of it. [neverOnDrive]: a folder
+ * row without a cloud id was refused by name or excluded. [folders]: when a folder was last listed whole, and the row
+ * of an unobserved child.
  */
 internal class MountDelete(
     private val provider: CloudProvider,
@@ -27,38 +26,13 @@ internal class MountDelete(
     private val neverOnDrive: (String) -> Boolean,
     private val folders: LiveFolderList,
 ) {
-    // #972: one window of deletes goes to CloudProvider.deleteMany where the provider has a batch of its own.
+    // One window of deletes goes to CloudProvider.deleteMany where the provider has a batch.
     private val window = if (Capability.BatchDelete in provider.capabilities()) DeleteCoalescer(provider::deleteMany) else null
 
     /**
-     * Delete a path on the remote provider and update state.db.
-     * Handles both files and folders — provider distinguishes by
-     * remoteId/path. Caller (HydrationImpl.unlink or .rmdir) is
-     * responsible for type-checking.
-     *
-     * Idempotent on "remote already gone": if [provider.delete] throws a
-     * [ProviderException] that [isAlreadyGone] recognises as a typed not-found
-     * signal, the deletion is treated as already complete — the exception is
-     * swallowed and markDeleted still runs, since the postcondition "path no
-     * longer on cloud" is satisfied. Every other exception (auth, 5xx, network,
-     * throttle) is re-thrown unchanged so real failures surface as EIO rather
-     * than being silently eaten.
-     *
-     * The idempotency gate is type-gated, not free-text: only the two specific
-     * provider-originated not-found shapes (path-resolution failure, direct
-     * metadata miss) are recognised. A 5xx/proxy error whose body happens to
-     * contain "404" or "not found" does NOT satisfy [isAlreadyGone] and will
-     * re-throw as expected.
-     *
-     * state.db is only updated after the provider call succeeds (or is
-     * determined to be a no-op because the remote is already gone).
-     */
-    /**
-     * gkrost/unidrive-cli#948 (owner decision 2026-11-26): the NFC upload of [path] landed over the name the cloud held as
-     * [oldRemote], the item [previousId]. On a drive that addresses its items by path the old object is still there under the
-     * decomposed name: it is deleted (to the provider's trash where it has one), so one spelling is left. Nothing is deleted
-     * unless the row now holds another item than [previousId] (an upload that replaced it in place left nothing stale) and the
-     * decomposed name still is [previousId]. A failure is logged and changes nothing else: the NFC file and its row stay.
+     * After the NFC upload of [path] landed over the name the cloud held as [oldRemote] (item [previousId]): on a drive
+     * that addresses by path the decomposed object remains and is deleted (to the trash where there is one). Only if the
+     * row now holds another item and the old name still is [previousId]. A failure is only logged.
      */
     @Suppress("TooGenericExceptionCaught") // any failure of the delete is logged, never raised
     suspend fun deleteStaleSpelling(
@@ -83,27 +57,28 @@ internal class MountDelete(
         }
     }
 
+    /**
+     * Deletes [path] in the cloud, then tombstones its rows. An already-gone item (a typed not-found, never free text
+     * in an error body) counts as deleted; every other failure is rethrown and state.db stays as it was.
+     */
     @Suppress("TooGenericExceptionCaught") // any failure is classified: already gone, or rethrown unchanged
     suspend fun deleteRemote(
         path: String,
         permanent: Boolean = false,
-        // gkrost/unidrive-cli#746 finding 3: for a folder, the rows below that the caller did not vet for this delete (made
-        // or written while the provider delete ran). They stay alive; the paths of those kept are returned.
+        // For a folder: rows below that the caller did not vet (made or written while the delete ran) stay alive; their
+        // paths are returned.
         keepBelow: ((SyncEntry) -> Boolean)? = null,
         onFileDeleted: (suspend () -> Unit)? = null,
     ): Set<String> {
-        // Read before the delete: the folder check below needs the row, and once the
-        // row is tombstoned the alive view no longer answers for it.
+        // Read before the delete: a tombstoned row no longer answers.
         val entryBefore = db.getEntry(path)
-        // A folder the drive refused by name, or one beneath such a folder, was never created there: the delete is
-        // local, and a lookup by its name could only reach a similar sibling.
-        // gkrost/unidrive-cli#68: so is an excluded folder made here, which has no cloud copy either.
+        // Refused by name, under such a folder, or excluded: never created in the cloud, so the delete is local (a lookup
+        // by name could reach a similar sibling).
         val neverOnDrive =
             entryBefore != null && entryBefore.remoteId == null && entryBefore.isFolder &&
                 neverOnDrive(path)
         if (!neverOnDrive) {
-            // archive#402/#403: a row with a cloud id is deleted by that id: a lookup by path could reach a duplicate twin.
-            // archive#1178: that also holds for a delete for good, where the wrong twin would be unrecoverable.
+            // By id where the row has one: a lookup by path could reach a twin, unrecoverably for a permanent delete.
             val remoteId = entryBefore?.remoteId
             val remotePath = remotePathOf(path, entryBefore)
             val fileWindow = window?.takeIf { !permanent && entryBefore?.isFolder == false }
@@ -114,7 +89,7 @@ internal class MountDelete(
                 }
                 return emptySet()
             }
-            // Send a folder delete directly after its guard so unrelated file batches cannot age the snapshot.
+            // Directly after its guard, so file batches cannot age the snapshot.
             if (entryBefore?.isFolder == true) checkFolderDeleteSnapshot(entryBefore)
             try {
                 when {
@@ -136,14 +111,12 @@ internal class MountDelete(
             finishFileDelete(path, onFileDeleted)
             return emptySet()
         }
-        // One transaction: no row is written below the folder between the read of the rows to keep and the tombstones.
+        // One transaction: no row is written below between reading the kept rows and the tombstones.
         return db.batch {
             val kept = keepBelow?.let { keep -> db.getEntriesByPrefix(path.trimEnd('/') + "/").filter(keep) }.orEmpty()
             db.markDeleted(path, mountDelete = true)
-            // archive#87: a folder's rows below it are part of the same user delete — leave none of
-            // them EXISTS, or the next fresh mount plans their re-download (the live 133k case).
-            // The kept rows are left out of the tombstones, not tombstoned and written again: a row that never reached the
-            // cloud keeps its key and its marks (never_submitted, upload_refused, name_block).
+            // All rows below go with the folder, or a fresh mount plans their re-download. Kept rows are left out rather
+            // than tombstoned and rewritten, which would lose their keys and marks.
             val keptPaths = kept.mapTo(HashSet()) { it.path }
             db.markDescendantsDeleted(path, mountDelete = true, keep = keptPaths)
             keptPaths
@@ -155,26 +128,18 @@ internal class MountDelete(
         onFileDeleted?.invoke()
     }
 
-    // A poll can lag another device's writes. A cascading delete must not erase a child the mount has never seen,
-    // or a file whose cloud version moved on. Snapshot the rows before the first listing; a concurrent poll must
-    // not make a newly discovered child look like part of this delete. The provider has no atomic subtree guard,
-    // so a write after this probe can still race the delete.
-    //
-    // gkrost/unidrive-cli#635: a listing can also lag this mount's own deletes (Internxt's lags a trash by minutes), so
-    // `rm -rf`, which deletes the files and then their folder, met the files it had just trashed and was refused. A
-    // listed child with no row is passed over when the mount deleted that very cloud id within the lagging window, or
-    // the rows hold the id as DELETED and a by-id probe confirms it gone (gkrost/unidrive-cli#853; listedChildPassesOver),
-    // and no alive row holds the id again: the receipt RemoteGather's poll honours too (archive#1199). It is never
-    // descended into. A new id at the same name, a TRASHED tombstone, a live or failed probe, and a restored id refuse.
+    // A lagging poll must not let a cascading delete erase a child the mount never saw, or a file whose cloud version
+    // moved on. No provider has an atomic subtree guard, so a write after this probe can still race.
+    // A listing can also lag this mount's own deletes (Internxt's lags a trash by minutes): a listed child without a row
+    // passes when the mount deleted that id within the lag window, or it is DELETED in the rows and confirmed gone by
+    // id (listedChildPassesOver), and no alive row holds it. A new id, a TRASHED tombstone or a failed probe refuse.
     private suspend fun checkFolderDeleteSnapshot(folder: SyncEntry) {
         val prefix = folder.path.trimEnd('/') + "/"
         val below = db.getEntriesByPrefix(prefix).filter { it.remoteId != null }
         val observed = below.associateBy { it.remoteId }
-        // gkrost/unidrive-cli#717: a row a delta indexed after a client was last told the folder whole is a child that
-        // client's comparison of the folder's cloud contents with the engine's listing cannot have seen; it refuses
-        // before any listing, like one the listing itself names.
+        // A row indexed after a client was last told the folder whole is a child its comparison cannot have seen.
         refuseIndexedAfterWholeListing(below, folders.lastWholeListing(PathNormalizer.nfc(folder.path)), folder.path, log)
-        // Read once, and only when a listed child has no row: the common delete never pays for the query.
+        // Read only when a listed child has no row.
         val ownDeletes by lazy {
             db.recovery.recentlyDeletedRemoteIds(Instant.now().minus(RemoteGather.LAGGING_LISTING_WINDOW))
         }
@@ -185,7 +150,7 @@ internal class MountDelete(
         var passedOver = 0
         while (pending.isNotEmpty()) {
             val path = pending.removeFirst()
-            // a listing that repeats a folder cannot be compared with the rows
+            // A listing that repeats a folder cannot be compared.
             if (!visited.add(path)) throw UnobservedChildException(UnobservedChildException.REPEATED_LISTING, path)
             val children = snapshotListing(path, root) ?: return
             val (lagging, live) = children.filter { !it.deleted && !it.trashed }.partition { child ->
@@ -203,7 +168,7 @@ internal class MountDelete(
         }
     }
 
-    // The listing of [path], or null when [root] itself is already gone in the cloud: nothing is left to compare.
+    // Null when [root] is already gone in the cloud.
     @Suppress("TooGenericExceptionCaught") // any failure is classified: already gone, or rethrown unchanged
     internal suspend fun snapshotListing(
         path: String,
@@ -215,6 +180,6 @@ internal class MountDelete(
             if (path == root && isAlreadyGone(e)) null else throw e
         }
 
-    // archive#560 U2: the classification lives in :app:engine-core (RemoteErrors), shared with the mount.
+    // The classification shared with the mirror (RemoteErrors).
     private fun isAlreadyGone(e: Throwable): Boolean = org.krost.unidrive.engine.RemoteErrors.isAlreadyGone(e)
 }

@@ -14,7 +14,7 @@ data class InternxtFile(
     val type: String? = null,
     val size: String? = null,
     val bucket: String? = null,
-    // Null when the server names no folder row (explicit null or absent). Nothing reads the number; folderUuid does.
+    // Null when the server names no folder row. folderUuid is what is read.
     val folderId: Long? = null,
     val folderUuid: String? = null,
     val encryptVersion: String? = null,
@@ -26,10 +26,7 @@ data class InternxtFile(
     val removed: Boolean = false,
     val deleted: Boolean = false,
 ) {
-    // UD-372: eagerly parse the two timestamps that the hot delta() loop reads so
-    // toDeltaCloudItem doesn't pay the `?.let { parseTime(it) }` lambda + try/catch cost
-    // per row. createdAt / updatedAt stay as String — they're only used as cursor strings
-    // (lexicographic max in InternxtProvider.delta).
+    // Parsed eagerly, for the hot delta() loop.
     @Transient
     val creationInstant: Instant? = tryParseInternxtInstant(creationTime)
 
@@ -44,19 +41,15 @@ data class FolderContentResponse(
 )
 
 /**
- * `GET /folders/content/{uuid}/folders` (limit 1..50/offset/sort/order) — the offset per-folder
- * listing of archive#523 (archive#647: 50 per page at most). The 404/405 fallback of the cursor listing
- * `GET /folders/v2/content/{uuid}/folders`, which is itself the fallback for a folder whose combined
- * content call does not fit the
- * gateway. Same item shape as the combined call's `children` (verified live, incl. the
- * status/removed/deleted fields the walk filters on).
+ * `GET /folders/content/{uuid}/folders` (offset paged, at most 50): the fallback of the cursor listing, which is itself
+ * the fallback for a folder whose combined content call does not fit the gateway. Items shaped like that call's.
  */
 @Serializable
 data class PagedFolderFoldersResponse(
     val folders: List<InternxtFolder> = emptyList(),
 )
 
-/** `GET /folders/content/{uuid}/files` — the files half of the paginated per-folder listing. */
+/** The files half. */
 @Serializable
 data class PagedFolderFilesResponse(
     val files: List<InternxtFile> = emptyList(),

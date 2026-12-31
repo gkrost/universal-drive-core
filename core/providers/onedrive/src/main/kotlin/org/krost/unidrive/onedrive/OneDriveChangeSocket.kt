@@ -51,9 +51,9 @@ internal fun interface ChangeSocketFactory {
 }
 
 /**
- * Production factory: websocket transport only (Graph does not support polling), a new manager per endpoint, and the
- * library's own reconnect off: a socket of an expired subscription stays "connected" but silent, and one the server
- * closed is not reconnected by socket.io, so [OneDriveChangeChannel] fetches a fresh endpoint itself every time.
+ * Production factory: websocket only (Graph does not support polling), a new manager per endpoint, and the library's
+ * reconnect off. A socket of an expired subscription stays "connected" but silent, and socket.io does not reconnect one the
+ * server closed, so [OneDriveChangeChannel] fetches a fresh endpoint every time.
  */
 internal object SocketIoChangeSocketFactory : ChangeSocketFactory {
     override fun create(url: String): ChangeSocket {
@@ -95,11 +95,10 @@ private class SocketIoChangeSocket(
 }
 
 /**
- * Where [OneDriveChangeChannel] runs its work (the endpoint GET is a suspend HTTP round-trip that must not block
- * socket.io's event thread) and its timers. One thread, so the channel's state needs no lock. A seam so tests drive
- * time by hand; the engine behind it is the one [org.krost.unidrive.DaemonThreadSerialScheduler]
- * (gkrost/unidrive-cli#456).
+ * Where [OneDriveChangeChannel] runs its work (the endpoint GET must not block socket.io's event thread) and its timers.
+ * One thread, so the channel's state needs no lock. Tests drive time by hand through it.
  */
+
 internal interface ChangeChannelScheduler {
     /** Run [task] on the channel's thread as soon as possible. */
     fun execute(task: Runnable)

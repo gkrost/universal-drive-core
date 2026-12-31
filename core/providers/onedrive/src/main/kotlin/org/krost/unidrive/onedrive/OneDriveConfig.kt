@@ -16,16 +16,15 @@ data class OneDriveConfig(
     val authEndpoint: String = DEFAULT_AUTH_ENDPOINT,
     val webhookEnabled: Boolean = false,
     val webhookPort: Int = 8081,
-    // archive#111: open the socket.io change channel when the engine asks for remote-change hints (profile key remote_notifications).
+    // Open the socket.io change channel when the engine asks for remote-change hints (profile key remote_notifications).
     val remoteNotifications: Boolean = true,
-    // archive#1261: protects token.json at rest, as InternxtConfig.credentialProtector does. Null keeps the owner-only
-    // plaintext file the desktop writes today; the Android app passes its Keystore-backed protector.
+    // Protects token.json at rest. Null keeps the owner-only plaintext file.
     val credentialProtector: CredentialProtector? = null,
     // The drive every request addresses, relative to the Graph base.
     val drivePath: String = DRIVE_PATH,
     // Size of one upload-session fragment, in MiB (profile key upload_fragment_mb); see [resolveUploadFragmentMib].
     val uploadFragmentMib: Int = DEFAULT_UPLOAD_FRAGMENT_MIB,
-    // #1415 R2: re-dial a download stream that stays far below this profile's usual rate (profile key download_slow_redial; off by default).
+    // Re-dial a download stream that stays far below the profile's usual rate (profile key download_slow_redial; off by default).
     val slowStreamRedial: SlowStreamPolicy = SlowStreamPolicy(),
 ) {
     init {
@@ -89,11 +88,9 @@ data class OneDriveConfig(
         const val DEFAULT_AUTH_ENDPOINT = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
 
         /**
-         * The default Graph scope the provider asks for: full access to the signed-in user's own files. It covers every
-         * operation of the default profile — sync, uploads, downloads, shares, trash, the account lookups — and the
-         * socket.io change channel on both account types (the websocket endpoint names Files.Read as least privileged
-         * and Files.ReadWrite among its higher-privileged alternatives). On personal accounts it also covers files
-         * shared with the signed-in user (OneDrive permissions reference, Remarks).
+         * The default Graph scope: the signed-in user's own files. It covers every operation of the default profile and the
+         * socket.io change channel on both account types (its endpoint lists Files.ReadWrite as a higher-privileged
+         * alternative to Files.Read). On personal accounts it also covers files shared with the user (Graph permissions reference).
          */
         const val GRAPH_FILES_SCOPE = "https://graph.microsoft.com/Files.ReadWrite"
 
@@ -111,10 +108,7 @@ data class OneDriveConfig(
 
         private val log = org.slf4j.LoggerFactory.getLogger(OneDriveConfig::class.java)
 
-        /**
-         * Parse the [OAUTH_PORT_ENV] value: a port in 1..65535. Absent means the default; an unusable
-         * value is reported and also falls back to the default, so a typo cannot silently pick a port.
-         */
+        /** A port in 1..65535 from [OAUTH_PORT_ENV]; an unusable value is warned about, so a typo cannot silently pick a port. */
         fun resolveOAuthCallbackPort(raw: String?): Int {
             if (raw == null) return DEFAULT_OAUTH_CALLBACK_PORT
             val port = raw.trim().toIntOrNull()
@@ -138,15 +132,12 @@ data class OneDriveConfig(
         }
 
     /**
-     * The tenant-wide admin-consent URL of this [authEndpoint]'s tenant, or null when there is no tenant admin to ask. A
-     * work or school tenant that leaves user consent off refuses the sign-in until its admin granted consent for the app
-     * once; Microsoft documents the URL as `https://login.microsoftonline.com/{tenant}/v2.0/adminconsent` with required
-     * client_id, scope and redirect_uri, and names `organizations` as the tenant to use (never `common`). The redirect is
-     * the registered loopback callback: after the approval the browser lands there and answers nothing — the consent is
-     * already granted. Null also for anything that is not a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0`
-     * authority (the shape `profile set authority_url` keeps, a hand-edited config may not), so a URL is never derived
-     * from an endpoint this engine does not talk to.
+     * The tenant-wide admin-consent URL (`https://login.microsoftonline.com/{tenant}/v2.0/adminconsent`), or null when there is
+     * no tenant admin to ask (personal authority, `common`, which Microsoft says not to use) or [authEndpoint] is not a
+     * `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority. After approval the browser lands on the loopback
+     * redirect, which answers nothing: the consent is already granted.
      */
+
     fun adminConsentUrl(): String? {
         val tenant = consentTenant() ?: return null
         return io.ktor.http.URLBuilder(

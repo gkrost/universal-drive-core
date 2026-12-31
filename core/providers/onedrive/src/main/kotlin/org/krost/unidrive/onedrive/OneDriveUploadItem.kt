@@ -26,9 +26,10 @@ private const val SESSION_TRIES = 3
 private const val SESSION_RETRY_MS = 500L
 
 /**
- * #1672: a chunked create makes its empty item itself, for its id, and opens the session on that. A lost answer leaves an item with
- * the file times asked for here (OneDrive Personal keeps them to the second but ignores those of a session: measured 2026-12-28), for
- * [UploadReservationStore.announced]. Null when the drive refuses (a taken name, a missing parent): a `fail` session decides then.
+ * A chunked create makes its empty item itself, to have its id, and opens the session on that. A lost answer leaves an item
+ * with the file times asked for here, which [UploadReservationStore.announced] recognises it by: OneDrive Personal keeps them
+ * to the second but ignores those of a session (measured 2026-12-28). Null when the drive refuses (a taken name, a missing
+ * parent): a `fail` session decides then.
  */
 internal suspend fun GraphApiService.createUploadItem(
     remotePath: String,
@@ -105,7 +106,7 @@ internal suspend fun GraphApiService.requestUploadSession(
         buildJsonObject {
             putJsonObject("item") {
                 put("@microsoft.graph.conflictBehavior", conflictBehavior)
-                // No item.fileSize (#16): OneDrive Personal answers it with 400 (measured 2026-11-22). A full drive is a chunk's 507.
+                // No item.fileSize: OneDrive Personal answers it with 400 (measured 2026-11-22). A full drive is a chunk's 507.
                 putTimes(fileSystemInfo)
             }
         }

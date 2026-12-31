@@ -8,29 +8,25 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * A read-only virtual top-level folder whose items the provider marks and the engine places below it: the trash
- * ([TrashNamespace]) and the account's backups ([BackupsNamespace]). Unlike a view ([ViewNamespaces]) its items are
- * rows of state.db, under the root's path.
+ * ([TrashNamespace]) and the account's backups ([BackupsNamespace]). Unlike a view ([ViewNamespaces]) its items are rows
+ * of state.db, under the root's path.
  *
- * **What goes in.** The items the namespace [holds] (a flag the provider sets on them). [place] gives such an item the
- * path `/<root><path the provider gave it>` and adds the root folder itself. The item keeps its id: an item that an
- * earlier version of the engine stored at the provider's path arrives under the new path with the same id, which the
- * engine's rename machinery turns into a move of the row, never into a delete and a create.
+ * **What goes in.** Items the namespace [holds] (a provider flag). [place] gives one the path `/<root><its path>` and
+ * adds the root folder. The item keeps its id, so one stored at the provider's path arrives under the new path with the
+ * same id, which becomes a move of the row, never a delete and a create.
  *
  * **The way down.** Where a namespace [addsWayDown], an item held below folders it does not hold (`/Inbox/2026/Drafts`)
- * is placed at `/<root>/Inbox/2026/Drafts`, and [place] adds a folder of the namespace for each place above it
- * (`/<root>/Inbox`, `/<root>/Inbox/2026`), keyed [rootId] followed by the provider's path, so the root does not list
- * empty (#148). It exists while a held item lies below it, like the root.
+ * keeps that place below the root, and [place] adds a folder of the namespace for each level above it, keyed [rootId]
+ * followed by the provider's path, so the root does not list empty. Like the root it exists while a held item lies below.
  *
- * **The root.** It has a stable internal key, [rootId] (the remote id of its row), and a display and on-disk name: the
- * profile's setting for it, the default name when unset. It exists as a row only while something is in it. A live
- * top-level item that already has that name keeps it: the root takes the first free `<name> (2)`, `(3)`, ... and the
- * engine says so once. That holds for an item that comes later too, on any page: the root then moves aside, and the rows
- * below it go with it. The same holds for a name another namespace takes first (the `yieldTo` of [place]).
+ * **The root.** Its row's remote id is the stable key [rootId]; its name is the profile's setting, else the default. It
+ * exists only while something is in it. A live top-level item with that name keeps it, also one that arrives later: the
+ * root takes the first free `<name> (2)`, `(3)`, ..., its rows go with it, and the engine says so once. The same for a
+ * name another namespace takes first (`yieldTo` of [place]).
  *
- * **Read-only.** [contains] is the one question the guarantee rests on: a path is in the namespace when it is the root
- * or lies below it. The engine never sends an upload, a delete, a move or a rename to the cloud for such a path
- * ([ReadOnlyTrashProvider], and the checks of the planner and the mount verbs before it); local changes there are
- * ignored; reading, hydrating and copying out stay allowed.
+ * **Read-only.** The guarantee rests on [contains]: the root or below it. The engine never sends an upload, delete, move
+ * or rename to the cloud for such a path ([ReadOnlyTrashProvider], and the planner's and mount verbs' checks before it)
+ * and ignores local changes there; reading, hydrating and copying out stay allowed.
  */
 @Suppress("TooManyFunctions")
 abstract class PlacedNamespace protected constructor(
@@ -65,25 +61,24 @@ abstract class PlacedNamespace protected constructor(
     /** Whether the folders between the root and the topmost held items are added (see the class comment). */
     protected open val addsWayDown: Boolean = true
 
-    /** Whether the root exists while nothing is in it (a namespace the profile asks for by name, see [BackupsNamespace]). */
+    /** Whether the root exists while nothing is in it ([BackupsNamespace]). */
     protected open val keepsRootWhenEmpty: Boolean = false
 
     // The path of the root while the namespace exists ("/Papierkorb"), null while nothing is in it.
     @Volatile
     private var root: String? = null
 
-    // Where the root was before a page moved it, until state.db has the move: the rows below it are still there.
+    // Where the root was before a page moved it, until state.db has the move: the rows below are still there.
     @Volatile
     private var previousRoot: String? = null
 
-    // The remote ids of the items placed under the root in this process, with the path each had in the provider's tree.
-    // A provider call that names one of them by id is refused whatever path it carries: a row that has not been moved yet
-    // still addresses the item by its old place. An id is let go when a page carries the item without the mark, or when
-    // a folder above it left and its row has left the namespace: a page that carries the folder need not carry what is
-    // below it, and the folder's move takes those rows along.
+    // The remote ids placed under the root in this process, with their provider paths. A provider call naming one by id is
+    // refused whatever path it carries: a row not moved yet still addresses the item by its old place. An id is let go
+    // when a page carries the item without the mark, or when a folder above it left and its row has left the namespace
+    // (the folder's page need not carry what is below it; its move takes those rows along).
     private val heldIds: MutableMap<String, String> = ConcurrentHashMap()
 
-    // The ids below a folder that left, let go by [refresh] once their rows are out of the namespace.
+    // The ids below a folder that left, let go by [refresh] once their rows are out.
     private val leftBelow: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     @Volatile
@@ -114,8 +109,8 @@ abstract class PlacedNamespace protected constructor(
     fun holdsId(remoteId: String?): Boolean = remoteId != null && (isOwnKey(remoteId) || remoteId in heldIds)
 
     /**
-     * Reads the root's place from state.db: the row with the key [rootId], null when there is none. An id below a folder
-     * that left, whose row is out of the namespace now, is let go.
+     * Reads the root's place from state.db (the row keyed [rootId], else null), and lets go of an id below a folder that
+     * left whose row is out of the namespace now.
      */
     fun refresh(db: StateDatabase) {
         root = db.getEntryByRemoteId(rootId)?.path
@@ -130,13 +125,12 @@ abstract class PlacedNamespace protected constructor(
     }
 
     /**
-     * The items of a page with the held ones placed under the root, and the root folder added, first, so that its row has
-     * moved before a live item takes its old place. A page with no held item comes back as it is, unless a live top-level
-     * item on it, or a name in [yieldTo], has the root's name: then the root moves to the next free name. [topLevelNames]
-     * answers the names of the live top-level items that the page does not carry (state.db's), so a collision with one of
-     * them is seen on an incremental page too. [yieldTo] answers the names other namespaces hold first. [trackedIdAt]
-     * answers the remote id state.db keeps at a path of the namespace: a folder on the way down is not added where a held
-     * folder of the provider already has its row.
+     * The page's items with the held ones placed under the root, and the root folder added first, so its row has moved
+     * before a live item takes its old place. A page with no held item comes back as is, unless a live top-level item or
+     * a name in [yieldTo] has the root's name, which moves the root. [topLevelNames]: the live top-level names state.db
+     * has, so a collision is seen on an incremental page too. [yieldTo]: the names other namespaces hold first.
+     * [trackedIdAt]: the remote id state.db keeps at a path of the namespace; a folder on the way down is not added where
+     * a held folder already has its row.
      */
     fun place(
         items: List<CloudItem>,
@@ -176,8 +170,8 @@ abstract class PlacedNamespace protected constructor(
         return listOf(rootItem) + way + placed
     }
 
-    // The folders between the root and the topmost held items: the folders above them, at their place under the root. A
-    // place that a held item of the page, or a held folder's row, already holds is not added. Top down.
+    // The folders above the held items, at their place under the root, top down; a place a held item or a held folder's
+    // row already has is not added.
     private fun wayDown(
         held: List<CloudItem>,
         rootPath: String,
@@ -216,8 +210,7 @@ abstract class PlacedNamespace protected constructor(
             }
     }
 
-    // The held items the page carries without the mark are let go; what was below a folder among them waits for its row
-    // to leave.
+    // Held items the page carries without the mark are let go; ids below a folder among them wait for their rows to leave.
     private fun release(items: List<CloudItem>) {
         val left = HashSet<String>()
         for (item in items) {
@@ -239,7 +232,7 @@ abstract class PlacedNamespace protected constructor(
         }
     }
 
-    // True when the root exists and a live top-level item of the page, or a name another namespace holds first, has its name.
+    // True when the root exists and a live top-level item of the page, or a name held first, has its name.
     private fun takesRootName(
         items: List<CloudItem>,
         yieldTo: () -> Collection<String>,
@@ -250,8 +243,8 @@ abstract class PlacedNamespace protected constructor(
         return yieldTo().any { it.equals(name, ignoreCase) }
     }
 
-    // An item right below the root or below a folder on the way down hangs below that folder of the namespace: the gather
-    // skips an item whose parent id is not the id of the row at its parent path.
+    // An item right below the root or a way-down folder hangs below that folder: the gather skips an item whose parent id
+    // is not the id of the row at its parent path.
     private fun relocate(
         item: CloudItem,
         rootPath: String,
@@ -267,9 +260,8 @@ abstract class PlacedNamespace protected constructor(
         return item.copy(path = rootPath + item.path, parentId = parentId)
     }
 
-    // The first of <name>, <name> (2), <name> (3), ... that no live top-level item and no namespace it yields to has. The
-    // items of the page that a namespace holds are below its root and never compete for the name; no root's row is a live
-    // item either.
+    // The first of <name>, <name> (2), ... that no live top-level item and no yielded-to namespace has. Held items are
+    // below a root and never compete; no root's row is a live item either.
     private fun rootName(
         items: List<CloudItem>,
         topLevelNames: () -> Collection<String>,
@@ -299,7 +291,7 @@ abstract class PlacedNamespace protected constructor(
             remoteId: String,
         ): Boolean = remoteId == rootId || (remoteId.startsWith(rootId) && remoteId.length > rootId.length && remoteId[rootId.length] == '/')
 
-        /** True when [remoteId] is the key of the root of a placed namespace (the trash's or the backups'). */
+        /** True when [remoteId] is the key of a placed namespace's root (trash or backups). */
         fun isRootId(remoteId: String?): Boolean = remoteId == TrashNamespace.ROOT_ID || remoteId == BackupsNamespace.ROOT_ID
 
         /** True when [remoteId] is a key of a placed namespace's own folders: a root's, or one on a way down. */

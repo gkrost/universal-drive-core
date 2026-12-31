@@ -9,20 +9,15 @@ import org.krost.unidrive.onedrive.model.Drive
 import org.krost.unidrive.onedrive.model.Token
 
 /**
- * The id of the user who owns the drive: `owner.user.id` of `GET /me/drive` (Microsoft Graph drive resource, `owner`
- * identitySet, whose identity carries `id` and `displayName`). It needs only the file scopes the app holds, where
- * `GET /me` wants User.Read and answers 403. A drive without an owner user gives null: nothing is recorded, and a
- * stored id cannot be compared. Personal data: never logged.
+ * The id of the drive's owner (`owner.user.id` of `GET /me/drive`). It needs only the file scopes the app holds, while
+ * `GET /me` wants User.Read and answers 403. Null without an owner user. Personal data: never logged.
  */
 internal fun Drive.accountId(): String? = owner?.user?.id?.trim()?.takeIf { it.isNotEmpty() }
 
 /** The owner's display name (`owner.user.displayName` of `GET /me/drive`); null when the drive gives none. Never logged. */
 internal fun Drive.accountName(): String? = owner?.user?.displayName?.trim()?.takeIf { it.isNotEmpty() }
 
-/**
- * The owner id of the drive of [token] (see [accountId]): the stable id a profile's state is kept against
- * ([org.krost.unidrive.AccountOwner]). Null when it cannot be read. Never logged.
- */
+/** [accountId] of the drive of [token], the id a profile's state is kept against ([AccountOwner]). Null when it cannot be read. */
 @Suppress("TooGenericExceptionCaught")
 internal suspend fun graphUserId(
     config: OneDriveConfig,

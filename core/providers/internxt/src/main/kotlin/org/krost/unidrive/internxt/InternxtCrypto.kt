@@ -25,9 +25,8 @@ open class InternxtCrypto {
         private const val BIP39_ITERATIONS = 2048
         private const val BIP39_KEY_LENGTH = 512
 
-        // archive#333: fail loud on non-hex input, which used to fold silently into garbage keys/IVs.
-        // archive#1087: only 0-9, a-f, A-F count. Character.digit also accepts the decimal digits of other
-        // scripts (U+0660 is 0) and the fullwidth Latin letters (U+FF21 is 10).
+        // Non-hex must fail loud, or it folds silently into garbage keys and IVs. Only 0-9, a-f, A-F count:
+        // Character.digit also accepts other scripts' digits and fullwidth letters.
         fun hexToBytes(hex: String): ByteArray {
             require(hex.length % 2 == 0) { "Hex string must have an even length, got ${hex.length} characters" }
             val invalid = hex.indexOfFirst { !HexFormat.isHexDigit(it.code) }
@@ -35,10 +34,7 @@ open class InternxtCrypto {
             return HexFormat.of().parseHex(hex)
         }
 
-        /**
-         * Construct the HTTP Basic auth header for the Internxt bridge.
-         * Format: Basic base64("${bridgeUser}:${sha256hex(bridgeUserId)}")
-         */
+        /** Basic auth of the bridge: base64("${bridgeUser}:${sha256hex(bridgeUserId)}"). */
         fun bridgeAuthHeader(
             bridgeUser: String,
             bridgeUserId: String,
@@ -54,11 +50,8 @@ open class InternxtCrypto {
 
     private val random = SecureRandom()
 
-    /**
-     * Encrypt a filename using AES-256-GCM with PBKDF2-SHA512 key derivation.
-     * Output: base64(salt[64] || iv[16] || authTag[16] || ciphertext)
-     */
-    // open so a counting subclass can assert a create path derives no name key (#1440).
+    /** AES-256-GCM with PBKDF2-SHA512: base64(salt[64] || iv[16] || authTag[16] || ciphertext). */
+    // open so a test subclass can count calls.
     open fun encryptName(
         plaintext: String,
         password: String,
@@ -70,19 +63,15 @@ open class InternxtCrypto {
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
         val encrypted = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
 
-        // GCM appends auth tag to ciphertext. Split: last 16 bytes = tag, rest = ciphertext.
+        // GCM appends the tag; the wire format puts it before the ciphertext.
         val ciphertext = encrypted.copyOfRange(0, encrypted.size - TAG_SIZE)
         val tag = encrypted.copyOfRange(encrypted.size - TAG_SIZE, encrypted.size)
 
-        // Wire format: salt || iv || tag || ciphertext
         val output = salt + iv + tag + ciphertext
         return Base64.getEncoder().encodeToString(output)
     }
 
-    /**
-     * Decrypt a filename encrypted with encryptName.
-     * Input: base64(salt[64] || iv[16] || authTag[16] || ciphertext)
-     */
+    /** The reverse of [encryptName]. */
     fun decryptName(
         encdata: String,
         password: String,
@@ -99,18 +88,12 @@ open class InternxtCrypto {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
 
-        // GCM expects ciphertext + tag concatenated
         val input = ciphertext + tag
         val decrypted = cipher.doFinal(input)
         return String(decrypted, Charsets.UTF_8)
     }
 
-    /**
-     * BIP39 mnemonic to 512-bit seed.
-     * PBKDF2-SHA512 with "mnemonic" as salt, 2048 iterations.
-     *
-     * archive#730: open so a counting subclass can assert the caller's cache derives once.
-     */
+    /** BIP39 mnemonic to 512-bit seed: PBKDF2-SHA512, salt "mnemonic", 2048 iterations. open so a test can count calls. */
     open fun mnemonicToSeed(mnemonic: String): ByteArray {
         val spec =
             PBEKeySpec(
@@ -122,11 +105,7 @@ open class InternxtCrypto {
         return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).encoded
     }
 
-    /**
-     * Derive a bucket key from a BIP39 seed and bucket ID.
-     * SHA-512(seed || hex_bytes(bucketId)) -> first 32 bytes.
-     * Matches @internxt/inxt-js GetFileDeterministicKey / GenerateFileBucketKey.
-     */
+    /** SHA-512(seed || hex_bytes(bucketId)), first 32 bytes, as @internxt/inxt-js GenerateFileBucketKey. */
     fun deriveBucketKey(
         seed: ByteArray,
         bucketId: String,
@@ -137,10 +116,7 @@ open class InternxtCrypto {
         return digest.digest().copyOfRange(0, KEY_SIZE)
     }
 
-    /**
-     * Derive a per-file encryption key.
-     * SHA-512(bucketKey[0:32] || fileIndex) -> first 32 bytes.
-     */
+    /** SHA-512(bucketKey[0:32] || fileIndex), first 32 bytes. */
     fun deriveFileKey(
         bucketKey: ByteArray,
         fileIndex: ByteArray,
@@ -151,9 +127,6 @@ open class InternxtCrypto {
         return digest.digest().copyOfRange(0, KEY_SIZE)
     }
 
-    /**
-     * Encrypt file content using AES-256-CTR.
-     */
     fun createContentEncryptCipher(
         fileKey: ByteArray,
         iv: ByteArray,
@@ -163,9 +136,6 @@ open class InternxtCrypto {
         return cipher
     }
 
-    /**
-     * Decrypt file content using AES-256-CTR.
-     */
     fun createContentDecryptCipher(
         fileKey: ByteArray,
         iv: ByteArray,
@@ -180,9 +150,8 @@ open class InternxtCrypto {
     private val SALTED_PREFIX = "Salted__".toByteArray(Charsets.US_ASCII)
 
     /**
-     * Decrypt data encrypted by CryptoJS.AES.encrypt(plaintext, passphrase).
-     * Format: "Salted__" + 8-byte salt + ciphertext (base64-encoded).
-     * Key derivation: OpenSSL EVP_BytesToKey with MD5.
+     * Decrypts CryptoJS.AES.encrypt output: base64("Salted__" + 8-byte salt + ciphertext), AES-256-CBC with OpenSSL
+     * EVP_BytesToKey (MD5).
      */
     fun cryptoJsDecrypt(
         base64Ciphertext: String,
@@ -195,10 +164,7 @@ open class InternxtCrypto {
         }
     }
 
-    /**
-     * Decrypt using caller-owned password characters without creating a password String. The
-     * plaintext result is still a String because the callers consume textual API data.
-     */
+    /** With caller-owned password characters, no password String. The result is a String: callers consume text. */
     fun cryptoJsDecrypt(
         base64Ciphertext: String,
         passphrase: CharArray,
@@ -216,10 +182,8 @@ open class InternxtCrypto {
         passphraseBytes: ByteArray,
     ): String {
         val data = Base64.getDecoder().decode(base64Ciphertext)
-        // The data comes from the server: a value with no ciphertext after prefix and salt is refused here, not by the
-        // slicing below. CBC with padding never encrypts to zero bytes, and an empty ciphertext would decrypt to "".
+        // Server data: a value with nothing after prefix and salt is refused; an empty ciphertext would decrypt to "".
         require(data.size > SALTED_HEADER_LENGTH) { "Ciphertext holds nothing after the Salted__ header" }
-        // Check "Salted__" prefix
         val prefix = data.copyOfRange(0, 8)
         require(prefix.contentEquals(SALTED_PREFIX)) { "Missing Salted__ prefix" }
         val salt = data.copyOfRange(8, 16)
@@ -241,10 +205,7 @@ open class InternxtCrypto {
         }
     }
 
-    /**
-     * Encrypt data in CryptoJS.AES.encrypt(plaintext, passphrase) compatible format.
-     * Output: base64("Salted__" + salt + ciphertext)
-     */
+    /** CryptoJS.AES.encrypt compatible: base64("Salted__" + salt + ciphertext). */
     fun cryptoJsEncrypt(
         plaintext: String,
         passphrase: String,
@@ -258,9 +219,7 @@ open class InternxtCrypto {
         return Base64.getEncoder().encodeToString(output)
     }
 
-    /**
-     * OpenSSL EVP_BytesToKey: derives 32-byte key + 16-byte IV from passphrase + salt using MD5.
-     */
+    // OpenSSL EVP_BytesToKey with MD5: 32-byte key and 16-byte IV.
     private fun evpBytesToKey(
         passphrase: ByteArray,
         salt: ByteArray,
@@ -285,11 +244,8 @@ open class InternxtCrypto {
     // --- Internxt login password hashing ---
 
     /**
-     * Hash the password for Internxt login, matching CryptoJS-based flow in drive-desktop-linux.
-     *
-     * 1. Decrypt sKey (hex) with CRYPTO_KEY to get the salt (hex string)
-     * 2. PBKDF2(password, salt, iterations=10000, keySize=256) -> hex hash
-     * 3. Encrypt the hash with CRYPTO_KEY -> base64 -> hex
+     * Internxt's login hash, as drive-desktop-linux: decrypt sKey with CRYPTO_KEY to the salt, PBKDF2 the password
+     * (10000 iterations, 256 bits), encrypt the hex hash with CRYPTO_KEY, hex.
      */
     open fun hashPassword(
         password: String,
@@ -303,18 +259,17 @@ open class InternxtCrypto {
         }
     }
 
-    /** Hash a password held in a mutable character buffer; the String result is the API hash. */
+    /** The result is the API hash. */
     open fun hashPassword(
         password: CharArray,
         sKey: String,
         cryptoKey: String,
     ): String {
-        // sKey is hex → decode to bytes → base64 string → decrypt with cryptoKey
+        // sKey: hex, to base64, decrypted with cryptoKey.
         val sKeyBytes = hexToBytes(sKey)
         val sKeyBase64 = Base64.getEncoder().encodeToString(sKeyBytes)
         val saltHex = cryptoJsDecrypt(sKeyBase64, cryptoKey)
 
-        // Parse salt hex → bytes, PBKDF2
         val salt = hexToBytes(saltHex)
         val spec = PBEKeySpec(password, salt, 10000, 256)
         val hashedBytes =
@@ -326,16 +281,12 @@ open class InternxtCrypto {
         val hashedHex = bytesToHex(hashedBytes)
         hashedBytes.fill(0)
 
-        // Encrypt the hash with cryptoKey → base64 → hex
         val encryptedBase64 = cryptoJsEncrypt(hashedHex, cryptoKey)
         val encryptedBytes = Base64.getDecoder().decode(encryptedBase64)
         return bytesToHex(encryptedBytes)
     }
 
-    /**
-     * Decrypt the mnemonic returned by the Internxt login API.
-     * The mnemonic is hex-encoded, CryptoJS-encrypted with the plaintext password.
-     */
+    /** The login's mnemonic is hex, CryptoJS-encrypted with the plaintext password. */
     open fun decryptMnemonic(
         encryptedMnemonicHex: String,
         password: String,
@@ -347,10 +298,7 @@ open class InternxtCrypto {
         }
     }
 
-    /**
-     * Decrypt the mnemonic using caller-owned password characters. The mnemonic result is a
-     * String because [org.krost.unidrive.internxt.model.InternxtCredentials] stores textual data.
-     */
+    /** With caller-owned password characters. The mnemonic is a String, as the credentials store text. */
     open fun decryptMnemonic(
         encryptedMnemonicHex: String,
         password: CharArray,

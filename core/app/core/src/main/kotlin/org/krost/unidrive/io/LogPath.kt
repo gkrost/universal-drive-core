@@ -11,6 +11,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
+import java.util.Collections
+import java.util.IdentityHashMap
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -90,6 +92,14 @@ public object LogPath {
 
     /** "(at DEBUG)" on the line, such as for an exception's message. */
     public fun atDebug(detail: Any?): Any = LogArgument({ detail }) { AT_DEBUG }
+
+    public fun frames(error: Throwable): String {
+        val seen = Collections.newSetFromMap(IdentityHashMap<Throwable, Boolean>())
+        return generateSequence(error) { it.cause }
+            .takeWhile { seen.add(it) }
+            .take(SHOWN_CAUSES)
+            .joinToString("\nCaused by: ") { t -> t.javaClass.name + t.stackTrace.take(SHOWN_FRAMES).joinToString("") { "\n\tat $it" } }
+    }
 
     public fun warn(
         log: Logger,
@@ -233,6 +243,8 @@ public object LogPath {
 }
 
 private const val AT_DEBUG = "(at DEBUG)"
+private const val SHOWN_FRAMES = 12
+private const val SHOWN_CAUSES = 8
 private const val KEY_BYTES = 32
 private const val HASH_CHARS = 12
 private const val ALGORITHM = "HmacSHA256"

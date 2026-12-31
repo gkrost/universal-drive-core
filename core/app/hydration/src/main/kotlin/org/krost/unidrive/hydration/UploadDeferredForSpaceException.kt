@@ -7,8 +7,7 @@ import org.krost.unidrive.ProviderException
 import org.krost.unidrive.sync.StateDatabase
 
 /**
- * An upload refused for space, carried through the upload queue as the refusal it is for now ([HydrationError.SpaceDeferred]):
- * deferred under its own token instead of retried at once. The provider's exception stays the cause.
+ * A space refusal carried through the upload queue ([HydrationError.SpaceDeferred]): deferred, not retried at once.
  */
 internal class UploadDeferredForSpaceException(
     val token: String,
@@ -27,8 +26,7 @@ internal fun spaceDeferralOf(e: ProviderException): UploadDeferredForSpaceExcept
 internal fun StateDatabase.PendingUploadRow.holdsSpaceDeferral(): Boolean =
     uploadRefusal?.split('|', limit = 4)?.getOrNull(3)?.let { HydrationError.SpaceDeferred.parse(it) } != null
 
-// #1073: the account-level hold of a full remote drive. The daemon arms it through the pause gate; the
-// hydration layer only reads the gate's state — the hold is the daemon's, the deferrals stay the rows' own.
+// The hold of a full remote drive is armed by the daemon through the pause gate and only read here.
 
 /** The hold of a full remote drive is in force: the gate is paused with [PauseGate.QUOTA_HOLD_REASON]. */
 internal val HydrationImpl.quotaHoldActive: Boolean

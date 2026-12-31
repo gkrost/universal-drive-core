@@ -4,22 +4,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * UD-014: lifted from :app:mcp/AuthTool.kt. Per-handle device-flow state
- * for OneDrive's interactive auth. The provider owns this registry
- * because it owns the OAuthService (and its HttpClient) lifecycle.
- *
- * Lifecycle invariant: every terminal outcome that resolves an existing
- * handle must call [OneDriveDeviceFlowRegistry.remove] and close the
- * resulting state's oauthService. The terminal arms are:
- *   - completeInteractiveAuth → Success
- *   - completeInteractiveAuth → Failure(expired)         (handle expired before poll)
- *   - completeInteractiveAuth → Failure(poll-exception)  (JSON parse / unexpected error)
- *   - completeInteractiveAuth → Failure(save-failed)     (saveToken threw)
- *   - completeInteractiveAuth → Failure(poll-Failed)     (DevicePollOutcome.Failed)
- *   - cancelInteractiveAuth                              (caller abandoned the flow)
- * Pending leaves the state in place for the next poll. The
- * "unknown-handle" Failure path returns without remove/close because no
- * state was ever registered.
+ * Per-handle device-flow state for OneDrive's interactive auth, owned by the provider because it owns the OAuthService
+ * (and its HttpClient). Every terminal outcome of a registered handle (success, any failure, cancel) must
+ * [OneDriveDeviceFlowRegistry.remove] it and close its oauthService; only Pending keeps the state.
  */
 internal data class OneDriveDeviceFlowState(
     val deviceCode: String,
@@ -40,7 +27,6 @@ internal object OneDriveDeviceFlowRegistry {
         return handle
     }
 
-    /** Re-registers a flow under the [handle] it was issued with (rebuilt from [PendingDeviceFlow] in a later process). */
     fun putWithHandle(
         handle: String,
         state: OneDriveDeviceFlowState,
@@ -52,32 +38,27 @@ internal object OneDriveDeviceFlowRegistry {
 
     fun remove(handle: String): OneDriveDeviceFlowState? = states.remove(handle)
 
-    /** UD-014 test-only: lets OneDriveInteractiveAuthContractTest assert
-     *  the registry-is-empty-after-each-terminal-outcome invariant. */
+    /** Test only: asserts that no state stays behind after a terminal outcome. */
     internal fun sizeForTest(): Int = states.size
 }
 
 /**
- * The device-code flow as it survives the process that began it: `auth begin` and `auth complete` of the
- * CLI are separate processes, so the registry above cannot carry the flow between them. Kept in the
- * profile folder through [org.krost.unidrive.auth.CredentialStore] (atomic write, owner-only folder and
- * file, like the token itself) and deleted at every terminal outcome. The device code is the secret
- * that redeems the token once the user has approved the sign-in.
+ * The device-code flow across processes (`auth begin` and `auth complete` are separate ones), kept in the profile folder
+ * through [org.krost.unidrive.auth.CredentialStore] (atomic, owner-only) and deleted at every terminal outcome. The device
+ * code is the secret that redeems the token once the user has approved the sign-in.
  */
 @kotlinx.serialization.Serializable
 internal data class PendingDeviceFlow(
     val handle: String,
     val deviceCode: String,
     val expiresAtMillis: Long,
-    // The authority the flow began at. The device code is only valid there, so a later process must poll there even when the
-    // profile's authority has changed since. Null in a file kept before this field: those flows were the personal authority.
+    // The device code is valid only at the authority the flow began at, even if the profile's has changed. Null (an older
+    // file): the personal authority.
     val authEndpoint: String? = null,
-    // The poll interval the flow is at, so a later process keeps a slow_down the server asked for. Null in a file kept
-    // before this field: the RFC's default applies.
+    // Keeps a server's slow_down across processes. Null (an older file): the RFC's default.
     val intervalSeconds: Long? = null,
-    // The app registration the flow began at. The device code was issued to that client, so a later process must poll
-    // with the same id even when the profile's registration has changed since. Null in a file kept before this field:
-    // those flows were the default registration.
+    // The code was issued to this app registration, so poll with it. Null (an older file): the default registration.
+
     val applicationId: String? = null,
 )
 

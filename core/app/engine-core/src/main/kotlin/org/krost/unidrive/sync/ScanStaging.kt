@@ -12,19 +12,16 @@ import java.time.Instant
 
 /**
  * The staged rows of a resumable scan and its checkpoint, in a file of their own next to `state.db`
- * ([StateDatabase.SCAN_STAGING_FILE_NAME]), with a connection and a lock of their own.
+ * ([StateDatabase.SCAN_STAGING_FILE_NAME]) with its own connection and lock: a whole drive's listing is then written and
+ * read without holding the database's monitor, and leaves no free pages in the main file.
  *
- * In the main file the staging was the whole listing of a large drive written and read again under the database's
- * monitor: every page, the load on resume and the clear at the end held it while each reader of the sync state waited,
- * and its pages stayed behind as free space (131 MB of a 434 MB file). Here none of that touches the main file.
+ * The checkpoint (`scan_meta`) lives here too, so a page and its marker commit together. The delta cursor and
+ * `last_full_scan` do not commit with them and can move while a checkpoint is left here, which
+ * [StateDatabase.getActiveScan] checks for.
  *
- * The checkpoint lives in this file too (`scan_meta`, under the keys the main file's `sync_state` used), so a page and
- * the marker that stands for it commit together. What is in the main file does not commit with it: the delta cursor and
- * `last_full_scan` can move while a checkpoint is left here, which [StateDatabase.getActiveScan] checks for.
- *
- * The data can be thrown away (a scan that finds no checkpoint starts again), so the file runs in WAL with
- * `synchronous=NORMAL`. Opened at its first use: most handles on `state.db` (the CLI commands) never touch a scan. A
- * read-only handle reads the file if there is one and finds no scan otherwise. [file] null: in memory.
+ * The data can be thrown away (a scan without a checkpoint starts again), so the file runs in WAL with
+ * `synchronous=NORMAL`. Opened at first use: most `state.db` handles never touch a scan. A read-only handle reads the
+ * file if there is one. [file] null: in memory.
  */
 @Suppress("TooManyFunctions") // the one connection of the staging file: every statement goes through its lock
 internal class ScanStaging(
@@ -41,9 +38,8 @@ internal class ScanStaging(
     internal var commitHook: (() -> Unit)? = null
 
     /**
-     * Opens the file now, when it is not open. The open can pause between its tries (see [openWritableRetrying]); a
-     * caller that is about to hold the database's monitor for a [clearAll] calls this first, so that the pauses run
-     * without it.
+     * Opens the file now. The open can pause between its tries ([openWritableRetrying]), so a caller about to hold the
+     * database's monitor for a [clearAll] calls this first.
      */
     fun warmUp() {
         connection()
@@ -70,10 +66,9 @@ internal class ScanStaging(
         return c
     }
 
-    // The first opens right after a process died with the file open fail on Windows (SQLITE_IOERR_TRUNCATE while SQLite
-    // recovers the WAL, until the dead process's mapping of the -shm file is gone; seen with a halted test writer, an
-    // open some 10 ms later failed as well and one a second later did not). A few tries a little apart; after that the
-    // file is given up: its content only spares a scan, which starts again.
+    // On Windows the first opens after a process died with the file open fail (SQLITE_IOERR_TRUNCATE until the dead
+    // process's mapping of the -shm file is gone; seen: an open some 10 ms later failed too, one a second later did not).
+    // After a few tries the file is given up: its content only spares a scan.
     private fun openWritableRetrying(): Connection {
         var last: java.sql.SQLException? = null
         for (pause in OPEN_RETRY_PAUSES_MS) {
@@ -104,10 +99,9 @@ internal class ScanStaging(
         return c
     }
 
-    // The listing of the drive is the current user's only, like state.db. The open has created the file, and the schema
-    // statements (the first transaction) the WAL and its index; a checkpoint only truncates the WAL, and the next open
-    // after the last close recreates them, so here is where they all exist. Best effort through the connector (none
-    // on Android); the profile folder is restricted at engine start already.
+    // The listing is the current user's only, like state.db. Here the file, the WAL and its index all exist (a checkpoint
+    // only truncates the WAL, and the next open recreates them). Best effort through the connector (none on Android); the
+    // profile folder is restricted at engine start.
     private fun restrictFiles() {
         val f = file ?: return
         SqliteConnections.restrictSidecars(connector, f, includeMainFile = true, log = log)
@@ -180,12 +174,9 @@ internal class ScanStaging(
     }
 
     /**
-     * The BEGIN of a staging transaction, with state.db's `openTransaction` repair (gkrost/unidrive-cli#1034): the
-     * busy BEGIN is retried a bounded number of times ([retryOnSqliteBusy] — the file is single-writer among
-     * unidrive processes under the profile ProcessLock, but a foreign handle on Windows can still answer busy), and
-     * a failed BEGIN puts the autoCommit flag back. sqlite-jdbc flips the flag before it runs BEGIN, so a flag left
-     * false would make every later staging transaction of this connection run statement by statement, rollbacks
-     * undoing nothing.
+     * The BEGIN of a staging transaction: a busy BEGIN is retried ([retryOnSqliteBusy]; a foreign handle on Windows can
+     * answer busy), and a failed one puts autoCommit back. sqlite-jdbc flips the flag before it runs BEGIN, so a flag
+     * left false would make every later transaction run statement by statement, with rollbacks undoing nothing.
      */
     private fun openStagingTransaction(c: Connection) {
         retryOnSqliteBusy {
@@ -249,10 +240,9 @@ internal class ScanStaging(
     }
 
     /**
-     * Starts the checkpoint of [scanId]. With no checkpoint, every staged row is one no one reads again: a scan cleared
-     * in chunks that stopped half-way, or one whose checkpoint a later scan replaced. Left in place, they would also make
-     * every later clear take the chunked path. A current checkpoint's scan may still be running, so its rows stay; they
-     * go at the next begin that finds no checkpoint.
+     * Starts the checkpoint of [scanId]. With no checkpoint, the staged rows are dead (a chunked clear that stopped
+     * half-way, or a replaced checkpoint) and go; left in place they would also force every later clear onto the chunked
+     * path. A current checkpoint's scan may still be running, so its rows stay until a begin that finds none.
      */
     fun begin(
         scanId: String,
@@ -264,8 +254,7 @@ internal class ScanStaging(
             }
             setMeta(c, StateDatabase.SCAN_IN_PROGRESS_ID, scanId)
             setMeta(c, StateDatabase.SCAN_IN_PROGRESS_STARTED_AT, Instant.now().toString())
-            // A scan that replaces a checkpoint has made no progress yet: the replaced scan's last-page stamp would
-            // be older than this start, and getActiveScan would judge the new scan by it.
+            // Without this the replaced scan's older last-page stamp would judge the new scan stale.
             clearMeta(c, StateDatabase.SCAN_IN_PROGRESS_LAST_PROGRESS_AT)
             if (initialMarker != null) {
                 setMeta(c, StateDatabase.SCAN_IN_PROGRESS_MARKER, initialMarker)
@@ -273,14 +262,13 @@ internal class ScanStaging(
                 clearMeta(c, StateDatabase.SCAN_IN_PROGRESS_MARKER)
             }
         }
-        // The rows of a scan that died (crash, kill) went just now, when it left no checkpoint: its space goes with them.
+        // A dead scan's rows went just now: its space goes with them.
         reclaimSpace()
     }
 
     /**
-     * The rows of one page and the marker after it, in one transaction; the page also refreshes the checkpoint's
-     * last-progress stamp, the instant [StateDatabase.getActiveScan] measures its staleness from, so a scan that
-     * keeps paging on a large account is never judged stale by the age of its start.
+     * The rows of one page and the marker after it, in one transaction, with the last-progress stamp that
+     * [StateDatabase.getActiveScan] measures staleness from, so a scan that keeps paging is never judged stale.
      */
     fun persistPage(
         scanId: String,
@@ -325,10 +313,9 @@ internal class ScanStaging(
     }
 
     /**
-     * Up to [limit] staged rows of [scanId] (all reconciled states) whose id sorts after [afterId], in id order: the
-     * rows [load] returns, read a page at a time, so that a reader never holds the whole scan. The last id of a page is
-     * the [afterId] of the next; a page shorter than [limit] is the last. With [upToRowid] only the rows stored at or
-     * before that [highWater] mark: a row staged later (a new id) is left out, and so is no row that was there.
+     * Up to [limit] staged rows of [scanId] (all reconciled states) whose id sorts after [afterId], in id order, so a
+     * reader never holds the whole scan; a page shorter than [limit] is the last. With [upToRowid] only rows stored at or
+     * before that [highWater] mark: a row staged later is left out, none that was there.
      */
     @Synchronized
     fun loadPage(
@@ -352,8 +339,8 @@ internal class ScanStaging(
     }
 
     /**
-     * The mark the rows stored so far are at or below (the largest rowid; 0 for an empty staging). A row staged again keeps
-     * its rowid (see the upsert), a row staged for the first time gets a larger one.
+     * The largest rowid stored so far, 0 for an empty staging. A row staged again keeps its rowid (see the upsert), a
+     * new one gets a larger one.
      */
     @Synchronized
     fun highWater(): Long {
@@ -376,7 +363,7 @@ internal class ScanStaging(
                 CloudItem(
                     id = getString("remote_id"),
                     name = name,
-                    // Placeholder path: the provider rewrites it once it has the full folder graph.
+                    // Placeholder path: the provider rewrites it once it has the folder graph.
                     path = "/$name",
                     size = getLong("size"),
                     isFolder = getInt("is_folder") == 1,
@@ -407,14 +394,13 @@ internal class ScanStaging(
     }
 
     /**
-     * Drops the staged rows of [scanId] and its checkpoint if that scan is still current. Not synchronized as a whole,
-     * so the lock is free between the steps:
-     * - When the table holds only this scan's rows, which is the normal case, one DELETE without a WHERE clause empties
-     *   it (SQLite frees the pages instead of removing the rows), together with the checkpoint in one transaction.
-     * - Otherwise this scan's checkpoint goes first, if still current (a crash after it leaves staged rows that no
-     *   checkpoint points to, which is harmless; the reverse order would resume a scan from its marker without the rows
-     *   that marker stands for), and then the rows of this scan go in chunks of [chunkRows], one transaction each, with
-     *   [gap] run between them.
+     * Drops the staged rows of [scanId] and its checkpoint if that scan is still current. Not synchronized as a whole, so
+     * the lock is free between the steps:
+     * - When the table holds only this scan's rows (the normal case), one DELETE without WHERE empties it, together with
+     *   the checkpoint in one transaction.
+     * - Otherwise this scan's checkpoint goes first (a crash then leaves rows no checkpoint points to, which is
+     *   harmless; the reverse order would resume from a marker without its rows), then the rows in chunks of
+     *   [chunkRows], one transaction each, with [gap] between them.
      */
     fun clear(
         scanId: String,
@@ -426,8 +412,7 @@ internal class ScanStaging(
             transaction { c ->
                 val onlyThisScan = holdsOnly(c, scanId)
                 if (onlyThisScan) c.createStatement().use { it.executeUpdate("DELETE FROM scan_staging") }
-                // Another scan may have replaced this checkpoint while the caller was clearing an older one.
-                // Its staged rows and marker must remain a resumable pair.
+                // Another scan may have replaced this checkpoint meanwhile: its rows and marker must stay a pair.
                 if (meta(StateDatabase.SCAN_IN_PROGRESS_ID) == scanId) {
                     for (key in StateDatabase.SCAN_CHECKPOINT_KEYS) clearMeta(c, key)
                 }
@@ -458,8 +443,8 @@ internal class ScanStaging(
     }
 
     /**
-     * Every staged row and the checkpoint, in one transaction. [reclaim] false leaves the rewrite to the caller: one that
-     * holds the main database's monitor (#531) calls [reclaimSpace] once it let go, so no disk sync runs under it.
+     * Every staged row and the checkpoint, in one transaction. [reclaim] false leaves the rewrite to a caller that holds
+     * the main database's monitor: it calls [reclaimSpace] once it let go, so no disk sync runs under it.
      */
     fun clearAll(reclaim: Boolean = true) {
         if (connection() == null) return
@@ -477,14 +462,10 @@ internal class ScanStaging(
     internal var rewriteRoom = RewriteRoom()
 
     /**
-     * Rewrites the file (`VACUUM`) when at least [MIN_RECLAIM_BYTES] of it are free pages and they are more than a quarter
-     * of all pages. The staging is scratch for one listing: a scan that ends leaves its pages on the free list, and the
-     * file keeps the size of the largest listing for ever (251 MB on a profile whose account was emptied, gkrost/unidrive-cli#863).
-     * Called where rows go (a scan's end, [clearAll], the discard of a dead scan's rows), so a crashed or killed scan is
-     * reclaimed by the next scan's [begin]. Skipped when the disk has too little space for the rewrite ([RewriteRoom]: the
-     * folder and SQLite's temp directory) or when that cannot be told. Best effort: nothing it meets fails the scan around
-     * it; a failed rewrite (a reader holds the file, a space read fails) leaves the file as it was. Returns whether the
-     * file was rewritten.
+     * Rewrites the file (`VACUUM`) when at least [MIN_RECLAIM_BYTES] of it are free pages and more than a quarter of all
+     * pages, or it would keep the size of the largest listing for ever. Called where rows go (a scan's end, [clearAll],
+     * [begin] over a dead scan). Skipped when the disk has too little space for the rewrite ([RewriteRoom]) or that
+     * cannot be told. Best effort: a failure leaves the file as it was. Returns whether it was rewritten.
      */
     @Synchronized
     internal fun reclaimSpace(): Boolean {
@@ -525,7 +506,7 @@ internal class ScanStaging(
         }
     }
 
-    // A file that is gone (the WAL a checkpoint just removed) or cannot be read counts as empty.
+    // A file that is gone (a WAL the checkpoint removed) or cannot be read counts as empty.
     private fun sizeOrZero(f: Path): Long = runCatching { if (Files.exists(f)) Files.size(f) else 0L }.getOrDefault(0L)
 
     // Whether scan_staging holds no row of another scan: min and max of the key's leading column are two seeks.
@@ -587,8 +568,8 @@ internal class ScanStaging(
 
         private const val GET_META_SQL = "SELECT value FROM scan_meta WHERE key = ?"
         private const val SET_META_SQL = "INSERT OR REPLACE INTO scan_meta (key, value) VALUES (?, ?)"
-        // An upsert that updates in place, not INSERT OR REPLACE: a row staged again keeps its rowid, which is what keeps
-        // it inside the high-water mark of the resumed rows ([highWater]). A replaced row starts unreconciled, as a new one.
+        // An update in place, not INSERT OR REPLACE: a row staged again keeps its rowid, which keeps it inside the
+        // high-water mark of the resumed rows ([highWater]). A replaced row starts unreconciled.
         private const val UPSERT_STAGED_ITEM_SQL =
             "INSERT INTO scan_staging " +
                 "(scan_id, remote_id, parent_uuid, plain_name, is_folder, size, modified, remote_hash, remote_version) " +

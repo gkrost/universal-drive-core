@@ -7,14 +7,13 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 /**
- * gkrost/unidrive-cli#746 finding 7: how many by-id asks one `hydration.locate` keeps in flight. One after another, the
- * [HydrationIpcHandler.LOCATE_MAX_IDS] ids one request may carry took that many provider round trips end to end.
+ * By-id asks one `hydration.locate` keeps in flight: one after another, [HydrationIpcHandler.LOCATE_MAX_IDS] ids took
+ * as many round trips end to end.
  */
 internal const val LOCATE_PARALLELISM = 8
 
 /**
- * [transform] of every element with at most [parallelism] running at once, the results in this list's order. The first
- * failure cancels the transforms still running and is thrown (all or nothing, as the sequential map was).
+ * [transform] of every element, at most [parallelism] at once, results in order. The first failure cancels the rest.
  */
 internal suspend fun <T, R> List<T>.mapBounded(
     parallelism: Int,

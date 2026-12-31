@@ -9,38 +9,29 @@ import java.nio.file.Path
 
 data class InternxtConfig(
     val tokenPath: Path = defaultTokenPath("internxt"),
-    // The default is read when the config is built: `main` announces the build's version before the first provider.
-    // INTERNXT_CLIENT_VERSION is an escape hatch for a gateway that rejects the real version string; the client name
-    // is fixed and no desktop-client header exists (gkrost/unidrive-cli#1241).
+    // Read when the config is built: `main` announces the build's version first. INTERNXT_CLIENT_VERSION is for a gateway
+    // that rejects the real version string; the client name is fixed and no desktop-client header exists.
     val clientVersion: String = clientVersionFrom(System.getenv("INTERNXT_CLIENT_VERSION")),
     val notificationsUrl: String = System.getenv("INTERNXT_NOTIFICATIONS_URL") ?: NOTIFICATIONS_URL,
-    // Issue #22: INTERNXT_API_URL points the Drive API at a local fault proxy for the live checks.
-    // Loopback http only (see [resolveApiBaseUrl]); unset the process runs against the constant as before.
+    // INTERNXT_API_URL points the Drive API at a local fault proxy for live checks; loopback http only.
     val apiBaseUrl: String = resolveApiBaseUrl(System.getenv("INTERNXT_API_URL")),
-    // The same seam for the bridge (shard sessions, file info, upload finish): INTERNXT_BRIDGE_URL, loopback http
-    // only (see [resolveBridgeBaseUrl]); unset the process runs against the constant as before.
+    // The same for the bridge (shard sessions, file info, finish): INTERNXT_BRIDGE_URL.
     val bridgeBaseUrl: String = resolveBridgeBaseUrl(System.getenv("INTERNXT_BRIDGE_URL")),
     val keepOverwritten: Boolean = false,
-    // The content is AES-CTR with no MAC: the shard hash the bridge recorded is the only integrity check. A download
-    // whose recorded hash is in no shape this client can check (blank, another length, not hex) is refused unless this
-    // is set, per profile (`allow_unverified_shard_hash = true`); it is then read without the check and a WARN says so.
+    // AES-CTR has no MAC, so the recorded shard hash is the only integrity check: a hash in a shape this client cannot
+    // check is refused unless `allow_unverified_shard_hash` is set, then read unchecked with a WARN.
     val allowUnverifiedShardHash: Boolean = false,
-    // `internxt_strict_names = true`, per profile: a create, upload, move or rename to a name the official Internxt clients
-    // would not accept ([InternxtNameRules]) is refused before any request, with the reason `name_incompatible: <rule>`.
+    // `internxt_strict_names`: a name the official clients would not accept ([InternxtNameRules]) is refused before any
+    // request, with `name_incompatible: <rule>`.
     val strictNames: Boolean = false,
-    // archive#578: the multipart upload policy, per profile. Files whose ciphertext is at or
-    // below [uploadCutoffMb] keep the single PUT; above it they go out in
-    // [uploadChunkMb] parts, [uploadConcurrency] at a time. Validated by the factory.
+    // Files with ciphertext up to [uploadCutoffMb] use one PUT, above it [uploadChunkMb] parts, [uploadConcurrency] at a
+    // time. Validated by the factory.
     val uploadConcurrency: Int = DEFAULT_UPLOAD_CONCURRENCY,
     val uploadChunkMb: Int = DEFAULT_UPLOAD_CHUNK_MB,
     val uploadCutoffMb: Int = DEFAULT_UPLOAD_CUTOFF_MB,
-    // The socket.io wake-signal client is OFF unless INTERNXT_NOTIFICATIONS=on (also 1 / true) opts in:
-    // sync relies on the adaptive poll alone and the notifications host is never contacted.
+    // The socket.io client is off unless INTERNXT_NOTIFICATIONS is on/1/true: sync polls and never contacts the host.
     val notificationsEnabled: Boolean = parseNotificationsEnabled(System.getenv("INTERNXT_NOTIFICATIONS")),
-    /**
-     * The current host's native credential store is the secure default for every auth entrypoint, under the vault-key
-     * seal of gkrost/unidrive-cli#797 (a no-op until the vault turns sealing on).
-     */
+    /** The platform credential store under the vault-key seal (a no-op until the vault turns sealing on). */
     val credentialProtector: CredentialProtector? = internxtCredentialProtector(),
 ) {
     companion object {
@@ -48,20 +39,16 @@ data class InternxtConfig(
 
         internal fun parseNotificationsEnabled(raw: String?): Boolean = raw?.trim()?.lowercase() in setOf("on", "1", "true")
 
-        /**
-         * The API base URL of this process: [API_BASE_URL], or the `INTERNXT_API_URL` test seam's URL when that is
-         * set and of the only accepted form (plain http on a loopback host). Any other value fails fast here, where
-         * the provider is built, instead of sending live traffic somewhere it was not meant to go.
-         */
+        /** The `INTERNXT_API_URL` seam or [API_BASE_URL]; a value that is not loopback http fails fast. */
         internal fun resolveApiBaseUrl(raw: String?): String =
             raw?.trim()?.takeIf { it.isNotEmpty() }?.let { validatedSeamUri(it, "INTERNXT_API_URL").toString() } ?: API_BASE_URL
 
-        /** The bridge base URL of this process: [BRIDGE_BASE_URL], or the `INTERNXT_BRIDGE_URL` seam's URL, validated like the API seam. */
+        /** The same for the bridge. */
         internal fun resolveBridgeBaseUrl(raw: String?): String =
             raw?.trim()?.takeIf { it.isNotEmpty() }?.let { validatedSeamUri(it, "INTERNXT_BRIDGE_URL").toString().trimEnd('/') }
                 ?: BRIDGE_BASE_URL
 
-        /** The loopback host the seam names (its ipv6 brackets stripped), or null when the seam is unset. */
+        /** The loopback host the seam names (brackets stripped), null when unset. */
         internal fun seamLoopbackHost(raw: String?): String? = seamLoopbackHost(raw, "INTERNXT_API_URL")
 
         /** The same for the bridge seam. */
@@ -89,9 +76,8 @@ data class InternxtConfig(
         const val CLIENT_VERSION = "0.0.1"
         const val NOTIFICATIONS_URL = "https://notifications.internxt.com"
 
-        // archive#578 defaults and bounds (the issue's item 3): concurrency 1 = today's single
-        // stream, 16 = the upper bound; 5 MB is the smallest part the bridge accepts;
-        // the cutoff default keeps files at or below 100 MB on the single PUT.
+        // Concurrency 1 is a single stream; 5 MB is the smallest part the bridge accepts; files up to 100 MB by default
+        // go in one PUT.
         const val DEFAULT_UPLOAD_CONCURRENCY: Int = 4
         const val MAX_UPLOAD_CONCURRENCY: Int = 16
         const val DEFAULT_UPLOAD_CHUNK_MB: Int = 32
@@ -106,22 +92,16 @@ data class InternxtConfig(
         // Used in password hashing during auth. Override via env var for custom deployments.
         val CRYPTO_KEY: String = System.getenv("INTERNXT_CRYPTO_KEY") ?: "6KYQBP847D4ATSFA"
 
-        /** Default page size for /files and /folders pagination (no public maximum documented). */
+        /** No public maximum is documented. */
         const val LISTING_PAGE_SIZE: Int = 999
 
-        /**
-         * Page size of the cursor listing of one folder (`GET /folders/v2/content/{uuid}/files|folders`): the
-         * server validates `limit` as 50..1000 there (archive#647), so 1000 is the largest the endpoint takes.
-         */
+        /** `GET /folders/v2/content/{uuid}/...`: the server validates `limit` as 50..1000. */
         const val FOLDER_CONTENT_CURSOR_PAGE_SIZE: Int = 1000
 
-        /**
-         * Page size of the deprecated offset listing of one folder (`GET /folders/content/{uuid}/files|folders`):
-         * the server validates `limit` as REQUIRED 1..50 there (archive#647); 999 answers 400.
-         */
+        /** The deprecated offset endpoint requires `limit` 1..50; 999 answers 400. */
         const val FOLDER_CONTENT_OFFSET_PAGE_SIZE: Int = 50
 
-        /** Page size of `GET /sharings/folders` and `/sharings/files` (`page` is 0-based; 50 is the server's default). */
+        /** `GET /sharings/...`: `page` is 0-based, 50 the server's default. */
         const val SHARINGS_PAGE_SIZE: Int = 50
 
         const val RESUME_TTL_MS: Long = 7L * 24L * 60L * 60L * 1000L
@@ -129,21 +109,18 @@ data class InternxtConfig(
         const val URL_TTL_MS: Long = 10L * 60L * 1000L
 
         /**
-         * The tombstone GC (the inline pass at the top of each upload) skips sidecars younger
-         * than this, counted from the sidecar file's mtime — the only age an unparseable
-         * sidecar has. A sidecar being rewritten this moment can briefly fail to read or
-         * parse, and the pass must not take that moment as proof of garbage; a malformed
-         * sidecar older than the grace period is still discarded.
+         * The tombstone GC skips sidecars with a younger file mtime (the only age an unparseable one has): one being
+         * rewritten can briefly fail to read or parse, which is no proof of garbage.
          */
         const val TOMBSTONE_GC_GRACE_MS: Long = 10L * 60L * 1000L
 
-        /** Minimum gap between two tombstone sweeps (gkrost/unidrive-cli#1079); the first upload after start sweeps. */
+        /** Minimum gap between two tombstone sweeps; the first upload after start sweeps. */
         const val TOMBSTONE_GC_INTERVAL_MS: Long = 10L * 60L * 1000L
 
-        /** Page size of the cursor listings `/files/sync` and `/folders/sync`; 1000 is the most they take. */
+        /** `/files/sync` and `/folders/sync`; 1000 is the most they take. */
         const val SYNC_PAGE_SIZE: Int = 1000
     }
 }
 
-/** The protector of the mnemonic file (credentials.json): the platform one under the vault-key seal (#797). */
+/** The protector of credentials.json, which holds the mnemonic: the platform one under the vault-key seal. */
 fun internxtCredentialProtector(): CredentialProtector = KeyedCredentialProtector(CredentialProtectors.internxtPlatform())

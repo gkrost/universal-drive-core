@@ -5,14 +5,10 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * One subscribed connection's queue (see [HydrationIpcHandler]). [wake] (conflated) tells the writer coroutine that the queue
- * is not empty; closing it ends the writer once it has drained the queue. The capacity is [liveCapacity] plus the replay it
- * started with, so a replay is never cut by the live queue's bound. [isTerminal] marks an element that is not dropped while
- * another can be; [seqOf] is its dispatch number, ascending in offer order.
- *
- * gkrost/unidrive-cli#746 finding 9: terminal and other elements wait in two deques, each in offer order, so an offer over
- * capacity drops the oldest droppable element in O(1) instead of scanning past every kept outcome (up to [terminalHardCap])
- * under the fan-out lock; [poll] takes the lower dispatch number of the two heads.
+ * One subscribed connection's queue. [wake] (conflated) signals the writer; closing it ends the writer once drained.
+ * The capacity is [liveCapacity] plus the initial replay, so a replay is never cut. [isTerminal] elements are not dropped
+ * while others can be; [seqOf] ascends in offer order. Two deques, so dropping the oldest droppable element is O(1)
+ * under the fan-out lock.
  */
 internal class SubscriberQueue<E>(
     replay: List<E>,
@@ -27,12 +23,11 @@ internal class SubscriberQueue<E>(
     val wake = Channel<Unit>(Channel.CONFLATED)
     val dropped = AtomicInteger(0)
 
-    // The replay is room on top of [liveCapacity] only while it is still queued (review of #984): its elements are never cut,
-    // and once they are delivered the live bound is the plain one again.
+    // The replay is extra room only while still queued.
     private val replayTailSeq = replay.lastOrNull()?.let(seqOf) ?: Long.MIN_VALUE
     private var replayPending = replay.size
 
-    /** The dispatch number of the last element [poll] handed out (or the one the subscriber started after): what it has been given. */
+    /** Dispatch number of the last element polled (or the start). */
     @Volatile
     var lastPolledSeq: Long = Long.MIN_VALUE
 
@@ -40,8 +35,8 @@ internal class SubscriberQueue<E>(
     private var pollsAtLastLook = -1L
 
     /**
-     * True when the reader was last given something before [seq] and has not polled since the previous call: it is not reading
-     * while the replay ring approaches [seq] (gkrost/unidrive-cli#845). Under the handler's fan-out lock.
+     * True when nothing before [seq] was polled since the previous call: not reading as the ring nears [seq]. Under the
+     * fan-out lock.
      */
     fun notReadingBefore(seq: Long): Boolean {
         if (lastPolledSeq >= seq) return false
@@ -55,9 +50,8 @@ internal class SubscriberQueue<E>(
     }
 
     /**
-     * Add [element]; when over capacity, drop the oldest element that is not terminal. Returns true when only outcomes are
-     * queued and they exceed the hard cap: the reader is gone for good in all but name, the queue drops nothing more, and the
-     * caller disconnects the subscriber (gkrost/unidrive-cli#845, item #746-9).
+     * Over capacity drops the oldest non-terminal element. True when only outcomes are queued and exceed the hard cap:
+     * the caller disconnects the subscriber.
      */
     fun offer(element: E): Boolean {
         var overHardCap = false
@@ -67,7 +61,7 @@ internal class SubscriberQueue<E>(
                 other.removeFirst()
                 dropped.incrementAndGet()
             }
-            // Whatever else is queued: outcomes are never dropped, so their number is what the cap bounds.
+            // Outcomes are never dropped, so the cap bounds them.
             if (terminal.size > terminalHardCap) overHardCap = true
         }
         wake.trySend(Unit)

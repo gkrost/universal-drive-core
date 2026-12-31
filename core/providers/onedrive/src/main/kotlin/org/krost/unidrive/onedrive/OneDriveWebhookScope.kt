@@ -12,8 +12,8 @@ internal fun grantCoversWebhook(scope: String): Boolean =
 /**
  * After a failed subscription creation: say why when the cause is the grant. A work or school webhook needs
  * Files.Read.All; a profile signed in before the webhook was switched on holds a narrower grant, and only a fresh
- * sign-in (after `logout`; `auth` alone keeps a valid token) asks for the wider one. A personal account, a grant that covers it, or a token without a recorded scope
- * (nothing to compare) stay silent, so the caller's own failure message is the only one.
+ * sign-in (after `logout`; `auth` alone keeps a valid token) asks for the wider one. Silent for a personal account,
+ * a grant that covers it, and a token without a recorded scope.
  */
 internal fun warnIfWebhookScopeMissing(
     config: OneDriveConfig,

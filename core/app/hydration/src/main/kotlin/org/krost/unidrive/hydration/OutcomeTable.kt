@@ -1,10 +1,9 @@
 package org.krost.unidrive.hydration
 
 /**
- * gkrost/unidrive-cli#437: the last outcome of every handle, kept [OUTCOME_TTL_MS] (at most [OUTCOME_CAP]) in memory. It is fed at the
- * single fan-out site (HydrationIpcHandler's event collector), so it does not depend on a subscriber being connected: a client that
- * reconnects asks `hydration.handle_status` instead of listing rows to guess whether its transfer ended. The table does not survive a
- * daemon restart; the upload does, and its replay reports under the client's handle id ([HydrationImpl.replayPendingUploads]).
+ * The last outcome of every handle, in memory for [OUTCOME_TTL_MS] (at most [OUTCOME_CAP]), fed at the fan-out so it
+ * needs no subscriber: a reconnecting client asks `hydration.handle_status`. Lost on restart; the upload's replay
+ * reports under the client's handle id ([HydrationImpl.replayPendingUploads]).
  */
 internal class OutcomeTable(private val nowMs: () -> Long) {
     private class Outcome(val atMs: Long, val line: String)

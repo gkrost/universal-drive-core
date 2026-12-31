@@ -1,6 +1,6 @@
 package org.krost.unidrive.hydration
 
-// gkrost/unidrive-cli#445: what `"create_parents":true` on create and rename found above the new path, after making what was missing.
+// What `"create_parents":true` found above the new path, after making what was missing.
 internal sealed class ParentsAbove {
     /** The folder is there (it was, or it was made). */
     data object Ready : ParentsAbove()

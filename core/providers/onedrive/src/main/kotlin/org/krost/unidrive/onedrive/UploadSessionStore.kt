@@ -6,17 +6,12 @@ import java.nio.file.Path
 import java.time.Instant
 
 /**
- * Persists OneDrive upload session URLs to disk so that large-file uploads can
- * be resumed across process restarts.
+ * OneDrive upload session URLs on disk, so large uploads resume across process restarts: a JSON map of remote path to
+ * [StoredSession] in the profile folder, on the shared [ResumeSessionStore] (atomic write, no write at construction).
  *
- * File: [ResumeSessionStore.FILE_NAME] in [storeDir] (the profile folder)
- * Format: JSON object mapping remote path → [StoredSession].
- *
- * Expired entries (past [StoredSession.expiresAt]) are discarded on read and dropped with the next write.
- * A missing or corrupt file is an empty store — and a corrupt file is moved aside with its bytes and one
- * WARN, never silently overwritten (#219). Any individual entry that fails to decode (e.g. written by an
- * older format that lacked the local-file identity fields) is treated as absent rather than crashing.
- * The file layer is the shared [ResumeSessionStore]: an atomic write, no write at construction.
+ * Expired entries (past [StoredSession.expiresAt]) are discarded on read and dropped with the next write. A missing or
+ * corrupt file is an empty store; a corrupt one is moved aside with one WARN, never silently overwritten. An entry that
+ * fails to decode (an older format) counts as absent.
  */
 class UploadSessionStore(
     storeDir: Path,
@@ -28,18 +23,15 @@ class UploadSessionStore(
         val localSize: Long,
         val localMtimeMillis: Long,
         val ifMatchETag: String? = null,
-        // The conflict behaviour the session was created with (archive#1175: it stays the file's behaviour for the whole upload);
-        // null for an entry written before it was recorded.
+        // The behaviour the session was created with stays the file's for the whole upload; null in older entries.
         val conflictBehavior: String? = null,
     )
 
     private val store = ResumeSessionStore(storeDir, StoredSession.serializer())
 
-    /** Returns a valid (non-expired) upload URL for [remotePath], or null if none. */
     @Synchronized
     fun get(remotePath: String): String? = getSession(remotePath)?.uploadUrl
 
-    /** Returns the full valid (non-expired) session for [remotePath], or null if none. */
     @Synchronized
     fun getSession(remotePath: String): StoredSession? {
         val session = store.load()[remotePath] ?: return null
@@ -51,10 +43,8 @@ class UploadSessionStore(
     }
 
     /**
-     * Persist [uploadUrl] for [remotePath] with [expiresAt] as the expiry instant,
-     * bound to the local file's identity ([localSize] bytes, [localMtimeMillis] epoch millis),
-     * the optional [ifMatchETag] the session was created under (null = no guard) and the [conflictBehavior] it was
-     * created with.
+     * Binds [uploadUrl] to the local file's identity ([localSize], [localMtimeMillis]), the [ifMatchETag] it was created
+     * under (null = no guard) and its [conflictBehavior].
      */
     @Synchronized
     fun put(
@@ -69,7 +59,7 @@ class UploadSessionStore(
         put(remotePath, StoredSession(uploadUrl, expiresAt.toString(), localSize, localMtimeMillis, ifMatchETag, conflictBehavior))
     }
 
-    /** Persist [session] for [remotePath], replacing what was stored. The expired entries of the other paths go with the write. */
+    /** Replaces what was stored for [remotePath]; expired entries of other paths go with the write. */
     @Synchronized
     fun put(
         remotePath: String,
@@ -81,14 +71,13 @@ class UploadSessionStore(
         store.replace(map)
     }
 
-    /** Remove the stored session for [remotePath] (call on success or permanent failure). */
+    /** Call on success or permanent failure. */
     @Synchronized
     fun delete(remotePath: String) {
         val map = store.load().toMutableMap()
         if (map.remove(remotePath) != null) store.replace(map)
     }
 
-    /** Remove all sessions whose expiry is in the past. */
     @Synchronized
     fun pruneExpired() {
         val now = Instant.now()

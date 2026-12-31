@@ -6,11 +6,10 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * gkrost/universal-drive-core#1385: the delete of a never-uploaded row first has the provider remove what the given-up upload of
- * the new file left in the cloud (a OneDrive session and the empty item it reserved, [org.krost.unidrive.CloudProvider.abandonNewUpload]),
- * because the row is its only record. A failure keeps the row: the unlink answers failed, with a warning naming the path, and the
- * next delete asks again. That is bounded: after [MAX_TRIES] failed deletes of the same path in a row, the delete goes on with a
- * warning that the cloud may keep an empty item there, so a cloud that keeps failing never makes the local file undeletable.
+ * The delete of a never-uploaded row first has the provider remove what the given-up upload left (a OneDrive session and
+ * its empty item, [org.krost.unidrive.CloudProvider.abandonNewUpload]), since the row is its only record. A failure
+ * keeps the row and fails the unlink; after [MAX_TRIES] in a row the delete goes on with a warning, so a failing cloud
+ * never makes the file undeletable.
  */
 internal class UploadAbandons(
     private val abandon: suspend (String) -> Unit,

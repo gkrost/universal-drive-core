@@ -18,10 +18,9 @@ internal object OneDriveServerNames {
     private const val DIGEST_BYTES = 4
 
     /**
-     * The server name for [name]: its base, `~ud` plus eight hex digits of the SHA-256 of its NFC form,
-     * then its extension (`name.txt` becomes `name~ud3f9a1c2.txt`). A function of the name alone, so a retry, a
-     * second run or a lost mapping lands on the same name, and distinct names get distinct discriminators.
-     * The base is cut when the result would pass the 255 character limit.
+     * The server name for [name]: `~ud` plus eight hex digits of the SHA-256 of its NFC form, before the extension
+     * (`name.txt` becomes `name~ud3f9a1c2.txt`). A function of the name alone, so a retry, a second run or a lost mapping
+     * lands on the same name. The base is cut to keep the 255 character limit.
      */
     fun disambiguate(name: String): String {
         val nfc = Normalizer.normalize(name, Normalizer.Form.NFC)

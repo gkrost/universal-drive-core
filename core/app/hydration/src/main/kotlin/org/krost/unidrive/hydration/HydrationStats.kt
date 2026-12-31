@@ -19,62 +19,48 @@ import org.slf4j.LoggerFactory
 private val log = LoggerFactory.getLogger("org.krost.unidrive.hydration.HydrationStats")
 
 /**
- * gkrost/unidrive-cli#606: the write half of the `hydration_stats` table (the columns' semantics are the store's,
- * see [org.krost.unidrive.sync.recordHydrationPlacement]). Placements are recorded at once — one write per
- * placement, and a placement is the download it rode in on. The access times are only accumulated in memory: the
- * named risk of the issue is write amplification on reads, so the pending map is drained to one database write
- * per [flushIntervalMs], at the minute precision the times are kept at, by a sweep that starts with the first
- * access and stops with the scope it was given (the daemon's upload scope, so a stop cancels and joins it before
- * state.db closes). At most one window of access times is lost to a stop; the table itself survives the daemon.
- *
- * The aggregate for the `cache` member of `daemon.status` is refreshed after every flush, never read on the
- * status path: a status reply must not wait on state.db (the reason `uploadHealthSnapshot` is cached the same
- * way). [flush] is also called directly, by tests and by a caller that wants the pending times on file at once.
+ * The write half of `hydration_stats` (columns: [org.krost.unidrive.sync.recordHydrationPlacement]). Placements are
+ * written at once. Access times are kept in memory and written once per [flushIntervalMs], or reads would amplify into
+ * writes; a stop (the scope is joined before state.db closes) loses at most one window. The `daemon.status` aggregate is
+ * refreshed after each flush, never read on the status path.
  */
 class HydrationStats(
     private val db: StateDatabase,
     private val scope: CoroutineScope,
     private val flushIntervalMs: Long,
 ) {
-    /** The accesses since the last flush: path to the newest epoch ms seen (a merge keeps the newer). */
+    // Path to newest access (epoch ms) since the last flush.
     private val pending = ConcurrentHashMap<String, Long>()
 
     private val loopStarted = AtomicBoolean(false)
 
-    /** The reading [db.hydrationStatsSummary] gave last, null before the first one: what `cacheHealth` reports. */
+    /** Last summary read, null before the first. */
     @Volatile
     internal var summary: HydrationStatsSummary? = null
         private set
 
-    /** How many access batches went to the database so far: the write-amplification guard counts them. */
+    /** Access batches written (tests). */
     @Volatile
     internal var accessBatches = 0
         private set
 
-    /** The kinds a placement names, for the table's `last_type`: the download the placement rode in on. */
+    /** A placement's kind is the table's `last_type`. */
     companion object {
         // The kinds live with the table's semantics (org.krost.unidrive.sync); these keep the mount's names.
         internal const val PLACED_BY_READ = org.krost.unidrive.sync.PLACED_BY_READ // a cold open_read's download
         internal const val PLACED_BY_HYDRATE = org.krost.unidrive.sync.PLACED_BY_HYDRATE // the hydrate verb's download
 
-        /** The production sweep interval: one flush a minute, the precision the access time is kept at. */
+        /** The precision the access time is kept at. */
         const val DEFAULT_FLUSH_MS = ACCESS_TIME_PRECISION_MS
     }
 
-    /**
-     * The path was opened, served or written through the mount: the access time is remembered, and the sweep
-     * starts once. Nothing touches the database here — this runs on every read.
-     */
+    /** Remembers the access; no database work, as this runs on every read. */
     fun access(path: String) {
         pending.merge(path, System.currentTimeMillis()) { kept, arrived -> maxOf(kept, arrived) }
         startSweep()
     }
 
-    /**
-     * The engine placed content at [path] by a download of kind [type]. One small write, as the download itself
-     * was; a failure of the telemetry never fails the read it rode in on — logged, and the next placement writes
-     * its own row (the upsert keeps the row's `first` and raises its `count`).
-     */
+    /** A download placed content at [path]. A telemetry failure never fails the read. */
     @Suppress("TooGenericExceptionCaught") // whatever the write fails on, the read it rode in on must not fail with it
     fun placement(
         path: String,
@@ -90,7 +76,7 @@ class HydrationStats(
         }
     }
 
-    /** Drains the pending accesses into one database write and refreshes the summary. Failures are retried by the next flush. */
+    /** One database write of the pending accesses; failures are retried by the next flush. */
     @Suppress("TooGenericExceptionCaught") // whatever the flush fails on, the next window tries again
     fun flush() {
         val drained = LinkedHashMap<String, Long>()
@@ -105,7 +91,7 @@ class HydrationStats(
                 throw e
             } catch (e: Exception) {
                 log.warn("flushing {} access time(s) failed; they are tried again next flush", drained.size, e)
-                // The times go back in: a lost window is one thing, a silently dropped report another.
+                // Put back, not dropped.
                 drained.forEach { (path, at) -> pending.merge(path, at) { kept, arrived -> maxOf(kept, arrived) } }
             }
         }

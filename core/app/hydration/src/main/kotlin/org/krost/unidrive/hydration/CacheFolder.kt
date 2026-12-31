@@ -6,14 +6,8 @@ import org.slf4j.Logger
 import java.nio.file.Path
 
 /**
- * Whether [candidate], a cache path a client hands back to `hydration.open_write`, names a file strictly inside
- * [cacheDir], the profile's hydration cache folder. Compared on normalised absolute paths and, as far as the path
- * exists, on real paths: a link inside the folder that leads out of it does not count, another spelling of a file
- * inside does (letter case on Windows, a short name, a redundant segment). When [cacheDir] does not exist yet,
- * nothing below it can either, and the spelling decides.
- *
- * The engine's [CachePaths.isInside] is the same algorithm (archive#621, archive#622); this wrapper keeps the hydration-side
- * name so the two containment answers cannot drift apart (archive#626 item 3).
+ * Whether [candidate], handed back to `hydration.open_write`, is strictly inside [cacheDir]: by normalised and, as far
+ * as the path exists, real paths, so a link leading out does not count. The engine's [CachePaths.isInside].
  */
 internal fun isInsideCacheFolder(
     cacheDir: Path,
@@ -21,9 +15,7 @@ internal fun isInsideCacheFolder(
 ): Boolean = CachePaths.isInside(cacheDir, candidate)
 
 /**
- * Logs why [cachePath], a cache path a client handed back to `hydration.open_write`, was refused, and answers the
- * refusal: a cache path outside the profile's hydration cache folder is refused before any state is touched or
- * upload queued.
+ * Logs and answers the refusal of an outside cache path, before any state is touched.
  */
 internal fun refusedOutsideCache(
     path: String,

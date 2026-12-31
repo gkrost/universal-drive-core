@@ -24,11 +24,9 @@ import java.nio.file.Path
 import java.time.Instant
 
 /**
- * [credentialProtector] keeps token.json (and the pending device flow) protected at rest. The default is the host's
- * native store where every host has one (Windows DPAPI, the macOS Keychain); on Linux it is none, the owner-only file
- * (see [CredentialProtectors.atRestDefaultOrNull]). A token file written before is read as it is and rewritten
- * protected the first time it is loaded. Over either sits the vault-key seal (gkrost/unidrive-cli#797,
- * [CredentialProtectors.sealableAtRestDefault]), which changes nothing until `vault seal-credentials on`.
+ * [credentialProtector] keeps token.json and the pending device flow protected at rest: the vault-key seal (inert until
+ * `vault seal-credentials on`) over the host's default (DPAPI, the macOS Keychain, on Linux the Secret Service where one
+ * answers, else the owner-only file). A token file written before is rewritten protected on its first load.
  */
 @Suppress("TooManyFunctions") // the interface's bare + properties overload pairs, and the device flow's own guarded steps; none of them hides another
 open class OneDriveProviderFactory(
@@ -47,12 +45,11 @@ open class OneDriveProviderFactory(
         return try {
             val token = storedToken(profileDir, credentialProtector) ?: return "onedrive (token unreadable)"
             val parts = mutableListOf<String>()
-            // Try to extract email/upn from JWT access token payload
+            // Email or UPN from the access token's JWT payload.
             val email =
                 JwtExtractor.extractClaim(token.accessToken, "preferred_username")
                     ?: JwtExtractor.extractClaim(token.accessToken, "upn")
             if (email != null) parts += email
-            // Token expiry
             val expiresAt = java.time.Instant.ofEpochMilli(token.expiresAt)
             val now = java.time.Instant.now()
             if (now.isAfter(expiresAt)) {
@@ -87,11 +84,9 @@ open class OneDriveProviderFactory(
             userRating = 4.5,
             benchmarkGrade = "A",
             maxConcurrentTransfers = 8,
-            // gkrost/unidrive-cli#392: the same 8 as the Graph client's throttle budget (GraphApiService), stated so the
-            // size-aware download budget does not depend on the default.
+            // The same 8 as the Graph client's throttle budget, stated so the size-aware download budget does not depend on the default.
             maxConcurrentSmallDownloads = 8,
-            // Backwards-compat: existing users have a ~/OneDrive directory.
-            // Title-casing the id would give ~/Onedrive, silently orphaning it.
+            // Existing users have ~/OneDrive; title-casing the id would give ~/Onedrive and orphan it.
             syncRootDirName = "OneDrive",
         )
 
@@ -100,9 +95,9 @@ open class OneDriveProviderFactory(
         tokenPath: Path,
     ): CloudProvider {
         val authEndpoint = properties["authority_url"] ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT
-        // archive#111: the socket.io change channel; absent = on, "false" keeps polling only.
+        // The socket.io change channel: absent = on, "false" keeps polling only.
         val remoteNotifications = properties["remote_notifications"]?.toBooleanStrictOrNull() ?: true
-        // #1247: include_shared is retired; the key is read only to say so, once, and changes nothing.
+        // include_shared is retired: read only to say so, once.
         if (properties["include_shared"] != null && retiredKeyWarned.compareAndSet(false, true)) {
             org.slf4j.LoggerFactory.getLogger(OneDriveProviderFactory::class.java).warn(
                 "include_shared is retired and has no effect: add a shortcut to My files in OneDrive to sync a shared item; " +
@@ -119,7 +114,7 @@ open class OneDriveProviderFactory(
         profileDir: Path,
     ): Boolean = Files.exists(profileDir.resolve("token.json"))
 
-    // gkrost/unidrive-cli#797: a token.json sealed under the vault key keeps the profile locked until vault.unlock.
+    // A token.json sealed under the vault key keeps the profile locked until vault.unlock.
     override fun needsCredentialSeal(profileDir: Path): Boolean = KeyedCredentialProtector.isSealed(profileDir.resolve("token.json"))
 
     override fun migrateCredentialFiles(profileDir: Path) =
@@ -142,9 +137,7 @@ open class OneDriveProviderFactory(
                 token.isExpired ->
                     CredentialHealth.Ok // expired access token with refresh token is normal; authenticate() will refresh
                 token.refreshToken != null ->
-                    // A refresh token makes the credential fine: the ~1 h life of an
-                    // access token is routine and authenticate() renews it. The 24 h
-                    // check below flagged every healthy profile ("[!] ...: 0h").
+                    // A refresh token makes the credential fine: the ~1 h life of an access token is routine.
                     CredentialHealth.Ok
                 else -> {
                     val remaining =
@@ -161,10 +154,10 @@ open class OneDriveProviderFactory(
                 }
             }
         } catch (e: CredentialLockedException) {
-            // Locked (#797): neither signed out nor unparseable; the message names the file and vault.unlock.
+            // Locked: neither signed out nor unparseable; the message names the file and vault.unlock.
             CredentialHealth.Warning(e.message ?: "token.json is sealed; unlock the vault")
         } catch (e: org.krost.unidrive.auth.CredentialBackendUnavailableException) {
-            // #1174: kept in the Secret Service, which cannot be asked now (a locked keyring): waited for, as Internxt's.
+            // The Secret Service cannot be asked now (a locked keyring): waited for.
             CredentialHealth.Missing(e.message ?: "the Secret Service is unavailable", retryable = true)
         } catch (_: Exception) {
             CredentialHealth.Warning("token.json exists but could not be parsed")
@@ -173,10 +166,8 @@ open class OneDriveProviderFactory(
 
     override fun supportsInteractiveAuth(): Boolean = true
 
-    // The profile's authority decides where the sign-in asks Microsoft for a device code (and where the token is
-    // refreshed later): the default is the personal authority, a profile's authority_url moves it to organizations,
-    // common or one tenant. The properties-less overloads keep the personal default for callers that have no
-    // profile properties (the interface default routes the properties-taking calls to them — they must not).
+    // The profile's authority_url decides where the device code is asked for (and the token refreshed): the personal authority
+    // by default. The properties-less overloads keep that default for callers without profile properties.
     override suspend fun beginInteractiveAuth(profileDir: Path): BeginAuthResult = beginInteractiveAuth(profileDir, emptyMap())
 
     override suspend fun beginInteractiveAuth(
@@ -189,8 +180,7 @@ open class OneDriveProviderFactory(
             try {
                 oauth.getDeviceCode()
             } catch (e: Exception) {
-                // No handle issued yet — close the HttpClient here, the
-                // registry-cleanup paths cannot reach it.
+                // No handle issued yet, so the registry cleanup cannot reach this HttpClient.
                 oauth.close()
                 throw e
             }
@@ -205,7 +195,7 @@ open class OneDriveProviderFactory(
             )
         val handle = OneDriveDeviceFlowRegistry.put(state)
         try {
-            // A new flow replaces a pending one, even one sealed under a key this process lacks (#797).
+            // A new flow replaces a pending one, even one sealed under a key this process lacks.
             pendingFlowStore(profileDir).saveReplacingSealed(
                 PendingDeviceFlow(handle, state.deviceCode, state.expiresAtMillis, config.authEndpoint, state.intervalSeconds, config.applicationId),
             )
@@ -216,9 +206,8 @@ open class OneDriveProviderFactory(
             throw e
         }
 
-        // The tenant-wide admin-consent URL beside the code, for a work or school authority: a tenant that leaves user
-        // consent off refuses the sign-in until its admin granted consent once, so the front-end shows the URL to send
-        // to the admin while the user's own wait is still running. Null (and no field) for the personal authority.
+        // A work or school tenant with user consent off refuses the sign-in until its admin consents once, so the front-end
+        // shows the admin-consent URL while the user's own wait is still running.
         val fields =
             linkedMapOf(
                 "verification_uri" to JsonPrimitive(deviceCode.verificationUri),
@@ -231,11 +220,7 @@ open class OneDriveProviderFactory(
 
         return BeginAuthResult.of(
             continuationHandle = handle,
-            // UD-375: typed JsonPrimitive values so the MCP serializer emits
-            // numerics as JSON numbers (not strings). Pre-fix the .toString()
-            // on `interval` and `expiresIn` made every numeric field arrive
-            // as a JSON string on the wire, breaking clients parsing it as
-            // a number.
+            // Typed JsonPrimitive values, so numbers stay JSON numbers on the wire.
             fields = fields,
             expiresAt = Instant.ofEpochMilli(state.expiresAtMillis),
             retryAfterSeconds = deviceCode.interval,
@@ -272,11 +257,7 @@ open class OneDriveProviderFactory(
         }
 
         val oauth = state.oauthService
-        // pollOnceForToken is total: it catches its own network errors and
-        // returns DevicePollOutcome.Failed. The only way an exception escapes
-        // is via 2xx-with-malformed-body (SerializationException from the
-        // TokenResponse decode at OAuthService.kt:193) or an unexpected JVM
-        // error. Either way we drain the registry and surface Failure.
+        // pollOnceForToken catches its own network errors; an exception here is a malformed 2xx body or an unexpected error.
         val outcome: OAuthService.DevicePollOutcome =
             try {
                 oauth.pollOnceForToken(state.deviceCode, state.intervalSeconds)
@@ -295,8 +276,8 @@ open class OneDriveProviderFactory(
                 CompleteAuthResult.Pending(outcome.retryAfterSeconds)
             }
             is OAuthService.DevicePollOutcome.Success -> {
-                // Who signed in is read once, now, with the token just issued and BEFORE it is saved: another user than
-                // the one the profile's state belongs to (AccountOwner) is refused and the stored token stays (archive#1241).
+                // The owner is read once, BEFORE the token is saved: another user than the one the profile's state belongs to
+                // is refused and the stored token stays.
                 val drive = fetchIdentity(profileDir, outcome.token)
                 val refusal = ownerRefusal(AccountOwner.verdict(profileDir, drive?.accountId()))
                 if (refusal != null) {
@@ -314,8 +295,7 @@ open class OneDriveProviderFactory(
                 finishFlow(profileDir, continuationHandle)
                 oauth.close()
                 AccountOwner.record(profileDir, drive?.accountId())
-                // The name is kept next to the token; a failed lookup leaves no name (and drops an earlier
-                // account's) rather than failing the sign-in.
+                // A failed name lookup leaves no name (and drops an earlier account's) instead of failing the sign-in.
                 val account = drive?.accountName()
                 AccountName.write(profileDir, account)
                 CompleteAuthResult.Success(account)
@@ -344,10 +324,7 @@ open class OneDriveProviderFactory(
     private fun pendingFlowStore(profileDir: Path) =
         CredentialStore(profileDir, PENDING_DEVICE_FLOW_FILE, PendingDeviceFlow.serializer(), protector = credentialProtector)
 
-    /**
-     * The flow [handle] began in an earlier process (`auth begin` of the CLI), rebuilt from the
-     * profile folder with the authority it began at (kept with it, not the profile's current one); null when there is none for that handle.
-     */
+    /** The flow [handle] began in an earlier process, with the authority it began at; null when there is none for that handle. */
     private fun restorePendingFlow(
         profileDir: Path,
         handle: String,
@@ -358,8 +335,7 @@ open class OneDriveProviderFactory(
             OneDriveConfig(
                 tokenPath = profileDir,
                 authEndpoint = pending.authEndpoint ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT,
-                // The registration the flow began at: the device code was issued to that client, so the poll names the
-                // same one even when the profile's application_id has changed since.
+                // The device code was issued to this registration, even if the profile's application_id has changed since.
                 applicationId = pending.applicationId ?: OneDriveConfig.DEFAULT_APP_ID,
                 credentialProtector = credentialProtector,
             )
@@ -375,10 +351,7 @@ open class OneDriveProviderFactory(
         return state
     }
 
-    /**
-     * A `slow_down` raised the flow's interval: it holds for every later poll, in this process and in the next
-     * `auth complete` (RFC 8628 section 3.5). A failed save of the pending file costs only the raise in a later process.
-     */
+    /** A `slow_down` raised the interval for every later poll, also of the next `auth complete` (RFC 8628 section 3.5). */
     private fun keepSlowerInterval(
         profileDir: Path,
         handle: String,
@@ -395,7 +368,6 @@ open class OneDriveProviderFactory(
         }
     }
 
-    /** A terminal outcome: forget the flow in memory and on disk. */
     private fun finishFlow(
         profileDir: Path,
         handle: String,
@@ -408,10 +380,7 @@ open class OneDriveProviderFactory(
         }
     }
 
-    /**
-     * The drive (`GET /me/drive`) of [token]: its owner id is the user the profile's state belongs to, its owner name the account name; null
-     * when it cannot be read. Never logged.
-     */
+    /** `GET /me/drive` of [token], for the owner's id and name; null when it cannot be read. Never logged. */
     internal suspend fun fetchIdentity(
         profileDir: Path,
         token: Token,
@@ -430,10 +399,7 @@ open class OneDriveProviderFactory(
         token: Token,
     ): GraphApiService = GraphApiService(OneDriveConfig(tokenPath = profileDir, credentialProtector = credentialProtector)) { _, _ -> token.accessToken }
 
-    /** UD-014 test seam: subclassed in OneDriveInteractiveAuthContractTest
-     *  to inject a Ktor MockEngine-backed HttpClient. Production code
-     *  uses the default. Open + internal so the test in the same module
-     *  can override; never overridden in production. */
+    /** Test seam: tests inject a MockEngine-backed HttpClient. */
     internal open fun newOAuthServiceForBegin(
         profileDir: Path,
         config: OneDriveConfig,
@@ -450,7 +416,7 @@ open class OneDriveProviderFactory(
             properties,
         )
 
-    // Both sign-in paths (the provider's and beginInteractiveAuth's) build on this, so one profile asks one scope set (#1236).
+    // Both sign-in paths build on this, so one profile asks one scope set.
     private fun scopedConfig(
         tokenPath: Path,
         authEndpoint: String,
@@ -468,9 +434,7 @@ open class OneDriveProviderFactory(
         )
 
     private fun applicationIdOf(properties: Map<String, String?>): String {
-        // The id names the registration every sign-in and token request carries, so a value that is not a client-id
-        // GUID is refused here, at the first read, with the key named — a typo would break the sign-in far from where
-        // it was typed.
+        // A typo would break the sign-in far from where it was typed, so a non-GUID is refused at the first read.
         val raw = properties["application_id"] ?: return OneDriveConfig.DEFAULT_APP_ID
         val value = raw.trim()
         if (value.isEmpty()) return OneDriveConfig.DEFAULT_APP_ID
@@ -484,7 +448,6 @@ open class OneDriveProviderFactory(
 // A client id is a GUID as Entra issues them.
 private val APPLICATION_ID_GUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-// The stored token as the provider reads it, through the same store (and protector) it was written with.
 private fun storedToken(
     profileDir: Path,
     protector: CredentialProtector?,

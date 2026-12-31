@@ -4,29 +4,22 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /**
- * The hash the network recorded for a stored shard (`shards[].hash` of the bridge info), parsed by its shape, and
- * how to check the downloaded ciphertext against it (archive#940).
- *
- * Two shapes are known:
- *  - 40 hex characters: RIPEMD-160(SHA-256(ciphertext)). Every official client sends this in `files/finish`
- *    (inxt-js `HashStream.getHash`, drive-web `getRipemd160FromHex`, drive-mobile, the Swift and Android SDKs), so it
- *    is the shape of every object those clients stored.
- *  - 64 hex characters: SHA-256(ciphertext). What unidrive's own uploads record.
- * Anything else (blank, another length, not hex) cannot be checked here and is [Unrecognised].
- *
- * Nothing here ever holds or prints the recorded value in a message: [description] says its length and character
- * class only.
+ * The hash the network recorded for a shard (`shards[].hash`), parsed by its shape:
+ *  - 40 hex: RIPEMD-160(SHA-256(ciphertext)), what every official client sends in `files/finish` and so do the uploads
+ *    of this engine;
+ *  - 64 hex: SHA-256(ciphertext), what this engine's earlier uploads recorded.
+ * Anything else is [Unrecognised]. The recorded value never appears in a message.
  */
 internal sealed interface ShardHashExpectation {
-    /** What a log line or message may say about the recorded value: its shape, never the value. */
+    /** The shape, never the value. */
     val description: String
 
-    /** A shape this module can check the ciphertext against. */
+    /** A shape that can be checked. */
     sealed interface Checkable : ShardHashExpectation {
-        /** The algorithm the downloaded ciphertext is hashed with to compare, for messages. */
+        /** For messages. */
         val algorithm: String
 
-        /** True when [ciphertextSha256] (the SHA-256 digest of the whole downloaded ciphertext) matches the recorded hash. */
+        /** Matches the SHA-256 digest of the whole downloaded ciphertext against the recorded hash. */
         fun matches(ciphertextSha256: ByteArray): Boolean
     }
 
@@ -48,7 +41,7 @@ internal sealed interface ShardHashExpectation {
         override fun matches(ciphertextSha256: ByteArray): Boolean = MessageDigest.isEqual(expected, Ripemd160.digest(ciphertextSha256))
     }
 
-    /** A recorded value in no shape this module knows. Carries only its length and character class. */
+    /** Carries only length and character class. */
     class Unrecognised(
         val length: Int,
         val characterClass: String,
@@ -67,7 +60,7 @@ internal sealed interface ShardHashExpectation {
                 else -> Unrecognised(recorded.length, characterClassOf(recorded))
             }
 
-        // HexFormat.isHexDigit counts only 0-9, a-f, A-F; Character.digit also accepts digits of other scripts.
+        // Only 0-9, a-f, A-F; Character.digit also accepts digits of other scripts.
         private fun String.isHex(): Boolean = isNotEmpty() && all { HexFormat.isHexDigit(it.code) }
 
         private fun characterClassOf(value: String): String =

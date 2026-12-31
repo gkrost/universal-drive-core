@@ -4,19 +4,17 @@ import kotlinx.coroutines.CompletableDeferred
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * gkrost/unidrive-cli#746 finding 3 and the live drive's E3: what a recursive rmdir's provider delete means for the files below
- * the folder while it runs and after it.
- *  - **While it runs** ([deleting]): an upload below the folder waits for it ([awaitDeletesAbove]). Sent meanwhile, the upload
- *    landed INTO the folder that was being deleted and went to the trash with it.
- *  - **After it**: the folders it deleted while it kept rows below them (rows made or written during the delete). The upload of
- *    such a row finds its folder gone; only a folder in here (or below one) is made again ([remakeIfKept]). In memory only: a
- *    restart in between leaves the kept row's upload refused as parent_gone.
+ * What a recursive rmdir's provider delete means for files below it.
+ *  - **While it runs** ([deleting]), uploads below wait ([awaitDeletesAbove]), or they would land in the folder and go
+ *    to the trash with it.
+ *  - **After**, a row kept below a deleted folder (written during the delete) finds it gone; only these folders are made
+ *    again ([remakeIfKept]). In memory: after a restart that upload stays refused as parent_gone.
  */
 internal class RmdirWindow {
     private val running = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
     private val deletedWithKeptRows: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** Runs the provider delete of [folder] ([delete] answers the paths of the rows it kept) inside the window. */
+    /** [delete] answers the paths of the rows it kept. */
     suspend fun deleting(
         folder: String,
         delete: suspend () -> Set<String>,
@@ -31,7 +29,7 @@ internal class RmdirWindow {
         }
     }
 
-    /** Waits while a delete of a folder above [path] runs. */
+    /** While a delete above [path] runs. */
     suspend fun awaitDeletesAbove(path: String) {
         while (true) {
             val above = running.entries.firstOrNull { (folder, _) -> path.startsWith(if (folder == "/") "/" else "$folder/") } ?: return
@@ -39,7 +37,7 @@ internal class RmdirWindow {
         }
     }
 
-    /** Makes [gone] again through [mkdir] when a delete of this window kept rows below it and no alive row holds it ([rowExists]). */
+    /** Through [mkdir], when a delete here kept rows below and no alive row holds it ([rowExists]). */
     suspend fun remakeIfKept(
         gone: String,
         rowExists: (String) -> Boolean,

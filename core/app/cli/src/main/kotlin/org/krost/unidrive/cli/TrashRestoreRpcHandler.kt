@@ -13,9 +13,11 @@ import org.krost.unidrive.CloudProvider
 import org.krost.unidrive.TrashRestoreOutcome
 import org.krost.unidrive.http.UrlRedaction
 import org.krost.unidrive.hydration.HydrationEvent
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
 import org.krost.unidrive.ipc.TrashRestoredReply
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.restoreTrashItem
 import org.krost.unidrive.sync.IpcServer
 import org.slf4j.LoggerFactory
@@ -153,7 +155,7 @@ internal fun trashRestoreFollowUp(
                         } catch (e: CancellationException) {
                             throw e
                         } catch (@Suppress("TooGenericExceptionCaught") e: Exception) {
-                            log.warn("enumerate after a trash restore failed", e)
+                            LogPath.warn(log, "enumerate after a trash restore failed ({})", e.nameAndStatus(), LogPath.atDebug(e))
                             false
                         }
                     if (!ran) {

@@ -598,7 +598,7 @@ open class SyncEngine(
                 hit
             }
         if (dropped > 0) {
-            log.info("{} planned write(s) to the read-only trash or backups dropped, e.g. {}", dropped, first)
+            LogPath.info(log, "{} planned write(s) to the read-only trash or backups dropped, e.g. {}", dropped, LogPath.hashed(first))
         }
         return kept
     }
@@ -637,7 +637,7 @@ open class SyncEngine(
         val msg =
             "Not applying ${actionLabel(action)} for ${action.path}: two remote items share this path and " +
                 "the action has no remote id to aim at. Resolve the duplicate in the cloud first."
-        log.warn(msg)
+        LogPath.warn(log, "Not applying {} for {}: two remote items share this path and the action has no remote id to aim at. Resolve the duplicate in the cloud first.", actionLabel(action), LogPath.hashed(action.path))
         reporter.onWarning("Skipped: $msg")
         logSkippedOp(action, "collided_path_no_remote_id", dryRun = false)
         return true
@@ -955,11 +955,11 @@ open class SyncEngine(
             val standing = SyncScope.normalize(standingScope)
             val outside = SyncScope.normalize(syncPaths).filter { !SyncScope.contains(it, standing) }
             if (outside.isNotEmpty()) {
-                log.info(
+                LogPath.info(log, 
                     "Sync path {} lies outside the standing scope {}: tracked for this run only; " +
                         "the next run without it stops tracking those rows (local files stay)",
-                    outside,
-                    standing,
+                    LogPath.hashedList(outside),
+                    LogPath.hashedList(standing),
                 )
             }
         }
@@ -988,16 +988,16 @@ open class SyncEngine(
         } else if (syncPaths.isNotEmpty()) {
             val unioned = (priorScope + syncPaths).distinct()
             if (unioned.size != priorScope.size && !dryRun) {
-                log.info(
+                LogPath.info(log, 
                     "UD-256: persisting effective_scope += {} (now {} entry/entries)",
-                    syncPaths,
+                    LogPath.hashedList(syncPaths),
                     unioned.size,
                 )
                 scopeState.setEffectiveScope(unioned.joinToString("\t"))
             } else if (unioned.size != priorScope.size && dryRun) {
-                log.info(
+                LogPath.info(log, 
                     "UD-256: --dry-run with new --sync-path {} — would extend effective_scope to {} entries (not persisted)",
-                    syncPaths,
+                    LogPath.hashedList(syncPaths),
                     unioned.size,
                 )
             }
@@ -2221,10 +2221,10 @@ open class SyncEngine(
                     // for rationale. Stale `scan_in_progress_*` offsets index into a
                     // different result set than the new cursor=now delta returns.
                     db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_ID)?.let { staleScanId ->
-                        log.info(
+                        LogPath.info(log, 
                             "UD-223 fast-bootstrap: invalidating stale scan checkpoint scan={} marker={}",
                             staleScanId,
-                            db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_MARKER),
+                            LogPath.atDebug(db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_MARKER)),
                         )
                         db.completeScan(staleScanId)
                     }
@@ -2274,7 +2274,7 @@ open class SyncEngine(
         val resumedItems: Iterable<CloudItem> =
             if (activeScan != null) db.stagedRowsSnapshot(scanId) else emptyList()
         if (activeScan != null) {
-            log.info("Resuming streaming-reconciliation scan id={} marker={}", scanId, activeScan.marker)
+            LogPath.info(log, "Resuming streaming-reconciliation scan id={} marker={}", scanId, LogPath.atDebug(activeScan.marker))
         }
         val scanContext =
             org.krost.unidrive.ScanContext(
@@ -4666,7 +4666,7 @@ open class SyncEngine(
                 LogPath.hashed(remotePath),
                 e.javaClass.simpleName,
                 LogPath.atDebug(e.message),
-                e,
+                LogPath.atDebug(e),
             )
             return false
         }

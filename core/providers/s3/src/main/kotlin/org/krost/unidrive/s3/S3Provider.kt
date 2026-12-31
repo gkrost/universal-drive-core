@@ -384,7 +384,7 @@ class S3Provider(
             source.open(0).use { input ->
                 val bytes = ByteArray(64 * 1024)
                 while (true) {
-                    // A cancelled upload must not keep hashing a multi-gigabyte file to the end (this pass runs twice per upload).
+                    // A cancelled upload must not keep hashing a multi-gigabyte file to the end.
                     ensureActive()
                     val count = input.read(bytes)
                     if (count < 0) break
