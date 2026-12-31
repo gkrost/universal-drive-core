@@ -34,8 +34,9 @@ concurrency:
 # job of this workflow used to write its own full Gradle User Home entry on main (one per job, per matrix leg, keyed
 # with the commit), churning the 10 GB store GitHub evicts least-recently-used. Several branches pushing at once then
 # sent several cold jobs against Central together. The policy is explicit now: one leg of check-modules (Linux) and
-# windows-security (Windows) are the only cache writers of this workflow, so a push to main records one entry per OS that every other
-# job — on main and on pull requests alike — restores, and every job off main is read-only.
+# windows-security (Windows) are the only cache writers of this workflow, and every job off main is read-only. #1722: they
+# write once a day and after a dependency or toolchain change (.github/actions/gradle-cache-writer), not on every push;
+# every other job — on main and on pull requests alike — restores that entry and compiles what changed since.
 #
 # gkrost/unidrive-cli#726: the workers cap left core/gradle.properties, so developer machines keep Gradle's default
 # of one worker per core (a clean testClasses measured 10 m 43 s with 2 workers against 5 m 27 s with 6 on a 12-core
@@ -295,13 +296,16 @@ jobs:
       # Central's 429s (see core/settings.gradle.kts for the mirror set).
       # The repo_wide leg of this job and windows-security are the only cache
       # writers of this workflow (see the gkrost/unidrive-cli#983 note at the
-      # top): they run on every push to main that changes code, so a push
-      # records one entry per OS that every other job restores, the other leg
-      # included. Off main both are read-only.
+      # top), at most once a day; the other leg restores what they wrote.
+      - name: Is this run the Gradle cache writer?
+        id: writer
+        if: matrix.repo_wide
+        uses: ./.github/actions/gradle-cache-writer
+
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' || !matrix.repo_wide }}
+          cache-read-only: ${{ steps.writer.outputs.write != 'true' }}
 
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -324,9 +328,9 @@ jobs:
           ./gradlew "${args[@]}" --no-daemon
 
       # A cache entry keeps only what its job used, so the writer also builds what the other leg needs: without this step
-      # that leg would compile its tests again on every pull request. Main only; it cannot fail the job.
-      - name: Complete the Gradle cache entry (main only)
-        if: github.ref == 'refs/heads/main' && matrix.repo_wide
+      # that leg would compile its tests again on every pull request. Only the run that writes; it cannot fail the job.
+      - name: Complete the Gradle cache entry (writing run only)
+        if: steps.writer.outputs.write == 'true'
         continue-on-error: true
         timeout-minutes: 8
         working-directory: core
@@ -630,11 +634,15 @@ jobs:
 
       # Cache ~/.gradle (see the comment in the check-modules job): this job is the
       # Windows writer of the two, so the Windows jobs of a pull request have
-      # a Windows entry to restore. Off main the job is read-only.
+      # a Windows entry to restore. It writes at most once a day, on main only.
+      - name: Is this run the Gradle cache writer?
+        id: writer
+        uses: ./.github/actions/gradle-cache-writer
+
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ steps.writer.outputs.write != 'true' }}
 
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
