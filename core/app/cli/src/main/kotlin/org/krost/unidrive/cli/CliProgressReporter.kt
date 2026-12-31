@@ -21,33 +21,19 @@ class CliProgressReporter(
 
     private var actionStartTime = 0L
 
-    // UD-408: track per-path last-emit time so onTransferProgress doesn't spam
-    // hundreds of lines for a multi-GB upload (now that printInline lands a
-    // fresh scrollback line per call instead of overwriting in place).
+    // Throttles onTransferProgress per path.
     private val lastTransferEmit = mutableMapOf<String, Long>()
 
-    // UD-742: track when each scan phase started so heartbeat lines can show
-    // elapsed wall-clock. Cleared as each phase begins (count == 0).
+    // Phase start times, for the elapsed time of heartbeat lines.
     private val scanStartTimes = mutableMapOf<String, Long>()
 
-    // UD-747 (UD-744 slice): historical wall-clock seconds for each scan
-    // phase, populated by SyncEngine via onScanHistoricalHint at phase
-    // start when state.db has a previous timing recorded. Empty on first
-    // sync / `--reset`; the ETA suffix is suppressed in that case.
+    // Seconds per phase of the previous run; empty on a first sync or --reset (no ETA).
     private val historicalScanSecs = mutableMapOf<String, Long>()
 
-    // UD-748 (UD-744 slice 2): historical *item count* for each scan
-    // phase from the previous run, populated via onScanCountHint. Used
-    // jointly with historicalScanSecs to compute a progress-fraction-
-    // based ETA that adapts to actual run speed. Optional — the
-    // wall-clock-only path (UD-747) is the fallback.
+    // Item count per phase of the previous run, for the count-aware ETA.
     private val historicalScanCount = mutableMapOf<String, Int>()
 
-    // Per-phase cursor + completeness, populated via onScanCursorHint at
-    // scan-start. Rendered into the count==0 baseline label so the user
-    // sees the "since X" window the gather is polling, plus a
-    // "(incomplete prior run)" qualifier when the cursor is pinned from
-    // an incomplete prior pass.
+    // Cursor and completeness per phase, for the "since X (incomplete prior run)" label.
     private val scanCursors = mutableMapOf<String, String>()
     private val scanCursorComplete = mutableMapOf<String, Boolean>()
 
@@ -62,18 +48,7 @@ class CliProgressReporter(
         } else {
             val start = scanStartTimes[phase] ?: now
             val elapsedSecs = (now - start) / 1000
-            // UD-757: render `<count> items · <elapsed> · ETA <eta>`.
-            // Comma-grouped count, M:SS / H:MM:SS times. ETA is suppressed
-            // when historical hints are absent (first sync / `--reset`),
-            // when the math says the run has already overrun last time, or
-            // when count == 0 (handled above as the bare-label baseline).
-            //
-            // The ETA math is the bucket helper from UD-747/UD-748 — count-
-            // aware extrapolation when both hints exist and progress >= 5%
-            // of last run, otherwise wall-clock subtraction. The bucket
-            // boundaries from the previous renderer are dropped: UD-757
-            // prefers a concrete time string over `<5m / 5-15m / 15-60m /
-            // >1h` so the user can read the trend run-over-run.
+            // `<count> items · <elapsed> · ETA <eta>`; see computeEtaSecs for when the ETA is left out.
             val countStr = formatCount(count)
             val elapsedStr = formatTime(elapsedSecs)
             val etaSecs =
@@ -88,9 +63,7 @@ class CliProgressReporter(
         }
     }
 
-    // UD-240g: track reconcile-phase start to render `0:XX` elapsed in the
-    // heartbeat line, matching the [onScanProgress] visual. Set on the first
-    // (count == 0) tick from [Reconciler.reconcile].
+    // Reconcile start, set on its first (count == 0) tick.
     private var reconcileStart: Long = 0
 
     override fun onReconcileProgress(
@@ -145,13 +118,8 @@ class CliProgressReporter(
         }
     }
 
-    // Build the " since <YYYY-MM-DD HH:mm>[ (incomplete prior run)]"
-    // suffix that follows the phase label at scan-start. Returns "" when
-    // no cursor hint exists for [phase], when the cursor is blank, or
-    // when it fails to parse as ISO-8601 (defensive — never break the
-    // heartbeat line over a malformed sync_state value, just drop the
-    // suffix). Formatting is in the user's local timezone since the
-    // label is for human at-a-glance use, not log correlation.
+    // " since <time>[ (incomplete prior run)]" in local time; "" without a parsable cursor, so a malformed value
+    // never breaks the line.
     internal fun cursorSuffix(phase: String): String {
         val raw = scanCursors[phase] ?: return ""
         val formatted = formatCursorForDisplay(raw) ?: return ""
@@ -176,12 +144,7 @@ class CliProgressReporter(
         preFilterTotal: Int,
         filterReason: String?,
     ) {
-        // UD-201: distinguish reconciler verdict from executor input.
-        // When a directional filter (--upload-only / --download-only) drops
-        // actions between reconcile and apply, the old single-line summary
-        // ("Reconciled: 0 actions") misled users into thinking nothing was
-        // there. Now: two lines when divergent (with the drop reason and
-        // count), one line when they agree.
+        // Two lines when a directional filter dropped actions, so "0 actions" is not read as nothing to do.
         if (preFilterTotal != total) {
             val reconciledStr = formatCount(preFilterTotal)
             val executedStr = formatCount(total)
@@ -210,8 +173,7 @@ class CliProgressReporter(
         path: String,
     ) {
         actionStartTime = System.currentTimeMillis()
-        // UD-408: clear per-path throttle state on action start so the next
-        // transfer-progress emission for this path lands immediately.
+        // So the next progress line of this path shows at once.
         lastTransferEmit.remove(path)
         printInline("[$index/$total] $action $path")
     }
@@ -224,9 +186,7 @@ class CliProgressReporter(
         val now = System.currentTimeMillis()
         // 5-second initial silence — most uploads finish faster and don't need a progress line at all.
         if (now - actionStartTime < 5000) return
-        // UD-408: throttle to one line per second per path. Without this,
-        // a multi-GB upload would emit hundreds of progress lines (printInline
-        // no longer overwrites in place, so each call is a fresh scrollback row).
+        // One line per second per path.
         val last = lastTransferEmit[path] ?: 0L
         val isFinal = totalBytes > 0 && bytesTransferred >= totalBytes
         if (!isFinal && now - last < 1000) return
@@ -248,9 +208,9 @@ class CliProgressReporter(
         lastDownloaded = downloaded
         lastUploaded = uploaded
         lastConflicts = conflicts
-        // UD-204: Locale.ROOT so "1.5s" stays stable across locales.
+        // Locale.ROOT: "1.5s" in every locale.
         val secs = String.format(Locale.ROOT, "%.1f", durationMs / 1000.0)
-        // Everything that is not a transfer or a conflict (mkdir, del-remote, move, ...) has no headline count.
+        // Other actions have no headline count.
         val extras =
             actionCounts
                 .filterKeys { it !in setOf("down", "up", "CONFLICT") }
@@ -263,10 +223,7 @@ class CliProgressReporter(
             parts.add("$conflicts conflicts")
             println("Dry-run: would ${parts.joinToString(", ")} (${secs}s)")
         } else {
-            // UD-745: include failed count when non-zero so users see "230
-            // failed" and know to re-run rather than walk away assuming
-            // the sync completed cleanly. Suppressed at zero for clean-run
-            // brevity.
+            // The failed count, so a partly failed sync does not read as clean.
             val failedSegment = if (failed > 0) ", $failed failed" else ""
             val extrasSegment = extras.entries.joinToString("") { ", ${it.value} ${it.key}" }
             println(
@@ -280,19 +237,17 @@ class CliProgressReporter(
         System.err.println("  WARN: ${UrlRedaction.redact(message)}")
     }
 
-    // gkrost/unidrive-cli#267: the engine's neutral text plus the CLI's flag hint, as the warning read before it was typed.
+    // The engine's neutral text plus the CLI's flag hint.
     override fun onSafeguard(trip: RemoteShrinkTripped) = onWarning(GuardCliText.message(trip))
 
     override fun onSafeguard(trip: EmptySyncRootTripped) = onWarning(GuardCliText.message(trip))
 
-    // The sync_root-changed abort prints its text as the `Sync error:` line, so a WARN line as well would say it twice.
+    // The sync_root abort prints its text as `Sync error:`; a WARN would say it twice.
     override fun onSafeguard(trip: SyncRootChangedTripped) = Unit
 
     override fun onSafeguard(trip: ScopeGuardTripped) = onWarning(GuardCliText.message(trip))
 
-    // UD-757: format M:SS for under one hour, H:MM:SS above. Shared by both
-    // the elapsed and ETA segments of the scan-progress line so the two
-    // numbers are visually parallel ("0:18 · ETA 1:02").
+    // M:SS, H:MM:SS from one hour.
     internal fun formatTime(totalSecs: Long): String {
         val s = if (totalSecs < 0) 0L else totalSecs
         val secs = s % 60
@@ -305,34 +260,11 @@ class CliProgressReporter(
         }
     }
 
-    // UD-757: comma-grouped item count ("12,450 items"). Locale.ROOT so the
-    // separator is stable across en-US / de-DE / fr-FR (de uses '.' as
-    // thousands separator, fr uses NBSP — neither is parser-friendly).
+    // Locale.ROOT keeps the thousands separator stable.
     internal fun formatCount(count: Int): String = String.format(Locale.ROOT, "%,d", count)
 
-    // UD-747 / UD-748 (UD-744 slices) → UD-757: ETA-in-seconds for the
-    // scan-progress line. Renderer formats this with [formatTime].
-    //
-    // Two paths:
-    //
-    // - Wall-clock-only (UD-747). When only [lastSecs] is known,
-    //   `remainingSecs = lastSecs - elapsedSecs`. Robust but blind to
-    //   the actual progress speed of THIS run.
-    //
-    // - Count-aware (UD-748). When both [lastSecs] and [lastCount]
-    //   exist AND the current run has accumulated >= 5% of last run's
-    //   count, derive the ETA from progress fraction:
-    //       progressFraction  = currentCount / lastCount
-    //       estimatedTotalSec = elapsedSecs / progressFraction
-    //       remainingSecs     = estimatedTotalSec - elapsedSecs
-    //   Sanity clamp: if the count-based estimate diverges by > 4x from
-    //   `lastSecs - elapsedSecs`, fall back to the wall-clock path —
-    //   the run isn't following last run's shape and we shouldn't
-    //   overcommit either way.
-    //
-    // Returns `null` (rendered as "no ETA segment") when:
-    //   - [lastSecs] is null/zero/negative (first run, no foundation), or
-    //   - the chosen estimate's remainingSecs <= 0 (overrun — don't lie).
+    // Remaining seconds, or null without a previous timing or once overrun. With a previous count and at least 5%
+    // of it done, extrapolate from progress, unless that diverges over 4x from `lastSecs - elapsedSecs`.
     internal fun computeEtaSecs(
         lastSecs: Long?,
         elapsedSecs: Long,
@@ -367,13 +299,8 @@ class CliProgressReporter(
         return if (remainingSecs <= 0) null else remainingSecs
     }
 
-    // UD-408: emit a real scrollback line per progress event. Was: in-place rewrite via
-    // `\r\u001b[K` + `truncateForWidth(msg, cols-1)` (UD-735 / UD-742). The rewrite +
-    // truncation kept the terminal "tidy" but ate the per-action history and clipped long
-    // paths. Each call now lands a full untruncated line - tail -f-style. Throttling for
-    // chatty paths (transfer progress) lives at the call site (see [onTransferProgress]).
-    // #1030: a repeat of the previous line adds nothing; print it once. Progress lines carry a
-    // phase+count [key] so a stuck count stays quiet although its elapsed time keeps ticking.
+    // A scrollback line per event, never rewritten in place, so history and long paths survive; a repeat of the
+    // previous line (same [key]) is printed once.
     @Volatile private var lastInlineKey: String? = null
 
     private fun printInline(
@@ -386,20 +313,7 @@ class CliProgressReporter(
     }
 
     companion object {
-        // UD-006: formatSize delegates to org.krost.unidrive.io.formatSize.
-        // The companion-object accessor is retained as a thin pass-through
-        // because many `:app:cli` call sites already qualify with
-        // `CliProgressReporter.formatSize(...)`; migrating those to a direct
-        // `import org.krost.unidrive.io.formatSize` is a separate sweep.
-        //
-        // Output identity: previous body and lifted helper produce the same
-        // strings (`"0 B"`, `"1 KiB"`, `"953 MiB"`, etc) — UD-238 IEC binary
-        // labels preserved.
+        // Thin pass-through kept for the many `CliProgressReporter.formatSize` call sites.
         fun formatSize(bytes: Long): String = org.krost.unidrive.io.formatSize(bytes)
-
-        // UD-408: terminalWidth() + truncateForWidth() (UD-735) deleted with the in-place
-        // rewrite they served. Per-line scrollback output makes width detection moot;
-        // the terminal handles wrapping. If a future feature genuinely needs the column
-        // count, restore from the UD-735 commit history.
     }
 }

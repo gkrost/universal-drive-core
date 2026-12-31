@@ -39,16 +39,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.Callable
 
-// Shared data classes for table rendering
-//
-// UD-756: dropped the FILES column and split LOCAL into HYDRATED + PENDING.
-// FILES (raw row count) was the cheapest column to drop while still keeping
-// the table within ~110 chars after adding a column. The two new columns
-// answer different questions:
-//   - HYDRATED — bytes downloaded from the cloud and physically on disk.
-//   - PENDING  — bytes added locally that haven't been uploaded yet
-//                (entries with remoteId=null + isHydrated=true, written by
-//                LocalScanner.scan() per UD-901).
+// HYDRATED: downloaded bytes physically on disk. PENDING: bytes added locally and not yet uploaded.
 data class AccountRow(
     val profileName: String,
     val status: String, // "ok", "err", "auth", "dim"
@@ -67,32 +58,15 @@ data class ProviderGroup(
 )
 
 /**
- * UD-756: byte-bucket split of state.db entries used by the status table.
- *
- *  - hydrated: bytes downloaded from the cloud and physically on disk
- *              (entries with `remoteId != null && isHydrated == true`).
- *  - pending:  bytes added locally that have not yet been uploaded
- *              (entries with `remoteId == null && isHydrated == true`,
- *              written by LocalScanner.scan() per UD-901).
- *
- * Folders and not-hydrated entries (sparse placeholders) contribute zero
- * to either bucket.
+ * HYDRATED (`remoteId != null`) and PENDING (`remoteId == null`) bytes of the status table. Folders and
+ * placeholders count in neither.
  */
 internal data class LocalSizeBuckets(
     val hydratedBytes: Long,
     val pendingBytes: Long,
 )
 
-/**
- * Summary counts read directly from a `tracking.db` (tracking-set engine) using
- * plain JDBC — no compile-time dependency on `:app:sync-tracking` required.
- *
- *  - [total]   total entries in the tracking set (any state)
- *  - [synced]  entries in state `TrackedSynced` (both sides agree with snapshot)
- *  - [pending] entries in any `Pending*` state (in-flight transfers/deletes)
- *  - [cloudBytes]  sum of `remote_size` for non-null remote_file_id rows
- *  - [localBytes]  sum of `local_size` for rows with non-null local_size
- */
+/** Counts read from a `tracking.db`; [synced] is state `TrackedSynced`, [pending] any `Pending*` state. */
 internal data class TrackingDbCounts(
     val total: Int,
     val synced: Int,
@@ -101,15 +75,7 @@ internal data class TrackingDbCounts(
     val localBytes: Long,
 )
 
-/**
- * Read [TrackingDbCounts] from a `tracking.db` at [dbPath] via plain JDBC.
- * Returns null when the file does not exist, is not a valid SQLite database,
- * or does not have the expected `tracking_entries` table.
- *
- * Using plain JDBC (sqlite-jdbc is on the runtime classpath via `:app:sync`)
- * avoids a compile-time dependency on `:app:sync-tracking`, which itself
- * depends on `:app:cli` — that cycle is broken by keeping this call raw.
- */
+/** Plain JDBC; null when [dbPath] is missing, not SQLite, or lacks `tracking_entries`. */
 internal fun readTrackingDbCounts(dbPath: Path): TrackingDbCounts? {
     if (!Files.exists(dbPath)) return null
     return try {
@@ -150,11 +116,8 @@ internal fun computeLocalSizeBuckets(entries: List<org.krost.unidrive.sync.model
     var hydrated = 0L
     var pending = 0L
     for (e in entries) {
-        // The !isHydrated guard stays OUTSIDE the predicate on purpose (archive#136): a
-        // sparse partial-download row (remoteId == null, isHydrated == false) has no
-        // real bytes on disk, so it belongs in neither bucket (the SPARSE column
-        // reports it). For the hydrated rows that remain, pending is the whole
-        // UD-901 predicate, not the remoteId half.
+        // Outside the predicate on purpose: a sparse partial download (remoteId null, not hydrated) has no real bytes and
+        // belongs in neither bucket. For the rest, pending is the whole predicate, not its remoteId half.
         if (e.isFolder || !e.isHydrated) continue
         val size = e.localSize ?: 0L
         if (e.isPendingUpload) pending += size else hydrated += size
@@ -189,11 +152,7 @@ class StatusCommand : Callable<Int> {
     var json: Boolean = false
 
     override fun call(): Int {
-        // archive#646: without -p, profile resolution falls back to the implicit localfs default when
-        // `[general] default_profile` is unset — a status that renders the localfs row ("never")
-        // and looks like nothing is configured even though real profiles exist. Name the remedy
-        // instead of guessing. -a shows everything and --check-auth walks every profile, so both
-        // answer without a default.
+        // Without -p, a default_profile or a single profile: name the remedy. -a and --check-auth need no default.
         if (!all && !checkAuth && parent.provider == null) {
             val configFile = parent.configBaseDir().resolve("config.toml")
             val raw =
@@ -221,9 +180,8 @@ class StatusCommand : Callable<Int> {
     }
 
     /**
-     * Report pending transfers without fetching anything from the network, from the state.db rows the recovery loops
-     * surface as DownloadContent / Upload actions: `isHydrated = false` non-folder rows (download) and `remoteId IS NULL`
-     * rows (upload, UD-901 pre-write) that the keep-local rules do not hold here (gkrost/unidrive-cli#775).
+     * Pending transfers from state.db alone, no network: non-hydrated non-folder rows (download) and `remoteId IS
+     * NULL` rows (upload) that the keep-local rules do not hold here.
      */
     private fun showPendingReport() {
         val profile = parent.resolveCurrentProfile()
@@ -242,7 +200,7 @@ class StatusCommand : Callable<Int> {
         val refusedUploads = mutableListOf<Pair<String, String>>()
         try {
             db.initialize()
-            // The daemon's rule behind `uploads.pending`: a row the exclude patterns or ignore rules keep here is never uploaded.
+            // The daemon's rule behind `uploads.pending`: what the rules keep here is never uploaded.
             val keepsLocal = PendingGate.keepsLocal(parent.configBaseDir(), profile.name, db)
             val changedOnBothSides = waitingConflictsOf(profile, db)
             db.scanAliveRowsOncePerPath { row ->
@@ -326,16 +284,14 @@ class StatusCommand : Callable<Int> {
                 val cursor: CursorStateView = CursorState(db)
                 lastFullScan = cursor.lastFullScan
                 pendingCursor = cursor.pendingCursor
-                // archive#403: the items kept under a decorated name (unresolved duplicates).
+                // Items kept under a decorated name (unresolved duplicates).
                 duplicateNames = duplicateNamesOf(db)
             } finally {
                 db.close()
             }
         }
 
-        // Remote quota — only fetched when the provider declares QuotaExact so
-        // non-quota providers (S3, SFTP, WebDAV) do not trigger a misleading
-        // "0 B used" line or a pointless round-trip.
+        // Quota only with QuotaExact: others (S3, SFTP, WebDAV) would show a misleading "0 B used".
         val quota =
             if (Capability.QuotaExact in provider.capabilities()) {
                 runBlocking(org.krost.unidrive.http.Priority.Foreground) {
@@ -364,7 +320,7 @@ class StatusCommand : Callable<Int> {
 
     private fun showSingleProviderStatus() {
         val baseDir = parent.configBaseDir()
-        // No profile to name: resolveCurrentProfile prints the refusal (or the config-missing report) and exits.
+        // No profile to name: resolveCurrentProfile prints why and exits.
         val requestedName =
             parent.provider
                 ?: try {
@@ -378,15 +334,10 @@ class StatusCommand : Callable<Int> {
             else SyncConfig.parseRaw("[general]\n")
         val profile =
             if (resolvesSingleProfileViaConfig(requestedName, raw)) {
-                // Name resolves to a configured / type-resolved profile — use the
-                // full resolution path so side-effects (MDC stamp, memoisation,
-                // error formatting) are unchanged.  This is the pre-archive#117 path and
-                // must run FIRST (PR archive#196 review fix).
+                // A configured or type-resolved name takes the full resolution path, and must be tried before the orphan dir.
                 parent.resolveCurrentProfile()
             } else {
-                // No configured profile matched: look for an orphan dir with that
-                // exact name (archive#117 addition). If none exists either, let
-                // resolveCurrentProfile handle the error surface (exits with code 1).
+                // An orphan dir of that exact name; else resolveCurrentProfile reports the error and exits.
                 discoverProfiles(baseDir).find { it.name == requestedName && it.isOrphan }
                     ?: parent.resolveCurrentProfile()
             }
@@ -403,8 +354,7 @@ class StatusCommand : Callable<Int> {
         StatusAudit.duplicateNameLines(readDuplicateNames(configDir)).forEach(::println)
     }
 
-    // archive#403: the unresolved duplicates of the profile at [configDir], as (decorated local path, cloud path); none on any
-    // read failure (status must not crash on a legacy or unreadable state.db).
+    // (decorated local path, cloud path); empty on any read failure: status must not crash on an unreadable state.db.
     private fun readDuplicateNames(configDir: Path): List<Pair<String, String>> =
         runCatching {
             val stateDbPath = configDir.resolve("state.db")
@@ -421,7 +371,7 @@ class StatusCommand : Callable<Int> {
     private fun duplicateNamesOf(db: StateDatabase): List<Pair<String, String>> =
         DuplicateNames.decoratedTwins(db.rowsWithRemotePath()).map { (path, remotePath, _) -> path to remotePath }
 
-    // `status --json`: the profile's row as the table shows it, and its duplicate names.
+    // `status --json`: the table's row and the duplicate names.
     private fun statusJson(
         profile: ProfileInfo,
         row: AccountRow,
@@ -462,7 +412,7 @@ class StatusCommand : Callable<Int> {
         }
     }
 
-    // Sync matches the built-in, [general] and profile excludes. A config that will not load still has those raw sections.
+    // Built-in, [general] and profile excludes, as sync matches them. A config that will not load still has these.
     private fun scopeExcludes(
         profile: ProfileInfo,
         raw: RawSyncConfig,
@@ -480,8 +430,7 @@ class StatusCommand : Callable<Int> {
         val baseDir = parent.configBaseDir()
         val ansi = AnsiHelper.isAnsiSupported()
         val profiles = discoverProfiles(baseDir)
-        // archive#248: nothing configured, no profile dirs: give the same answer as plain `status`
-        // instead of listing the registered provider types as if they were accounts.
+        // Nothing configured: answer as plain `status` does, not with registered provider types as accounts.
         if (profiles.isEmpty()) parent.reportConfigMissingAndExit(baseDir.resolve("config.toml"))
         val accountsByType = mutableMapOf<String, MutableList<AccountRow>>()
 
@@ -499,8 +448,7 @@ class StatusCommand : Callable<Int> {
                 }.sortedBy { it.displayName }
 
         renderTable(groups, ansi)
-        // archive#395: the table has no room for a scope column, and a scoped profile must not look
-        // like a whole-drive one: name each scoped profile under the table.
+        // No room for a scope column, and a scoped profile must not look like a whole-drive one.
         scopeLinesForProfiles(profiles, baseDir).forEach { println(it) }
     }
 
@@ -535,24 +483,10 @@ class StatusCommand : Callable<Int> {
     }
 
     /**
-     * UD-261: fetch the authoritative quota.used for providers that declare
-     * Capability.QuotaExact. Returns null when the provider doesn't expose a
-     * quota (S3, SFTP, WebDAV-without-RFC-4331), or when authentication /
-     * network fails — caller falls back to the enumerated remoteSize sum.
+     * The provider's authoritative quota.used for QuotaExact providers (the enumerated sum under-reports: no version
+     * history, recycle bin or OneNote metadata). null = fall back to that sum.
      *
-     * Pre-fix `buildAccountRow` summed `entries.filter { !it.isFolder }
-     * .sumOf { it.remoteSize }` which always under-reports OneDrive against
-     * the real quota: enumerated DriveItem sizes don't include revision
-     * history, recycle bin, or OneNote metadata. Field-observed delta on
-     * `onedrive-test`: 164 GB enumerated vs 349 GB real (~46 % shortfall).
-     *
-     * Side-effect contract: status is a read-only diagnostic and never prompts.
-     * We never call `provider.authenticateAndLog()` against a profile whose
-     * offline health check isn't `Ok`. Since gkrost/unidrive-cli#267 that call
-     * cannot prompt (a sign-in is `signIn()`'s, and status never calls it), so
-     * the gate saves the round trip a failing check would cost. Sign-in is
-     * `unidrive auth`; here a non-Ok health just returns null and the caller
-     * renders the cached state with the stale glyph from [buildAccountRow].
+     * status never prompts: it does not authenticate a profile whose offline health is not `Ok`.
      */
     private fun fetchQuotaUsedIfSupported(
         profile: ProfileInfo,
@@ -566,8 +500,7 @@ class StatusCommand : Callable<Int> {
         )
     }
 
-    // gkrost/unidrive-cli#455: the quota the running daemon already holds (its daemon.status `quota.used_bytes`); null when it
-    // does not answer, keeps none, or its provider has no account quota.
+    // The running daemon's quota.used_bytes; null when it does not answer or keeps no account quota.
     private fun daemonQuotaUsed(
         profile: ProfileInfo,
         configDir: Path,
@@ -579,7 +512,7 @@ class StatusCommand : Callable<Int> {
             null
         }
 
-    // A provider of this command's own: no process holds the profile, so its sign-in races nobody's. Closed once read.
+    // This command's own provider: no process holds the profile, so its sign-in races nobody's.
     private fun providerQuotaUsed(
         profile: ProfileInfo,
         configDir: Path,
@@ -598,8 +531,7 @@ class StatusCommand : Callable<Int> {
                 provider.quota().used
             }
         } catch (_: Exception) {
-            // Auth-fail / network-fail / provider-not-configured — caller
-            // falls back to enumerated sum which is at least non-null.
+            // Auth, network or config failure: the caller uses the enumerated sum.
             null
         } finally {
             runCatching { provider.close() }
@@ -610,37 +542,21 @@ class StatusCommand : Callable<Int> {
         profile: ProfileInfo,
         baseDir: Path,
         configDir: Path,
-        // UD-261: pre-fetched authoritative quota.used for QuotaExact providers.
-        // null → fall back to the enumerated remoteSize sum (the pre-fix path).
+        // null = use the enumerated remoteSize sum.
         quotaUsed: Long? = null,
     ): AccountRow {
         val stateDbPath = configDir.resolve("state.db")
         val hasDb = Files.exists(stateDbPath)
-        // UD-218: always show the profile name. The previous "default" alias for profiles named
-        // identically to their type was ambiguous once a second profile of the same type existed
-        // (observed on a 2-OneDrive-account setup: the `onedrive` profile showed as `default`
-        // next to `onedrive-test`).
+        // Always the profile name: "default" was ambiguous with two profiles of one type.
         val label = profile.name
 
-        // archive#117: orphan profiles (dir on disk, no config.toml declaration) are
-        // surfaced with an explicit [ORPHAN] marker. They have no provider type
-        // to authenticate against; we read state.db if it exists so we can show
-        // whatever was synced before the profile lost its config.toml section.
+        // An orphan has no provider type to authenticate against; show what its state.db holds.
         if (profile.isOrphan) {
             return buildOrphanAccountRow(label, stateDbPath, hasDb)
         }
 
-        // Tracking-set engine detection: if tracking.db is present the profile
-        // is managed by the TS engine. We read real counts from tracking.db via
-        // plain JDBC (no compile-time dep on :app:sync-tracking needed) and
-        // surface them with a [TS] status label.  When both tracking.db AND
-        // state.db exist, tracking.db takes precedence — the TS engine is
-        // explicitly designed to co-exist with state.db, and showing TS figures
-        // is more accurate for a profile that has switched engines.
-        //
-        // PR archive#198 P2: do NOT bypass the auth/stale health check — pass the
-        // offline credential health through so a TS profile with missing or
-        // stale credentials renders the auth problem instead of a blanket [TS].
+        // tracking.db marks the tracking-set engine and wins over a co-existing state.db. The credential health still
+        // applies: a broken sign-in must not show as [TS].
         val trackingDbPath = configDir.resolve("tracking.db")
         val tsCounts = readTrackingDbCounts(trackingDbPath)
         if (tsCounts != null) {
@@ -668,13 +584,7 @@ class StatusCommand : Callable<Int> {
         }
 
         if (!hasDb && effectiveCanAuth) {
-            // ExpiresIn means the persisted token is past its expiry: render
-            // the stale glyph so the user sees `[⚠ STALE]` and knows to run
-            // `unidrive auth`. We deliberately don't echo the full expiry
-            // message into the STATUS column — the column is 10 chars wide,
-            // long messages truncate, and the BACKLOG entry's worked example
-            // calls out `⚠︎ STALE` as the rendering. The full expiry
-            // message lives in `health.message` for `--check-auth` output.
+            // ExpiresIn renders as STALE: the STATUS column is 10 chars wide; `--check-auth` shows health.message.
             val statusLabel = if (isExpiring) GlyphRenderer.warnLabel("STALE") else GlyphRenderer.okLabel()
             return AccountRow(
                 profileName = label,
@@ -689,7 +599,7 @@ class StatusCommand : Callable<Int> {
         }
 
         try {
-            // gkrost/unidrive-cli#455: one aggregate query, not every row as an object; the database is closed whatever happens.
+            // One aggregate query, not every row as an object.
             val db = StateDatabase(stateDbPath, readOnly = true)
             val (aggregates, lastSyncRaw) =
                 try {
@@ -700,14 +610,9 @@ class StatusCommand : Callable<Int> {
                 }
             val sparseCount = aggregates.sparseFiles
             val totalRemoteSize = aggregates.remoteBytes
-            // UD-261: prefer the authoritative quota.used over the enumerated
-            // sum for QuotaExact providers. quotaUsed is null when the provider
-            // doesn't support quota or the auth/network call failed.
+            // The authoritative quota.used where there is one.
             val cloudSizeBytes = quotaUsed ?: totalRemoteSize
-            // UD-756: split the historical "totalLocalSize" into HYDRATED (bytes
-            // present locally that also exist remotely) and PENDING (bytes
-            // present locally but not yet uploaded — UD-901 places these rows
-            // with remoteId=null + isHydrated=true).
+            // HYDRATED and PENDING: see LocalSizeBuckets.
             val hydratedBytes = aggregates.hydratedBytes
             val pendingBytes = aggregates.pendingBytes
             val lastSyncFormatted = formatLastSync(lastSyncRaw)
@@ -724,13 +629,8 @@ class StatusCommand : Callable<Int> {
                     lastSync = lastSyncFormatted,
                 )
             } else {
-                // archive#232: a live `sync --watch` daemon refreshes last_full_scan
-                // every poll, so an expiring token whose last scan is recent
-                // renders OK (the daemon is refreshing it), not STALE. See
-                // legacyRowStatus / STALE_GRACE; archive#157 (STALE on genuinely-stale
-                // auth, i.e. no recent scan) is preserved.
-                // archive#243 review: scale the STALE grace to the profile's configured
-                // max_poll_interval so a slow-polling but healthy daemon isn't flagged.
+                // A live `sync --watch` refreshes last_full_scan every poll, so an expiring token with a recent scan is OK, not
+                // STALE. The grace scales with max_poll_interval.
                 val (rowStatus, statusLabel) =
                     legacyRowStatus(isExpiring, lastSyncRaw, Instant.now(), staleGraceFor(baseDir))
                 return AccountRow(
@@ -758,13 +658,7 @@ class StatusCommand : Callable<Int> {
         }
     }
 
-    /**
-     * Build an [AccountRow] for an orphan profile — a directory present on disk
-     * with no matching `[providers.*]` config.toml section. We read state.db if
-     * it exists (to surface whatever was previously synced), otherwise zeros.
-     * The STATUS column always shows `[? ORPHAN]` regardless of what state.db
-     * contains, because there is no provider type to authenticate or verify.
-     */
+    /** A profile directory with no `[providers.*]` section: always `[? ORPHAN]`, figures from state.db if any. */
     private fun buildOrphanAccountRow(
         label: String,
         stateDbPath: Path,
@@ -783,7 +677,7 @@ class StatusCommand : Callable<Int> {
             )
         }
         return try {
-            // gkrost/unidrive-cli#455: one aggregate query, not every row as an object; the database is closed whatever happens.
+            // One aggregate query, not every row as an object.
             val db = StateDatabase(stateDbPath, readOnly = true)
             val (aggregates, lastSyncRaw) =
                 try {
@@ -820,18 +714,8 @@ class StatusCommand : Callable<Int> {
     }
 
     /**
-     * Build an [AccountRow] for a tracking-set-managed profile.
-     *
-     * The STATUS column shows `[TS]` when credentials are healthy, signalling
-     * that the figures come from `tracking.db` (the tracking-set engine), not
-     * `state.db`. When [health] is not [CredentialHealth.Ok], the STATUS column
-     * instead reflects the auth problem (stale/missing/warn) using the same
-     * label logic as the legacy path — so a TS profile whose credentials are
-     * broken does not falsely render as healthy. The TS counts (CLOUD, HYDRATED,
-     * PENDING, LAST-SYNC) are always preserved from `tracking.db` regardless of
-     * auth health.
-     *
-     * Operators wanting state-machine breakdowns should run `unidrive ts status`.
+     * Row for a tracking-set profile: figures always from `tracking.db`; STATUS is `[TS]`, or the auth problem when
+     * [health] is not Ok.
      */
     private fun buildTrackingSetAccountRow(
         label: String,
@@ -856,11 +740,6 @@ class StatusCommand : Callable<Int> {
         ansi: Boolean,
     ) {
         // Column widths.
-        // UD-756: dropped FILES (was 11) and added two size columns. Total inner
-        // width grew from 95 → 102; with separators the table renders at ~110
-        // chars (was ~103). FILES is the cheapest column to drop because the
-        // sparse + hydrated + pending rows together already give the user a
-        // truer picture of what state.db holds.
         val wName = 38
         val wStatus = 11
         val wSparse = 10
@@ -943,15 +822,12 @@ class StatusCommand : Callable<Int> {
                 else -> line
             }
 
-        // Header
         println(topBorder)
         println(row("STORAGE PROVIDER / ACCOUNT", "STATUS", "SPARSE", "CLOUD", "HYDRATED", "PENDING", "LAST SYNC"))
         println(midBorder)
 
-        // Render groups
         for ((gi, group) in groups.withIndex()) {
-            // "ts" is treated as healthy (renders green) for group-level indicators:
-            // the profile is actively managed by the tracking-set engine.
+            // "ts" counts as healthy.
             val anyOk = group.accounts.any { it.status == "ok" || it.status == "ts" }
             val icon = if (anyOk) GlyphRenderer.cloud() else GlyphRenderer.warn()
             val allError = group.accounts.all { it.status != "ok" && it.status != "ts" }
@@ -978,7 +854,6 @@ class StatusCommand : Callable<Int> {
                 val headerColor = if (anyOk) "" else "yellow"
                 println(colorize(provHeader, headerColor))
 
-                // Account sub-rows
                 for ((ai, acct) in group.accounts.withIndex()) {
                     val isLast = ai == group.accounts.size - 1
                     val connector = if (isLast) " ${GlyphRenderer.treeLast()} " else " ${GlyphRenderer.treeBranch()} "
@@ -1002,19 +877,14 @@ class StatusCommand : Callable<Int> {
                 }
             }
 
-            // Separator between groups (mid border), bottom border after last
+            // Mid border between groups, bottom border after the last
             if (gi < groups.size - 1) println(midBorder)
         }
 
         println(botBorder)
     }
 
-    /**
-     * Discover all profiles to show in --all mode. Delegates to the pure
-     * [discoverProfilesFromRaw] helper for testability — the helper does not
-     * read `config.toml` itself so a unit test can hand it a synthesised
-     * [org.krost.unidrive.sync.RawSyncConfig].
-     */
+    /** The profiles of --all mode; see [discoverProfilesFromRaw]. */
     private fun discoverProfiles(baseDir: Path): List<ProfileInfo> {
         val configFile = baseDir.resolve("config.toml")
         val raw =
@@ -1027,10 +897,8 @@ class StatusCommand : Callable<Int> {
     }
 
     private fun providerDisplayName(type: String): String {
-        // Prefer metadata from ServiceLoader-discovered providers
         val meta = ProviderRegistry.getMetadata(type)
         if (meta != null) return meta.displayName
-        // Fallback for unknown provider types
         return type.replaceFirstChar { it.uppercase() }
     }
 
@@ -1055,31 +923,12 @@ class StatusCommand : Callable<Int> {
 }
 
 /**
- * Pure side-effect-gate for `unidrive status`. The status command is a
- * read-only diagnostic; the network probe must never be attempted against
- * a profile whose offline credential health says the persisted token is
- * missing, stale, or otherwise won't authenticate without a sign-in.
- *
- * Since gkrost/unidrive-cli#267 `provider.authenticateAndLog()` never prompts:
- * an expired Internxt JWT is refused with `auth_required`, not asked for on
- * stdin (that is `signIn()`'s, and status never calls it). The gate still
- * saves the round trip a failing check would cost. Sign-in is `unidrive auth`;
- * here a non-Ok health just returns null from the quota probe and the caller
- * renders the cached state with a stale glyph.
- *
- * The only health value that licenses a network round-trip is [CredentialHealth.Ok].
- * [CredentialHealth.ExpiresIn] explicitly does not — it's the "token is past
- * expiry" signal that the BACKLOG entry wants visible in the STATUS column
- * as `[⚠ STALE]`, not silently fixed-up via an interactive auth prompt.
+ * status is read-only: only [CredentialHealth.Ok] licenses a network round trip. [CredentialHealth.ExpiresIn]
+ * does not; it renders as `[⚠ STALE]`.
  */
 internal fun shouldProbeRemoteForStatus(health: CredentialHealth): Boolean = health is CredentialHealth.Ok
 
-/**
- * The notice `status` prints instead of silently rendering an implicit profile. Fires when there is
- * no `-p`, no `[general] default_profile`, and more than one configured profile (one profile is the
- * default; none belongs to the config-missing report). Lists the profiles and names both escapes:
- * `-p <name>` for one profile, `-a` for all of them.
- */
+/** The notice instead of an implicit profile: no `-p`, no default_profile, more than one configured. */
 internal fun noDefaultProfileNotice(
     explicitProvider: String?,
     raw: RawSyncConfig,
@@ -1091,11 +940,7 @@ internal fun noDefaultProfileNotice(
         else -> SyncConfig.noDefaultProfileMessage(raw) + " Or use -a to show all profiles."
     }
 
-/**
- * True when [health] means the stored credentials can no longer be used and
- * the operator has to re-run `auth`. A token that is merely close to expiry
- * ([CredentialHealth.ExpiresIn] with hours left) still works.
- */
+/** A token merely close to expiry ([CredentialHealth.ExpiresIn] with hours left) still works. */
 internal fun credentialNeedsReauth(health: CredentialHealth): Boolean =
     when (health) {
         is CredentialHealth.Ok -> false
@@ -1103,23 +948,10 @@ internal fun credentialNeedsReauth(health: CredentialHealth): Boolean =
         is CredentialHealth.Warning, is CredentialHealth.Missing -> true
     }
 
-/** Remediation hint naming the profile (not the provider type) to re-auth. */
+/** Names the profile, not the provider type. */
 internal fun reauthHint(profileName: String): String = "run 'unidrive -p $profileName auth'"
 
-/**
- * Pure helper: derive the (status-code, statusLabel) pair for a tracking-set
- * profile row given the offline [CredentialHealth] of the profile.
- *
- * A TS profile with healthy credentials → ("ts", "[TS]").
- * A TS profile with a stale / expired token → ("warn", "[⚠ STALE]").
- * A TS profile with missing or otherwise broken credentials → ("auth", "[✘ AUTH]").
- *
- * The TS counts from `tracking.db` are always preserved by the caller regardless
- * of which status is returned — only the STATUS column changes.
- *
- * Extracted as a top-level function so tests can drive it directly without a
- * live [StatusCommand] + [Main] wiring.
- */
+/** (status code, label) of a tracking-set row; only the STATUS column depends on [health]. */
 internal fun trackingSetRowStatus(health: CredentialHealth): Pair<String, String> =
     when {
         health is CredentialHealth.Ok -> "ts" to GlyphRenderer.trackingSetLabel()
@@ -1127,43 +959,26 @@ internal fun trackingSetRowStatus(health: CredentialHealth): Pair<String, String
         else -> "auth" to GlyphRenderer.authFailLabel()
     }
 
-// archive#232: grace window FLOOR — a live `sync --watch` daemon rewrites last_full_scan on
-// every poll (SyncEngine promotePendingCursor / gather), so a recent timestamp means it
-// is actively refreshing credentials. This is the FLOOR; effectiveStaleGrace() scales it
-// up for tuned profiles. A dead daemon's timestamp ages out and STALE reappears, so archive#157
-// is not regressed.
+// Floor of the grace within which a recent last_full_scan shows a live daemon; a dead one's ages out to STALE.
 internal val STALE_GRACE: Duration = Duration.ofMinutes(15)
 
-// archive#232 (PR archive#243 review): the daemon's heartbeat is its poll interval, so the grace must
-// comfortably exceed the configured max_poll_interval — otherwise a healthy idle daemon
-// that polls less often than 15 min is re-labelled STALE before its next poll rewrites
-// last_full_scan. Floor at STALE_GRACE (so the default 300s config keeps the documented
-// 15-min grace: 2×300s = 10 min < 15 min) and otherwise allow two full poll intervals.
+// Two poll intervals, floored at STALE_GRACE, so a healthy slow-polling daemon is not labelled STALE.
 internal fun effectiveStaleGrace(maxPollIntervalSeconds: Int): Duration =
     maxOf(STALE_GRACE, Duration.ofSeconds(maxPollIntervalSeconds.toLong()).multipliedBy(2))
 
-/**
- * Resolve the effective STALE grace for [profileName] from the `max_poll_interval` in
- * `config.toml` under [baseDir]. Falls back to the 300s default (→ 15-min grace) when the
- * config cannot be read or the profile does not resolve.
- */
+/** From the config's `max_poll_interval`; 300 s when it cannot be read. */
 internal fun staleGraceFor(baseDir: Path): Duration {
     val maxPoll =
         runCatching {
             val cfg = baseDir.resolve("config.toml")
             val raw =
                 if (Files.exists(cfg)) SyncConfig.parseRaw(Files.readString(cfg), cfg.toString()) else SyncConfig.parseRaw("[general]\n")
-            // max_poll_interval is a [general] setting; RawSyncConfig.general is non-null.
             raw.general.max_poll_interval ?: 300
         }.getOrDefault(300)
     return effectiveStaleGrace(maxPoll)
 }
 
-/**
- * Pure helper: true when [lastSyncRaw] (an ISO-8601 instant the engine writes on
- * every scan) is within [STALE_GRACE] of [now]. Absent / blank / unparseable →
- * false (not recent).
- */
+/** Absent, blank or unparseable [lastSyncRaw] is not recent. */
 internal fun lastScanIsRecent(
     lastSyncRaw: String?,
     now: Instant,
@@ -1174,16 +989,7 @@ internal fun lastScanIsRecent(
     return Duration.between(ts, now) < grace
 }
 
-/**
- * Pure helper: derive the (status, statusLabel) pair for a legacy state.db
- * profile row. archive#232: a live daemon refreshes last_full_scan every poll, so an
- * expiring token whose last scan is recent renders OK (the daemon is refreshing
- * it); an expiring token with no recent scan still renders [⚠ STALE], preserving
- * archive#157 (STALE on genuinely-stale auth).
- *
- * Extracted as a top-level function so tests can drive it directly without a
- * live [StatusCommand] + [Main] wiring (mirrors [trackingSetRowStatus]).
- */
+/** As [trackingSetRowStatus] for state.db rows: an expiring token with a recent scan renders OK. */
 internal fun legacyRowStatus(
     isExpiring: Boolean,
     lastSyncRaw: String?,
@@ -1195,32 +1001,13 @@ internal fun legacyRowStatus(
 }
 
 /**
- * Pure helper extracted from [StatusCommand.discoverProfiles] so unit tests
- * can drive it with a synthesised [RawSyncConfig] instead of a real
- * `config.toml` on disk.
+ * Profiles of `status --all`, apart from [StatusCommand] so tests can synthesise the config. Order:
+ *   1. `[providers.*]` sections in file order (ktoml gives a LinkedHashMap). One whose type is not on the
+ *      classpath is skipped but stays in `seen`, so step 2 does not retry it.
+ *   2. Directories with a `state.db` and a config section that step 1 missed, sorted.
+ *   3. Orphan directories (no config section), sorted, `isOrphan = true`.
  *
- * Returns the profiles to render in `status --all`, in this order:
- *   1. Every section declared under `[providers.*]`, in `config.toml`
- *      declaration order. ktoml's `Map<String, RawProvider>` is a
- *      `LinkedHashMap` so iteration matches file order — verified by the
- *      `enumerates two same-type profiles in declaration order` test.
- *      Sections whose `type` is unknown to the provider classpath are
- *      skipped silently (a private provider not bundled in a public CLI
- *      build), but still reserved in `seen` so step 2 can't double-count.
- *   2. Legacy directories under [baseDir] that hold a `state.db` AND are
- *      declared in `config.toml` but somehow missed step 1. Sorted for
- *      deterministic output; in practice this step is empty because step 1
- *      already covers everything `in raw.providers`.
- *   3. Orphan directories — dirs under [baseDir] that exist on disk but have
- *      no matching `[providers.*]` section in config.toml. These appear after
- *      declared profiles, sorted alphabetically. Each is represented as a
- *      [ProfileInfo] with `isOrphan = true`. Common after `unidrive auth`
- *      against a type-resolved name (the auth creates the dir but does not
- *      write a config.toml section). Rendered with the `[ORPHAN]` status glyph.
- *
- * Returns an empty list when nothing is configured and no profile dir exists.
- * The registered provider types are deliberately NOT listed then: they are not
- * accounts, and the caller reports "no config" as plain `status` does.
+ * Empty when nothing is configured and no profile dir exists; registered provider types are not accounts.
  */
 internal fun discoverProfilesFromRaw(
     raw: RawSyncConfig,
@@ -1229,16 +1016,13 @@ internal fun discoverProfilesFromRaw(
     val seen = mutableSetOf<String>()
     val profiles = mutableListOf<ProfileInfo>()
 
-    // 1. Configured profiles in declaration order. ktoml emits a LinkedHashMap
-    //    so `raw.providers.entries` iterates in file order; we honour that so
-    //    the rendered table reads top-to-bottom the same way the user wrote
-    //    the file.
+    // 1. Configured profiles.
     for ((name, _) in raw.providers) {
         try {
             profiles.add(SyncConfig.resolveProfile(name, raw))
             seen.add(name)
         } catch (_: IllegalArgumentException) {
-            // Provider type not on classpath (e.g. private provider in public CLI), skip
+            // Provider type not on classpath: skip
             seen.add(name)
         }
     }
@@ -1263,10 +1047,7 @@ internal fun discoverProfilesFromRaw(
         }
     }
 
-    // 3. Orphan dirs — directories present on disk with no config.toml section.
-    //    The dir itself is the only signal; we use the dirname as both name and
-    //    type (best-effort display) and mark isOrphan = true. The caller renders
-    //    these with the [ORPHAN] status glyph.
+    // 3. Orphan dirs.
     if (Files.isDirectory(baseDir)) {
         Files.list(baseDir).use { stream ->
             stream
@@ -1275,7 +1056,7 @@ internal fun discoverProfilesFromRaw(
                 .filter { it !in seen && it !in raw.providers }
                 .sorted()
                 .forEach { dirName ->
-                    // Skip hidden dirs (e.g. .lock, .tmp) and the config.toml file itself
+                    // Skip hidden dirs
                     if (!dirName.startsWith(".")) {
                         profiles.add(
                             ProfileInfo(
@@ -1295,16 +1076,7 @@ internal fun discoverProfilesFromRaw(
     return profiles
 }
 
-/**
- * Build a [ProfileInfo] for an orphan profile directory — a directory present
- * under [baseDir] with no matching `[providers.<name>]` section in config.toml.
- *
- * Uses the directory name as both the profile name and best-guess type. If the
- * dirname happens to match a known provider type, that type is used directly
- * (this matches the behaviour of [SyncConfig.resolveProfile] for the case where
- * `name in KNOWN_TYPES`). Otherwise the dirname is used as the type label for
- * display purposes only — no real provider operations are performed.
- */
+/** The dirname serves as name and type; no provider operation is performed on it. */
 internal fun buildOrphanProfile(dirName: String): ProfileInfo =
     ProfileInfo(
         name = dirName,
@@ -1315,48 +1087,22 @@ internal fun buildOrphanProfile(dirName: String): ProfileInfo =
     )
 
 /**
- * PR archive#196 review fix: pure predicate for the precedence gate in
- * [StatusCommand.showSingleProviderStatus].
- *
- * Returns `true` when [requestedName] resolves to a configured or type-known
- * profile via the standard config path — meaning [Main.resolveCurrentProfile]
- * should be called first (not the orphan-dir fallback).  Specifically:
- *
- *   - [requestedName] appears as a key in [raw.providers], OR
- *   - [requestedName] is a known provider type (so [SyncConfig.resolveProfile]
- *     would construct a synthetic no-credentials profile rather than throw), OR
- *   - exactly one profile in [raw] has the given type
- *     ([tryResolveByType] would succeed via the catch branch in
- *     [Main.resolveCurrentProfile]).
- *
- * Returns `false` only when the name is genuinely absent from all config paths
- * (no section, no type match, no single-type disambiguation) — in that case
- * the caller may look for an orphan directory with that name (archive#117 addition).
- *
- * The distinction matters: an orphan dir named `onedrive` with a configured
- * `[providers.personal] type = "onedrive"` must NOT render as `[? ORPHAN]` —
- * `resolvesSingleProfileViaConfig` returns `true` here so the configured path
- * is taken instead.
+ * true when [requestedName] is a section key, a known provider type, or the type of exactly one profile; only
+ * otherwise may an orphan directory of that name answer.
  */
 internal fun resolvesSingleProfileViaConfig(
     requestedName: String,
     raw: org.krost.unidrive.sync.RawSyncConfig,
 ): Boolean {
-    // Fast path 1: explicit section in config.toml
     if (requestedName in raw.providers) return true
-    // Fast path 2: requestedName IS a known provider type (e.g. "onedrive",
-    // "internxt") — SyncConfig.resolveProfile returns a synthetic profile for
-    // these even when there is no matching config section.
+    // A known provider type resolves to a synthetic profile even without a section.
     if (requestedName in SyncConfig.KNOWN_TYPES) return true
-    // Fast path 3: type-alias disambiguation (e.g. "-p Internxt" with one
-    // internxt profile configured) — mirrors the tryResolveByType catch branch
-    // in Main.resolveCurrentProfile.
+    // "-p Internxt" with one internxt profile, as tryResolveByType in Main.resolveCurrentProfile.
     if (tryResolveByType(requestedName, raw) != null) return true
     return false
 }
 
-// The persisted scope history (effective_scope) of the profile at [configDir]; empty when
-// there is no state.db yet.
+// The effective_scope history; empty without a state.db.
 internal fun persistedScope(configDir: Path): List<String> {
     val stateDbPath = configDir.resolve("state.db")
     if (!Files.exists(stateDbPath)) return emptyList()
@@ -1369,8 +1115,7 @@ internal fun persistedScope(configDir: Path): List<String> {
     }
 }
 
-// One scope line per profile that is scoped, has scoped history, or has an invalid
-// sync_path; silent for whole-drive profiles and for orphans (no config section to read).
+// Silent for whole-drive profiles and orphans.
 internal fun scopeLinesForProfiles(
     profiles: List<ProfileInfo>,
     baseDir: Path,

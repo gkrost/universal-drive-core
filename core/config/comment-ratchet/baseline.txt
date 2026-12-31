@@ -2,7 +2,7 @@
 # scripts/dev/strip-kotlin-comments.py --stats (gradle/comment-ratchet.gradle.kts). A value here may only go down:
 # ./gradlew commentRatchetLower lowers it after a PR removed comments. Do not raise a value to make a PR pass;
 # say less in the code instead (policy: docs/audits/comment-density.md).
-app/cli 7338
+app/cli 5381
 app/cli-spi 51
 app/core 2626
 app/daemon 1103

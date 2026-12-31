@@ -41,8 +41,7 @@ import java.nio.file.Paths
         SyncCommand::class,
         MountCommand::class,
         DaemonCommand::class,
-        // Git-style three-verb split — refresh = sync without byte
-        // transfers; apply = drain pending transfers without re-fetching deltas.
+        // refresh = sync without byte transfers; apply = drain pending transfers without re-fetching deltas.
         RefreshCommand::class,
         ApplyCommand::class,
         SweepCommand::class,
@@ -72,26 +71,17 @@ import java.nio.file.Paths
         MigrateCommand::class,
     ],
 )
-// open so tests can drive a command against a fake provider by overriding [createProvider]
-// (ShareCommandTest's authentication-order fake).
+// open so tests can override [createProvider] with a fake.
 open class Main : Runnable {
     @Option(names = ["-c", "--config-dir"], description = ["Config directory path"])
     var configDir: String? = null
 
-    // UD-252: no picocli-level defaultValue. When the user omits -p we resolve
-    // the default via [SyncConfig.resolveDefaultProfile] in [resolveCurrentProfile]
-    // so the CLI honours [general] default_profile from config.toml. The MCP jar
-    // uses the same resolver, keeping the two invocation surfaces in lock-step.
+    // No picocli defaultValue: without -p, resolveDefaultProfile honours [general] default_profile (the MCP jar
+    // uses the same resolver).
     @Option(names = ["-p", "--provider"], description = ["Profile name or type. Without -p: [general] default_profile, else the only configured profile; several profiles need -p"])
     var provider: String? = null
 
-    // UD-271: scope = INHERIT propagates -v / --verbose down to every subcommand
-    // and sub-subcommand spec at picocli parse time. Pre-fix `unidrive auth -v`
-    // and `unidrive relocate --from X -v` rejected the flag with a misleading
-    // "Possible solutions: --version" hint that pointed users at a worse bug
-    // (silent --version exit on subcommands). With INHERIT the same boolean
-    // field receives the value regardless of where on the command line it
-    // appears, so existing `parent.verbose` consumers (SyncCommand) keep working.
+    // scope = INHERIT, so -v is accepted after any subcommand.
     @Option(
         names = ["-v", "--verbose"],
         description = ["Verbose output"],
@@ -102,11 +92,11 @@ open class Main : Runnable {
     @Spec
     lateinit var spec: CommandSpec
 
-    // internal: the daemon-vault start resolution (issue#796) lives beside this class, in DaemonVaultStart.kt.
+    // internal for DaemonVaultStart.kt.
     internal val baseConfigDir: Path
         get() = configDirCache.get(configDir)
 
-    // gkrost/unidrive-cli#1087: resolved once per --config-dir value; every credential check used to ask the environment and the disk.
+    // Resolved once per --config-dir value: credential checks would else ask the disk each time.
     internal val configDirCache = ConfigDirCache { SyncConfig.defaultConfigDir(explicitOverride = it) }
 
     // @Volatile: the daemon reuses this instance across threads, so a cached value must publish safely.
@@ -116,20 +106,13 @@ open class Main : Runnable {
     @Volatile
     internal var vaultDataCache: Map<String, Map<String, String>>? = null
 
-    /**
-     * UD-213: clear the memoised profile + vault caches so the next call to
-     * [resolveCurrentProfile] / [loadVaultData] re-parses against the current
-     * [provider]. [org.krost.unidrive.cli.ext.internal.CliServicesImpl.withProfile]
-     * is the primary caller; any future multi-profile-per-JVM code path must
-     * invoke this on provider mutation or it will read stale data from the
-     * first profile ever resolved in this JVM.
-     */
-    /** #845: set by a caller or test to force (true) or forbid (false) non-interactive mode; null derives it from `--json`. */
+    /** Forces or forbids non-interactive mode; null derives it from `--json`. */
     internal var nonInteractive: Boolean? = null
 
-    /** The passphrase chain's sources; a test replaces it to supply a fake console (see NonInteractive.kt). */
+    /** Sources of the passphrase chain; tests supply a fake console. */
     internal var passphraseSourcesFactory: () -> PassphraseSources = { PassphraseSources() }
 
+    /** Clears the memoised profile and vault: anything that changes [provider] must call it, or reads stale data. */
     fun invalidateProfileCaches() {
         _profile = null
         vaultDataCache = null
@@ -141,10 +124,6 @@ open class Main : Runnable {
         val configFile = baseConfigDir.resolve("config.toml")
         val configText = if (Files.exists(configFile)) Files.readString(configFile) else "[general]\n"
         val raw = SyncConfig.parseRaw(configText, configFile.toString())
-        // UD-242: unified config-missing wording. See `reportConfigMissing` — one line for
-        // normal users, plus an 8-line diagnostic block gated behind -v/--verbose for
-        // diagnosing MSIX sandboxing, broken symlinks, and similar filtered-FS issues
-        // (originally UD-219 diagnostic scaffolding, now opt-in).
         if (raw.providers.isEmpty()) {
             reportConfigMissingAndExit(configFile)
         }
@@ -153,8 +132,7 @@ open class Main : Runnable {
             refuse("config_invalid", dupError, listOf("Error: $dupError"))
         }
 
-        // No -p: [general] default_profile, else the only configured profile, else a refusal that
-        // lists the configured profiles. Shared with the MCP jar and the lifecycle commands.
+        // No -p: default_profile, else the only configured one, else a refusal listing them.
         val profileName =
             provider
                 ?: try {
@@ -166,10 +144,7 @@ open class Main : Runnable {
             try {
                 SyncConfig.resolveProfile(profileName, raw)
             } catch (e: IllegalArgumentException) {
-                // UD-237: when a bare name doesn't match, see if the user typed a
-                // provider TYPE (e.g. `-p Internxt`) and there's exactly one
-                // configured profile of that type — auto-select it + emit a
-                // one-line "matched by type" notice so they know what happened.
+                // `-p <provider type>` picks the only profile of that type, with a notice.
                 val byType = tryResolveByType(profileName, raw)
                 if (byType != null) {
                     System.err.println("Using profile '${byType.name}' (matched by type '$profileName')")
@@ -184,23 +159,16 @@ open class Main : Runnable {
                 }
             }
         _profile = resolved
-        // UD-212: stamp the SLF4J MDC so every log line in this process carries the active
-        // profile. `logback.xml` pulls this via `%X{profile:-*}`. For coroutines spawned under
-        // runBlocking, the SyncCommand runBlocking wraps itself in MDCContext() to propagate
-        // the MDC across dispatcher workers.
+        // Stamps every log line with the profile (`%property{profile}` in logback.xml).
         MDC.put("profile", resolved.name)
         stampLogProperty("profile", resolved.name)
         return resolved
     }
 
     /**
-     * archive#603 (U4, the hosting contract): the gate every mode-bound command runs right after
-     * [resolveCurrentProfile], before any provider write or mutable startup recovery. A profile without
-     * a `mode` is refused with one clear message (owner decision: no legacy support, nothing assumes a
-     * legacy profile); a profile of the wrong mode is refused with what to run instead. A profile's
-     * mode is fixed — the way to the other mode is a second profile (archive#564 defers a switch).
-     *
-     * Does not return on refusal — exits 78 ([MountCommand.EX_CONFIG], a config-shaped refusal).
+     * The gate every mode-bound command runs right after [resolveCurrentProfile], before any provider write or
+     * startup recovery. A profile without `mode`, or of the wrong one, is refused (exits 78, does not return); a
+     * profile's mode is fixed.
      */
     fun requireProfileMode(
         profile: ProfileInfo,
@@ -221,10 +189,7 @@ open class Main : Runnable {
         return mode
     }
 
-    /**
-     * The [requireProfileMode] gate for a command that serves BOTH modes (`daemon run`): only the
-     * modeless case is refused, and the resolved mode comes back for the caller to pass on.
-     */
+    /** For a command serving both modes: refuses only a missing mode and returns the resolved one. */
     fun requireAnyProfileMode(
         profile: ProfileInfo,
         command: String,
@@ -236,17 +201,9 @@ open class Main : Runnable {
     val MODE_REFUSAL_EXIT: Int = 78
 
 
-    /**
-     * UD-242: unified "no Universal Drive config" error surface used by every subcommand that
-     * requires a config.toml. Prints a single actionable line by default; `-v`/`--verbose`
-     * appends the legacy 8-line diagnostic dump (APPDATA / HOME / Files.exists / Files.size
-     * plus the MSIX-sandbox hint) that used to always print.
-     *
-     * Does not return — calls [System.exit] with code 1.
-     */
+    /** The one "no config" error of every subcommand; -v adds filesystem diagnostics. Exits 1. */
     fun reportConfigMissingAndExit(configFile: Path): Nothing {
-        // UD-235: query parent-process command so the renderer can surface the
-        // MSIX-sandbox hint when the caller is a packaged-app child.
+        // The parent's command drives the MSIX-sandbox hint.
         val parentCmd =
             try {
                 ProcessHandle
@@ -264,10 +221,8 @@ open class Main : Runnable {
     }
 
     /**
-     * issue#796: true while this daemon's vault data is not available (a locked start, or after
-     * `vault.lock`). Then [loadVaultData] throws [VaultLockedException] instead of exiting: a verb
-     * handler asking for the vault must get a refusal, not a dead daemon. The daemon-vault start
-     * resolution beside this class (DaemonVaultStart.kt) sets it.
+     * True while the daemon's vault data is unavailable (locked start, or after `vault.lock`): [loadVaultData] then
+     * throws [VaultLockedException] instead of exiting. Set by DaemonVaultStart.kt.
      */
     @Volatile
     internal var daemonVaultLocked: Boolean = false
@@ -295,14 +250,11 @@ open class Main : Runnable {
                         System.exit(1)
                         throw IllegalStateException("unreachable")
                     } else if (daemonVaultLocked) {
-                        // A daemon that locked itself (a start with no unlock source, or vault.lock)
-                        // never exits from here: the caller is a verb handler, and the answer is the
-                        // refusal of that verb, not the death of the daemon (issue#796).
+                        // A locked daemon never exits here: the caller is a verb handler, which answers with a refusal.
                         throw VaultLockedException("the vault is locked; unlock it first (vault.unlock)")
                     } else {
-                        // A daemon must not silently continue without vaulted credentials: that turns
-                        // an operator configuration error into provider auth failures and restart loops.
-                        // Exit 78 is already treated as a clean stop by the shipped systemd units.
+                        // Continuing without vaulted credentials would turn a config error into auth failures and restart loops. The
+                        // systemd units treat exit 78 as a clean stop.
                         System.err.println("Error: vault.enc exists but no passphrase is available (${resolution.detail}).")
                         System.err.println(
                             "Configure UNIDRIVE_VAULT_PASS, a systemd credential named ${FrozenNames.SYSTEMD_CREDENTIAL_VAULT_PASS}, " +
@@ -331,10 +283,8 @@ open class Main : Runnable {
     }
 
     private fun mergeVaultCreds(profile: ProfileInfo): RawProvider? {
-        // issue#786: config secret fields are protected at rest; decode before anything — including the
-        // vault fallback below — reads them. An undecodable protected value throws naming the field and
-        // is never silently replaced by the vault's copy.
-        // #859: a value sealed under the vault key decodes only once the vault is open and its key installed.
+        // Protected config fields are decoded before anything reads them; an undecodable one throws and is never
+        // replaced by the vault's copy. A value sealed under the vault key decodes only with the vault open.
         val vaultData = if (profileNeedsVaultedFields(profile)) loadVaultData() else emptyMap()
         val rp = ConfigSecrets.decode(profile.rawProvider, profile.name, baseConfigDir.resolve("config.toml"))
         val vaultCreds = vaultData[profile.name] ?: return rp
@@ -363,12 +313,7 @@ open class Main : Runnable {
         return createProviderFrom(profile.name, profile.type, rp, tokenPath)
     }
 
-    /**
-     * [createProvider] for a lifecycle command's explicit target (logout's `--profile`): the same vault merge
-     * and construction, resolved by name instead of `-p`/default, so `--profile work` signs out `work` even
-     * when `-p` names (or defaults to) another profile. The name was resolved from the same config moments
-     * before; an unknown one is a caller bug.
-     */
+    /** [createProvider] for an explicit target (logout `--profile`), resolved by name instead of `-p`/default. */
     internal fun createProviderForName(name: String): CloudProvider {
         val profile =
             requireNotNull(resolveProfile(name)) { "profile '$name' is not configured" }
@@ -519,10 +464,7 @@ open class Main : Runnable {
         provider: CloudProvider,
     ) = handleAuthError(e, provider.id, provider.displayName)
 
-    /**
-     * The same message for a provider that could not be built (gkrost/unidrive-cli#455): [providerId] is the profile's type,
-     * and its display name comes from the registry, so no second attempt to build the failing provider is needed.
-     */
+    /** The same message for a provider that could not be built; [providerId] is the profile's type. */
     fun handleAuthErrorForProfile(e: AuthenticationException) {
         val id = runCatching { resolveCurrentProfile().type }.getOrDefault("")
         handleAuthError(e, id, ProviderRegistry.get(id)?.metadata?.displayName ?: id)
@@ -533,21 +475,13 @@ open class Main : Runnable {
         providerId: String,
         displayName: String,
     ) {
-        // The hint must name what `-p` accepts: the profile. It is always resolvable
-        // here (the provider was built from it); fall back to the provider id rather
-        // than fail an error path.
+        // The hint must name what `-p` accepts.
         val profileName = runCatching { resolveCurrentProfile().name }.getOrNull()
         System.err.print(renderAuthError(e, providerId, displayName, verbose, profileName))
         System.exit(1)
     }
 
-    /**
-     * Render the auth-error output to a string (no I/O, no exit) so it can be
-     * unit-tested. Default (non-verbose) output is the two-line form the CLI has
-     * always emitted; under `-v` it appends UD-210 cause details so operators
-     * can tell "wrong password" from "host-key mismatch" from "missing
-     * authorized_keys" without tailing a log or patching the CLI.
-     */
+    /** Two lines; -v adds the cause details that tell the failures apart. */
     internal fun renderAuthError(
         e: AuthenticationException,
         providerId: String,
@@ -558,9 +492,7 @@ open class Main : Runnable {
         buildString {
             appendLine("Not authenticated to $providerDisplayName.")
             appendLine()
-            // The hint names the profile (what `-p` accepts), not the provider id:
-            // `unidrive -p onedrive auth` re-authenticates the wrong or no profile
-            // when the configured profile is e.g. onedrive_test.
+            // The profile, not the provider id: `-p onedrive` would miss e.g. onedrive_test.
             appendLine("Run: unidrive -p ${profileName ?: providerId} auth")
             if (verbose) {
                 appendLine("Cause: ${e.message}")
@@ -571,17 +503,11 @@ open class Main : Runnable {
             }
         }
 
-    /**
-     * Checks whether the current provider is likely authenticated, without
-     * throwing or performing network calls.
-     * - Token-based (onedrive): token file exists
-     * - Env-var / config-based (s3, sftp, webdav): required fields present
-     * - External config (rclone): rclone remote configured
-     */
+    /** Whether the current provider is likely authenticated; no network, no throw. */
     fun isProviderAuthenticated(): Boolean {
         val profile = resolveCurrentProfile()
         val profileDir = baseConfigDir.resolve(profile.name)
-        // issue#786: the factory's isAuthenticated check needs the real values, not the at-rest references.
+        // isAuthenticated needs the real values, not the at-rest references.
         val rp = ConfigSecrets.decode(profile.rawProvider, profile.name, baseConfigDir.resolve("config.toml"))
 
         val factory = ProviderRegistry.get(profile.type) ?: return false
@@ -589,18 +515,14 @@ open class Main : Runnable {
         return factory.isAuthenticated(properties, profileDir)
     }
 
-    /**
-     * Offline credential health check for a given profile — no network calls.
-     * Delegates to the provider factory's [ProviderFactory.checkCredentialHealth].
-     */
+    /** Offline, no network. */
     fun checkCredentialHealth(
         profile: ProfileInfo,
         configDir: Path,
         useVault: Boolean = true,
     ): CredentialHealth {
         val factory = ProviderRegistry.get(profile.type) ?: return CredentialHealth.Missing("Unknown provider type: ${profile.type}")
-        // useVault = false is the non-interactive callers' (`profile list --json`): reading the vault
-        // may prompt for a passphrase on a terminal, which a front-end cannot answer.
+        // useVault = false for non-interactive callers: the vault may prompt, which a front-end cannot answer.
         val rp =
             try {
                 ConfigSecrets.decode(
@@ -609,7 +531,7 @@ open class Main : Runnable {
                     baseConfigDir.resolve("config.toml"),
                 )
             } catch (e: org.krost.unidrive.auth.CredentialLockedException) {
-                // #859: a secret field sealed under the vault key, read locked: neither missing nor corrupt.
+                // Sealed under the vault key and read locked: neither missing nor corrupt.
                 return CredentialHealth.Warning(e.message ?: "a config.toml secret field is sealed; unlock the vault")
             }
         val properties = rawProviderToProperties(rp)
@@ -623,11 +545,7 @@ open class Main : Runnable {
 
     fun providerConfigDir(): Path = baseConfigDir.resolve(resolveCurrentProfile().name)
 
-    /**
-     * Acquire the per-profile process lock in SYNC mode. Returns the lock on
-     * success. If another Universal Drive process holds the lock, prints [lockContentionLines]
-     * and exits with code 1.
-     */
+    /** The per-profile lock in SYNC mode; on contention prints [lockContentionLines] and exits 1. */
     fun acquireProfileLock(): org.krost.unidrive.sync.ProcessLock {
         val lockFile = providerConfigDir().resolve(".lock")
         java.nio.file.Files.createDirectories(lockFile.parent)
@@ -648,7 +566,6 @@ open class Main : Runnable {
         val alwaysAvailable = setOf("log", "profile", "vault", "migrate")
         val cmd = spec.commandLine()
 
-        // Print standard PicoCLI help header (synopsis + options)
         val help = cmd.helpFactory.create(spec, cmd.colorScheme)
         System.out.print(help.headerHeading())
         System.out.print(help.header())
@@ -659,7 +576,6 @@ open class Main : Runnable {
         System.out.print(help.optionListHeading())
         System.out.print(help.optionList())
 
-        // Print subcommands with context-aware dimming
         System.out.println("Commands:")
         for ((name, sub) in cmd.subcommands) {
             val desc =
@@ -688,19 +604,7 @@ open class Main : Runnable {
     }
 }
 
-/**
- * UD-242: pure (no I/O, no exit) renderer for the config-missing error. Factored
- * out so unit tests can assert on the wording without trapping System.exit or
- * redirecting stderr. The single-line default form is what scripts grep for;
- * the verbose block is what operators paste into a bug report when diagnosing
- * MSIX sandboxing or a filtered FS view.
- */
-
-/**
- * UD-237: list profile names whose declared (or inferred) provider type matches
- * [typeQuery] case-insensitively. Section type defaults to the profile name when
- * `[providers.<name>] type = "..."` is omitted, mirroring [SyncConfig.resolveProfile].
- */
+/** Profiles whose type (by default their name, as in [SyncConfig.resolveProfile]) matches [typeQuery]. */
 internal fun profilesOfType(
     typeQuery: String,
     raw: RawSyncConfig,
@@ -713,13 +617,7 @@ internal fun profilesOfType(
         }.map { it.key }
 }
 
-/**
- * UD-237: when `-p <value>` doesn't match a profile name, see if it matches a known
- * provider type (case-insensitive) AND exactly one profile of that type is configured.
- * Returns the auto-resolved [ProfileInfo] in that single-match case; null otherwise
- * (zero matches, multiple matches, or unknown type — caller falls through to the
- * existing error-list path with an extra hint when multiple).
- */
+/** The only profile of the given type; null on zero, several or an unknown type. */
 internal fun tryResolveByType(
     typeQuery: String,
     raw: RawSyncConfig,
@@ -731,26 +629,13 @@ internal fun tryResolveByType(
     return SyncConfig.resolveProfile(matches.single(), raw)
 }
 
-/**
- * UD-235: heuristic — does this process command path look like an MSIX-packaged-app
- * parent? `WindowsApps` is the install root for every Store / MSIX app; `Claude` is
- * the known offender this ticket was filed for. Substring + case-insensitive on
- * purpose so we catch packaged-PowerShell launchers and similar variants. False
- * positives only cost one extra hint line; false negatives leave the user without
- * the diagnostic, so err permissive.
- */
+/** Is the parent an MSIX-packaged app? Errs permissive: a false positive costs one hint line. */
 internal fun looksLikeMsixParent(parentCommand: String?): Boolean {
     if (parentCommand.isNullOrBlank()) return false
     return listOf("WindowsApps", "Claude").any { parentCommand.contains(it, ignoreCase = true) }
 }
 
-/**
- * UD-235: best-effort NTFS file-id lookup for comparing this process's view of a path
- * against a sibling native shell's view. Java's [java.nio.file.attribute.BasicFileAttributes.fileKey]
- * returns the POSIX `(dev, ino)` tuple on Unix but is `null` on the default Windows
- * FileSystemProvider. On Windows we fall back to `fsutil file queryfileid`. Returns
- * null if both sources fail.
- */
+/** POSIX `(dev, ino)`, or on Windows `fsutil file queryfileid`; null if neither works. */
 internal fun ntfsFileId(configFile: Path): String? {
     if (!Files.exists(configFile)) return null
     val viaNio =
@@ -787,6 +672,7 @@ internal fun ntfsFileId(configFile: Path): String? {
     }
 }
 
+/** Pure renderer of the config-missing error; scripts grep the one-line form. */
 internal fun renderConfigMissingMessage(
     configFile: Path,
     verbose: Boolean = false,
@@ -837,9 +723,7 @@ internal fun renderConfigMissingMessage(
                 appendLine("(powershell.exe), or an MSI-installed PowerShell 7 (pwsh.exe).")
             }
         }
-        // UD-235: MSIX sandbox hint. Emitted regardless of -v because the user
-        // who hit this needs the workaround immediately; the verbose gate only
-        // governs the generic filesystem-state block above.
+        // MSIX sandbox hint, also without -v: whoever hit it needs the workaround.
         if (looksLikeMsixParent(parentProcessCommand)) {
             val fileId = ntfsFileId(configFile) ?: "(unavailable — file may not exist at this path view)"
             appendLine()
@@ -856,14 +740,11 @@ internal fun renderConfigMissingMessage(
         }
     }
 
-/**
- * What `main` does with an exception a command throws: one `Error:` line, exit 1; a config value the schema
- * refuses ([ConfigValueException]) exits 78 like every other configuration problem.
- */
+/** One `Error:` line and exit 1; a [ConfigValueException] exits 78. */
 internal val cliExecutionExceptionHandler =
     CommandLine.IExecutionExceptionHandler { ex, _, parseResult ->
         if (parseResult.jsonRequested()) {
-            // #845: a `--json` command always answers with one JSON object, whatever escaped it.
+            // A `--json` command always answers with one JSON object.
             val refusal =
                 ex as? LifecycleError
                     ?: unreachableRefusal(ex)
@@ -876,19 +757,15 @@ internal val cliExecutionExceptionHandler =
     }
 
 fun main(rawArgs: Array<String>) {
-    // archive#487: on Windows the arguments arrive in the ANSI code page; read them back from the UTF-16 command line.
+    // Windows delivers arguments in the ANSI code page; recover them from the UTF-16 command line.
     val args = WindowsArgv.recover(rawArgs)
-    // archive#391: choose stdout/stderr charsets before anything prints (redirected output must be UTF-8).
+    // Before anything prints: redirected output must be UTF-8.
     CliEncoding.apply()
     if (printVersionFastPath(args, System.out)) exitProcess(0)
     org.slf4j.MDC.put("build", BuildInfo.COMMIT)
     stampLogProperty("build", BuildInfo.COMMIT)
     org.krost.unidrive.ClientVersion.announce(BuildInfo.versionString())
-    // UD-733: startup banner gives every captured log a version anchor at
-    // line 1 — operators reading `unidrive.log` see the build SHA without
-    // having to resolve the per-line MDC `[c1dfdf7]` prefix back to a git
-    // commit. WARN if the build was made from a dirty worktree so users
-    // don't file bug reports against transient WIP state.
+    // The version anchor of every captured log, with a WARN for a dirty build.
     val log = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.cli.Main")
     LogLevelPolicy.warnIfUnknown(log)
     log.info("unidrive {} starting (built {})", BuildInfo.versionString(), BuildInfo.BUILD_INSTANT)
@@ -922,13 +799,10 @@ fun main(rawArgs: Array<String>) {
 internal const val SQLITE_TMPDIR_PROPERTY = "org.sqlite.tmpdir"
 
 /**
- * gkrost/unidrive-cli#706: sqlite-jdbc copies its native library into `org.sqlite.tmpdir` in every JVM that opens a
- * state.db, lists that folder first to clean up older copies, and leaves a copy behind whenever the JVM is halted. In
- * the system temp dir (one machine had 1.25 million entries and 332 leaked copies) that listing cost 13-19 s per start.
- * Pins the folder to `<config dir>/.sqlite-native`, which every unidrive process of this config shares and which stays
- * small; the dot keeps it apart from profile folders, whose names cannot start with one. The folder beside the jar is
- * not used: it is read-only under MSIX. An operator's own `-Dorg.sqlite.tmpdir` wins; a folder that cannot be made
- * leaves the driver's default.
+ * sqlite-jdbc copies its native library into `org.sqlite.tmpdir` in every JVM, lists that folder first, and
+ * leaks a copy when the JVM is halted: in a crowded system temp dir that cost 13-19 s per start. Pins it to
+ * `<config dir>/.sqlite-native` (the dot keeps it apart from profile folders; beside the jar is read-only under
+ * MSIX). An operator's own `-Dorg.sqlite.tmpdir` wins.
  */
 internal fun pinSqliteNativeDir(configDir: Path) {
     if (System.getProperty(SQLITE_TMPDIR_PROPERTY) != null) return
@@ -943,20 +817,8 @@ internal fun pinSqliteNativeDir(configDir: Path) {
 }
 
 /**
- * Schedule a fallback `Runtime.halt()` after a grace period. Backstop for
- * non-daemon worker threads we don't own (socket.io v2.1.2's engine.io
- * dispatcher among them) that prevent `System.exit` from finishing cleanly.
- * On a healthy run the JVM exits within milliseconds of the System.exit
- * call below this watchdog and the halt is a no-op against an already-dead
- * process. On the failure mode the user was hitting — sync completes, JVM
- * camps for minutes with the WS thread still alive — the halt forces the
- * prompt back so a `unidrive sync` invocation doesn't feel like the app
- * crashed.
- *
- * 2 s is enough headroom for the normal close() sequence (HTTP client
- * shutdown, db.close, IPC socket teardown) on a hot path and short enough
- * that an interactive user doesn't notice. Halt code mirrors the requested
- * exit code so scripts wrapping `unidrive sync` see the right status.
+ * Backstop for worker threads we don't own (socket.io's dispatcher among them) that keep `System.exit` from
+ * finishing: `Runtime.halt()` with the same exit code after a grace period.
  */
 private fun forceExitAfterGracePeriod(exitCode: Int) {
     val watchdog =
@@ -964,24 +826,23 @@ private fun forceExitAfterGracePeriod(exitCode: Int) {
             try {
                 Thread.sleep(2000)
             } catch (_: InterruptedException) {
-                // Normal exit ran fast and the JVM is shutting down — let it.
+                // The JVM is already shutting down.
                 return@Thread
             }
-            // If we got here the normal shutdown is taking too long. Force.
             Runtime.getRuntime().halt(exitCode)
         }, "unidrive-exit-watchdog")
     watchdog.isDaemon = true
     watchdog.start()
 }
 
-/** The "Configuration error" line, naming the profile and its type so the user can tell which one failed. */
+/** Names the profile and its type. */
 internal fun configurationErrorLine(
     profileName: String,
     type: String,
     message: String,
 ): String = "Configuration error: profile '$profileName' ($type): $message"
 
-/** One refusal line on stderr, then exit — the [Nothing] return lets a guard's exit path type-check without `!!` or a dead throw. */
+/** One stderr line, then exit; [Nothing] lets a guard type-check. */
 internal fun fatal(
     message: String,
     exitCode: Int = 1,

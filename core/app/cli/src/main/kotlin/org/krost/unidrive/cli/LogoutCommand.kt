@@ -50,8 +50,7 @@ class LogoutCommand : Callable<Int> {
     @Option(names = ["--profile"], description = ["Profile (default: -p, else the default profile)"])
     var profile: String? = null
 
-    // The state-deleting form is opt-in (--delete-state): the destructive part is the one that has to be asked
-    // for. --keep-state stays accepted for compatibility; it is what the command does by default now.
+    // Deleting state is opt-in; --keep-state is accepted for compatibility and is the default.
     @Option(names = ["--keep-state"], description = ["Keep the sync state (the default; accepted for compatibility)"])
     var keepState: Boolean = false
 
@@ -71,11 +70,10 @@ class LogoutCommand : Callable<Int> {
     var json: Boolean = false
 
     override fun call(): Int {
-        // --keep-state is the compatibility form of the default; it wins over --delete-state.
+        // --keep-state wins over --delete-state.
         val delete = deleteState && !keepState
         if (json) {
-            // The generic catch is the last resort of the front-end contract: whatever else goes wrong is
-            // still one JSON refusal, with the exception's type only (its message could quote a response).
+            // Last resort: still one JSON refusal, with the exception type only (a message could quote a response).
             @Suppress("TooGenericExceptionCaught")
             return try {
                 emitJson(logout(parent, profile, delete, forcePending).json)
@@ -117,38 +115,31 @@ class LogoutCommand : Callable<Int> {
     }
 }
 
-/** The display name a sign-out names: the provider's, with the profile in brackets when it is not the type. */
+/** The provider's name, with the profile in brackets when it differs from the type. */
 internal fun profileLabel(target: ProfileTarget): String {
     val displayName = ProviderRegistry.getMetadata(target.type)?.displayName ?: target.type
     return if (target.name != target.type) "$displayName (${target.name})" else displayName
 }
 
-/**
- * What a sign-out did at the provider (archive#1052). [revoked] is the `revoked` of the reply: true only after the provider
- * confirmed the revocation, false when it was asked and did not, null when nothing was asked of it. [token] is the
- * machine-readable reason, the `revocation` of the reply.
- */
+/** [revoked]: true only when the provider confirmed, false when it did not, null when not asked. */
 internal enum class Revocation(
     val revoked: Boolean?,
     val token: String,
 ) {
-    /** The provider confirmed that the token no longer works. */
     REVOKED(true, "revoked"),
 
-    /** The provider could not be reached or refused the revocation; the token may still work. */
+    /** The token may still work. */
     FAILED(false, "failed"),
 
-    /** The provider has no call that revokes a token; only the local credentials went. */
+    /** No revoke call exists; only the local credentials went. */
     UNSUPPORTED(null, "unsupported"),
 
-    /** There was no valid credential to revoke (the profile was already signed out). */
+    /** Already signed out. */
     NOT_AUTHENTICATED(null, "not_signed_in"),
     ;
 
-    /** The reply's `revoked` as JSON. */
     fun revokedJson(): JsonElement = revoked?.let { JsonPrimitive(it) } ?: JsonNull
 
-    /** The console line that tells the user what happened to the provider's side of the token. */
     fun consoleLine(): String =
         when (this) {
             REVOKED -> "The provider confirmed that the token was revoked."
@@ -158,10 +149,7 @@ internal enum class Revocation(
         }
 }
 
-/**
- * Asks [provider] to revoke its token at the provider and maps the outcome. A failure (the provider could not be
- * reached, the revocation was refused) is [Revocation.FAILED]; the sign-out goes on locally either way.
- */
+/** A failure is [Revocation.FAILED]; the local sign-out goes on either way. */
 @Suppress("TooGenericExceptionCaught")
 internal suspend fun revokeToken(provider: CloudProvider): Revocation =
     try {
@@ -178,9 +166,8 @@ internal suspend fun revokeToken(provider: CloudProvider): Revocation =
     }
 
 /**
- * Signs [provider] out: the revocation first (it needs the token), then the local forgetting. A
- * [CredentialProtectionException] passes through — the marker file must survive when its secret-store item could
- * not be removed; any other failure of the local forgetting is left to the caller, who deletes the credential files itself.
+ * Revocation first (it needs the token), then local forgetting. A [CredentialProtectionException] passes
+ * through: the marker must survive while its secret-store item cannot be removed.
  */
 @Suppress("TooGenericExceptionCaught")
 internal suspend fun signOutProvider(provider: CloudProvider): Revocation {
@@ -192,7 +179,7 @@ internal suspend fun signOutProvider(provider: CloudProvider): Revocation {
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        // the caller's file deletion is the local sign-out; this one only released what the provider held
+        // The caller's file deletion is the local sign-out.
     }
     return revocation
 }
@@ -206,16 +193,13 @@ internal fun deleteCredentialFiles(profileDir: Path): List<String> =
 internal fun deleteStateFiles(profileDir: Path): List<String> =
     STATE_FILES.mapNotNull { name ->
         val file = profileDir.resolve(name)
-        // A throw stops the list. The staging database is before state.db, so a failure there
-        // (the file still on disk) does not continue on to state.db.
+        // Staging before state.db, so a failure there does not go on to delete state.db.
         if (Files.deleteIfExists(file)) file.toString() else null
     }
 
-// Staging names first, then state.db. A checkpoint left after state.db is gone is resumed, because getActiveScan
-// has no last_full_scan left to invalidate it. The root-seen marker and the database's other files are state too.
-// The stored user (AccountOwner) and the account name (AccountName) say whose drive the state describes: they are
-// deleted with the state, never with the credentials, so a sign-in after a plain sign-out is still compared with
-// them and its email is pre-filled.
+// Staging names first, then state.db (a checkpoint left behind is resumed). Root-seen marker and side files
+// are state too. AccountOwner and AccountName describe the state's drive: they go with the state, never with
+// the credentials, so a later sign-in is still compared with them.
 internal val STATE_FILES =
     StateDatabase.stagingFileNames() +
         listOf("state.db", "failures.jsonl", LocalFsProviderFactory.ROOT_SEEN_MARKER) +
@@ -236,41 +220,37 @@ internal fun logoutAndDeleteLocalFiles(
     } catch (e: CredentialProtectionException) {
         throw e
     } catch (_: Exception) {
-        // the credential files below are the local sign-out
+        // the files below are the local sign-out
     }
     val deleted = deleteCredentialFiles(profileDir).toMutableList()
     if (!keepState) deleted += deleteStateFiles(profileDir)
     return deleted
 }
 
-/** What a sign-out did: [json] is the `--json` reply, the rest is the console rendering. */
+/** [json] is the `--json` reply, the rest the console rendering. */
 internal class LogoutResult(
     val json: JsonObject,
-    /** The deleted files, for the console listing; empty when the daemon did the deletion. */
+    /** Empty when the daemon did the deletion. */
     val removedFiles: List<String>,
-    /** True when a running daemon performed the sign-out over IPC and now serves the profile unauthenticated. */
+    /** A running daemon signed out over IPC. */
     val viaDaemon: Boolean,
-    /** What happened at the provider; null when a daemon too old to say answered. */
+    /** null when an old daemon answered. */
     val revocation: Revocation? = null,
 )
 
-/** Test seams of the sign-out; production uses the defaults and never reassigns them. */
+/** Test seams. */
 internal object LogoutHooks {
-    /** The IPC socket of a profile (also where the sign-in steps find a running daemon, [withProfileLockOrDaemon]). */
+    /** Also where the sign-in steps find a daemon ([withProfileLockOrDaemon]). */
     var socketPath: (String) -> Path = { IpcServer.defaultSocketPath(it) }
 
-    /** Sends `auth.logout` to the daemon on the endpoint; its parsed reply, or null when it could not be asked. */
+    /** Sends `auth.logout`; null when the daemon could not be asked. */
     var requestLogout: (IpcEndpoint, Boolean) -> JsonObject? = { endpoint, force -> sendAuthLogout(endpoint, force) }
 }
 
 /**
- * Signs [profileOption] (else `-p`, else the default profile) out.
- *
- * A profile held by another Universal Drive process is refused (`profile_in_use`). A running daemon performs the
- * sign-out itself over IPC (`auth.logout`, §4.10 of the daemon design): it refuses while uploads are pending
- * and keeps its sync state, so `--delete-state` is refused against it. A stopped profile is signed out here,
- * under the profile lock, with the same refusals (`uploads_pending`, `state_unreadable`) as `profile remove`.
- * Never exits the JVM: every refusal is a [LifecycleError] the caller renders.
+ * Signs [profileOption] (else `-p`, else the default) out. A running daemon does it over IPC and keeps its
+ * state (`--delete-state` refused); a stopped profile is signed out here under the lock, with the same refusals
+ * as `profile remove`. Never exits the JVM.
  */
 internal fun logout(
     main: Main,
@@ -284,8 +264,7 @@ internal fun logout(
         ProfileRemover.Holder.OTHER ->
             throw LifecycleError("profile_in_use", "profile '${target.name}' is in use by another Universal Drive process; stop it first")
 
-        // The daemon hands out the sign-out; null means it stopped while it was asked and the
-        // profile is free now — the local form below takes over.
+        // null: the daemon stopped meanwhile; the local form takes over.
         ProfileRemover.Holder.DAEMON -> askRunningDaemon(target, socket, deleteState, forcePending)?.let { return it }
 
         ProfileRemover.Holder.NONE -> {}
@@ -293,12 +272,7 @@ internal fun logout(
     return withProfileLock(target) { logoutStoppedProfile(main, target, deleteState, forcePending) }
 }
 
-/**
- * Hands the sign-out to the running daemon on [socket]: `--delete-state` is refused against it (a
- * running daemon's state cannot be deleted), its reply decides the outcome, and a daemon that does
- * not answer but still holds the profile is a `daemon_running` refusal. Null when the daemon went
- * away between the holder check and its answer.
- */
+/** A daemon that does not answer but holds the profile is `daemon_running`; null when it went away. */
 private fun askRunningDaemon(
     target: ProfileTarget,
     socket: Path,
@@ -324,7 +298,6 @@ private fun askRunningDaemon(
     return null
 }
 
-/** The daemon's answer to `auth.logout`: a success reply becomes the command's, a refusal passes through. */
 private fun signedOutByDaemon(
     target: ProfileTarget,
     reply: JsonObject,
@@ -337,7 +310,7 @@ private fun signedOutByDaemon(
                 put("profile", target.name)
                 put("credentials_removed", reply.optBoolean("credentials_removed") ?: false)
                 put("revoked", reply.optBoolean("revoked")?.let { JsonPrimitive(it) } ?: JsonNull)
-                // An older daemon has no `revocation` (and its `revoked` only meant "logout() returned").
+                // An older daemon's `revoked` only meant "logout() returned".
                 if (token != null) put("revocation", token)
                 put("state_kept", true)
                 put("daemon_unauthenticated", true)
@@ -347,7 +320,7 @@ private fun signedOutByDaemon(
     throw daemonRefusal(target, reply)
 }
 
-/** The daemon's refusal of `auth.logout`, worded for the command; unknown tokens pass through unchanged. */
+/** Unknown tokens pass through. */
 private fun daemonRefusal(
     target: ProfileTarget,
     reply: JsonObject,
@@ -374,7 +347,7 @@ private fun daemonRefusal(
                 "the credential marker of profile '${target.name}' could not be removed from the OS secret store; unlock it and retry",
             )
         "presence_required", "presence_invalid", "presence_expired" -> presenceRefusal(target.name, token, reply)
-        // gkrost/unidrive-cli#1329: a daemon that started locked; before level 35 it answered unknown_verb (read as too old below).
+        // A daemon below level 35 that started locked answers unknown_verb (read as too old below).
         "vault_locked" -> LifecycleError(token, lockedDaemonMessage(target.name))
         "unknown_verb" ->
             LifecycleError(
@@ -389,7 +362,7 @@ private fun daemonRefusal(
             )
     }
 
-/** The sign-out of a stopped profile, under the profile lock. The destructive form deletes the sync state. */
+/** Under the profile lock. */
 private fun logoutStoppedProfile(
     main: Main,
     target: ProfileTarget,
@@ -432,9 +405,8 @@ private fun logoutStoppedProfile(
 }
 
 /**
- * The provider whose token the sign-out revokes, or null when there is none to revoke: a provider without
- * an account (localfs) that refuses to be built, as localfs does for a profile whose root is gone. Its
- * logout does nothing, so the sign-out goes on without it; any other provider's refusal passes through.
+ * null when there is no token to revoke: a provider without an account (localfs) that refuses to build when its
+ * root is gone. Any other provider's refusal passes through.
  */
 private fun providerToSignOut(
     main: Main,
@@ -447,16 +419,11 @@ private fun providerToSignOut(
         null
     }
 
-/**
- * Sends `auth.logout` to the daemon listening on [endpoint] and reads its one reply line. Null when the
- * socket is absent or unreachable, the IPC handshake fails (an admin verb needs a full-scope connection)
- * or no reply arrives in time; never throws. A missing reply means "cannot be asked", never a refusal.
- */
+/** null when the daemon cannot be asked (no socket, no full scope, no reply in time); never a refusal. */
 internal fun sendAuthLogout(
     endpoint: IpcEndpoint,
     force: Boolean,
-    // Long enough for the daemon to finish its token revocation (a network round trip) before answering;
-    // giving up early would read as an unanswered daemon although the sign-out went through.
+    // Long enough for the daemon's revocation round trip: giving up early reads as unanswered although it went through.
     timeoutMs: Long = 30_000,
 ): JsonObject? =
     sendDaemonRequest(
@@ -466,10 +433,8 @@ internal fun sendAuthLogout(
     )
 
 /**
- * Sends one [request] line to the daemon listening on [endpoint] over a full-scope (owner-only) connection and reads
- * its one reply line. Null when the socket is absent or unreachable, the IPC handshake fails or no reply arrives in
- * time; throws only the [LifecycleError] of a presence proof the CLI could not get (then nothing was sent). The request
- * may carry a secret (a sign-in step): it is written to the socket only, never printed or logged.
+ * One [request] on a full-scope connection; null when unanswered. Throws only for a missing presence proof
+ * (nothing sent). The request may carry a secret: never printed or logged.
  */
 internal fun sendDaemonRequest(
     endpoint: IpcEndpoint,
@@ -480,17 +445,14 @@ internal fun sendDaemonRequest(
     return try {
         (ipcRequest(endpoint, IpcAuth.Scope.FULL, request, timeoutMs) as? IpcReply.Line)?.text?.asJsonObjectOrNull()
     } catch (e: LifecycleError) {
-        // A presence refusal must reach the caller instead of triggering direct credential cleanup.
+        // A presence refusal must reach the caller, not trigger direct credential cleanup.
         throw e
     } catch (_: Exception) {
         null
     }
 }
 
-/**
- * A daemon's `presence_*` refusal (gkrost/unidrive-cli#798, `[general] require_presence`), worded for the command: the CLI
- * signs what its own config guards (#1013), so a refusal means the daemon runs a policy the config no longer names.
- */
+/** The CLI signs what its own config guards, so a refusal means the daemon runs a policy the config no longer names. */
 internal fun presenceRefusal(
     profile: String,
     token: String,
@@ -504,22 +466,18 @@ internal fun presenceRefusal(
     )
 }
 
-/** A JSON boolean member, or null when it is absent or not a boolean literal. */
 private fun JsonObject.optBoolean(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toBooleanStrictOrNull()
 
 private val signOutLog = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.cli.SignOut")
 
 /**
- * Who asked for a sign-out, as the daemon knows it from the handshake of the connection the verb came in on: the client's
- * name (`hello.client`), the scope its token granted, and the connection's id (the one `IPC: client connected id=` logs
- * at debug level). The name is the one the client declared in its `hello`, not a verified identity: any holder of the
- * full token can send any valid name. A name or scope is null when the connection does not have one (a server without
- * authentication, a connection that is gone). Only for the log line.
+ * The caller as the handshake declared it. The name is not a verified identity: any full-token holder can send
+ * any name. For the log line only.
  */
 internal class SignOutCaller(val client: String?, val scope: String?, val connection: String?)
 
-/** What the INFO line of a sign-out says; [caller] is null for a sign-out that has no connection (the CLI signing out a stopped profile). */
+/** [caller] is null without a connection. */
 internal class SignOutFacts(
     val verb: String,
     val profile: String,
@@ -530,14 +488,7 @@ internal class SignOutFacts(
     val caller: SignOutCaller? = null,
 )
 
-/**
- * The one INFO line of a successful sign-out: what ran, for which profile, whether the state and the account name are
- * still there afterwards (read from [profileDir], not assumed), whether the daemon or the CLI did it, whether the
- * pending-uploads check was overridden (`force_pending`), whether any credential file was removed, and, for the daemon,
- * the client name, scope and id of the connection that asked (`none` where there is no connection). No secrets: the client
- * name is the one the handshake carried, printable ASCII of at most 64 characters; the id is a random UUID.
- * The profile name is logged, as in every line's MDC.
- */
+/** The one INFO line of a sign-out; what is kept is read from [profileDir], not assumed. No secrets. */
 internal fun logSignOut(
     profileDir: Path,
     facts: SignOutFacts,

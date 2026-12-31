@@ -22,15 +22,14 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
-/** Test seams of `profile remove`; production uses the defaults and never reassigns them. */
+/** Test seams. */
 internal object ProfileRemoveHooks {
-    /** The IPC socket of a profile. */
     var socketPath: (String) -> Path = { IpcServer.defaultSocketPath(it) }
 
-    /** Whether a FUSE mount is live for the daemon on this socket. */
+    /** Whether a FUSE mount is live on this socket's daemon. */
     var liveMount: (Path) -> Boolean = { StaleMountDetector.hasLiveMountForSocket(it.toString()) }
 
-    /** Asks the daemon on the endpoint to shut down over IPC; true once it accepted the request. Throws a missing presence proof. */
+    /** True once the daemon accepted; throws a missing presence proof. */
     var requestShutdown: (IpcEndpoint) -> Boolean = { endpoint ->
         when (val reply = requestDaemonShutdownReply(endpoint)) {
             is ShutdownReply.NoProof -> throw reply.error
@@ -38,64 +37,51 @@ internal object ProfileRemoveHooks {
         }
     }
 
-    /** How long `--stop` waits for the daemon to let go of the profile. */
+    /** `--stop`'s wait. */
     var stopWaitMs: Long = 15_000
 
-    /** Where the hydration caches live; the pending-upload gate looks for the files of a mount profile's rows there. */
+    /** Where the pending-upload gate looks for a mount profile's files. */
     var cacheRoot: () -> Path = { SyncEngine.defaultHydrationCacheRoot() }
 
-    /** Test seam: runs after the pending check has read the rows and before the profile lock is taken (the window a daemon can start in). */
+    /** Between the pending check and the profile lock: the window a daemon can start in. */
     var afterPendingCheck: () -> Unit = {}
 
-    /**
-     * Where the vault passphrase comes from (#749 finding 7); the argument says whether a console prompt is allowed.
-     * The `--json` form passes false: the chain then tries the environment, the systemd credential and a configured
-     * unlock helper, and never prompts.
-     */
+    /** The argument allows a console prompt; `--json` passes false. */
     var vaultSources: (interactive: Boolean) -> PassphraseSources = { interactive ->
         if (interactive) PassphraseSources() else PassphraseSources(consolePresent = { false })
     }
 }
 
-/** What a caller adds to a removal: `--force-mount`, and the presence proof asked for once the removal is confirmed. */
+/** `--force-mount` and the presence proof. */
 internal class RemoveGuard(
     val forceMount: Boolean = false,
     val authorize: () -> Unit = {},
 )
 
 /**
- * The safe `profile remove`, shared by the console and the `--json` form.
- *
- * It refuses while a process holds the profile (the process lock, or a socket that answers) and
- * never starts a daemon; `--stop` asks the running daemon to shut down over IPC, waits a bounded
- * time and proceeds only once the profile is free. A stopped profile whose state.db still holds uploads
- * on their way (pending, failed ones apart) is refused unless the caller passes the override. It removes the config section, the profile
- * folder (state, credentials), the IPC token files and the socket. It never deletes the local
- * sync root or mount root, even when that folder lies inside the profile folder: it is reported
- * as kept. Nothing it returns or throws carries a secret, only names and counts.
+ * The safe `profile remove` (console and `--json`). Refuses while the profile is held, never starts a daemon
+ * (`--stop` asks a running one to shut down) and refuses pending uploads without the override. Never deletes
+ * the local sync or mount root, even inside the profile folder. Nothing returned or thrown carries a secret.
  */
 internal object ProfileRemover {
-    /** Who holds a profile: nobody, a daemon (the socket answers or the lock says so), or another Universal Drive process. Shared by `logout`. */
+    /** Who holds a profile; shared by `logout`. */
     internal enum class Holder { NONE, DAEMON, OTHER }
 
-    /** What [remove] did. */
     class Result(
         val json: JsonObject,
         val profileDir: Path,
         val deletedProfileDir: Boolean,
-        /** True when the profile's vault entry was dropped. */
         val vaultEntryRemoved: Boolean = false,
-        /** Why the vault entry could not be dropped and how to drop it later; null when there was nothing to keep. */
+        /** Why the vault entry stays and how to drop it; null when there was nothing to keep. */
         val vaultWarning: String? = null,
-        /** The hydration and ignore-rules caches kept (in that order) because the hydration cache holds edits that never reached the cloud; empty otherwise. */
+        /** [hydration, ignore rules], null where none; kept for edits that never reached the cloud, or by `--keep-data`. */
         val keptCaches: List<Path?> = emptyList(),
-        /** True when a cache folder (hydration or ignore rules) was deleted. */
         val cachesRemoved: Boolean = false,
-        /** The profile `[general] default_profile` names after the removal, when the removed one was the default. */
+        /** The new default_profile when the removed one was the default. */
         val newDefault: String? = null,
     )
 
-    /** The config of [configDir] as text and parsed, or a [LifecycleError] naming why it cannot be read. */
+    /** Throws [LifecycleError] naming why it cannot be read. */
     private fun readConfig(configDir: Path): Pair<String, org.krost.unidrive.sync.RawSyncConfig> {
         val configPath = configDir.resolve("config.toml")
         if (!Files.exists(configPath)) throw LifecycleError("config_not_found", "no config.toml in $configDir")
@@ -104,13 +90,12 @@ internal object ProfileRemover {
             try {
                 SyncConfig.parseRaw(content, configPath.toString())
             } catch (_: Exception) {
-                // The parser's message can quote the offending config line, which may hold a credential.
+                // The parser's message can quote a line holding a credential.
                 throw LifecycleError("config_invalid", "config.toml could not be parsed")
             }
         return content to raw
     }
 
-    /** The profile entry to remove, or a [LifecycleError] naming why there is none. */
     private fun lookup(
         raw: org.krost.unidrive.sync.RawSyncConfig,
         name: String,
@@ -119,7 +104,7 @@ internal object ProfileRemover {
         return raw.providers[name] ?: throw LifecycleError("profile_not_found", "profile '$name' is not configured")
     }
 
-    /** Refuses while another process holds the profile; a daemon is only tolerated when [stop] will deal with it. */
+    /** A daemon is tolerated only when [stop] will deal with it. */
     private fun refuseIfHeld(
         holder: Holder,
         name: String,
@@ -134,17 +119,9 @@ internal object ProfileRemover {
     }
 
     /**
-     * Refuses a profile whose state.db still holds uploads that are on their way. The state.db is opened read-only and
-     * the rows are those the daemon reports as `uploads.pending` (the same rule, [PendingGate]): rows the keep-local
-     * rules hold back are not on their way, and a row whose file is gone is dropped under the profile lock (#86). `failed` is the subset
-     * with a failed attempt on record. Failed uploads alone do not block: the user decides about those. The refusal
-     * carries the first few paths as `paths`. A missing state.db has nothing pending; one that exists but cannot be read
-     * is refused, since nothing can be said about it.
-     * Shared with `logout`, which refuses for the same reason (without credentials the pending uploads cannot finish).
-     *
-     * The rows judged gone are dropped only with [lockHeld]: a daemon could start after the rows were read and write the file of
-     * one of them, and the row would then be a new pending upload. Called without the profile lock (the early look of
-     * `profile remove`), nothing is deleted; the removal looks again once it holds the lock (review of #89, P1).
+     * Refuses pending uploads ([PendingGate], the rule of `uploads.pending`; failed ones alone do not block) or an
+     * unreadable state.db; shared with `logout`. Rows whose file is gone are dropped only with [lockHeld]: without
+     * the lock a daemon could write that file, and the row would be a new pending upload.
      */
     internal fun refuseIfUploadsPending(
         profileDir: Path,
@@ -175,7 +152,7 @@ internal object ProfileRemover {
         }
     }
 
-    // Stopping the daemon would orphan a live FUSE mount it serves.
+    // Stopping would orphan a live FUSE mount.
     private fun refuseIfMountLive(
         socket: Path,
         name: String,
@@ -189,7 +166,7 @@ internal object ProfileRemover {
         )
     }
 
-    /** Asks the daemon to stop over IPC and waits a bounded time for the profile to be free; never kills it. */
+    /** Never kills the daemon. */
     private fun stopDaemon(
         profileDir: Path,
         socket: Path,
@@ -211,13 +188,12 @@ internal object ProfileRemover {
         }
     }
 
-    /** Who holds [profileDir]: nobody, a daemon (shared with `logout`, which hands a sign-out to it), or another Universal Drive process. */
     internal fun holderOf(
         profileDir: Path,
         socket: Path,
     ): Holder {
         val lock = ProcessLock(profileDir.resolve(".lock"))
-        // Read-only: no file is created and no PID is stamped; null means somebody holds the lock.
+        // Read-only: stamps no PID; null = held.
         val hold = lock.tryHoldReadOnly()
         if (hold == null) {
             return if (lock.readLiveHolderInfo()?.mode == ProcessLock.Mode.DAEMON) Holder.DAEMON else Holder.OTHER
@@ -226,7 +202,7 @@ internal object ProfileRemover {
         return if (socketAnswers(socket)) Holder.DAEMON else Holder.NONE
     }
 
-    /** True when something accepts a connection on [socket]. Sends nothing, so no daemon is disturbed. */
+    /** Sends nothing, so no daemon is disturbed. */
     private fun socketAnswers(socket: Path): Boolean {
         if (!Files.exists(socket)) return false
         return try {
@@ -237,11 +213,7 @@ internal object ProfileRemover {
         }
     }
 
-    /**
-     * Removes the profile [name] from the config in [configDir]. [confirm] is asked once all checks
-     * have passed and before anything is stopped or deleted; false cancels and returns null.
-     * Throws [LifecycleError] for every refusal.
-     */
+    /** [confirm] is asked after all checks and before any stop or delete; false returns null. */
     @Suppress("LongParameterList")
     fun remove(
         configDir: Path,
@@ -266,7 +238,7 @@ internal object ProfileRemover {
         if (!confirm()) return null
         guard.authorize()
 
-        // The passphrase is resolved before any lock is taken: the console form may prompt for it.
+        // Before any lock: the console form may prompt.
         val vault = Vault(configDir.resolve("vault.enc"))
         val vaultPassphrase = vaultPassphraseFor(vault, configDir, raw, interactive)
 
@@ -276,7 +248,7 @@ internal object ProfileRemover {
             daemonStopped = true
         }
 
-        // From here on a racing start is refused by the lock this process holds.
+        // A racing start is now refused by our lock.
         val guard = ProcessLock(profileDir.resolve(".lock"))
         val dirExists = Files.isDirectory(profileDir)
         val guarded = dirExists && guard.tryLock(ProcessLock.Mode.SYNC)
@@ -297,7 +269,7 @@ internal object ProfileRemover {
         var keptCaches: List<Path?> = emptyList()
         var vaultDrop = VaultDrop(removed = false, kept = false, warning = null)
         try {
-            // The look that may delete rows runs here, under the lock: no daemon can start between the check and the deletion.
+            // Under the lock, so this look may delete rows.
             if (guarded && holder == Holder.NONE && !forcePending) refuseIfUploadsPending(profileDir, name)
             ConfigFileTransaction.withLock(configPath) {
                 val (content, latestRaw) = readConfig(configDir)
@@ -305,7 +277,7 @@ internal object ProfileRemover {
                 syncRoot = localRootOf(name, latestRaw, latestProvider).toString()
                 wasDefault = latestRaw.general.default_profile == name
                 removedMode = latestProvider.mode
-                // Decided first, from the state.db, before anything is deleted: the cache may hold the only copy of unsent edits.
+                // Decided before anything is deleted: the cache may hold the only copy of unsent edits.
                 val cacheHoldsEdits = cacheHoldsUnsentEdits(profileDir, configDir, name)
                 var newText = removeProfileSection(content.lines(), name).joinToString("\n")
                 if (wasDefault) {
@@ -317,11 +289,11 @@ internal object ProfileRemover {
                 } catch (e: IOException) {
                     throw LifecycleError("config_write_failed", "config.toml could not be written: ${e.javaClass.simpleName}; nothing was removed", e)
                 }
-                // Under the config lock, as `vault encrypt` writes the vault: the two cannot interleave.
+                // Under the config lock, as `vault encrypt` writes the vault.
                 vaultDrop = dropVaultEntry(vault, vaultPassphrase, name)
                 vaultDrop.warning?.let { warnings += it }
 
-                // The IPC tokens and socket belong to a daemon that is gone: always removed, also with --keep-data.
+                // Tokens and socket of a gone daemon: removed also with --keep-data.
                 val cacheResult = removeCaches(name, syncRoot, cacheHoldsEdits, keepData, warnings)
                 cachesRemoved = cacheResult.removed
                 keptCaches = cacheResult.kept
@@ -369,7 +341,7 @@ private class KeptFlags(
     val caches: List<Path?>,
 )
 
-/** What a removal did, as the one JSON object both forms report. */
+/** The one JSON object of both forms. */
 private class RemovalFacts(
     val name: String,
     val mode: String?,
@@ -404,15 +376,15 @@ private class RemovalFacts(
             put(
                 "kept",
                 buildJsonObject {
-                    // The local root is never touched: for a mirror profile the sync root, for a mount profile the mount root.
+                    // The local root is never touched.
                     put("sync_root", kept.syncRoot)
                     put("state_folder", kept.stateFolder)
                     put("credentials", kept.credentials)
-                    // True when the vault could not be opened or written: it may still hold the profile's entry.
+                    // The vault may still hold the profile's entry.
                     put("vault_entry", vaultDrop.kept)
-                    // Credentials held outside the profile folder (an OS secret store) are not touched.
+                    // OS secret-store credentials are not touched.
                     put("secret_store", "not touched")
-                    // Set when the hydration cache holds edits that never reached the cloud: it is kept at this path.
+                    // The kept hydration cache.
                     put("hydration_cache", kept.caches.getOrNull(0)?.toString())
                     put("ignore_rules_cache", kept.caches.getOrNull(1)?.toString())
                 },
@@ -421,11 +393,7 @@ private class RemovalFacts(
         }
 }
 
-/**
- * True when the profile's caches may hold the only copy of an edit that never reached the cloud: its state.db has rows
- * waiting for upload (failed ones included), judged by the rule `profile remove` and `logout` gate on ([PendingGate]).
- * A state.db that cannot be read is judged the conservative way; a profile without one has nothing pending.
- */
+/** state.db has rows waiting for upload ([PendingGate]); an unreadable one counts as yes. */
 private fun cacheHoldsUnsentEdits(
     profileDir: Path,
     configDir: Path,
@@ -443,10 +411,8 @@ private class CacheResult(
 )
 
 /**
- * Deletes the profile's hydration cache and ignore-rules cache, found by the resolver the daemon uses
- * ([ProfileRemoveHooks.cacheRoot] with [SyncEngine.hydrationCacheRoot] / [SyncEngine.ignoreRuleFilesRoot]). Links are
- * entries, never followed. With [holdsEdits] both stay (the rule-file cache holds copies of pending rule files too) and the
- * hydration path is reported. A failed delete is a `cache:` warning and never aborts the removal.
+ * Deletes the hydration and ignore-rules caches, never following links. With [holdsEdits] both stay (the
+ * rule-file cache holds pending copies too). A failed delete is a warning.
  */
 private fun removeCaches(
     name: String,
@@ -459,7 +425,7 @@ private fun removeCaches(
     val hydration = SyncEngine.hydrationCacheRoot(cacheRoot, name)
     val rules = SyncEngine.ignoreRuleFilesRoot(cacheRoot, name)
     if (holdsEdits || keepData) {
-        // Only folders that exist are reported. With --keep-data the kept state.db still points at the cache.
+        // With --keep-data the kept state.db still points at the cache.
         val kept = listOf(hydration, rules).map { dir -> dir.takeIf { Files.exists(it, LinkOption.NOFOLLOW_LINKS) } }
         if (kept.all { it == null }) return CacheResult(false, emptyList())
         val why = if (holdsEdits) "the hydration cache holds edits that never reached the cloud" else "--keep-data keeps the state.db that points at them"
@@ -476,7 +442,7 @@ private fun removeCaches(
     return CacheResult(removed, emptyList())
 }
 
-/** What became of the profile's vault entry: dropped, or kept with the reason and the way to drop it later. */
+/** Dropped, or kept with the reason and the remedy. */
 private class VaultDrop(
     val removed: Boolean,
     val kept: Boolean,
@@ -484,10 +450,8 @@ private class VaultDrop(
 )
 
 /**
- * Drops the vault entry of [name] (#749 finding 7). The vault holds fields cut out of the profile's config section, so
- * the entry goes whenever the section goes, also with `--keep-data`. A vault that cannot be opened (no passphrase
- * source, a wrong passphrase, a damaged file) or written is left as it is; the result names the reason and
- * `vault forget`, never a secret.
+ * The vault holds fields cut from the profile's section, so the entry goes with it, also with `--keep-data`. An
+ * unopenable vault is left, naming the reason and `vault forget`, never a secret.
  */
 private fun dropVaultEntry(
     vault: Vault,
@@ -512,10 +476,10 @@ private fun dropVaultEntry(
                 } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                     throw e
                 } catch (e: IllegalStateException) {
-                    // A file too short to be a vault.
+                    // Too short to be a vault.
                     "the vault is damaged (${e.javaClass.simpleName})"
                 } catch (e: IllegalArgumentException) {
-                    // Decrypted bytes that are not the vault's JSON (a SerializationException is one).
+                    // Decrypted, but not the vault's JSON.
                     "the vault is damaged (${e.javaClass.simpleName})"
                 } finally {
                     resolution.chars.fill('\u0000')
@@ -529,11 +493,7 @@ private fun dropVaultEntry(
     )
 }
 
-/**
- * The local root of [name] as the engine resolves it (#749 finding 11): a `~` is expanded against the home folder, a profile
- * without `sync_root` inherits `[general] sync_root`, and the path is absolute and normalised. A profile of an unknown type,
- * which [SyncConfig.resolveProfile] refuses, gets the same resolution here: its root must be protected all the same.
- */
+/** As the engine resolves it (`~`, `[general] sync_root`); also for an unknown type, whose root needs the same protection. */
 internal fun localRootOf(
     name: String,
     raw: org.krost.unidrive.sync.RawSyncConfig,
@@ -550,7 +510,7 @@ internal fun localRootOf(
             ?: SyncConfig.defaultSyncRoot(provider.type ?: name)
     }
 
-/** The vault passphrase for dropping the profile's entry, or null when there is no vault; prompts only when [interactive]. */
+/** null without a vault; prompts only when [interactive]. */
 private fun vaultPassphraseFor(
     vault: Vault,
     configDir: Path,
@@ -569,7 +529,7 @@ private fun vaultPassphraseFor(
         )
     }
 
-/** Deletes the IPC token files of [profileDir]; true when at least one was there. */
+/** True when one was there. */
 private fun removeIpcTokens(
     profileDir: Path,
     warnings: MutableList<String>,
@@ -581,7 +541,7 @@ private fun removeIpcTokens(
     return removed
 }
 
-/** Deletes the IPC [socket] and its `.meta` companion; true when the socket was there. */
+/** With its `.meta`. */
 private fun removeSocket(
     socket: Path,
     warnings: MutableList<String>,
@@ -591,7 +551,7 @@ private fun removeSocket(
     return removed
 }
 
-/** Deletes the lock files and then [profileDir] itself, once the purge emptied it and the lock is released. */
+/** Once purged and unlocked. */
 private fun deleteEmptiedProfileDir(
     profileDir: Path,
     warnings: MutableList<String>,
@@ -599,6 +559,6 @@ private fun deleteEmptiedProfileDir(
     if (!Files.isDirectory(profileDir)) return
     ProfilePurge.deleteQuietly(profileDir.resolve(".lock"), warnings)
     ProfilePurge.deleteQuietly(profileDir.resolve(".lock.pid"), warnings)
-    // Fails quietly while the folder still holds the local root or an entry that could not be deleted.
+    // Fails quietly while something remains inside.
     runCatching { Files.deleteIfExists(profileDir) }
 }

@@ -40,15 +40,14 @@ class VaultCommand : Runnable {
     }
 }
 
-// ── vault init ───────────────────────────────────────────────────────────────
+// ── vault init
 
 @Command(name = "init", description = ["Initialize a new credential vault"], mixinStandardHelpOptions = true)
 class VaultInitCommand : java.util.concurrent.Callable<Int> {
     @ParentCommand
     lateinit var vaultCmd: VaultCommand
 
-    // issue#796: a client can set up the vault without a console (issue#796); the
-    // passphrase is never an argument.
+    // Also from stdin; never an argument.
     @Option(
         names = ["--passphrase-stdin"],
         description = [
@@ -98,7 +97,7 @@ class VaultInitCommand : java.util.concurrent.Callable<Int> {
             System.exit(1)
         }
 
-        // init's write, reported (#1386): a marker left by a deleted vault may not be removable.
+        // A marker left by a deleted vault may not be removable.
         val outcome = vault.writeReporting(pass1, emptyMap())
         println("Vault initialized at ${vaultCmd.parent.configBaseDir().resolve("vault.enc")}")
         warnIfMarkerStale(outcome.markerStale)
@@ -106,14 +105,14 @@ class VaultInitCommand : java.util.concurrent.Callable<Int> {
     }
 }
 
-// ── vault encrypt ────────────────────────────────────────────────────────────
+// ── vault encrypt
 
 @Command(name = "encrypt", description = ["Move config credentials into the vault"], mixinStandardHelpOptions = true)
 class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
     @ParentCommand
     lateinit var vaultCmd: VaultCommand
 
-    // issue#796: the passphrase from standard input instead of the terminal; never an argument.
+    // From stdin; never an argument.
     @Option(
         names = ["--passphrase-stdin"],
         description = [
@@ -148,7 +147,7 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
         return 0
     }
 
-    // Moves the config secrets into [vault]: the number of profiles moved (0: none held a secret), null without a config.toml.
+    // Profiles moved (0: none held a secret), null without a config.toml.
     private fun moveCredentials(
         baseDir: java.nio.file.Path,
         vault: Vault,
@@ -163,8 +162,7 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
             val raw = SyncConfig.parseRaw(configLines.joinToString("\n"), configPath.toString())
             val vaultedCreds = mutableMapOf<String, Map<String, String>>()
             for ((profileName, rp) in raw.providers) {
-                // issue#786: config secret fields are protected at rest; the vault stores the decoded value,
-                // never the at-rest reference (which would be useless outside this machine/user).
+                // The vault stores the decoded value: an at-rest reference is useless elsewhere.
                 val creds = secretCreds(ConfigSecrets.decode(rp, profileName, configPath) ?: rp)
                 if (creds.isNotEmpty()) {
                     mutableData[profileName] = (mutableData[profileName] ?: emptyMap()) + creds
@@ -173,14 +171,14 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
             }
             if (vaultedCreds.isEmpty()) return@withLock 0
             val filteredLines = filterVaultedLines(configLines, vaultedCreds)
-            // A committed write whose stale marker stays is still the vault's copy: config.toml is cut all the same (#1386).
+            // The write committed, so config.toml is cut even if the stale marker stays.
             if (vault.writeReporting(passphrase, mutableData).markerStale) onStaleMarker()
             ConfigFileTransaction.writeAtomically(configPath, filteredLines.joinToString("\n"))
             vaultedCreds.size
         }
     }
 
-    /** The sensitive fields of a parsed provider profile that move into the vault. */
+    /** The fields that move into the vault. */
     private fun secretCreds(rp: org.krost.unidrive.sync.RawProvider): Map<String, String> {
         val creds = mutableMapOf<String, String>()
         extractIfPresent(rp.access_key_id, "access_key_id", creds)
@@ -200,7 +198,7 @@ class VaultEncryptCommand : java.util.concurrent.Callable<Int> {
     }
 }
 
-/** The named sensitive field of a parsed provider profile; the vault filter's post-check reads it, and so does the locked-start check (issue#796). */
+/** Also read by the vault filter's post-check and the locked-start check. */
 internal fun rawProviderSecret(
     profile: org.krost.unidrive.sync.RawProvider?,
     key: String,
@@ -214,10 +212,7 @@ internal fun rawProviderSecret(
         else -> null
     }
 
-/**
- * The indices in [range] whose line sets [key]: leading whitespace and any spacing around the `=` (ktoml
- * accepts `key<TAB>=`), and only a whole bare key matches, not one that merely starts with the same characters.
- */
+/** Lines in [range] setting exactly [key], with any spacing (ktoml accepts `key<TAB>=`). */
 private fun linesSettingKey(
     configLines: List<String>,
     range: IntRange,
@@ -228,12 +223,9 @@ private fun linesSettingKey(
 }
 
 /**
- * The config lines left after the vaulted credentials are cut out of their `[providers.<name>]` sections
- * (issue#83 C). Header and key shapes are the tolerant ones ktoml accepts — inner and trailing whitespace in
- * the header, a trailing comment, spacing around the `=` — so a secret is not left behind in a shape the
- * strict match used to miss; any header line closes the section before it. As the backstop, the filtered
- * lines are re-parsed and the function refuses (naming the profile and key, never the value) if ktoml still
- * reads a vaulted value out of them: what the parser still finds would win over the vault.
+ * The config without the vaulted credentials, matching every header and key shape ktoml accepts. Backstop: the
+ * result is re-parsed and refused (naming profile and key, never the value) if ktoml still reads one, since
+ * that would win over the vault.
  */
 internal fun filterVaultedLines(
     configLines: List<String>,
@@ -259,7 +251,7 @@ internal fun filterVaultedLines(
 
     val linesToRemove = mutableSetOf<Int>()
     for ((profileName, creds) in vaulted) {
-        // Scoped to this profile's section only.
+        // This profile's section only.
         val range = sectionRanges["providers.$profileName"] ?: continue
         linesToRemove += creds.keys.flatMap { key -> linesSettingKey(configLines, range, key) }
     }
@@ -278,7 +270,7 @@ internal fun filterVaultedLines(
     return filteredLines
 }
 
-// ── vault decrypt ────────────────────────────────────────────────────────────
+// ── vault decrypt
 
 @Command(name = "decrypt", description = ["Restore credentials from vault to config.toml"], mixinStandardHelpOptions = true)
 class VaultDecryptCommand : java.util.concurrent.Callable<Int> {
@@ -315,22 +307,14 @@ class VaultDecryptCommand : java.util.concurrent.Callable<Int> {
     }
 }
 
-/**
- * `vault decrypt` past the passphrase: restores the vault of [baseDir] into its config.toml; returns the line to print.
- * An entry whose profile is no longer configured (#749 finding 7: a `profile remove` that found the vault locked) has no
- * section to go back into: it is skipped with one [warn] naming `vault forget`, and stays in the vault, which is then
- * rewritten with only those entries instead of deleted.
- */
+/** Restores the vault into config.toml. An entry without a section is skipped with a warning and stays in the vault. */
 internal fun decryptVault(
     baseDir: java.nio.file.Path,
     passphrase: CharArray,
     warn: (String) -> Unit,
 ): String = decryptVaultReport(baseDir, passphrase, warn).message
 
-/**
- * What `vault decrypt` did: the line to print, how many profiles went back into config.toml, the profiles left in the
- * vault with no config section, and whether the rewritten vault left a stale sealing marker (#1386).
- */
+/** The outcome of `vault decrypt`: the line, profiles restored, profiles left, stale marker. */
 internal class DecryptReport(
     val message: String,
     val restoredProfiles: Int,
@@ -349,11 +333,10 @@ internal fun decryptVaultReport(
     var orphanNames = emptyList<String>()
     var stale = false
     val message = ConfigFileTransaction.withLock(configPath) {
-        // #1038: read under the lock, so what is written back below is not an older generation of the vault.
+        // Read under the lock, so no older generation is written back.
         val all = vault.read(passphrase)
-        // Reserved entries are no profile's: they have no config section to go back into and stay in the vault
-        // (the X-tra passphrase, issue#796; the credential seal key, #797). A seal key that is switched off is a leftover
-        // like any other once no credentials file is sealed under it.
+        // Reserved entries have no section and stay (X-tra passphrase, seal key), except a switched-off seal key that
+        // seals nothing.
         val sealEnabled = all[CREDENTIAL_SEAL_SECTION]?.get("enabled") == "true"
         val sealKept = all[CREDENTIAL_SEAL_SECTION] != null && (sealEnabled || anyCredentialsSealed(baseDir))
         val reserved = all.filterKeys { isReservedVaultSection(it) && (it != CREDENTIAL_SEAL_SECTION || sealKept) }
@@ -415,14 +398,14 @@ internal fun restoreVaultCredentials(configContent: String, data: Map<String, Ma
         require(sectionIdx >= 0) { "Cannot restore vault: config has no $sectionHeader section; vault kept." }
         require(creds.keys.all { it in Vault.SENSITIVE_FIELDS }) { "Cannot restore unknown vault fields; vault kept." }
 
-        // Find insertion point: after last key in section, before next section
+        // Insert after the section's last key
         var insertIdx = sectionIdx + 1
         while (insertIdx < lines.size) {
             val trimmed = lines[insertIdx].trim()
             if (trimmed.startsWith("[") && trimmed != sectionHeader) break
             insertIdx++
         }
-        // Insert before the blank line preceding next section
+        // before the blank line preceding the next section
         if (insertIdx > 0 && lines[insertIdx - 1].isBlank()) insertIdx--
 
         val credLines = creds.entries.map { (k, v) -> "$k = \"${escapeTomlValue(v)}\"" }
@@ -447,15 +430,14 @@ internal fun restoreVaultCredentials(configContent: String, data: Map<String, Ma
     return restored
 }
 
-// ── vault change-passphrase ──────────────────────────────────────────────────
+// ── vault change-passphrase
 
 @Command(name = "change-passphrase", description = ["Change the vault passphrase"], mixinStandardHelpOptions = true)
 class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
     @ParentCommand
     lateinit var vaultCmd: VaultCommand
 
-    // issue#796: a client can re-key the vault without a console (issue#796); the
-    // passphrases are never arguments.
+    // Also from stdin; never arguments.
     @Option(
         names = ["--passphrase-stdin"],
         description = [
@@ -498,10 +480,8 @@ class VaultChangePassphraseCommand : java.util.concurrent.Callable<Int> {
 }
 
 /**
- * The re-key of the console form once the vault is open: the current passphrase is checked before [readNew] prompts
- * (#1325), then the length floor, the presence proof and the locked write (#1038). The reads are lambdas so a test
- * can hand in arrays it keeps references to; both passphrases are zeroed once the write answered — on the success
- * path and on every failure path (#1322), as the `--json` core zeroes them.
+ * Checks the current passphrase before [readNew] prompts, then length floor, presence proof and locked write.
+ * Both passphrases are zeroed on every path.
  */
 internal fun vaultChangePassphraseConsole(
     vault: Vault,
@@ -513,7 +493,7 @@ internal fun vaultChangePassphraseConsole(
     val oldPass = readOld()
     var newPass: CharArray? = null
     try {
-        // Checks the current passphrase before the prompts; the contents re-keyed are read again under the lock below.
+        // The contents are read again under the lock below.
         vault.read(oldPass)
         val newPass1 = readNew()
         newPass = newPass1
@@ -522,16 +502,16 @@ internal fun vaultChangePassphraseConsole(
             System.exit(1)
         }
 
-        // #1325: re-keying the vault is destructive; the proof is asked once both passphrases are in, before the write.
+        // Destructive: proof after both passphrases, before the write.
         requireVaultRekeyProof(configDir, profile)
 
-        // #1038: the vault writers serialize on the config lock; a write made while the prompts waited is kept.
+        // Under the config lock; a write made while the prompts waited is kept.
         val outcome =
             ConfigFileTransaction.withLock(configDir.resolve("config.toml")) {
                 vault.writeReporting(newPass1, vault.read(oldPass))
             }
         println("Vault passphrase changed.")
-        // Committed with a warning: the exit status stays 0, because the new passphrase is the one that opens the vault.
+        // Exit 0: the new passphrase opens the vault.
         if (outcome is org.krost.unidrive.sync.VaultWriteOutcome.CommittedMarkerStale) System.err.println("Warning: $STALE_MARKER_WARNING.")
         return 0
     } finally {
@@ -540,10 +520,8 @@ internal fun vaultChangePassphraseConsole(
     }
 }
 
-// The new passphrase's console prompts (with the confirmation line); the stdin path is [readPassphraseStdin].
-// [prompt] is a parameter so a test can hand in arrays it keeps references to. The confirmation copy's only use
-// is the comparison, and it is zeroed once the comparison answered — also on a mismatch (#1322, review round);
-// the entered copy stays the caller's to zero (the re-key core's finally).
+// The confirmation copy is zeroed here, also on a mismatch; the entered copy by the caller. [prompt] is a
+// parameter for tests.
 internal fun readNewPassphraseFromConsole(prompt: (String) -> CharArray? = ::consoleReadPassword): CharArray {
     val pass = prompt("New passphrase (min ${Vault.MIN_PASSPHRASE_LENGTH} chars): ") ?: run {
         System.err.println("Error: could not read passphrase.")
@@ -562,7 +540,7 @@ internal fun readNewPassphraseFromConsole(prompt: (String) -> CharArray? = ::con
     return pass
 }
 
-// The console's password read; a JVM without a console is refused before any prompt.
+// Refused without a console, before any prompt.
 internal fun consoleReadPassword(prompt: String): CharArray? {
     val console = System.console()
     if (console == null) {
@@ -572,7 +550,7 @@ internal fun consoleReadPassword(prompt: String): CharArray? {
     return console.readPassword(prompt)
 }
 
-// ── vault forget ─────────────────────────────────────────────────────────────
+// ── vault forget
 
 @Command(
     name = "forget",
@@ -619,7 +597,7 @@ class VaultForgetCommand : java.util.concurrent.Callable<Int> {
         var stale = false
         val dropped =
             ConfigFileTransaction.withLock(configPath) {
-                // The entry of a configured profile is the only copy of its credentials: never dropped here.
+                // A configured profile's entry is the only copy of its credentials.
                 if (Files.exists(configPath) &&
                     profile in SyncConfig.parseRaw(Files.readString(configPath), configPath.toString()).providers
                 ) {
@@ -641,10 +619,7 @@ class VaultForgetCommand : java.util.concurrent.Callable<Int> {
     }
 }
 
-/**
- * Drops [name]'s entry from [vault]; true when there was one. The other entries are written back unchanged. A write
- * that committed but left the stale sealing marker calls [onStaleMarker] (#1386).
- */
+/** true when there was an entry; [onStaleMarker] on a committed write that left the stale marker. */
 internal fun forgetVaultEntry(
     vault: Vault,
     passphrase: CharArray,
@@ -652,16 +627,16 @@ internal fun forgetVaultEntry(
     onStaleMarker: () -> Unit = {},
 ): Boolean {
     val data = vault.read(passphrase)
-    // The seal key is never dropped here; the X-tra entry is, by `vault xtra-clear` (the `vault forget` command refuses both).
+    // The seal key is never dropped here; the X-tra entry only by `vault xtra-clear`.
     if (name == CREDENTIAL_SEAL_SECTION) return false
-    // A profile's entry goes with its vaulted Internxt sign-in (#861), also when that is all the vault holds for it.
+    // The vaulted Internxt sign-in goes with the entry, also when it is all there is.
     val names = if (isReservedVaultSection(name)) setOf(name) else setOf(name, internxtPasswordSection(name))
     if (names.none { it in data }) return false
     if (vault.writeReporting(passphrase, data - names).markerStale) onStaleMarker()
     return true
 }
 
-// ── vault xtra-set / xtra-clear ──────────────────────────────────────────────
+// ── vault xtra-set / xtra-clear
 
 @Command(
     name = "xtra-set",
@@ -726,8 +701,7 @@ class VaultXtraSetCommand : java.util.concurrent.Callable<Int> {
                 }
                 pass
             }
-        // The vault answers ahead of the helper and the console, so a wrong value would shadow a correct one:
-        // prove it against the key files the daemon will load with it before it is stored.
+        // The vault answers before helper and console, so prove the value against the key files first.
         val present = XtraAlgorithm.entries.filter { Files.exists(configDir.resolve(it.keyFileName)) }
         val opening = present.filter { xtraKeyFileOpens(it, configDir, xtraPass) }
         if (present.isNotEmpty() && opening.isEmpty()) {
@@ -794,7 +768,7 @@ class VaultXtraClearCommand : java.util.concurrent.Callable<Int> {
     }
 }
 
-/** Whether [passphrase] opens [algorithm]'s key file in [configDir]; true when the file does not exist. */
+/** true also when the key file does not exist. */
 internal fun xtraKeyFileOpens(
     algorithm: XtraAlgorithm,
     configDir: java.nio.file.Path,
@@ -810,7 +784,7 @@ internal fun xtraKeyFileOpens(
     }
 }
 
-/** [data] with the X-tra passphrase set to [passphrase] (an empty one is refused); the other entries are unchanged. */
+/** An empty passphrase is refused. */
 internal fun setVaultXtraPassphrase(
     data: Map<String, Map<String, String>>,
     passphrase: String,
@@ -819,14 +793,12 @@ internal fun setVaultXtraPassphrase(
     return data + (XTRA_VAULT_ENTRY to mapOf(XTRA_VAULT_FIELD to passphrase))
 }
 
-// ── vault seal-credentials ───────────────────────────────────────────────────
+// ── vault seal-credentials
 
 /**
- * gkrost/unidrive-cli#797 (P3): turns the vault-key seal of the credential files on or off (the Internxt mnemonic in
- * credentials.json, the OneDrive and Dropbox OAuth tokens in token.json, and their pending sign-ins). `on`
- * creates the seal key in the vault on first use; `off` keeps it, so files sealed earlier can still be read. Each
- * file is re-sealed (or, after `off`, rewritten platform-only) by this command (#1016), except a profile a running
- * daemon holds, which is reported pending.
+ * Turns the vault-key seal of credential files (credentials.json, token.json, pending sign-ins) on or off.
+ * `off` keeps the key so sealed files stay readable. Files are re-sealed at once, except a profile a running
+ * daemon holds, reported pending.
  */
 @Command(
     name = "seal-credentials",
@@ -871,8 +843,7 @@ class VaultSealCredentialsCommand : java.util.concurrent.Callable<Int> {
         }
         val passphrase =
             if (passphraseStdin) readPassphraseStdin("--passphrase-stdin") else readPassphrase("Vault passphrase: ")
-        // The vault writers serialize on the config lock (vault encrypt / decrypt / forget).
-        // writeReporting (#1386): a stale marker that cannot be removed is a warning after the report, not a failure.
+        // Vault writers serialize on the config lock; a stale marker is a warning after the report.
         val (written, outcome) =
             ConfigFileTransaction.withLock(baseDir.resolve("config.toml")) {
                 withCredentialSeal(vault.read(passphrase), enabled).let { it to vault.writeReporting(passphrase, it) }
@@ -894,7 +865,7 @@ class VaultSealCredentialsCommand : java.util.concurrent.Callable<Int> {
     }
 }
 
-// ── Shared helpers ───────────────────────────────────────────────────────────
+// ── Shared helpers
 
 internal fun readPassphrase(prompt: String): CharArray {
     val console = System.console()
@@ -908,11 +879,7 @@ internal fun readPassphrase(prompt: String): CharArray {
     }
 }
 
-/**
- * The first line of standard input, read byte by byte so nothing past the line terminator is
- * consumed (the same shape `auth login --password-stdin` reads). Empty input is a refusal naming
- * the flag, never a blank passphrase.
- */
+/** Byte by byte, so nothing past the line terminator is consumed; empty input is refused. */
 internal fun readPassphraseStdin(
     flag: String,
     json: Boolean = false,

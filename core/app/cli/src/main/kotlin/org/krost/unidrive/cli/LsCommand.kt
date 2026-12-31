@@ -29,19 +29,9 @@ import java.time.Instant
 import java.util.concurrent.Callable
 
 /**
- * `unidrive [-p <profile>] ls [<path>]` — list children of a remote folder (no recursion).
- *
- * Source of truth: when a daemon is running for the profile (its IPC socket
- * exists), `ls` queries the daemon's `state.db` view via `hydration.list` — the
- * SAME view the FUSE mount serves. This keeps the two surfaces consistent: a
- * remote change is reflected in `ls` exactly when (and only when) it is reflected
- * in the mount, so the two can never contradict each other during the stale
- * window. To pull fresh remote state into that view, run `unidrive refresh`.
- *
- * When no daemon is running (cold profile, no prior `sync`/`mount`), `ls` falls
- * back to a live `provider.listChildren(path)` query — the canonical way to
- * verify "did my upload land?" without a daemon. With no daemon there is no
- * mount view to disagree with, so the consistency concern does not apply.
+ * Lists a remote folder, no recursion. With a daemon it asks its state.db view (`hydration.list`), the one the
+ * mount serves, so the two never contradict each other; `unidrive refresh` updates it. Without one it asks the
+ * provider live.
  */
 @Command(name = "ls", description = ["List children of a remote folder (no recursion)"], mixinStandardHelpOptions = true)
 class LsCommand : Callable<Int> {
@@ -67,23 +57,17 @@ class LsCommand : Callable<Int> {
         val config = parent.loadSyncConfig()
         val socketPath = IpcServer.defaultSocketPath(profile.name)
 
-        // Single source of truth: when a DAEMON serves this profile, read its
-        // state.db view so ls agrees with the mount. --live opts out. A plain
-        // `unidrive sync` watcher binds the same socket + hydration verbs, but its
-        // snapshot is not the mount view — identify the daemon positively via the
-        // lock-pid modeToken (the same signal `daemon status` uses) and otherwise
-        // fall through to the documented live provider query.
+        // Only a daemon's view is the mount view (lock-pid modeToken): a `sync --watch` binds the same socket, but ls
+        // then lists live. --live opts out.
         if (!live && daemonHoldsLock(parent.providerConfigDir()) && Files.exists(socketPath)) {
             val endpoint = IpcEndpoint(socketPath, parent.providerConfigDir(), profile.name)
             val entries = queryDaemonView(endpoint, normalized)
             if (entries != null) {
                 val view = resolveDaemonView(normalized, entries) { queryDaemonView(endpoint, it) }
-                // Undecidable: the parent lookup failed mid-way (daemon shut down between the two IPC
-                // round-trips) — presence is undecidable from the view; the live query below answers.
+                // Undecidable (the daemon shut down between the two round trips): the live query answers.
                 serveDaemonView(normalized, view)?.let { return it }
             }
-            // Daemon socket exists but the query failed (mid-shutdown / stale
-            // socket). Fall through to the live query rather than failing.
+            // The query failed (stale socket, shutdown): list live.
         }
 
         val provider = parent.createProvider()
@@ -99,16 +83,13 @@ class LsCommand : Callable<Int> {
             } finally {
                 provider.close()
             }
-        // #1457: the provider's folder listings are not read-your-writes; stdout stays the listing alone for scripts.
+        // The provider's folder listings are not read-your-writes; the note goes to stderr.
         if (live) System.err.println(LIVE_LISTING_NOTE)
         if (listing == null) return noSuchPath(normalized)
-        // The daemon's own guard (exclude patterns and, for a mount profile, the ignore rules), so the live
-        // listing marks what the daemon's listing marks.
+        // The daemon's own guard, so the live listing marks what the daemon's marks.
         val dbFile = parent.providerConfigDir().resolve("state.db")
-        // Read-only: ls only marks exclusions against the rows; an open that writes would cost every
-        // listing a commit and fail on a file the user made read-only. A read-only open refuses an
-        // unstamped (pre-redesign) file; ls then lists without exclusion marks, as with no state.db at all
-        // (initializeReadOnly closes its connection on that refusal).
+        // Read-only: a writing open would commit on every listing and fail on a read-only file. An unstamped file is
+        // refused; ls then lists without exclusion marks (initializeReadOnly closes its connection).
         val db =
             if (Files.exists(dbFile)) {
                 runCatching { StateDatabase(dbFile, readOnly = true).also { it.initialize() } }.getOrNull()
@@ -128,9 +109,8 @@ class LsCommand : Callable<Int> {
     }
 
     /**
-     * Prints [view] and returns the exit code, or returns null for [DaemonLsView.Undecidable] (the caller lists live).
-     * #825: the daemon view looks like a live listing, so a one-line note on stderr says where it comes from; stdout
-     * stays the listing alone for scripts.
+     * Returns the exit code, or null for [DaemonLsView.Undecidable]. A stderr note says the listing comes from the
+     * daemon; stdout stays the listing alone for scripts.
      */
     internal fun serveDaemonView(
         normalized: String,
@@ -150,31 +130,24 @@ class LsCommand : Callable<Int> {
         return 1
     }
 
-    /**
-     * Query the daemon's state.db view for the direct children of [normalized].
-     * Returns the parsed entries, or null if the daemon could not be reached or
-     * replied with an error (caller falls back to the live provider query).
-     * `internal` so the ls-agrees-with-mount-view test can assert it returns the
-     * same view `hydration.list` serves.
-     */
+    /** The direct children of [normalized] in the daemon's view; null when it cannot be reached or refuses. */
     internal fun queryDaemonView(
         endpoint: IpcEndpoint,
         normalized: String,
         timeoutMs: Long = DAEMON_VIEW_TIMEOUT_MS,
     ): List<ViewEntryParsed>? {
-        // hydration.list uses "prefix"; "/" and "" both mean root.
+        // "/" and "" both mean root.
         val prefix = if (normalized == "/") "" else normalized
         return try {
-            // A read-scope connection: ls only lists (docs/dev/specs/ipc-authentication.md). buildJsonObject escapes
-            // what would end the request line (a newline in a path) and whatever else a JSON string must escape.
+            // Read scope (docs/dev/specs/ipc-authentication.md). buildJsonObject escapes what would end the request line.
             val request = buildJsonObject { put("verb", "hydration.list"); put("prefix", prefix) }.toString()
-            // A daemon that does not answer in time is no view: the live listing below answers.
+            // No answer in time is no view.
             val line = (ipcRequest(endpoint, IpcAuth.Scope.READ, request, timeoutMs) as? IpcReply.Line)?.text
             val reply = line?.asJsonObjectOrNull()
             if (reply?.isOkReply() != true) return null
             parseListEntries(reply)
         } catch (e: IpcAuthException) {
-            // Not answered without authentication; the live query below still answers.
+            // Unauthenticated: the live query still answers.
             System.err.println("ls: ${e.message}; listing live instead")
             null
         } catch (e: java.io.IOException) {
@@ -193,7 +166,7 @@ class LsCommand : Callable<Int> {
         for (item in sorted) {
             val displayName = displayName(item.basename(), item.isFolder, item.excluded)
             val size = if (item.isFolder) "" else CliProgressReporter.formatSize(item.size)
-            // Render mtime as ISO-8601, matching the live path's CloudItem.modified.toString().
+            // ISO-8601, as the live path's.
             val mtime = if (item.mtimeMs > 0) Instant.ofEpochMilli(item.mtimeMs).toString() else "-"
             println("%-${nameWidth}s  %10s  %s".format(displayName, size, mtime))
         }
@@ -203,9 +176,7 @@ class LsCommand : Callable<Int> {
 
     private fun printChildren(children: List<CloudItem>, guard: RemoteOperationGuard) {
         if (children.isEmpty()) return
-        // Sort: folders first, then files, each alphabetically by name.
-        // Matches the Reconciler's ordering so `ls` output lines up with what a
-        // subsequent `sync` would walk.
+        // Folders first, then by name, as the Reconciler walks them.
         val sorted =
             children.sortedWith(
                 compareByDescending<CloudItem> { it.isFolder }.thenBy { it.name.lowercase() },
@@ -215,8 +186,6 @@ class LsCommand : Callable<Int> {
                 displayName(it.name, it.isFolder, guard.isExcludedPath(it.path, it.isFolder)).length
             }.coerceAtMost(60)
         for (item in sorted) {
-            // Folder suffix is the classic ls-style trailing '/'; mtime is ISO-8601
-            // (matches CloudItem.modified.toString()).
             val displayName = displayName(item.name, item.isFolder, guard.isExcludedPath(item.path, item.isFolder))
             val size = if (item.isFolder) "" else CliProgressReporter.formatSize(item.size)
             val mtime = item.modified?.toString() ?: "-"
@@ -225,19 +194,14 @@ class LsCommand : Callable<Int> {
     }
 
     companion object {
-        /** The stderr note of a listing served from the daemon's state.db view (#825). */
+        /** For a listing from the daemon's view. */
         internal const val DAEMON_VIEW_NOTE = "ls: (daemon view; --live asks the cloud)"
 
-        /** The stderr note of `--live` (#1457): the cloud's folder listing can trail what the mount just wrote. */
+        /** For `--live`: the cloud's listing can trail what the mount just wrote. */
         internal const val LIVE_LISTING_NOTE =
             "ls: (live listing from the provider; right after a write or a delete it can lag minutes behind what the mount shows)"
 
-        /**
-         * Root-absolute, trailing-slash-free form of the user-supplied [path].
-         * `hydration.list` and state.db paths carry no trailing slash — without
-         * trimming, `ls foo/` would compare `/foo/` against the stored `/foo`
-         * and report an existing (empty) folder as missing.
-         */
+        /** Root-absolute, no trailing slash, as state.db paths are (`foo/` would otherwise read as missing). */
         internal fun normalizeLsPath(path: String): String =
             (if (path.startsWith("/")) path else "/$path").trimEnd('/').ifEmpty { "/" }
 
@@ -246,35 +210,24 @@ class LsCommand : Callable<Int> {
             return if (excluded) "$baseName [excluded]" else baseName
         }
 
-        /** What `ls` should print when the daemon's state.db view is reachable. */
+        /** What `ls` prints when the daemon's view is reachable. */
         internal sealed interface DaemonLsView {
-            /** Direct children of the queried path (possibly empty — an existing folder). */
+            /** May be empty: an existing folder. */
             data class Listing(val entries: List<ViewEntryParsed>) : DaemonLsView
 
-            /** The queried path is a file: list that single entry, like `ls <file>`. */
+            /** The path is a file: list that one entry. */
             data class SelfFile(val entry: ViewEntryParsed) : DaemonLsView
 
-            /** The parent view is enumerated and does not contain the path. */
+            /** The parent view is enumerated and lacks the path. */
             data object NoSuchPath : DaemonLsView
 
-            /**
-             * The parent query failed (daemon shut down between the two IPC
-             * round-trips) — presence cannot be decided from the view; the
-             * caller falls through to the live provider query.
-             */
+            /** The parent query failed: list live. */
             data object Undecidable : DaemonLsView
         }
 
         /**
-         * Resolve what `ls` should print for [normalized] given its [children]
-         * from the daemon view. `hydration.list` answers a missing path with an
-         * empty list, same as an empty folder — an empty non-root listing is
-         * therefore resolved against the parent's view: absent there means the
-         * path does not exist (ls stays consistent with the mount view), a file
-         * there lists as that single entry. One caveat accepted for that
-         * consistency: during a first enumeration the view can be incomplete,
-         * so a not-yet-enumerated existing path reports as missing — `--live`
-         * is the escape hatch.
+         * `hydration.list` answers a missing path like an empty folder, so an empty non-root listing is checked against
+         * the parent's view. During a first enumeration an existing path can report as missing; `--live` escapes.
          */
         internal fun resolveDaemonView(
             normalized: String,
@@ -296,17 +249,9 @@ class LsCommand : Callable<Int> {
             }
 
         /**
-         * Live listing of [normalized], or null when the path does not exist. Some
-         * providers (localfs) return an empty list for a missing path instead of
-         * throwing, which made `ls /typo` indistinguishable from an empty folder, so
-         * an empty non-root listing is confirmed with [CloudProvider.getMetadata].
-         * A file path lists as that single file, like `ls <file>`.
-         *
-         * #825: a provider that answers a missing folder with a not-found error (Internxt: `Folder not found: X in X`)
-         * gets the same metadata probe, so `ls --live` says `no such remote path` instead of the provider's raw error,
-         * and a file path that the folder walk refuses still lists. #1453: OneDrive refuses the children of a file with
-         * a 422 `notSupported` instead, which gets the same probe ([RemoteErrors.isNotAFolder]); a path the probe says is
-         * a folder fails with that refusal, never as an empty listing. Any other failure propagates.
+         * Live listing, or null when the path does not exist. A file lists as itself. Empty non-root listings (localfs
+         * gives one for a missing path), not-found errors (Internxt) and OneDrive's 422 `notSupported` for a file are
+         * confirmed with [CloudProvider.getMetadata]; a folder that answers the 422 fails with it, never lists empty.
          */
         @Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound/isNotAFolder, anything else is rethrown unchanged
         internal suspend fun listLive(
@@ -332,7 +277,7 @@ class LsCommand : Callable<Int> {
             return if (self.isFolder) children else listOf(self)
         }
 
-        // The metadata probe of [listLive]: null when the provider says [normalized] does not exist.
+        // null when the provider says the path does not exist.
         @Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound, anything else is rethrown unchanged
         private suspend fun metadataOrNull(
             provider: CloudProvider,
@@ -344,16 +289,12 @@ class LsCommand : Callable<Int> {
                 if (RemoteErrors.isNotFound(e)) null else throw e
             }
 
-        // hydration.list reply entry shape (serialiseListEntries in HydrationIpcHandler):
-        //   {"path":"...","size":N,"mtime_ms":N,"hydrated":bool,"folder":bool[,<additive fields>]}
-        // The fields after `folder` (remote_modified_ms, remote_id, etag, content_id, pending_upload, error, excluded,
-        // blocked, ...) are additive and only `excluded` is read, so old and new daemon replies both parse.
+        // Entry shape of serialiseListEntries in HydrationIpcHandler. Fields after `folder` are additive and only
+        // `excluded` is read, so old and new daemons both parse.
 
         /**
-         * Parse the `entries` array out of a `hydration.list` ok reply line. Mirrors the wire shape emitted by
-         * [org.krost.unidrive.hydration.HydrationIpcHandler]'s serialiseListEntries. An entry without a path, a size,
-         * an mtime and a folder flag is skipped. Throws [kotlinx.serialization.SerializationException] when [reply]
-         * is not JSON.
+         * The `entries` of a `hydration.list` ok reply; an incomplete entry is skipped. Throws
+         * [kotlinx.serialization.SerializationException] when [reply] is not JSON.
          */
         fun parseListEntries(reply: String): List<ViewEntryParsed> =
             parseListEntries(Json.parseToJsonElement(reply) as? JsonObject ?: return emptyList())
@@ -376,7 +317,7 @@ class LsCommand : Callable<Int> {
 
         private fun JsonObject.boolean(key: String): Boolean? = (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
 
-        /** Public parse-result type so the parser is unit-testable without an IPC round-trip. */
+        /** Public so the parser is testable without IPC. */
         data class ViewEntryParsed(
             val path: String,
             val size: Long,
@@ -387,15 +328,10 @@ class LsCommand : Callable<Int> {
     }
 }
 
-/**
- * True only when a DAEMON holds the profile lock — read from the lock-pid `modeToken`,
- * the same signal `daemon status` uses. A plain `unidrive sync` watcher binds the same
- * socket and hydration verbs but is NOT the mount view, so `ls` must mirror the daemon's
- * state.db view only in this case (otherwise it does the documented live provider query).
- */
-/** How long `ls` waits for the daemon's `hydration.list` reply before it lists live instead. */
+/** Wait for the `hydration.list` reply; then `ls` lists live. */
 internal const val DAEMON_VIEW_TIMEOUT_MS = 30_000L
 
+/** True only for a daemon (lock-pid `modeToken`): a `sync --watch` binds the same socket but serves no view. */
 internal fun daemonHoldsLock(configDir: java.nio.file.Path): Boolean {
     val lockFile = configDir.resolve(".lock")
     val pidFile = lockFile.resolveSibling("${lockFile.fileName}.pid")
