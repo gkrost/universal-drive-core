@@ -61,15 +61,18 @@ without Gradle, which is the "in parallel with a full check" of the issue.
   trusted (admissions are otherwise invisible to both the count and the close events).
 - Test 3: the only NPE-capable site in the file is the `range!!` where the resume request's
   Range header is read (`OneDriveDownloadResumeTest`, `onContent`, n ≥ 1). The premise of the
-  resume contract — the broken body left bytes staged — is awaited with `awaitStagedBytes`
+  resume contract — the broken body left bytes staged — was awaited with `awaitStagedBytes`
   (`docs` in `ResumeScript.kt`), bounded at 10 s; a reader starved past it on a loaded runner
-  makes attempt 1 end with nothing staged, the retry goes whole-object without a Range, and the
+  made attempt 1 end with nothing staged, the retry went whole-object without a Range, and the
   `!!` threw. Reproduced at will by collapsing the premise bound locally
-  (`awaitStagedBytes(timeoutMs = 0)`): the named test fails with exactly
+  (`awaitStagedBytes(timeoutMs = 0)`): the named test failed with exactly
   `java.lang.NullPointerException` thrown from the MockEngine handler. Fixed: the premise bound
   is a staging-regression bound, not a load allowance (default 45 s), the staging-holds deadline
   of the named test's ranged body matches it, and a missing Range now fails naming the broken
   premise instead of throwing NPE.
+  Since PR #1703 (#1693) `awaitStagedBytes` is gone: `StagedReset` (test fixtures) sends the last
+  bytes of the broken body one by one until the partial file holds bytes, and a wait that runs out
+  (still 45 s by default) fails the test with "The partial file held no byte …".
 
 ## Honest limits
 
