@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import kotlinx.coroutines.test.runTest
+import org.junit.Assume.assumeTrue
 import org.krost.unidrive.CloudItem
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
@@ -178,6 +179,22 @@ class PathIdKindChangeTest {
         pass(after)
         assertTrue(Files.isSymbolicLink(at("/n")), state())
         assertTrue(Files.isDirectory(elsewhere))
+    }
+
+    @Test
+    fun `a junction at the place of the folder is not removed, nor what it leads to`() {
+        assumeTrue("junctions (mklink /J) exist only on Windows", System.getProperty("os.name").startsWith("Windows"))
+        scenario(folder, listOf(newFile)) { after ->
+            val elsewhere = Files.createDirectory(root.resolveSibling(root.fileName.toString() + "-elsewhere"))
+            Files.delete(at("/n/x"))
+            Files.delete(at("/n"))
+            val made = ProcessBuilder("cmd", "/c", "mklink", "/J", at("/n").toString(), elsewhere.toString()).redirectErrorStream(true).start()
+            val output = made.inputStream.bufferedReader().readText()
+            assumeTrue("mklink /J is not available here: $output", made.waitFor() == 0)
+            pass(after)
+            assertTrue(Files.exists(at("/n"), java.nio.file.LinkOption.NOFOLLOW_LINKS), state())
+            assertTrue(Files.isDirectory(elsewhere))
+        }
     }
 
     // ---- a file becomes a folder ----
