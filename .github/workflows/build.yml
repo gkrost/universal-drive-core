@@ -23,7 +23,7 @@ concurrency:
 # serve the build is #183, and is not changed here.
 #
 # gkrost/unidrive-cli#596: the local build cache is on in CI (org.gradle.caching). setup-gradle saves ~/.gradle/caches,
-# build-cache-1 included, from the check and windows-security jobs on main and restores it read-only on pull requests,
+# build-cache-1 included, from the check-modules and windows-security jobs on main and restores it read-only on pull requests,
 # so a pull request compiles only the modules it changes and the ones that depend on them. Test tasks are never cached
 # (core/build.gradle.kts): every job still runs its whole test set. core/gradle.properties turns the cache on for
 # developer machines too.
@@ -33,15 +33,15 @@ concurrency:
 # full classpath from Maven Central is a restore that finds nothing: setup-gradle's restore is best-effort, and every
 # job of this workflow used to write its own full Gradle User Home entry on main (one per job, per matrix leg, keyed
 # with the commit), churning the 10 GB store GitHub evicts least-recently-used. Several branches pushing at once then
-# sent several cold jobs against Central together. The policy is explicit now: check (Linux) and windows-security
-# (Windows) are the only cache writers of this workflow, so a push to main records one entry per OS that every other
+# sent several cold jobs against Central together. The policy is explicit now: one leg of check-modules (Linux) and
+# windows-security (Windows) are the only cache writers of this workflow, so a push to main records one entry per OS that every other
 # job — on main and on pull requests alike — restores, and every job off main is read-only.
 #
 # gkrost/unidrive-cli#726: the workers cap left core/gradle.properties, so developer machines keep Gradle's default
 # of one worker per core (a clean testClasses measured 10 m 43 s with 2 workers against 5 m 27 s with 6 on a 12-core
 # machine). CI keeps the cap its four-core runners were tuned with: timing-sensitive tests must not be starved by
 # several test JVMs running beside compilers and other test tasks. GRADLE_OPTS carries it into the build JVM, the
-# single-use one of --no-daemon included, and every job of this workflow inherits it — check, check-runtime-jdk,
+# single-use one of --no-daemon included, and every job of this workflow inherits it — check-modules, check-runtime-jdk,
 # windows-security and the advisory jobs included.
 env:
   GRADLE_OPTS: -Dorg.gradle.internal.repository.max.tentatives=7 -Dorg.gradle.internal.repository.initial.backoff=10000 -Dorg.gradle.caching=true -Dorg.gradle.workers.max=2
@@ -138,7 +138,8 @@ jobs:
 
   # Docs-only changes (Markdown, docs/ and site/, which pages.yml builds and tests) must not start a Gradle build. `check` is a REQUIRED status check (repository
   # ruleset), so the workflow itself cannot be path-filtered: a workflow that never starts leaves the required check
-  # pending forever. Instead the heavy jobs are skipped; a skipped job satisfies a required check.
+  # pending forever. Instead the heavy jobs are skipped: a skipped windows-security satisfies its required check, and the
+  # job `check` always runs and passes when this job says that no code changed.
   # A docs file that a test reads is code (archive#1075): a PR that edits only it must run that test, or main goes red after
   # the merge. `docs_read_by_tests` below names them: SyncConfigScopeTest and ConfigExampleLockstepTest read
   # docs/config-schema/ (the whole folder is listed), IpcAuthTest reads docs/dev/specs/ipc-authentication.md,
@@ -253,7 +254,16 @@ jobs:
             printf 'full=%s\nruntime_image=%s\ns3=%s\nignore_oracle=%s\n' "$FULL" "$RUNTIME_IMAGE" "$S3" "$IGNORE_ORACLE" >> "$GITHUB_OUTPUT"
           fi
 
-  check:
+  # `./gradlew check` in two module groups, each on its own runner (#1722); the required check is the job `check` below.
+  # The groups are balanced by the test times of 2026-12-31: :app:cli (7 to 9 minutes) and :app:sync (4 to 8) fill the two
+  # workers of one runner, everything else fills the other's. A third group would hardly end sooner: :app:cli's suite alone
+  # takes most of its group's time. Within a group the slowest module comes first, so that it does not run alone at the end.
+  #
+  # Every module of core/settings.gradle.kts belongs to exactly one group: scripts/ci/check-groups.py, the first step,
+  # fails otherwise. `repo_wide` marks the one leg that runs the root project's checks (the ratchets, checkModuleEdges,
+  # checkFlakyQuarantine) and the flaky tests of every module, and that writes the Gradle cache on main.
+  check-modules:
+    name: check-modules (${{ matrix.group }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -261,22 +271,37 @@ jobs:
     permissions:
       contents: read
       issues: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: cli-sync
+            repo_wide: false
+            modules: app:cli app:sync app:cli-spi app:sync-tracking
+          - group: rest
+            repo_wide: true
+            modules: providers:internxt providers:onedrive app:engine-core app:xtra app:hydration app:daemon app:core providers:s3 providers:dropbox providers:localfs app:ipc-model
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # In every leg, so that no leg can be dropped together with the guard.
+      - name: Every module is in exactly one group
+        run: |
+          python3 -I scripts/ci/check-groups.py
+          python3 -I -m unittest discover -s scripts/ci -p 'test_*.py'
 
       # Cache ~/.gradle so runs do not re-download dependencies — repeated
       # fresh downloads from the shared CI egress IPs are what draw Maven
       # Central's 429s (see core/settings.gradle.kts for the mirror set).
-      # This job and windows-security are the only cache writers of this
-      # workflow (see the gkrost/unidrive-cli#983 note at the top): they are
-      # the two required checks and run on every push to main, so a push
-      # records one entry per OS that every other job restores. Off main the
-      # job is read-only — setup-gradle's default, made explicit so it
-      # survives action upgrades.
+      # The repo_wide leg of this job and windows-security are the only cache
+      # writers of this workflow (see the gkrost/unidrive-cli#983 note at the
+      # top): they run on every push to main that changes code, so a push
+      # records one entry per OS that every other job restores, the other leg
+      # included. Off main both are read-only.
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' || !matrix.repo_wide }}
 
       - name: Set up JDK 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -286,7 +311,34 @@ jobs:
 
       - name: Gradle check
         working-directory: core
-        run: ./gradlew check --no-daemon
+        env:
+          MODULES: ${{ matrix.modules }}
+          REPO_WIDE: ${{ matrix.repo_wide }}
+        run: |
+          args=()
+          for module in $MODULES; do args+=(":$module:check"); done
+          # Every module's `check` depends on the root project's checks: they run in the repo_wide leg only.
+          if [ "$REPO_WIDE" != true ]; then
+            args+=(-x :checkFlakyQuarantine -x :checkModuleEdges -x :sizeRatchet -x :commentRatchet)
+          fi
+          ./gradlew "${args[@]}" --no-daemon
+
+      # A cache entry keeps only what its job used, so the writer also builds what the other leg needs: without this step
+      # that leg would compile its tests again on every pull request. Main only; it cannot fail the job.
+      - name: Complete the Gradle cache entry (main only)
+        if: github.ref == 'refs/heads/main' && matrix.repo_wide
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: core
+        run: ./gradlew testClasses :app:cli:shadowJar --no-daemon
+
+      # #1722: where the test time goes, so that the next slow class is seen when it lands. After a failed check too (the
+      # classes that ran). Advisory: it cannot fail the job.
+      - name: Slowest test classes (advisory)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: python3 -I scripts/ci/slowest-test-classes.py core >> "$GITHUB_STEP_SUMMARY"
 
       # The three comparisons with the base branch, in one Gradle start (#1722). --continue: each reports, whichever
       # fails first. `check` runs both ratchets without a base; the baseline-raise label marks a deliberate raise and
@@ -304,7 +356,7 @@ jobs:
       # commit's first parent, not the base branch's tip: main can move during the run, and its newer sizes, comments or
       # baseline would be held against a tree that does not contain them (#1595).
       - name: Ratchets against the base branch
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
+        if: matrix.repo_wide && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'baseline-raise')
         working-directory: core
         run: |
           python3 -I -m unittest discover -s ../scripts/dev -p 'test_strip_kotlin_comments.py'
@@ -323,7 +375,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-reports-linux
+          name: test-reports-linux-${{ matrix.group }}
           path: |
             core/app/*/build/reports/tests/test
             core/app/*/build/test-results/test
@@ -334,9 +386,10 @@ jobs:
 
       # Advisory: the quarantined (flaky) tests, which `check` does not run (docs/dev/testing-flaky-policy.md). The step
       # cannot fail the job: continue-on-error, a time box, and flakyTest itself ignores their failures. What happened
-      # goes to the job summary, one ::warning:: per failed test, and the artifact below.
+      # goes to the job summary, one ::warning:: per failed test, and the artifact below. One leg runs them for every module.
       - name: Flaky tests (advisory)
         id: flaky
+        if: matrix.repo_wide
         working-directory: core
         continue-on-error: true
         timeout-minutes: 15
@@ -361,7 +414,7 @@ jobs:
 
       # The build checks the quarantine markers; whether the issue behind one is still open it cannot see. Advisory.
       - name: Quarantine issues are open (advisory)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.repo_wide }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -374,6 +427,29 @@ jobs:
               echo "::warning title=Quarantine issue not open::Issue #$n is $state but tests are still quarantined under it. Un-quarantine them (docs/dev/testing-flaky-policy.md) or reopen the issue."
             fi
           done
+
+  # The required check (repository ruleset): the verdict on every leg of check-modules. always(), because a skipped job
+  # satisfies a required check: without it a failed or cancelled leg would let the merge through. Only the two lines below
+  # pass; a failed `changes` job, a cancelled leg and legs skipped although code changed all fail.
+  # scripts/ci/test_check_groups.py runs this script on every combination of results.
+  check:
+    needs: [changes, check-modules]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Verdict on the module groups
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          MODULES: ${{ needs.check-modules.result }}
+        run: |
+          case "$CHANGES/$CODE/$MODULES" in
+            success/true/success) echo "Every module group passed." ;;
+            success/false/skipped) echo "No code changed: no module group had to run." ;;
+            *) echo "::error::changes: $CHANGES (code: ${CODE:-unknown}), check-modules: $MODULES"; exit 1 ;;
+          esac
 
   # The packaged distribution ships a jlink runtime image jlinked from the
   # bundled runtime JDK — the current JDK release train, not the compile
@@ -392,8 +468,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Cache ~/.gradle (see the comment in the check job). Read-only: the
-      # check job writes this cache.
+      # Cache ~/.gradle (see the comment in the check-modules job). Read-only: the
+      # check-modules job writes this cache.
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
@@ -469,8 +545,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Cache ~/.gradle (see the comment in the check job). Read-only: the
-      # check job writes this cache.
+      # Cache ~/.gradle (see the comment in the check-modules job). Read-only: the
+      # check-modules job writes this cache.
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
@@ -552,7 +628,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Cache ~/.gradle (see the comment in the check job): this job is the
+      # Cache ~/.gradle (see the comment in the check-modules job): this job is the
       # Windows writer of the two, so the Windows jobs of a pull request have
       # a Windows entry to restore. Off main the job is read-only.
       - name: Set up Gradle dependency cache
@@ -601,7 +677,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Cache ~/.gradle (see the comment in the check job). Read-only: the
+      # Cache ~/.gradle (see the comment in the check-modules job). Read-only: the
       # windows-security job writes the Windows cache.
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
@@ -678,8 +754,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # Cache ~/.gradle (see the comment in the check job). Read-only: the
-      # check job writes this cache.
+      # Cache ~/.gradle (see the comment in the check-modules job). Read-only: the
+      # check-modules job writes this cache.
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
@@ -730,8 +806,8 @@ jobs:
           version: ${{ matrix.git }}
           commit: ${{ matrix.commit }}
 
-      # Cache ~/.gradle (see the comment in the check job). Read-only: the
-      # check job writes this cache.
+      # Cache ~/.gradle (see the comment in the check-modules job). Read-only: the
+      # check-modules job writes this cache.
       - name: Set up Gradle dependency cache
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
