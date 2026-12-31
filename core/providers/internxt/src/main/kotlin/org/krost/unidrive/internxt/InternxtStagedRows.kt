@@ -6,42 +6,31 @@ import org.krost.unidrive.internxt.model.InternxtFile
 import org.krost.unidrive.internxt.model.InternxtFolder
 import org.krost.unidrive.internxt.model.InternxtJson
 
-// The version token of a file ("<uuid>|<modificationTime>|<size>", see InternxtProvider.internxtVersionToken) is built from the
-// modification time string the server sent. A staged row keeps no such string (scan_staging holds the time as an Instant, whose
-// toString() drops a zero fraction: `...09Z` for `...09.000Z`), so a file resumed from its row got a token no fresh listing
-// gives, and its first edit conflicted with no remote change (archive#1039). The hash of a staged row is the listing's own tag, so
-// the file rows of every listing carry the raw string as the suffix of that tag. A tag with an empty suffix says the
-// server sent none; a row with no such tag (staged by an earlier version) has only its Instant.
+// The version token is built from the server's modification time string, which a staged row does not keep (an Instant,
+// whose toString() drops a zero fraction), so a resumed file got a token no listing gives and its first edit conflicted.
+// So file rows carry the raw string as the suffix of their tag: empty means the server sent none; a row without such a
+// tag has only its Instant.
 
 /** The prefix of the tag of a file row staged by the offset listing. */
 internal const val OFFSET_FILE_PREFIX: String = "offset-listing|"
 
-/** The tag of the staged row of [file]: the listing's [prefix] and the time string as the server sent it. */
+/** The listing's [prefix] and the time string as sent. */
 internal fun stagedFileTag(
     prefix: String,
     file: InternxtFile,
 ): String = prefix + file.modificationTime.orEmpty()
 
-/** The time string a staged file row carries in its tag [hash]: "" when the server sent none, null when the row carries no time. */
+/** "" when the server sent none, null when the row carries no time. */
 internal fun stagedModificationTime(hash: String?): String? {
     if (hash == null) return null
     val prefix = listOf(TREE_FILE_PREFIX, CURSOR_FILE_PREFIX, OFFSET_FILE_PREFIX).firstOrNull { hash.startsWith(it) } ?: return null
     return hash.removePrefix(prefix)
 }
 
-// A gather that cannot hold its files hands them over from the staging (ScanContext.stagedPage, archive#638). A staged row
-// keeps the cloud identity only, so a file read back from its row alone would differ from the one the listing delivered: the
-// creation time is not stored, the name of a legacy row is the ciphertext, and the root-level parent is collapsed to null.
-// The file rows of such a gather therefore carry the file itself, trimmed to what the item is built from, in the row's
-// version column (nothing reads a version of a staged row but this): the item built from the row is the item built from
-// the page. The fileId rides along so the item keeps its contentId (the stored object's name, see internxtContentId) —
-// a file read back without it built the item of the held gather with a null contentId. The payload names the gather it
-// belongs to ([StagedFilePayload.gather], the instant the enumeration began,
-// which a resume keeps), so the rows an earlier, abandoned listing left in the same scan are not taken for this one's.
-// gkrost/unidrive-cli#414: the payload also carries what the download hint reads off the item (the bucket, the
-// encryptVersion and the updatedAt the ordering guard compares): a file handed over from the staging names its stored
-// object, exactly as the page it was staged from did. Rows of an earlier payload read these as null, and their items name
-// none — a download of one takes the meta call, as before.
+// A gather that hands its files over from the staging reads them back from their rows, which lack the creation time, the
+// plain name of a legacy row and the root parent. So its file rows carry the trimmed file in the version column, with
+// the fileId (contentId), bucket, encryptVersion and updatedAt. The payload names its gather (the start instant, kept by
+// a resume), so rows of an abandoned listing are not taken. Older payloads read the newer fields as null.
 
 @Serializable
 internal class StagedFilePayload(
@@ -75,7 +64,7 @@ internal fun stagedFilePayload(
         ),
     )
 
-/** The payload [row] carries, or null for a row without one (staged by an earlier version or by a gather that holds its files). */
+/** Null for a row without one. */
 internal fun stagedFilePayloadOf(row: CloudItem): StagedFilePayload? {
     val raw = row.version ?: return null
     return try {
@@ -85,36 +74,30 @@ internal fun stagedFilePayloadOf(row: CloudItem): StagedFilePayload? {
     }
 }
 
-// gkrost/unidrive-cli#194: every other file row (the offset listing, the tree walk, a cursor gather that holds its files) is
-// rebuilt from the row alone, and a file rebuilt without its fileId built an item with a null contentId, so the row it reached
-// had none until the file changed, and a rename of it read as new bytes. Those rows carry the fileId alone in the same column
-// (the whole file would make the staging of a large account several times its size). A row staged before this, or a file
-// the server named no stored object for, carries none and is rebuilt as before.
+// Other file rows are rebuilt from the row alone and carry only the fileId in that column: without it the item had a
+// null contentId and a rename read as new bytes. The whole file would multiply the staging of a large account.
 
 internal const val STAGED_FILE_ID_PREFIX: String = "file-id|"
 
-/** What the version column of the staged row of [file] carries when the row holds no payload: its stored object, if any. */
+/** The version column of a row without a payload. */
 internal fun stagedFileId(file: InternxtFile): String? = file.fileId?.takeIf { it.isNotBlank() }?.let { STAGED_FILE_ID_PREFIX + it }
 
-/** The stored object the staged file [row] names: from its fileId or its payload, null for a row that names none. */
+/** From the fileId or the payload, null when the row names none. */
 internal fun stagedFileIdOf(row: CloudItem): String? {
     val raw = row.version ?: return null
     if (raw.startsWith(STAGED_FILE_ID_PREFIX)) return raw.removePrefix(STAGED_FILE_ID_PREFIX).takeIf { it.isNotBlank() }
     return stagedFilePayloadOf(row)?.file?.fileId?.takeIf { it.isNotBlank() }
 }
 
-/** Whether the staged file [row] has bytes but names no stored object: a row staged by a version before #194. */
+/** Bytes but no stored object: a row an older version staged. */
 internal fun namesNoStoredObject(row: CloudItem): Boolean = !row.isFolder && row.size > 0 && stagedFileIdOf(row) == null
 
-// The cursor a full gather names between the chunks of its hand-over (see InternxtProvider.GatherHandover). It is no poll cursor,
-// which is a timestamp; the provider tells them apart by this prefix.
+// The cursor between the chunks of a hand-over, told apart from a poll cursor (a timestamp) by this prefix.
 internal const val GATHER_CURSOR_PREFIX: String = "internxt-gather|"
 
 /**
- * The staged [rows] the offset listing resumes from, into [folders] and [files] as the model objects the gather holds. One
- * pass over the rows, which are not kept: the rows of the cursor listing and of the tree walk are theirs and stay out (their
- * markers do not parse as offsets, so this listing starts over, and stale rows of another listing would rejoin it as if they
- * were current). Returns how many of the files name no stored object ([namesNoStoredObject]).
+ * The offset listing's staged [rows] back into [folders] and [files]. Cursor and tree rows stay out: this listing starts
+ * over, and they would rejoin it as if current. Returns how many files name no stored object.
  */
 internal fun resumeOffsetRows(
     rows: Iterable<CloudItem>,

@@ -7,21 +7,15 @@ import org.krost.unidrive.DeleteRequest
 internal const val TRASH_BATCH_MAX = 50
 
 /**
- * The batched delete of [InternxtProvider.deleteMany] (gkrost/unidrive-cli#831): the items a listing already named go to the
- * trash up to [batchSize] per call; every other item, and every item of a call the server refused, takes the single
- * delete ([single]), so each item is answered exactly as its own `deleteById` would answer it.
+ * The batched delete of [InternxtProvider.deleteMany]: listed items go to the trash up to [batchSize] per call; every
+ * other item, and every item of a refused call, takes [single], so each is answered as its own `deleteById` would.
  *
- * - [listedKind] says, for an item a listing named, its kind on the wire (`"file"` / `"folder"`) after the refusals that
- *   the listing settles (backup device, a tree outside the drive) passed; a refusal throws and is that item's answer. Null
- *   sends the item to [single], which asks the meta first, as before.
- * - A call that answers 400 names no item: the server refuses the whole set for one bad uuid (an item already in the
- *   trash, or gone). Each item of that call then takes [single], whose own 400 handling tells the shapes apart, so one bad
- *   uuid costs that call's items one request each, and the others are still deleted.
- * - Any other failure of a call (a 5xx after the retries, an auth failure, a network error) is the answer of every item
- *   of that call: none of them is known to be trashed, as a single delete that failed so.
- * - An id that comes twice is batched once; the repeats take [single] after the batches (the item is trashed by then,
- *   and the single delete answers the already-gone shape).
- * - [forget] runs for each item a call trashed (the listed-parents cache drops it, as the single fast path does).
+ * - [listedKind] gives a listed item's wire kind after the refusals the listing settles (a refusal throws and is that
+ *   item's answer); null sends it to [single].
+ * - A 400 names no item (one bad uuid refuses the set), so each item of that call takes [single].
+ * - Any other failure is the answer of every item of the call: none is known to be trashed.
+ * - A repeated id is batched once; repeats take [single] after the batches.
+ * - [forget] runs for each item a call trashed.
  */
 @Suppress("TooGenericExceptionCaught", "LongParameterList") // an item's error is its answer; the collaborators are the seams
 internal suspend fun trashInBatches(

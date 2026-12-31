@@ -11,35 +11,31 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * archive#1040 M4 (the owner's decision of 2026-10-28, roll forward): a mount rename that moves an item in the cloud is recorded in
- * state.db before the cloud move ([begin], [StateDatabase.recordRenameIntent]) and the record goes once the row and its cache copy
- * are both at the new path. Once the cloud moved, the rename stands: when the cache copy cannot follow at once (a sharing
- * violation, something in its way), the cloud and the row keep the new name and the record says that the copy still has to
- * move. When the daemon stopped between the cloud move and the row's, the record names the item to look for at the new path.
- * #452: a never-uploaded item's rename is recorded the same way before its cache copy (its only copy) moves; its settle asks no
- * cloud ([RenameIntent.local]) while the row is pending, and moves the item by its id once the upload landed.
- * [settleAll] finishes what the records still owe at the daemon's start, before the replay looks for cache copies; [blocks]
- * does it for the records that name a path (at either end, or a folder above or below one) before a verb on that path, which
- * answers busy while one of them stays. In between nothing writes to either path: a file created at the old name would truncate
- * the copy, a read at the new one would download over an unsynced edit in it. The copy is never dropped and never left without
- * its row.
+ * A mount rename that moves an item in the cloud is recorded in state.db before the move ([begin]) and the record goes
+ * once row and cache copy are at the new path. Once the cloud moved the rename stands: a copy that cannot follow yet
+ * stays owed, and a daemon stopped before the row moved finds the item at the new path. A never-uploaded item's rename
+ * is recorded before its only copy moves.
+ *
+ * [settleAll] finishes what is owed at start, before the replay looks for copies; [blocks] does it before a verb on a
+ * path, which is busy while a record stays. Meanwhile nothing writes to either path: a create at the old name would
+ * truncate the copy, a read at the new one would download over an unsynced edit.
  */
 internal class RenameRollForward(
     private val stateDb: StateDatabase,
     private val mount: MountEngine,
-    // Moves the cache copy of a path to another; throws when it cannot, and does nothing when there is no copy.
+    // Throws when it cannot move; no copy is a no-op.
     private val moveCacheCopy: (oldPath: String, newPath: String) -> Unit,
 ) {
     private val log = LoggerFactory.getLogger(RenameRollForward::class.java)
 
-    // The records of state.db by old path, read once: only this class writes them.
+    // Read once: only this class writes them.
     private val owed: ConcurrentHashMap<String, RenameIntent> by lazy { ConcurrentHashMap(readRecords().associateBy { it.oldPath }) }
 
-    // The old paths of the renames that run right now: their own steps settle them, never a verb on the same path.
+    // Running renames settle themselves.
     private val running = ConcurrentHashMap.newKeySet<String>()
     private val settling = Mutex()
 
-    /** Records the rename of [oldPath] to [newPath] before its cloud move of the item [remoteId]; [ghost]: see [RenameIntent]. */
+    /** Before the cloud move of [remoteId]; [ghost]: see [RenameIntent]. */
     fun begin(
         oldPath: String,
         newPath: String,
@@ -53,18 +49,18 @@ internal class RenameRollForward(
         return intent
     }
 
-    /** The cloud move of [intent] failed: nothing moved, nothing is owed. */
+    /** The cloud move failed: nothing is owed. */
     fun abandon(intent: RenameIntent) {
         forget(intent)
         running -= intent.oldPath
     }
 
-    /** The rename of [intent] was stopped half way: the record stays for [settleAll] or [blocks]. */
+    /** Stopped half way: the record stays. */
     fun interrupted(intent: RenameIntent) {
         running -= intent.oldPath
     }
 
-    /** The cloud and the row moved: the cache copy follows now, or the record stays for [blocks] and [settleAll]. */
+    /** Cloud and row moved: the copy follows now or later. */
     fun finish(intent: RenameIntent) {
         try {
             moveCopy(intent)
@@ -73,13 +69,10 @@ internal class RenameRollForward(
         }
     }
 
-    /** gkrost/unidrive-cli#182: the recorded renames that still owe something (they ran, their cache copy has not followed), by old path. */
+    /** Renames that ran but whose copy has not followed, by old path. */
     val owedByOldPath: Map<String, RenameIntent> get() = owed
 
-    /**
-     * Whether a recorded rename still owes something at [path] after one more try to finish it: the verb on [path] then answers
-     * busy. A rename that runs right now owes it until it ends.
-     */
+    /** Whether something is still owed at [path] after one more try; true while a rename runs. */
     suspend fun blocks(path: String): Boolean {
         if (owed.isEmpty()) return false
         val related = owed.values.filter { it.names(path) }
@@ -89,7 +82,7 @@ internal class RenameRollForward(
         return owed.values.any { it.names(path) }
     }
 
-    /** Finishes every recorded rename that can be finished now (the daemon's start). */
+    /** Daemon start. */
     suspend fun settleAll() {
         for (intent in owed.values.toList()) if (intent.oldPath !in running) settle(intent)
     }
@@ -97,22 +90,20 @@ internal class RenameRollForward(
     @Suppress("TooGenericExceptionCaught") // whatever stops it, the record stays and the next request or start tries again
     private suspend fun settle(intent: RenameIntent) =
         settling.withLock {
-            if (owed[intent.oldPath] != intent) return@withLock // finished by another caller meanwhile
+            if (owed[intent.oldPath] != intent) return@withLock // finished meanwhile
             try {
                 if (intent.local) {
-                    // A genuinely-local rename: nothing was ever in the cloud, so the row that stayed at the old path is
-                    // the rename's own (its id is the row's local one) and follows the copy here; nothing is adopted.
+                    // Local rename: the row left at the old path is its own and follows the copy; nothing is adopted.
                     if (rowStayed(intent)) {
                         stateDb.renamePrefix(intent.oldPath, intent.newPath)
                     } else {
-                        // The review of #452: the row's upload can land while the rename runs, so the row at the old path
-                        // can carry a cloud id the record does not know; that item then moves by its id and the row follows.
-                        // A row already at the new path only owes the copy. Anything else: the record stays, both names busy.
+                        // The upload may have landed during the rename: an old row with a cloud id is moved by it. A row at
+                        // the new path only owes the copy. Anything else keeps the record.
                         val oldRow = stateDb.getEntry(intent.oldPath)
                         val newRow = stateDb.getEntry(intent.newPath)
                         val landedId = oldRow?.remoteId
                         when {
-                            oldRow == null || newRow != null -> Unit // the row followed; the copy's move below settles the rest
+                            oldRow == null || newRow != null -> Unit // the copy's move below settles the rest
                             landedId != null ->
                                 mount.renameRemote(intent.oldPath, intent.newPath)
                             else -> {
@@ -131,8 +122,7 @@ internal class RenameRollForward(
                         }
                     }
                 } else {
-                    // The rename's row still at the old path: the daemon stopped before the row followed the cloud's move, or
-                    // before the move.
+                    // The daemon stopped before the row followed, or before the cloud move.
                     if (rowStayed(intent) && !rollRowForward(intent)) return@withLock
                     if (intent.ghost) adoptGhostItem(intent)
                 }
@@ -145,14 +135,13 @@ internal class RenameRollForward(
             }
         }
 
-    // The row at the old path is the rename's own: the item's (a ghost's has no id yet), not one an enumeration brought there since.
+    // The rename's own row (a ghost's has no id yet), not one an enumeration brought there since.
     private fun rowStayed(intent: RenameIntent): Boolean {
         val row = stateDb.getEntry(intent.oldPath) ?: return false
         return if (intent.ghost) row.remoteId == null else row.remoteId == intent.remoteId
     }
 
-    // The cloud is asked whether it moved the item: then the row follows it, else the rename never happened and is forgotten.
-    // Returns whether the rename goes on. Throws when the cloud cannot be asked; the record then stays.
+    // Asks the cloud whether it moved the item; if not, the rename is forgotten. Throws when it cannot ask.
     private suspend fun rollRowForward(intent: RenameIntent): Boolean {
         val moved = movedItemOrNull(intent)
         if (moved == null) {
@@ -165,7 +154,7 @@ internal class RenameRollForward(
         return true
     }
 
-    // #1599: on a path-keyed provider the moved item has its new path's key, so the id alone proves nothing; the old path is empty.
+    // On a path-keyed provider the moved item has the new path's key, so the id alone proves nothing: the old path is empty.
     private suspend fun movedItemOrNull(intent: RenameIntent): CloudItem? {
         val id = intent.remoteId ?: return null
         val item = mount.remoteItemOrNull(intent.newPath) ?: return null
@@ -176,7 +165,7 @@ internal class RenameRollForward(
         return item.takeIf { mount.remoteItemOrNull(intent.oldPath) == null }
     }
 
-    // A ghost's row takes the moved item's id where it does not have it yet (the daemon stopped before it did).
+    // A ghost's row takes the moved item's id.
     private suspend fun adoptGhostItem(intent: RenameIntent) {
         val row = stateDb.getEntry(intent.newPath) ?: return
         if (row.remoteId != null) return
@@ -189,7 +178,7 @@ internal class RenameRollForward(
                 remoteSize = item.size,
                 remoteModified = item.modified,
                 remoteContentId = item.contentId,
-                // gkrost/unidrive-cli#414: the item is the row's own id, so its stored object moves with the answer.
+                // The row's own item, so its stored object moves with the answer.
                 storedObject = item.storedObject ?: row.storedObject,
             ),
         )
@@ -223,7 +212,7 @@ internal class RenameRollForward(
         owed.remove(intent.oldPath, intent)
     }
 
-    // A state.db without the table cannot hold a record (it is created with the others); a read that fails names none.
+    // A read that fails names no record.
     @Suppress("TooGenericExceptionCaught")
     private fun readRecords(): List<RenameIntent> =
         try {

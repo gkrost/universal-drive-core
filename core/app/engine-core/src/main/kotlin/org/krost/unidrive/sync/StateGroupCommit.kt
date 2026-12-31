@@ -11,30 +11,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * gkrost/unidrive-cli#567: the row write of a finished transfer, off the event loop and shared with its neighbours.
+ * The row write of a finished transfer, off the event loop and shared with its neighbours (group commit).
  *
- * A sync pass runs its transfers as coroutines on one thread (the CLI's `runBlocking` loop), and a plain
- * [StateDatabase.upsertEntry] there is a durable commit (`synchronous=FULL`: an fsync) that stops that thread, and with it
- * the Ktor pipeline of the other transfers, until the disk has answered: 18 s over four warm upload passes of 323 files in
- * the profiling run. [upsertEntry] hands the row to a thread of [dispatcher] instead and suspends the transfer until the row
- * is committed. One caller at a time, the leader, takes every row queued by then into one transaction, so concurrent
- * transfers share a commit (group commit), and the next group forms while this one is on the disk.
+ * A sync pass runs its transfers as coroutines on one thread, and a [StateDatabase.upsertEntry] there is a durable
+ * commit (`synchronous=FULL`, an fsync) that would stall every other transfer. [upsertEntry] hands the row to a thread
+ * of [dispatcher] and suspends until it is committed. One caller at a time, the leader, takes every row queued by then
+ * into one transaction, and the next group forms while this one is on disk.
  *
- * What this does NOT change, on purpose: [upsertEntry] returns only after the commit of the row it was given, so a state
- * row that says "uploaded" or "downloaded" is still never written before the transfer happened, and the caller still never
- * continues (reads the row, promotes a cursor, reports the file done) before the row is durable. A kill loses what it lost
- * before: the transfers whose bytes are placed but whose call has not returned yet, at most one per transfer in flight, and
- * the next run finds those through the row they still have (a pending-upload row, an unhydrated or older row), as it does
- * after a kill between the transfer and the row today. There is no linger timer: a lone row is committed at once.
+ * On purpose, [upsertEntry] returns only after the commit: a row that says "uploaded" or "downloaded" is never written
+ * before the transfer happened, and the caller never continues before the row is durable. A kill loses at most one row
+ * per transfer in flight, which the next run finds through the row it still has (pending-upload, unhydrated or older).
+ * A lone row is committed at once.
  *
- * Who waits how: only the leader holds a thread (its transaction is blocking work, there is no way around that); every
- * other caller suspends on its own row's signal ([Pending.wake]) and holds no thread, so N callers behind one fsync cost one
- * thread, not N, and none of them spins. The leader drains groups until its own row is answered, then hands the lead to the
- * caller of the oldest row still queued ([passOn]) and returns: no caller waits for more than the commits up to its own.
+ * Only the leader holds a thread; every other caller suspends on its own row's signal ([Pending.wake]). The leader
+ * drains groups until its own row is answered, then hands the lead to the caller of the oldest queued row ([passOn]),
+ * so no caller waits for more than the commits up to its own.
  *
- * Calls are not cancellable once made (a transfer that has succeeded records itself, as the plain call did); a thread that
- * owns an open manual batch ([StateDatabase.ownsOpenBatch]) keeps writing inline, the pair in a savepoint of its
- * transaction, so a failure of the two leaves neither in the batch its caller commits (#1714); a disposable database too.
+ * Calls are not cancellable once made. A thread that owns an open manual batch ([StateDatabase.ownsOpenBatch]) writes
+ * inline, the pair in a savepoint of its transaction, so a failure leaves neither in the batch its caller commits; a
+ * disposable database writes inline too.
  */
 class StateGroupCommit(
     private val db: StateDatabase,
@@ -144,19 +139,18 @@ class StateGroupCommit(
             }
         }
 
-    // The caller of [mine] holds the lead: it drains groups until its own row is answered (the oldest rows go first, so that is
-    // the first group unless more than maxGroup rows queued before it), then hands the lead on. Whatever ends the loop, an
-    // Error included, the lead is passed on: the callers behind this one wait for it.
+    // The caller of [mine] holds the lead: it drains groups until its own row is answered, then hands the lead on.
+    // Whatever ends the loop, an Error included, the lead is passed on: the callers behind wait for it.
     @Suppress("TooGenericExceptionCaught") // an Error must still hand the lead on and fail this caller's own row
     private fun lead(mine: Pending) {
         try {
             var more = true
             while (!mine.done && more) more = drainOnce() // the next group, until this caller's own row is answered
-            // Nothing queued and not answered cannot happen (the row is in the queue until a drain takes it, and only the leader drains).
+            // Cannot happen: the row is in the queue until a drain takes it, and only the leader drains.
             if (!mine.done) abandon(mine, IllegalStateException("The state row was not in the queue of its writer"))
         } catch (t: Throwable) {
-            // An Error out of a group (see writeGroup): the rows of that group carry it. This caller's own row, when it was not
-            // in that group, was never written and nobody is left to write it, so it fails here, with the same Error.
+            // An Error out of a group (see writeGroup): that group's rows carry it. This caller's own row, when not in that
+            // group, was never written and nobody else will, so it fails here with the same Error.
             if (!mine.done) abandon(mine, t)
             throw t
         } finally {
@@ -192,9 +186,8 @@ class StateGroupCommit(
         answer(p)
     }
 
-    // Gives the lead to the caller of the oldest row still queued (it is suspended on [Pending.wake], or about to be), or, when
-    // nothing is queued, lets it go. A row queued in the instant between the two is found by the second look: its caller either
-    // took the lead the moment it was free, or found it taken and relies on this look.
+    // Gives the lead to the caller of the oldest queued row, or lets it go when none is queued. A row queued between the
+    // two is found by the second look: its caller either took the free lead or found it taken and relies on this look.
     private fun passOn() {
         while (true) {
             val next = queue.peek()
@@ -239,8 +232,8 @@ class StateGroupCommit(
             } catch (rowFailure: Exception) {
                 p.failure = rowFailure
             } catch (fatal: Throwable) {
-                // An Error (an OOM is the realistic one) is not one bad row: the rows behind it were not written and nobody retries
-                // them, so they fail with it instead of being answered as done. The drain answers the group; its callers throw this.
+                // An Error (realistically an OOM) is not one bad row: the rows behind it were not written and nobody retries
+                // them, so they fail with it instead of being answered as done.
                 for (rest in group.subList(i, group.size)) rest.failure = fatal
                 break
             }

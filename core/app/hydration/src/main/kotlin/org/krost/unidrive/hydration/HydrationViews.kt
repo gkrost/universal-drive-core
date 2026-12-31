@@ -7,34 +7,30 @@ import org.krost.unidrive.engine.ViewStatus
 import org.krost.unidrive.sync.model.SyncEntry
 
 /**
- * What the hydration verbs know about the read-only views (the virtual top-level folders `Recents`, ...): they list a
- * view's root and entries, and they resolve a view path to the real item. Every write verb needs nothing from here: a
- * view path is read-only for [MountEngine.isReadOnlyPath], and each verb refuses it with `read_only` first.
- *
- * A view entry is the real item under another name: a read verb ([readTarget]) is run on the real path, so the one
- * cache copy, the transfer budget, the pause and the memory of a truncated object behave exactly as for the real path
- * (and the events a transfer emits name the real path). The listing of a view reads rows state.db already holds
- * ([org.krost.unidrive.engine.ViewDirectory]); nothing is written.
+ * The hydration verbs' side of the read-only views (virtual top-level folders such as `Recents`): listing them and
+ * resolving a view path to the real item. Write verbs need nothing here, since [MountEngine.isReadOnlyPath] refuses a
+ * view path first. A read of a view entry runs on the real path, so cache, budget, pause and events are the real
+ * item's. Nothing is written.
  */
 internal class HydrationViews(
     private val mount: MountEngine,
-    // The mtime a view's root folder has: stable for the life of the daemon, so a listing does not make it flicker.
+    // Stable for the daemon's life, so listings do not flicker.
     private val rootMtimeMs: Long = System.currentTimeMillis(),
 ) {
-    /** What a path a read verb received stands for. */
+    /** What a read verb's path stands for. */
     sealed interface ReadTarget {
-        /** The path the verb runs on: the path itself, or the real item behind a view entry. */
+        /** The path itself, or the real item behind a view entry. */
         data class Real(
             val path: String,
         ) : ReadTarget
 
-        /** A path in a view that is no item: the view's root folder, or a name the view does not list. */
+        /** A view's root, or a name it does not list. */
         data object Missing : ReadTarget
     }
 
     private val namespaces: ViewNamespaces get() = mount.viewNamespaces
 
-    /** [path] as a read verb runs it: itself, the real item behind a view entry, or [ReadTarget.Missing]. */
+    /** As a read verb runs it. */
     suspend fun readTarget(path: String): ReadTarget {
         if (namespaces.locate(path) == null) return ReadTarget.Real(path)
         val directory = mount.views ?: return ReadTarget.Missing
@@ -46,10 +42,8 @@ internal class HydrationViews(
     }
 
     /**
-     * The entries to list for [prefix] when it lies in a view, or null when it does not. The root lists the view's entries
-     * (this is the call that may wait for the first fill of the list, at most the cache's bound); a path below the root is
-     * the real folder's children when it is a folder alias or lies below one (the paths rewritten to the alias prefix), and
-     * nothing otherwise. [entryOf] makes the wire entry of a real row.
+     * The entries of [prefix] when it lies in a view, else null. The view's root may wait for the first fill; below it
+     * a folder alias lists the real folder's children under the alias prefix. [entryOf] makes a real row's wire entry.
      */
     suspend fun listing(
         prefix: String,
@@ -73,11 +67,8 @@ internal class HydrationViews(
     }
 
     /**
-     * The entry of [path] as the view's listing writes it, or null when [path] has no row of its own in the views
-     * (its root, or a name the view does not list, or a view whose list is not there yet): the verb then answers from
-     * the rows, as for any real path. The resolution reads only what the cache holds — the verb asks the provider for
-     * nothing, starts no fill and no refresh; the listing stays the one that does.
-     * [rowOf] reads the real row of a path below a folder alias.
+     * The entry of [path] as the view lists it, or null when the views hold no row for it (then answered from the rows).
+     * Reads only the cache: no provider call, fill or refresh. [rowOf] reads a row below a folder alias.
      */
     suspend fun stat(
         path: String,
@@ -104,9 +95,8 @@ internal class HydrationViews(
     }
 
     /**
-     * The root folder of every view the profile shows, for the listing of the top level. The roots are worked out again
-     * first, from the top-level rows as they are now, so that a real folder with a root's name has been seen. Nothing here
-     * waits for the provider.
+     * Every view's root, for the top-level listing, recomputed from the current top-level rows so a real folder of the
+     * same name is seen. Never waits for the provider.
      */
     fun rootEntries(): List<ListResult.Entry> {
         if (namespaces.isEmpty()) return emptyList()
@@ -126,9 +116,8 @@ internal class HydrationViews(
     }
 
     /**
-     * One page of the view whose wire name is [kind], or null when the profile shows no such view. The entries are the real
-     * rows as [entryOf] makes them (their own paths and ids): a page may reach past the folder's list, so its entries are not
-     * paths in the view.
+     * One page of view [kind], or null without such a view. Entries are real rows with their own paths, since a page may
+     * reach past the folder's list.
      */
     suspend fun page(
         kind: String,
@@ -151,10 +140,10 @@ internal class HydrationViews(
         )
     }
 
-    /** The state of every view for `daemon.status`; empty when the profile shows none. */
+    /** For `daemon.status`. */
     fun status(): List<ViewStatus> = mount.views?.status() ?: emptyList()
 
-    // The entry the real row makes in the view: the view's own path and key, the real item's attributes, and where it really is.
+    // The view's path and key, the real item's attributes and location.
     private fun ViewEntry.listed(entryOf: (SyncEntry) -> ListResult.Entry): ListResult.Entry {
         val real = entryOf(row)
         val root = mount.viewNamespaces.rootPath(kind) ?: return real

@@ -9,25 +9,12 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * What the daemon remembers of the cloud objects it found incomplete: the stored object is of a different size than
- * the drive reports (shorter, a truncated upload, or longer), so every download is refused with `remote_incomplete`. Without a memory each read or pin of such an
- * object asks the provider again (metadata calls and a GET answered with its headers) and logs again.
+ * Cloud objects found incomplete (size differs from the drive's, `remote_incomplete`) or failing their integrity check
+ * (`content_refused`), so repeats do not ask the provider again (the latter reads the whole object to the same end).
  *
- * The same holds for an object whose content failed its integrity check (`content_refused`): the provider refuses it
- * only after it downloaded the whole ciphertext, so each repeat would read the full object again to the same end.
- * Both are remembered here, each recalled with its own token.
- *
- * Keyed by remote id, in memory only: a restart forgets, and the first read afterwards asks once more. An entry
- * answers repeats only while the row still describes the same cloud version it was recorded against (size, hash,
- * modification time, the provider's version token and the content id, so a re-upload or a repaired object is noticed at
- * the next read) and for [ttlMs]; after that one real attempt revalidates it (a success removes it, a refusal records it
- * afresh).
- *
- * gkrost/unidrive-cli#438: the engine's own integrity check (`verify_integrity`) refusing the bytes against the row's
- * recorded hash is remembered the same way, with no [ttlMs]: the same version reads the same bytes, so only a new version
- * of the row (a changed hash, version token or content id, which a cloud file that changed while it was read brings with
- * the next listing) asks again. A provider's [RemoteContentRefusedForVersionException] (a plain file under X-tra) is kept the
- * same way.
+ * By remote id, in memory. An entry holds only while the row describes the same cloud version (size, hash, time,
+ * version token, content id) and for [ttlMs]; then one real attempt revalidates it. The engine's own hash mismatch and
+ * [RemoteContentRefusedForVersionException] have no TTL: only a new version asks again.
  */
 internal class RemoteIncompleteMemory(
     @Volatile var ttlMs: Long = DEFAULT_TTL_MS,
@@ -45,7 +32,7 @@ internal class RemoteIncompleteMemory(
         val refusal: Refusal,
         val observedAtMs: Long,
         val version: Version,
-        // True for a refusal no time revalidates (the engine's own hash mismatch): only another version does.
+        // No time revalidates it; only another version.
         val untilVersionChanges: Boolean = false,
     )
 
@@ -62,16 +49,15 @@ internal class RemoteIncompleteMemory(
 
     private val seen = ConcurrentHashMap<String, Seen>()
 
-    // Never cleared: the WARN of an object is logged once per daemon run.
+    // Never cleared: one WARN per object and run.
     private val warned = ConcurrentHashMap.newKeySet<String>()
 
-    /** How many objects are remembered as truncated (what `daemon.status.remote_incomplete.count` reports). */
+    /** Truncated objects: `daemon.status.remote_incomplete.count`. */
     val count: Int get() = seen.values.count { it.refusal is Refusal.Incomplete }
 
     /**
-     * The refusal to answer a read of [entry] with, or null when the provider has to be asked: nothing remembered,
-     * the cloud version differs from the remembered one (the entry is dropped), or the entry is older than [ttlMs]
-     * (kept until the attempt it makes ends).
+     * The refusal to answer a read with, or null to ask the provider: nothing remembered, another version (entry
+     * dropped), or older than [ttlMs] (kept until the attempt ends).
      */
     fun recall(entry: SyncEntry): PermanentDownloadFailureException? {
         val id = idOf(entry) ?: return null
@@ -99,7 +85,7 @@ internal class RemoteIncompleteMemory(
         }
     }
 
-    /** Records the provider's refusal of [entry]; true the first time in this run for this object (the WARN is due). */
+    /** True the first time in this run for the object (WARN due). */
     fun remember(
         entry: SyncEntry,
         refusal: PermanentDownloadFailureException,
@@ -112,14 +98,14 @@ internal class RemoteIncompleteMemory(
                 is RemoteContentRefusedDownloadException -> Refusal.ContentRefused(refusal.reason)
                 else -> return false
             }
-        // A provider's version-bound refusal outlives [ttlMs] only on a row that names its revision: size and modification time
-        // alone can stay the same over a repaired object (gkrost/unidrive-cli#1157).
+        // A version-bound refusal outlives [ttlMs] only on a row naming its revision: size and time can stay the same
+        // over a repaired object.
         val bound = untilVersionChanges || (refusal is RemoteContentRefusedForVersionException && namesRevision(entry))
         seen[id] = Seen(remembered, clock(), versionOf(entry), bound)
         return warned.add(id)
     }
 
-    /** The object downloaded whole: it is not truncated or refused (any more). */
+    /** The object downloaded whole. */
     fun forget(entry: SyncEntry) {
         idOf(entry)?.let { seen.remove(it) }
     }
@@ -132,18 +118,17 @@ internal class RemoteIncompleteMemory(
         Version(entry.remoteSize, entry.remoteHash, entry.remoteModified, entry.remoteVersion, entry.remoteContentId)
 
     companion object {
-        /** One hour: after it the next read revalidates with one real attempt. */
+        /** After it the next read revalidates. */
         const val DEFAULT_TTL_MS: Long = 60L * 60 * 1000
 
-        /** gkrost/unidrive-cli#438: the `content_refused` reason of a download whose bytes do not hash to the row's recorded hash. */
+        /** Reason of a download that does not hash to the row's recorded hash. */
         const val HASH_MISMATCH_REASON = "hash_mismatch"
     }
 }
 
 /**
- * Runs a download whose version-bound refusal ([RemoteContentRefusedForVersionException]) is passed on as a plain
- * [RemoteContentRefusedDownloadException], which [RemoteIncompleteMemory] keeps for its TTL only: for the read of another id
- * than the row's, whose refusal would otherwise be kept under the row's id until the row changes (gkrost/unidrive-cli#1157).
+ * Downgrades a version-bound refusal to a TTL one: for a read of another id than the row's, which would otherwise be
+ * kept under the row's id until the row changes.
  */
 internal inline fun <T> refusedForTtlOnly(download: () -> T): T =
     try {

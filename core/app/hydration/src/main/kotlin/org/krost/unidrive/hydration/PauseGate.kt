@@ -14,22 +14,16 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * archive#778: the daemon's pause. While it is set, no upload starts, no cloud download starts and the poll's
- * cloud enumeration waits; local writes are still queued. The state is held in memory only: a restarted
- * daemon runs, and the client re-applies its rules.
- *
- * One gate per mount front-end ([MountEngine.pause]); the transfers consult it, `daemon.pause` and
- * `daemon.resume` set it. It also tracks the transfers in flight ([track]) for the rule applied when a
- * pause begins ([abortSlowTransfers]): a transfer whose estimated time remaining is under
- * [FINISH_UNDER_MS] is left to finish, any other is aborted and its owner re-queues it.
+ * The daemon's pause: while set, no upload or download starts and the poll's enumeration waits; local writes still
+ * queue. Held in memory only; a restarted daemon runs. It tracks the transfers in flight ([track]) for the rule applied
+ * when a pause begins ([abortSlowTransfers]).
  */
 class PauseGate(
     val clockMs: () -> Long = System::currentTimeMillis,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
     /**
-     * What `daemon.status` reports as `paused`: [sinceMs] is epoch ms, [auto] is whether a rule (not a person) paused,
-     * [untilMs] is the epoch ms at which the daemon resumes by itself, null for a pause that lasts until `daemon.resume`.
+     * `daemon.status`'s `paused`: [auto] a rule paused, not a person; [untilMs] when it resumes by itself, null = never.
      */
     data class State(
         val reason: String,
@@ -43,7 +37,7 @@ class PauseGate(
         /** The daemon was running and is paused now. */
         STARTED,
 
-        /** It was paused; the reason, `auto` or the end instant is now different. The pause began at the first request. */
+        /** Reason, `auto` or end differ; the pause still began at the first request. */
         UPDATED,
 
         /** It was paused with exactly this state. */
@@ -57,10 +51,8 @@ class PauseGate(
     val isPaused: Boolean get() = state.value != null
 
     /**
-     * Pauses the daemon. Pausing while paused keeps the first [State.sinceMs] (the pause began then) and takes
-     * the new [reason], [auto] and [untilMs] (a request names the whole pause: no [untilMs] makes it untimed);
-     * the returned [Change] says whether anything differed. The gate only records [untilMs]; whoever
-     * schedules the resume is [PauseRpcHandler][org.krost.unidrive.cli.PauseRpcHandler].
+     * Pausing while paused keeps [State.sinceMs] and takes the new values (no [untilMs] makes it untimed). The resume
+     * at [untilMs] is scheduled by [PauseRpcHandler][org.krost.unidrive.cli.PauseRpcHandler].
      */
     @Synchronized
     fun pause(
@@ -79,7 +71,7 @@ class PauseGate(
         }
     }
 
-    /** Ends the pause. True when the daemon was paused, false (a no-op) when it was running. */
+    /** False when it was not paused. */
     @Synchronized
     fun resume(): Boolean {
         val wasPaused = state.value != null
@@ -90,19 +82,19 @@ class PauseGate(
 
     private val pauseListeners = CopyOnWriteArrayList<() -> Unit>()
 
-    /** Runs [listener] each time a running daemon is paused (not on an update of a pause). It must not block: it runs inside [pause]. */
+    /** On each pause of a running daemon; must not block (runs inside [pause]). */
     fun onPause(listener: () -> Unit) {
         pauseListeners += listener
     }
 
     private val resumeListeners = CopyOnWriteArrayList<() -> Unit>()
 
-    /** Runs [listener] each time a pause ends. It must not block: it runs inside [resume]. */
+    /** On each end of a pause; must not block (runs inside [resume]). */
     fun onResume(listener: () -> Unit) {
         resumeListeners += listener
     }
 
-    /** Returns at once while running; while paused, suspends until [resume]. */
+    /** Suspends while paused. */
     suspend fun awaitResumed() {
         state.first { it == null }
     }
@@ -110,8 +102,7 @@ class PauseGate(
     // ── transfers in flight ─────────────────────────────────────────────────────────────────────
 
     /**
-     * One transfer between its start and its end. The owner reports its progress ([report], or [measuredBy]
-     * for a transfer whose bytes are on disk); [abortSlowTransfers] reads it.
+     * One transfer in flight; its owner reports progress ([report] or [measuredBy]).
      */
     class Transfer internal constructor(
         val path: String,
@@ -129,12 +120,12 @@ class PauseGate(
 
         @Volatile internal var abortedForPause = false
 
-        /** The bytes start to move now (a permit was granted); the rate is measured from here. */
+        /** A permit was granted: the rate is measured from here. */
         fun begin() {
             startedNanos = nanoTime()
         }
 
-        /** The provider's own progress: [done] of [total] bytes. */
+        /** The provider's progress. */
         fun report(
             done: Long,
             total: Long,
@@ -143,7 +134,7 @@ class PauseGate(
             this.done = done
         }
 
-        /** Progress read from the bytes on disk (a download's staging file): [total] expected, [bytesDone] asked when needed. */
+        /** Progress read from the staging file. */
         fun measuredBy(
             total: Long,
             bytesDone: () -> Long,
@@ -152,15 +143,14 @@ class PauseGate(
             this.probe = bytesDone
         }
 
-        /** The bytes moved so far: the provider's report, or what [measuredBy] measures now. */
+        /** Bytes moved so far. */
         fun bytesDone(): Long = probe?.invoke() ?: done
 
-        /** The bytes expected in all; 0 when unknown. */
+        /** 0 when unknown. */
         val bytesTotal: Long get() = total
 
         /**
-         * Estimated time remaining in ms at the rate so far, or null when it cannot be told (nothing moved yet,
-         * or the size is unknown).
+         * Null when nothing moved yet or the size is unknown.
          */
         fun etaMs(): Long? {
             val expected = total
@@ -175,21 +165,19 @@ class PauseGate(
 
     private val transfers: MutableSet<Transfer> = ConcurrentHashMap.newKeySet()
 
-    /** Transfers between [track]'s start and end right now. */
+    /** Transfers in flight. */
     fun inFlightCount(): Int = transfers.size
 
     /**
-     * Runs [block] as a transfer in flight. Throws [TransferPausedException] without running it when the daemon
-     * is paused, and also when a pause that began meanwhile aborted it ([abortSlowTransfers]); the owner
-     * re-queues. A failure of [block] and a cancellation that did not come from a pause pass through unchanged.
+     * Runs [block] as a transfer in flight. Throws [TransferPausedException] if paused or if a pause aborted it; other
+     * failures and cancellations pass through.
      */
     suspend fun <T> track(
         path: String,
         block: suspend (Transfer) -> T,
     ): T {
         val transfer = Transfer(path, nanoTime)
-        // Registered before the check: a pause that lands after the check finds the transfer in
-        // abortSlowTransfers, one that landed before is seen by the check.
+        // Registered before the check, so a pause on either side of it sees the transfer.
         transfers += transfer
         try {
             if (isPaused) throw TransferPausedException()
@@ -203,8 +191,7 @@ class PauseGate(
         transfer: Transfer,
         block: suspend (Transfer) -> T,
     ): T {
-        // Undispatched: the block runs at once, as it did before it was tracked, so a caller's own scheduling
-        // (and the test dispatchers that count on it) sees no extra hop on the way to the transfer.
+        // Undispatched: no extra hop before the transfer (test dispatchers count on it).
         val work = async(start = CoroutineStart.UNDISPATCHED) { block(transfer) }
         transfer.job = work
         if (transfer.abortedForPause) work.cancel(PauseCancellation())
@@ -217,9 +204,8 @@ class PauseGate(
     }
 
     /**
-     * The rule for a pause that has just begun: every transfer in flight whose estimated time remaining is under
-     * [finishUnderMs] is left to finish, any other (no estimate included) is aborted; its [track] throws
-     * [TransferPausedException]. Returns how many were aborted.
+     * A pause has begun: transfers with less than [finishUnderMs] left finish, others (no estimate included) are
+     * aborted. Returns how many.
      */
     fun abortSlowTransfers(finishUnderMs: Long = FINISH_UNDER_MS): Int {
         var aborted = 0
@@ -240,8 +226,7 @@ class PauseGate(
         const val FINISH_UNDER_MS: Long = 10_000
 
         /**
-         * #1073: the reason the account-level hold of a full remote drive pauses with. A free machine word like the
-         * reasons `daemon.pause` takes; the client words it itself.
+         * The reason of the account-level hold on a full remote drive; a free word, the client words it.
          */
         const val QUOTA_HOLD_REASON = "quota"
 
@@ -250,7 +235,7 @@ class PauseGate(
 }
 
 /**
- * A transfer was stopped, or refused, because the daemon is paused. Not a failure: the owner leaves the work
- * queued (an upload) or answers `paused` (a download). No stack trace: it is control flow.
+ * A transfer stopped or refused by the pause, not a failure: an upload stays queued, a download answers `paused`. No
+ * stack trace: control flow.
  */
 class TransferPausedException : RuntimeException("paused", null, false, false)

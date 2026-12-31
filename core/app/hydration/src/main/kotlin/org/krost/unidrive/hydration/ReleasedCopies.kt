@@ -10,10 +10,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.Logger
 
 /**
- * The cache copies nothing holds any more, each with the time it may go (gkrost/universal-drive-core#1711): a profile without
- * a content cache evicts these instead of walking its cache folder for them. [evict] decides and deletes, one batch at a time
- * under [passes], the lock of the walks. A path it keeps leaves the queue too: whatever ends that use offers it again, and the
- * next walk finds the rest. With a content cache ([active] false) nothing is kept here.
+ * The cache copies nothing holds any more, each with the time it may go: a profile without a content cache evicts these
+ * instead of walking its folder. [evict] decides, one batch at a time under [passes], the walks' lock. A kept path
+ * leaves the queue; whatever ends that use offers it again. Nothing is kept with a content cache ([active] false).
  */
 internal class ReleasedCopies(
     private val active: Boolean,

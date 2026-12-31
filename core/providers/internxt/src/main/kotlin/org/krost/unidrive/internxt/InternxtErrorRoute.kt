@@ -1,8 +1,7 @@
 package org.krost.unidrive.internxt
 
-// gkrost/unidrive-cli#793: the route of a failed call for its error text, so a failure can be attributed to a call from
-// the text alone. A segment that is an id (a uuid, a bucket or object id: 16 or more hex digits) is masked as {id}, the
-// query is never part of it: the text names the route, not the item.
+// The route of a failed call for its error text. An id segment (a uuid, or 16 or more hex digits) is masked as {id} and
+// the query is never included: the text names the route, not the item.
 internal fun maskedRoute(encodedPath: String): String =
     encodedPath.split('/').joinToString("/") { segment -> if (ROUTE_ID.matches(segment)) "{id}" else segment }
 

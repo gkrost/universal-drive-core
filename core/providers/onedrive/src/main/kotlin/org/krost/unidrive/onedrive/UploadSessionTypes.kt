@@ -3,11 +3,8 @@ package org.krost.unidrive.onedrive
 import io.ktor.client.statement.HttpResponse
 import org.krost.unidrive.onedrive.model.UploadSession
 
-// The upload-session types of GraphApiService's chunked upload, kept apart so GraphApiService.kt stays under its size
-// ratchet (#534).
-
-// The upload session itself is gone or unusable (its chunk PUT or status probe answered 404/410, or it was discarded as
-// stuck): the one failure uploadLargeFile answers with a fresh session (#748 finding 11).
+// The upload session is gone or unusable (its chunk PUT or status probe answered 404/410, or it was discarded as stuck):
+// the one failure uploadLargeFile answers with a fresh session.
 class UploadSessionGoneException(
     message: String,
     statusCode: Int,
@@ -36,7 +33,6 @@ internal data class ChunkRetry(
     val probe: Boolean,
 )
 
-// What one status probe of a stored upload session told: a final answer (SessionProbe), or a transient failure.
 internal sealed interface SessionProbeOutcome
 
 internal sealed interface SessionProbe : SessionProbeOutcome {
@@ -60,15 +56,11 @@ internal class TransientProbe(
 ) : SessionProbeOutcome
 
 /**
- * archive#1175: whether a stored session of the same local revision may be resumed by an upload that asks for
- * [conflictBehavior] under [ifMatchETag]. One file revision keeps one session (and the conflict behaviour it was created
- * with) through every failed attempt and replay, as long as resuming cannot overwrite more than the asking upload
- * allows:
- * - a session created with `fail` and no guard never overwrites anything (a name conflict is refused when the upload
- *   completes), so it serves a create, a keep-both and a guarded replace of the same bytes alike;
- * - any other session (a `replace` with or without a guard, a `rename`) serves only the same behaviour under the same
- *   guard, so the If-Match check its creation carried is never skipped;
- * - an entry stored before the behaviour was recorded keeps the old rule: the same guard.
+ * Whether a stored session of the same local revision may be resumed by an upload that asks for [conflictBehavior] under
+ * [ifMatchETag]: only when resuming cannot overwrite more than that upload allows.
+ * - A `fail` session without a guard never overwrites anything, so it serves any upload of the same bytes.
+ * - Any other session serves only the same behaviour under the same guard, so its creation's If-Match is never skipped.
+ * - An entry without a recorded behaviour needs the same guard.
  */
 internal fun mayResume(
     stored: UploadSessionStore.StoredSession,

@@ -10,9 +10,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * One view a profile shows: its [kind], the folder name it asks for ([folderName], null = the default of the kind) and
- * how many references to fetch from the provider for the folder ([limit], at least 1). [pageCap] is how far a front-end's
- * own list may page (`view.page`), at least the limit: the most the provider's route answers.
+ * One view a profile shows: its [kind], the folder name it asks for ([folderName], null = the kind's default) and how
+ * many references to fetch for the folder ([limit]). [pageCap] is how far a front-end's own list may page
+ * (`view.page`): the most the provider's route answers.
  */
 data class ViewSpec(
     val kind: ViewKind,
@@ -26,7 +26,7 @@ data class ViewSpec(
     }
 }
 
-/** Where a path lies in the views: the view [kind], the view's root path, and [rest], the path below the root ("" = the root itself). */
+/** Where a path lies in the views: the [kind], the view's root path, and [rest] below the root ("" = the root itself). */
 data class ViewLocation(
     val kind: ViewKind,
     val rootPath: String,
@@ -36,25 +36,22 @@ data class ViewLocation(
 }
 
 /**
- * The views of one profile: read-only virtual top-level folders (`Recents`, ...) that list items which live elsewhere
- * in the drive. The sibling of [TrashNamespace], and like it the one place that says which paths are read-only; unlike
- * it, a view is never written to state.db. A view is a join of the provider's ordered references with the rows the
- * engine already holds ([ViewDirectory]), so the item stays at its real path and no row, byte or id is duplicated.
+ * The views of one profile: read-only virtual top-level folders (`Recents`, ...) listing items that live elsewhere in the
+ * drive. Like [TrashNamespace] the one place that says which paths are read-only; unlike it, a view is never written to
+ * state.db. It joins the provider's ordered references with the rows the engine holds ([ViewDirectory]), so no row, byte
+ * or id is duplicated.
  *
- * **The root.** Each active kind has a stable internal key ([rootKey], `unidrive:view:<kind>`) and a display name: the
- * profile's folder name for it, the kind's default when unset. The root exists whenever the kind is active, also while
- * it is empty. A live top-level item that already has the name keeps it: the root takes the first free `<name> (2)`,
- * `(3)`, ... (the rule of the trash, [RootNames]), and the engine says so once. Another view's root, taken in kind order,
- * counts as taken. The names of the live top-level items come from [topLevelNames] (state.db's), asked again after
- * [invalidate]; the roots are worked out on the first question and after each invalidation, never on a timer. The path
- * a root had before a move stays as [previousRootPath] for the daemon's lifetime.
+ * **The root.** Each active kind has a stable key ([rootKey], `unidrive:view:<kind>`) and a name: the profile's, else the
+ * kind's default. It exists while the kind is active, even empty. A live top-level item with that name keeps it and the
+ * root takes the first free `<name> (2)`, ... ([RootNames]), as does another view's root taken earlier in kind order.
+ * The roots are worked out from [topLevelNames] on the first question and after each [invalidate], never on a timer.
  *
- * **Read-only.** [locate] is the one question the guarantee rests on: a path is in a view when it is a root or lies
- * below one. [RemoteOperationGuard.isReadOnlyPath] asks it, the mount verbs refuse such a path with `read_only`, and
- * [ReadOnlyTrashProvider] keeps it from the provider. Reading, hydrating and copying out stay allowed (they resolve to
- * the real item). With no view active every question answers no at once, without asking [topLevelNames].
+ * **Read-only.** The guarantee rests on [locate]: a root or below one. [RemoteOperationGuard.isReadOnlyPath] asks it, the
+ * mount verbs refuse such a path with `read_only`, and [ReadOnlyTrashProvider] keeps it from the provider. Reading,
+ * hydrating and copying out stay allowed (they resolve to the real item). With no view active every question answers no
+ * without asking [topLevelNames].
  */
-// The views' one place, so every question about them is a method here (PlacedNamespace's rule, one namespace over).
+// Every question about the views is a method here, their one place.
 @Suppress("TooManyFunctions")
 class ViewNamespaces(
     specs: List<ViewSpec> = emptyList(),
@@ -67,7 +64,7 @@ class ViewNamespaces(
         val configuredName: String,
     )
 
-    // One per kind (the first spec of a kind wins), in the order of ViewKind: the order in which the names are taken.
+    // One per kind (the first spec wins), in ViewKind order: the order in which names are taken.
     private val active: List<Active> =
         specs
             .distinctBy { it.kind }
@@ -76,11 +73,9 @@ class ViewNamespaces(
 
     private val byKind: Map<ViewKind, Active> = active.associateBy { it.spec.kind }
 
-    // The roots worked out from the top-level names: kind to "/<name>", with the generation of the names they were worked out
-    // from. Rebuilt when the names may have changed. A reader that finds an older generation than [generation] waits for the
-    // lock instead of using them, so no question is ever answered from the empty initial map or from names a pass has replaced.
-    // [previous] is the root each kind had before the move that produced [roots], for the kinds this resolution moved; a kind
-    // that moved earlier keeps its entry until its next move (the daemon's lifetime).
+    // The roots worked out from the top-level names, with the generation of the names. A reader that finds an older
+    // generation than [generation] waits for the lock, so no question is answered from the empty initial map or from
+    // replaced names. [previous]: the root a kind had before its last move.
     private class Resolved(
         val generation: Long,
         val roots: Map<ViewKind, String>,
@@ -95,7 +90,7 @@ class ViewNamespaces(
     private val lock = Any()
     private val said: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-    /** True when no view is active: nothing is in a view, and nothing here ever asks state.db. */
+    /** True when no view is active: nothing here then ever asks state.db. */
     fun isEmpty(): Boolean = active.isEmpty()
 
     /** The active kinds, in kind order. */
@@ -104,13 +99,13 @@ class ViewNamespaces(
     /** The spec of the active [kind], or null when the profile does not show it. */
     fun spec(kind: ViewKind): ViewSpec? = byKind[kind]?.spec
 
-    /** The name the profile asks for, or the kind's default when unset or not a usable folder name. */
+    /** The name the profile asks for, or the kind's default when unset or not usable. */
     fun configuredName(kind: ViewKind): String? = byKind[kind]?.configuredName
 
     /**
-     * The path of the root of [kind] ("/Recents"): the configured name, or the next free one. Null when the kind is not
-     * active. With [fresh] false the answer is the root as last worked out (the configured name before that) and state.db is
-     * not read, for a reply that must not wait behind it (`daemon.status`).
+     * The path of the root of [kind] ("/Recents"), null when the kind is not active. With [fresh] false the answer is the
+     * root as last worked out (the configured name before that) without reading state.db, for a reply that must not wait
+     * behind it (`daemon.status`).
      */
     fun rootPath(
         kind: ViewKind,
@@ -121,11 +116,9 @@ class ViewNamespaces(
     }
 
     /**
-     * The path of [kind]'s root before the move that put it where it is now, null while it never moved in this daemon's
-     * lifetime: what `daemon.status` reports per view (`previous_root_path`), so a client that was away pairs the view
-     * with its old placeholder by identity instead of by name. Read from the roots as last worked out — it waits for no
-     * lock and reads no state.db, like [rootPath] with fresh false — and kept until the daemon stops: only the next move
-     * replaces it, with the source of that move.
+     * [kind]'s root before the move that put it where it is, null while it never moved in this daemon's lifetime:
+     * `daemon.status` `previous_root_path`, so a client that was away pairs the view with its old placeholder. Read from
+     * the roots as last worked out, without lock or state.db.
      */
     fun previousRootPath(kind: ViewKind): String? = resolved.previous[kind]
 
@@ -154,10 +147,10 @@ class ViewNamespaces(
     /** The kind of the view [path] is in (a root or below), or null. */
     fun kindOf(path: String): ViewKind? = locate(path)?.kind
 
-    /** True when [remoteId] is the key of a view root or of an entry in a view: no such id ever names an item of the provider. */
+    /** True when [remoteId] is the key of a view root or of an entry in a view: no such id names a provider item. */
     fun holdsId(remoteId: String?): Boolean = remoteId != null && remoteId.startsWith(ROOT_KEY_PREFIX)
 
-    /** The top-level names may have changed (a pass applied remote changes): the roots are worked out again on the next question. */
+    /** The top-level names may have changed: the roots are worked out again on the next question. */
     fun invalidate() {
         generation.incrementAndGet()
     }
@@ -167,13 +160,12 @@ class ViewNamespaces(
         val seen = resolved
         if (seen.generation == generation.get()) return seen.roots
         synchronized(lock) {
-            // Read before the names are: a change that arrives while they are read bumps the generation and is seen by the next question.
+            // Read before the names are: a change that arrives meanwhile bumps it and is seen by the next question.
             val wanted = generation.get()
             val current = resolved
             if (current.generation == wanted) return current.roots
             val roots = resolveRoots()
-            // A root this resolution moved names the path it had (a live top-level item took its name): that is what a
-            // client that was away pairs the view by. A root that did not move keeps what an earlier move recorded.
+            // A moved root records the path it had; a root that did not move keeps what an earlier move recorded.
             val previous =
                 HashMap(current.previous).also { moved ->
                     for ((kind, root) in roots) current.roots[kind]?.takeIf { it != root }?.let { moved[kind] = it }
@@ -184,8 +176,8 @@ class ViewNamespaces(
         }
     }
 
-    // The first free name per active kind, in kind order: the live top-level items (the trash root among them, which has
-    // a row) keep theirs, and a root already taken by an earlier view counts as taken.
+    // The first free name per active kind: live top-level items (the trash root's row among them) keep theirs, and a name
+    // taken by an earlier view counts as taken.
     private fun resolveRoots(): Map<ViewKind, String> {
         val taken = HashSet<String>()
         topLevelNames().mapTo(taken) { NameKey.of(PathNormalizer.nfc(it), ignoreCase) }
@@ -224,7 +216,7 @@ class ViewNamespaces(
         /** The stable internal key of the root of [kind]: whatever the root is called. */
         fun rootKey(kind: ViewKind): String = ROOT_KEY_PREFIX + wireName(kind)
 
-        /** The key of the entry for the real item [realId] in the view [kind]: never the bare id, a client must not see one id at two paths. */
+        /** The key of [realId]'s entry in the view [kind], never the bare id: a client must not see one id at two paths. */
         fun entryKey(
             kind: ViewKind,
             realId: String,
@@ -242,10 +234,7 @@ class ViewNamespaces(
                 }
         }
 
-        /**
-         * The name of the root when the profile does not set one: the official English name. A client sets the name from
-         * the user's language; the engine keeps no other text.
-         */
+        /** The root's name when the profile sets none: the official English name. A client sets a localised one. */
         fun defaultName(kind: ViewKind): String =
             when (kind) {
                 ViewKind.RECENTS -> "Recents"

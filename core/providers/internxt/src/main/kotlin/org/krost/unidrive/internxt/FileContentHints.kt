@@ -6,24 +6,15 @@ import org.krost.unidrive.internxt.model.tryParseInternxtInstant
 import java.time.Instant
 
 /**
- * gkrost/unidrive-cli#392: what the Drive answers last said about a file's stored object, keyed by the file's uuid, so a
- * download of a listed file need not ask `GET /files/{uuid}/meta` first (one sequential Drive round trip per file, about
- * 160 ms measured, before the bridge info and the shard).
+ * What the Drive answers last said about a file's stored object, by uuid, so a download can skip the meta call (about
+ * 160 ms per file, measured). Every answer that carries files records here, and the engine learns of files only through
+ * them, so an entry is never older than the version asked for.
  *
- * Every Drive answer that carries files is recorded here (folder listings, the sync pages, the meta call, the create,
- * replace, rename and move answers). The engine learns of a file only through those answers, so the entry for a uuid is
- * never older than the version the engine asks to download: a download by a hint reads the version the engine listed or
- * a newer one, and its receipt names the version it read either way.
+ * - An answer older than the entry (by `updatedAt`) is ignored, so a slow listing cannot restore a replaced object.
+ * - An answer without a usable object leaves a fence: no hint, and no older answer can fill one.
+ * - A download falls back to the meta call when the hinted object is gone.
  *
- * - An answer older than the entry (by `updatedAt`, which the server stamps on every change of the row) is ignored, so a
- *   listing that was slower than a later replace cannot put the replaced object back.
- * - An answer that does not name a usable stored object (no fileId or no bucket, an empty file, a trashed or deleted
- *   row) leaves a fence: the uuid has no hint, but an older answer still cannot fill one in.
- * - A hint is only a shortcut. The download falls back to the meta call when the hinted object turns out to be gone, so
- *   a hard-deleted file is still classified by the meta answer as before.
- *
- * Bounded: the least recently used entries are dropped past [capacity]; a dropped uuid just takes the meta call again.
- * The entry keeps only the fields a download and its receipt read.
+ * Least recently used entries go past [capacity].
  */
 internal class FileContentHints(
     private val capacity: Int = DEFAULT_CAPACITY,
@@ -38,15 +29,14 @@ internal class FileContentHints(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > capacity
         }
 
-    /** Records what one Drive answer said about [file]. */
+    /** Records one Drive answer. */
     fun record(file: InternxtFile) {
         val updatedAt = tryParseInternxtInstant(file.updatedAt)
         val hint = file.downloadHint()
         synchronized(entries) {
             val known = entries[file.uuid]
             if (known?.updatedAt != null && updatedAt != null && updatedAt.isBefore(known.updatedAt)) return
-            // A fence (no usable object) is lifted by a newer version only: an answer of the same version as a forgotten
-            // hint names the same dead object (#747).
+            // A fence is lifted by a newer version only: the same version names the same dead object.
             val fencedAt = known?.updatedAt?.takeIf { known.file == null }
             if (fencedAt != null && updatedAt != null && !updatedAt.isAfter(fencedAt)) return
             entries[file.uuid] = Entry(hint, updatedAt)
@@ -56,10 +46,8 @@ internal class FileContentHints(
     fun recordAll(files: Iterable<InternxtFile>) = files.forEach(::record)
 
     /**
-     * gkrost/unidrive-cli#414: seeds the hint the row in state.db kept over a daemon restart ([CloudProvider.seedStoredObject],
-     * handed over by the engine right before a download). Only an id no answer of this run has described gets one: an answer
-     * of this run is never older than what the engine was told, so it wins over the row's. The row's `updatedAt` rides on,
-     * so the seeded entry is ordered against later answers exactly as a recorded one is.
+     * Seeds the hint state.db kept over a restart. Only an id no answer of this run described gets one, as this run's
+     * answers are never older than the row.
      */
     fun seed(
         uuid: String,
@@ -71,8 +59,7 @@ internal class FileContentHints(
             size = storedObject.size.toString(),
             bucket = storedObject.bucket,
             encryptVersion = storedObject.encoding,
-            // The time string as the answer sent it, so the version token the receipt names (and the row's write token
-            // after it) is the one a fresh answer builds: a rebuild from the parsed Instant flips the form (archive#1039).
+            // The time string as sent: the parsed Instant would flip the version token's form.
             modificationTime = storedObject.modifiedRaw,
             updatedAt = storedObject.updatedAt?.toString(),
         )
@@ -82,10 +69,10 @@ internal class FileContentHints(
         }
     }
 
-    /** The stored object the last answer named for [uuid], or null when there is no usable one. */
+    /** The stored object last named for [uuid], or null. */
     fun get(uuid: String): InternxtFile? = synchronized(entries) { entries[uuid]?.file }
 
-    /** Forgets the hint for [uuid] (it led to a missing object); a fence stays so an older answer cannot bring it back. */
+    /** It led to a missing object; a fence stays so an older answer cannot bring it back. */
     fun forget(uuid: String) {
         synchronized(entries) {
             val known = entries[uuid] ?: return

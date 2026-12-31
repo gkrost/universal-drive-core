@@ -24,30 +24,27 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The one-way remote -> state.db refresh a mount serves its view from (archive#560 U2b), moved
- * from `SyncEngine.enumerateRemoteIntoState` unchanged: one attempt at a time, its
- * progress and status on [tracker], the failure streak the daemon's poller backs off
- * from, and the reap rules — a remote deletion flips a row only on a complete
- * enumeration, a bulk disappearance waits for a second complete one, and a path whose
- * hydration cache may hold the only copy of an edit is never reaped.
+ * The one-way remote -> state.db refresh a mount serves its view from: one attempt at a time, its progress and status on
+ * [tracker], the failure streak the daemon's poller backs off from, and the reap rules: a remote deletion flips a row
+ * only on a complete enumeration, a bulk disappearance waits for a second complete one, and a path whose hydration cache
+ * may hold the only copy of an edit is never reaped.
  *
- * The gather itself, the cursor and the state commit belong to [gather]; the hydration
- * layer's view of its own uploads comes in through [reapGuards].
+ * The gather, the cursor and the state commit belong to [gather]; the hydration layer's view of its own uploads comes in
+ * through [reapGuards].
  */
 class RemoteEnumeration(
     private val gather: RemoteGather,
     private val db: StateDatabase,
-    // What a client may ask about the enumeration (see status). The daemon's poller
-    // records on the same tracker when it tries again after a failure.
+    // What a client may ask about the enumeration (see status). The daemon's poller records on the same tracker when it
+    // tries again after a failure.
     val tracker: EnumerationTracker,
     val reapGuards: ReapGuards,
-    // The engine's logger, so the moved log lines keep their logger name.
+    // The engine's logger, so the log lines keep their logger name.
     private val log: Logger,
-    // archive#147: how many remote rows one merge transaction upserts. Tests drive chunk
-    // boundaries with a handful of items; production uses the companion default.
+    // How many remote rows one merge transaction upserts; tests drive chunk boundaries with a few items.
     private val mergeChunkRows: Int = MERGE_CHUNK_ROWS,
-    // The bulk-disappearance corroboration guard (below). False reaps a bulk disappearance at once. The constructor
-    // default is on; the profile key `bulk_reap_guard` (default off) is what the daemon passes in.
+    // The bulk-disappearance corroboration guard; false reaps a bulk disappearance at once. The daemon passes the
+    // profile key `bulk_reap_guard` (default off).
     private val bulkReapGuard: Boolean = true,
 ) {
     /**
@@ -55,49 +52,47 @@ class RemoteEnumeration(
      * late-bound in the CLI wiring (the hydration layer is built after the engine).
      */
     class ReapGuards(
-        // archive#301: whether a background hydration upload of the path is queued or in
-        // flight (an open_write returned Ok but its upload has not landed yet). A
-        // queued edit's only copy is never deleted out from under its upload.
+        // Whether a hydration upload of the path is queued or in flight (an open_write returned Ok but its upload has not
+        // landed): a queued edit's only copy is never deleted under its upload.
         val uploadInFlight: (path: String) -> Boolean = { false },
         // The hydration-cache file of a logical path.
         val cachePathOf: (path: String) -> Path,
     ) {
         /**
-         * gkrost/unidrive-cli#391: told with the logical path when the reap has removed that path's cache copy from the disk.
-         * Late-bound by the hydration layer, as the next two; a no-op until then.
+         * Told when the reap has removed a path's cache copy from the disk. Late-bound by the hydration layer, as the
+         * next two; a no-op until then.
          */
         @Volatile
         var onCacheCopyDropped: (path: String) -> Unit = {}
 
-        /** #1759: runs the move of a copy or a tree of them after its row; `move` answers false when the copy stays where it is. */
+        /** Runs the move of a copy or a tree of them after its row; `move` answers false when the copy stays put. */
         @Volatile
         var aroundCopyMove: (from: String, to: String, move: () -> Boolean) -> Unit = { _, _, move -> move() }
 
         @Volatile
         var openPaths: () -> Set<String> = { emptySet() }
 
-        /** #1767: asked with a row whose file is gone from the cloud, before the row or its copy is judged. */
+        /** Asked with a row whose file is gone from the cloud, before the row or its copy is judged. */
         @Volatile
         var setOpenCopyAside: (row: SyncEntry) -> OpenCopy = { OpenCopy.NOT_OPEN }
 
         /**
-         * gkrost/unidrive-cli#951: told the paths a listing's merge or reap changed in state.db (the set the view is invalidated
-         * with), once per enumeration that changed any. A folder among them that is alive is a folder the listing has just seen
-         * (new, or different from the row).
+         * Told the paths a listing's merge or reap changed in state.db (the set the view is invalidated with), once per
+         * enumeration that changed any. An alive folder among them was just seen by the listing.
          */
         @Volatile
         var onPathsChanged: (paths: Set<String>) -> Unit = {}
 
         /**
-         * Whether the row at [path] ([row] is its alive row, if any) may hold the only copy of an edit that has
-         * not reached the cloud, so that nothing may drop the row or its cache copy (archive#301):
+         * Whether the row at [path] ([row] is its alive row, if any) may hold the only copy of an edit the cloud has not
+         * seen, so that nothing may drop the row or its cache copy:
          * - an upload of the path is queued or in flight ([uploadInFlight]);
          * - the row never reached the cloud (`SyncEntry.isPendingUpload`);
-         * - the hydration cache holds a copy of an edit the mount noted as not seen by the cloud
-         *   (`SyncEntry.editBase`, archive#1070), or a copy newer than the row's last-synced stamp (a failed upload), or
-         *   one the co-daemon's recovery scanner replays as an edit ([replaysAsEdit]).
-         * A cache path that cannot be resolved or read counts as no copy. The enumeration's reap and
-         * `refresh.run`'s reset and a recursive `hydration.rmdir` (archive#1035) ask the same question here.
+         * - the hydration cache holds a copy of an edit the mount noted as unseen (`SyncEntry.editBase`), or one newer
+         *   than the row's last-synced stamp (a failed upload), or one the co-daemon's recovery scanner replays as an
+         *   edit ([replaysAsEdit]).
+         * A cache path that cannot be resolved or read counts as no copy. The enumeration's reap, `refresh.run`'s reset
+         * and a recursive `hydration.rmdir` all ask here.
          */
         fun holdsUnsyncedEdit(
             path: String,
@@ -106,9 +101,9 @@ class RemoteEnumeration(
             if (uploadInFlight(path)) return true
             if (row == null) return false
             if (row.isPendingUpload) return true
-            // A folder has no bytes to lose: its cache entry is a directory whose time moves with whatever is put into it
-            // or taken out of it (the cache copy of a row that moved, say), and those files are guarded by rows of their
-            // own. Read as an edit it would hold the reap of a folder for good, the trash root of an emptied trash included.
+            // A folder has no bytes to lose (its files are guarded by their own rows), and its cache directory's time
+            // moves with its content: read as an edit it would hold the folder's reap for good, an emptied trash's root
+            // included.
             if (row.isFolder) return false
             return runCatching {
                 val cachePath = cachePathOf(path)
@@ -123,9 +118,8 @@ class RemoteEnumeration(
         }
 
         /**
-         * archive#1040 M6: whether the cache copy of [row] is the bytes the row recorded and nothing else: no unsent edit by
-         * any of [holdsUnsyncedEdit]'s rules, and mtime and size still the row's baseline. Only such a copy may be given up
-         * for a newer version of the cloud item.
+         * Whether the cache copy of [row] is exactly the recorded bytes: no unsent edit by [holdsUnsyncedEdit]'s rules,
+         * and mtime and size still the row's baseline. Only such a copy may be given up for a newer cloud version.
          */
         fun cacheIsPlainCopy(row: SyncEntry): Boolean {
             if (holdsUnsyncedEdit(row.path, row)) return false
@@ -138,74 +132,59 @@ class RemoteEnumeration(
         }
     }
 
-    // Single-flight guard across ALL callers: the --poll-interval poller, the
-    // sync.enumerate verb (EnumerateRpcHandler), and mount-routed refresh.run
-    // (RefreshRpcHandler calls the engine directly). Per-handler guards don't
-    // serialize across handlers, so two passes could otherwise race delta_cursor
-    // promotion and deferredMissing corroboration state. A caller that loses the
-    // CAS is a no-op (skipped=true).
+    // Single-flight guard across ALL callers (the --poll-interval poller, sync.enumerate, mount-routed refresh.run, which
+    // calls the engine directly): per-handler guards would let two passes race delta_cursor promotion and the
+    // deferredMissing corroboration. A caller that loses the CAS is a no-op (skipped=true).
     internal val enumerateInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    // gkrost/unidrive-cli#442: the flag together with the pass that holds it, for a caller that meets the pass and waits for it.
+    // The flag together with the pass that holds it, for a caller that meets the pass and waits for it.
     private val passes = PassGate(enumerateInFlight)
 
-    // Paths a prior COMPLETE enumeration flagged missing-but-deferred under the
-    // bulk-disappearance corroboration guard (mount-view-refresh-design.md §3.2).
-    // Carried in-memory across enumerations on a long-lived daemon engine; a path
-    // is reaped only once a second consecutive complete enumeration still shows it
-    // missing. Resets on restart (conservative: re-defers).
+    // Paths a prior COMPLETE enumeration flagged missing but deferred under the bulk-disappearance guard
+    // (mount-view-refresh-design.md §3.2): reaped only once a second consecutive complete enumeration still misses them.
+    // In memory: a restart re-defers.
     private var deferredMissing: Set<String> = emptySet()
 
-    // archive#301: paths whose reap was deferred and already warned about (see the reap).
+    // Paths whose reap was deferred and already warned about (see the reap).
     private val deferredReapWarned: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /**
-     * archive#580: the tombstone of a tracked folder the provider confirmed gone by its id, under this enumeration's
-     * single-flight guard (see [GoneFolderTombstone]).
+     * The tombstone of a tracked folder the provider confirmed gone by its id, under this enumeration's single-flight
+     * guard (see [GoneFolderTombstone]).
      */
     val goneFolders: GoneFolderTombstone = GoneFolderTombstone(gather, db, reapGuards, enumerateInFlight, log)
 
 
     /**
-     * One-way remote→state.db refresh for view consumers (the FUSE mount). Reuses the remote
-     * gather + state.db upsert, but NEVER scans sync_root, NEVER plans/executes a local→remote
-     * delete, and NEVER evaluates the empty-sync_root / max_delete_* guards. Remote-observed
-     * deletions flip state.db rows only on a COMPLETE enumeration (see reaping below). See
+     * One-way remote -> state.db refresh for view consumers (the FUSE mount). Reuses the remote gather and state.db
+     * upsert, but NEVER scans sync_root, NEVER plans or executes a local-to-remote delete and NEVER evaluates the
+     * empty-sync_root or max_delete_* guards. Remote deletions flip rows only on a COMPLETE enumeration. See
      * docs/dev/specs/mount-view-refresh-design.md.
      *
-     * gkrost/unidrive-cli#442: with [joinWaitMs] set, a caller that loses the single-flight flag to a running pass waits for
-     * that pass and answers its outcome (a failure included), not `skipped`: the view the caller promises is then the one
-     * the pass wrote, not the one it was still writing. The pass is the one the caller lost to, taken in the same step as the
-     * flag, so one that ends (or fails) before the wait starts still answers its own result. The wait ends after [joinWaitMs]
-     * with a failure (the pass goes on), so it does not hold what the caller holds for a pass that never ends. A flag held by
-     * something that is no pass (the gone-folder tombstone) answers `skipped` either way.
+     * With [joinWaitMs] set, a caller that loses the single-flight flag to a running pass waits for that pass and answers
+     * its outcome (a failure included), not `skipped`, so the view the caller promises is the one the pass wrote. The
+     * pass is claimed in the same step as the flag, so one that ends before the wait starts still answers. The wait ends
+     * after [joinWaitMs] with a failure (the pass goes on). A flag held by something that is no pass (the gone-folder
+     * tombstone) answers `skipped`.
      */
     suspend fun enumerate(
         reset: Boolean,
         joinWaitMs: Long? = null,
     ): EnumerateResult {
-        // Single-flight: a caller that loses the CAS returns immediately as a no-op so
-        // it can never run a concurrent pass against the same engine/DB state (cursor
-        // promotion, corroboration). The winning pass is already refreshing the view.
+        // A caller that loses the CAS returns at once, so it never runs a concurrent pass against the same state.
         return when (val claim = passes.claim()) {
             is PassGate.Claim.Won -> passes.runClaimed(claim.pass) { enumerateRemoteIntoStateLocked(reset) }
             is PassGate.Claim.Lost -> if (joinWaitMs == null) EnumerateResult(ok = true, skipped = true) else passes.join(claim, joinWaitMs)
         }
     }
 
-    // Records the attempt for enumerationStatus: its start, its end, and a failure that escapes. The
-    // provider failures that end as an EnumerateResult are recorded where they are caught.
-    //
-    // archive#517 R3: the failure side of FAILURE_STREAK_KEY — one write per
-    // failed gather, read by the daemon's enumerate poller at start.
-    // archive#586: the provider refused the credentials (raised only after its own token refresh failed).
+    // The provider refused the credentials (raised only after its own token refresh failed).
     private fun isCredentialRejection(e: Throwable): Boolean = e is AuthenticationException
 
     /**
-     * archive#878/#900: the machine-readable cause of a failed attempt for `last_error_code`. An API error carries its
-     * HTTP status (`http_408`), a rejected authentication is `auth_rejected`, a transport failure names its
-     * class (`timeout`, `dns`, `tls`, `connect`, `reset`, `io`) through the attempt classifier, an answer that
-     * arrived but cannot be read is `decode`, and anything else is `internal`. So `io` only means transport I/O.
+     * The machine-readable cause of a failed attempt for `last_error_code`: `http_408` for an API error with a status,
+     * `auth_rejected`, a transport failure's class (`timeout`, `dns`, `tls`, `connect`, `reset`, `io`), `decode` for an
+     * unreadable answer, else `internal`. So `io` only means transport I/O.
      */
     private fun errorCodeOf(e: Exception): String {
         if (e is AuthenticationException) return "auth_rejected"
@@ -234,11 +213,10 @@ class RemoteEnumeration(
     private suspend fun enumerateRemoteIntoStateLocked(reset: Boolean): EnumerateResult {
         tracker.begin()
         try {
-            // gkrost/unidrive-cli#976: the pass's change set lives in a scratch file, not on the heap; it goes with the pass.
+            // The pass's change set lives in a scratch file, not on the heap; it goes with the pass.
             val result = SpilledChanges.nextTo(db, log).also(onSpillOpened).use { runEnumeration(reset, it) }
-            // The tracker's terminal state is the last thing an attempt does with state.db around it: a client that
-            // sees it may ask for the next enumeration at once, and is bounced as busy while this one still holds
-            // the in-flight guards. So whatever reads or writes the database comes before it.
+            // The tracker's terminal state is the last thing an attempt does around state.db: a client that sees it may
+            // ask for the next enumeration at once, and is bounced as busy while this one holds the in-flight guards.
             if (result.ok) {
                 settleStatus()
                 tracker.succeeded()
@@ -249,9 +227,8 @@ class RemoteEnumeration(
             settleStatus()
             throw e
         } catch (e: Exception) {
-            // Client-side review: a failure that is not a ProviderException (a client bug surfacing as an
-            // IllegalStateException, a decode error thrown outside the provider wrapper) used to skip the failure
-            // streak, and the poller after a restart did not back off for it. It counts like any other failure.
+            // Any failure counts towards the streak, not only a ProviderException, or the poller after a restart would
+            // not back off for it.
             recordEnumerateFailureStreak()
             settleStatus()
             tracker.failed(e.message ?: e.javaClass.simpleName, authRejected = isCredentialRejection(e), code = errorCodeOf(e))
@@ -275,15 +252,14 @@ class RemoteEnumeration(
         val lastFullScanMs: Long?,
     )
 
-    // What the last attempt left in those keys, read when the attempt ended (settleStatus), before the tracker
-    // leaves RUNNING, so a status request that finds the tracker idle already finds these. Only a gather writes
-    // the keys: this class's attempts, and the mirror's sync pass (SyncEngine.syncOnce), which settles after it.
-    // A profile has one process (ProcessLock), so no other writer exists. A request that comes before any attempt
-    // has ended reads them once, and keeps what it read only if no attempt has settled in the meantime: its read
-    // began before that one and may hold older values.
+    // What the last attempt left in those keys, read when the attempt ended (settleStatus) before the tracker leaves
+    // RUNNING, so a status request that finds it idle already finds these. Only a gather writes the keys: this class's
+    // attempts and the mirror's sync pass, which settles after it; a profile has one process (ProcessLock). A request
+    // before any attempt has ended reads them once and keeps the result only if no attempt settled meanwhile (its read
+    // may hold older values).
     private val settledStatus = AtomicReference<SettledStatus?>(null)
 
-    // Test seam (gkrost/unidrive-cli#976): each pass's change set as it is opened.
+    // Test seam: each pass's change set as it is opened.
     internal var onSpillOpened: (SpilledChanges) -> Unit = {}
 
     // Tests hold a read here, after it has read the keys and before it returns them.
@@ -307,20 +283,18 @@ class RemoteEnumeration(
         ).also { settledStatusRead() }
 
     /**
-     * Takes the values [status] tells from state.db, for a pass that wrote them outside [enumerate]. A database
-     * that cannot be read leaves the earlier values in place: status then tells what it knew.
+     * Takes the values [status] tells from state.db, for a pass that wrote them outside [enumerate]. A database that
+     * cannot be read leaves the earlier values in place.
      */
     fun settleStatus() {
         runCatching { readSettledStatus() }.onSuccess(settledStatus::set)
     }
 
     /**
-     * What a client may be told about the enumeration right now. It is answered from memory: state.db is
-     * held by the batch that saves a result, by the pass over a large listing and by the readers of the
-     * upload snapshot, and a status request must not wait for any of them (a recording of the daemon showed
-     * 593 requests queued on the monitor, 141 s together). The cursor decides whether the view is still
-     * incomplete, and the last completed scan, when this process has not run one, comes from state.db: both
-     * as the last attempt left them ([settledStatus]).
+     * What a client may be told about the enumeration right now, answered from memory: state.db is held by the batch
+     * that saves a result, the pass over a large listing and the upload-snapshot readers, and a status request must not
+     * wait for them. The cursor decides whether the view is still incomplete; the last completed scan, when this process
+     * ran none, comes from state.db, both as the last attempt left them ([settledStatus]).
      */
     fun status(): EnumerationStatus {
         val status = tracker.snapshot()
@@ -372,15 +346,14 @@ class RemoteEnumeration(
 
     @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth") // The enumeration phases and their recovery guards run in one ordered transaction flow.
     private suspend fun runEnumeration(reset: Boolean, spill: SpilledChanges): EnumerateResult {
-        // reset clears only delta_cursor (NOT db.resetAll) so a gather that then fails never
-        // leaves the mount serving an empty view. A reset forces a full re-enumeration whose
-        // complete-reap below sweeps stale rows (mark-and-sweep), with no empty-view window.
+        // reset clears only delta_cursor (NOT db.resetAll), so a gather that then fails never leaves the mount serving an
+        // empty view: the forced full enumeration's complete reap sweeps stale rows (mark-and-sweep).
         gather.applyScopeTransition()
         if (reset) gather.cursorState.setDeltaCursor("")
-        // Only a full listing is measured against a previous one; a delta of a few items must not
-        // inherit the total of the whole drive.
+        // Only a full listing is measured against a previous one; a delta must not inherit the whole drive's total.
         val cursorEmpty = gather.cursorState.deltaCursor.isNullOrEmpty()
-        // The recovery latch as the pass starts: while it is set, this pass lists the whole drive because the last scan was incomplete or held back a bulk deletion that needs a second full listing.
+        // The recovery latch as the pass starts: while set, this pass lists the whole drive (the last scan was incomplete,
+        // or a held-back bulk deletion needs a second full listing).
         val recoveryPass = db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY)?.equals("true", ignoreCase = true) == true
         tracker.baseline(
             first = cursorEmpty,
@@ -388,14 +361,13 @@ class RemoteEnumeration(
             recovery = recoveryPass,
         )
         val gatherStartedAt = Instant.now()
-        // The tracked rows before the gather: what a full listing is measured against for the recovery latch (see below).
+        // What a full listing is measured against for the recovery latch (below).
         val preGatherTrackedRows = db.getEntryCount()
         val remoteChanges: Map<String, CloudItem> =
             try {
                 spill.also { gather.gather(progress = tracker, changes = it); it.keys.removeAll { key -> !gather.isTracked(key) }; gather.expandDeletedFolders(it) }
             } catch (e: ProviderException) {
-                // The streak and the settled status first: the failed state is what a client waits for (see the end of
-                // enumerateRemoteIntoStateLocked).
+                // The streak and settled status first: the failed state is what a client waits for.
                 recordEnumerateFailureStreak()
                 settleStatus()
                 tracker.failed(e.message ?: e.javaClass.simpleName, authRejected = isCredentialRejection(e), code = errorCodeOf(e))
@@ -406,10 +378,8 @@ class RemoteEnumeration(
         // Completeness is recorded in sync_state by the gather, not on its return value.
         val complete = gather.cursorState.pendingComplete.ignoringCase ?: true
         val canonicalToLocalTop = gather.canonicalToLocalTop(remoteChanges)
-        // Bulk-disappearance corroboration guard (spec §3.2). A complete enumeration that
-        // would flip more than max(50, 20% of tracked rows) to deleted is suspicious (e.g.
-        // Internxt /files lag); reap only paths a PRIOR complete enumeration also saw
-        // missing, defer the rest, and carry the candidate set to the next enumeration.
+        // Bulk-disappearance guard (spec §3.2): a complete enumeration that would delete more than max(50, 20% of tracked
+        // rows) is suspicious (a lagging listing), so only paths a PRIOR complete enumeration also missed are reaped.
         val trackedRows = db.getEntryCount()
         val bulkThreshold = maxOf(BULK_REAP_ABSOLUTE, (trackedRows * BULK_REAP_FRACTION).toInt())
         var reaped = 0
@@ -417,32 +387,19 @@ class RemoteEnumeration(
         var nextDeferred = emptySet<String>()
         // Whether the corroboration guard held back a reap this pass (see the recovery latch below).
         var reapsDeferred = false
-        // archive#149: cache files are evicted AFTER the batch commits — a filesystem
-        // delete is a non-transactional side effect and must not lengthen the
-        // SQLite lock window.
+        // Cache files are evicted AFTER the batch commits: a filesystem delete is not transactional and must not lengthen
+        // the SQLite lock window.
         val cacheEvictions = mutableListOf<CacheEviction>()
-        // archive#595: only the rows the merge actually changed (new, or a different remote id,
-        // hash, size or modified time) invalidate the view — the Internxt delta rewinds
-        // its cursor on purpose and re-delivers the same items every poll, which used to
-        // re-invalidate unchanged paths forever. The merge also reports renames (an item
-        // re-delivered under a new path used to replace its own row silently, leaving
-        // the old path in the view unannounced). The merge's paths are engine-local;
-        // map them through the alias reverse map like the reap paths.
+        // Only the rows the merge changed invalidate the view (a delta may re-deliver unchanged items every poll), and
+        // renames are reported so the old path does not stay in the view. The merge's paths are engine-local; they are
+        // mapped through the alias reverse map like the reap paths.
         var upsertedViewPaths: Set<String> = emptySet()
         var movedView: List<RemoteMerge.Move> = emptyList()
-        // archive#147: the merge runs in chunks of separate transactions. One batch over a full
-        // enumeration held StateDatabase's monitor for the whole merge — a reset over
-        // hundreds of thousands of rows stalled every concurrent mount read for the
-        // run's length. Each chunk's commit releases the monitor, so a reader waits at
-        // most one chunk. The merge is row-at-a-time and the gather has already
-        // persisted the cursor before this point, so a chunk boundary adds no new crash
-        // exposure: untouched rows keep their previous truth and the next enumeration
-        // re-derives them. Entries sort ancestors-first so the archive#601 parent guard's DB
-        // fallback reads a parent row this pass already updated, and the alias map
-        // derives once from the full change set (see the RemoteGather overload) — a
-        // chunk on its own may not contain the top-level folder an aliased path needs.
-        // A folder the cloud renamed takes its subtree's rows along first, outside the chunks' transactions: a delta
-        // names the folder alone, and the merge moves only the rows it carries.
+        // The merge runs in chunks of separate transactions so a reader waits at most one chunk's commit. The gather has
+        // already persisted the cursor, but a chunk boundary adds no crash exposure: untouched rows keep their previous
+        // truth and the next enumeration re-derives them. Entries sort ancestors-first, so the parent guard's DB
+        // fallback reads a parent row this pass already updated; the alias map comes from the full change set. A folder
+        // the cloud renamed takes its subtree's rows along first, outside the chunks' transactions.
         val open = OpenFiles(db, reapGuards)
         val folderMoves = gather.moveRenamedFolders(remoteChanges, canonicalToLocalTop)
         val merges =
@@ -455,36 +412,29 @@ class RemoteEnumeration(
                 merges.forEach { addAll(it.changedPaths) }
             }
         val allMoves = folderMoves + merges.flatMap { it.moved }
-        // gkrost/unidrive-cli#630: the renames the cloud made, read from the merged rows before anything else moves them.
+        // The renames the cloud made, read from the merged rows before anything else moves them.
         val renames = RemoteRenames.of(allMoves, db)
         movedView =
             allMoves.map {
                 RemoteMerge.Move(applyReverseTop(it.from, canonicalToLocalTop), applyReverseTop(it.to, canonicalToLocalTop))
             }
-        // A row that moved takes its cache copy along. The row keeps its hydration state at the new path, and the copy
-        // is found by path: left behind it would be an orphan, and an edit in it (a file moved into the trash
-        // namespace while it held unsent changes) would no longer belong to any row. A folder's copy is its directory,
-        // with the copies of the rows below it.
+        // A row that moved takes its cache copy along (the copy is found by path: left behind it is an orphan, and an
+        // edit in it belongs to no row). A folder's copy is its directory.
         open.setAsideAfterMerge()
         for (move in allMoves) carryCacheCopy(move.from, move.to, reapGuards, log)
         for (old in merges.flatMap { it.replaced }) dropReplacedCacheCopy(old, reapGuards, log)
-        // The reap needs the merge committed and runs as its own transaction; a crash
-        // between the chunks and this batch leaves the reap to the next enumeration.
+        // The reap needs the merge committed and runs as its own transaction; a crash in between leaves it to the next
+        // enumeration.
         if (complete) {
-            // Reap ONLY on a complete enumeration (spec §3.1). The deleted items are
-            // already present in remoteChanges: RemoteGather.gather runs
-            // detectMissingAfterFullSync on a full (cursor-null) gather, injecting
-            // deleted=true CloudItems for DB rows absent from the live set; incremental
-            // gathers carry provider tombstones the same way. updateRemoteEntries skips
-            // them, so we flip state.db here directly — never via provider.delete.
+            // Reap ONLY on a complete enumeration (spec §3.1). The deletions are already in remoteChanges (the absence
+            // sweep of a full gather, provider tombstones of an incremental one); updateRemoteEntries skips them, so
+            // state.db is flipped here, never via provider.delete.
             val missingNow = reapableTombstones(db, remoteChanges, log)
             val bulk = bulkReapGuard && missingNow.size > bulkThreshold
             val corroborated = if (bulk) missingNow.intersect(deferredMissing) else missingNow
-            // archive#1033: the key is the REMOTE path (its row may live elsewhere). 745 f10: a tombstone of another item than
-            // the row it meets says nothing about that row: it is not missing now (no count) and not corroboration (not carried).
-            // Client-side review: the per-row lookups and the file-stat guards run BEFORE any write transaction, and
-            // the flips go through markDeletedChunked — a large reap no longer holds the monitor and every writer
-            // behind it for one unbounded transaction (the merge was chunked for the same reason, archive#147).
+            // The key is the REMOTE path (the row may live elsewhere). A tombstone of another item than the row it meets
+            // says nothing about that row: it is neither counted nor carried as corroboration. The row lookups and file
+            // stats run BEFORE any write transaction, and the flips are chunked.
             val rows = mutableListOf<Pair<String, SyncEntry>>()
             val snapshots = mutableMapOf<String, CacheEviction>()
             for (path in corroborated) {
@@ -497,9 +447,9 @@ class RemoteEnumeration(
                     continue
                 }
                 val snapshot = cacheEvictionSnapshot(row.path, reapGuards, log)
-                // archive#301: refuse to reap a path whose hydration cache may hold the only copy of user bytes
-                // (see holdsUnsyncedEdit). The row stays alive and the next complete enumeration re-evaluates.
-                // A row whose path does not resolve inside the cache has no copy to protect or evict: it is reaped.
+                // Refuse to reap a path whose hydration cache may hold the only copy of user bytes (holdsUnsyncedEdit);
+                // the row stays for the next complete enumeration. A path that does not resolve inside the cache has no
+                // copy to protect: it is reaped.
                 if (opened == OpenCopy.HELD || reapGuards.holdsUnsyncedEdit(row.path, row)) {
                     // The daemon enumerates every poll interval: warn once per path, not once per poll.
                     val msg = "enumerate: deferring reap of {} — its hydration cache may hold the only copy of an un-uploaded edit"
@@ -535,29 +485,20 @@ class RemoteEnumeration(
             }
         }
         evictCacheCopies(cacheEvictions, reapGuards)
-        // A bulk disappearance must be corroborated by CONSECUTIVE complete enumerations.
-        // On a complete pass, carry this pass's candidate set forward. On an INCOMPLETE
-        // pass, RESET the deferred set: an incomplete pass means we had no clean run, so
-        // a later complete pass must re-defer rather than reap against stale corroboration
-        // state (conservative — favors not reaping, since reaping evicts cache + marks
-        // deleted).
+        // A bulk disappearance must be corroborated by CONSECUTIVE complete enumerations: an incomplete pass resets the
+        // deferred set, so a later complete pass re-defers instead of reaping against stale state.
         deferredMissing = if (complete) nextDeferred else emptySet()
-        // The reap may have removed the trash root's row (nothing is in the trash any more).
+        // The reap may have removed the trash root's row (the trash is empty).
         gather.refreshTrash()
         gather.promotePendingCursor()
-        // Last, after the merge, the reap and the cursor: a crash before this point leaves the latch set, and the next
-        // pass lists the drive again.
+        // Last, after merge, reap and cursor: a crash before this leaves the latch set and the next pass lists again.
         settleRecoveryLatch(remoteChanges, preGatherTrackedRows, reapsDeferred)
-        // Two full listings in a row that end incomplete with the same tracked items missing: accept them, do not list again.
+        // Two incomplete full listings with the same tracked items missing: accept them.
         gather.boundIncompleteRecovery(remoteChanges, gatherStartedAt)
-        // A complete full listing becomes the estimate for the next one (the gather recorded whether it was full).
+        // A complete full listing becomes the next one's estimate.
         if (complete && gather.cursorState.lastGatherFull.strict == true) recordFullEnumeration(remoteChanges, listingMs)
-        // Notify the view-invalidation sink once, with all paths that changed in state.db
-        // during this pass. Only fires when something actually changed so quiescent polls
-        // do not produce spurious cache-invalidation traffic (archive#595: a re-delivering delta
-        // no longer counts as "something"). The sink is a plain lambda so
-        // app:hydration can wire HydrationEvent.ViewInvalidated without creating a circular
-        // import (app:hydration depends on app:sync, not vice versa).
+        // Invalidate the view once, with all paths changed in state.db, and only when something changed. The sink is a
+        // plain lambda because app:hydration depends on app:sync, not vice versa.
         val upserted = upsertedViewPaths.size
         if (upserted > 0 || reaped > 0) {
             val changedPaths: Set<String> = (upsertedViewPaths + reapedViewPaths).also { reapGuards.onPathsChanged(it) }
@@ -568,25 +509,16 @@ class RemoteEnumeration(
         return EnumerateResult(ok = true, upserted = upserted, reaped = reaped, complete = complete, recoveryPending = recoveryPending)
     }
 
-    // The recovery latch (RemoteGather.INCOMPLETE_ENUMERATION_KEY). A gather that ends incomplete sets it, and while it is
-    // set every gather lists the whole drive from zero. Only the sync pass cleared it, and a mount daemon never runs that
-    // pass, so one incomplete scan made every later poll a full relisting for ever, complete or not. The enumeration now
-    // asks the same question as the sync pass (RemoteGather.settleRecoveryLatch): a complete, full, unscoped listing that
-    // the remote-shrink guard accepts ends the recovery.
+    // The recovery latch (RemoteGather.INCOMPLETE_ENUMERATION_KEY): a gather that ends incomplete sets it, and while set
+    // every gather lists the whole drive from zero. The enumeration settles it like the sync pass does, as a mount daemon
+    // never runs that pass. A standing scope is the tracked scope, so a complete listing of it is the complete inventory.
     //
-    // Scope: the enumeration has no scope of its own per run. A standing scope is the tracked scope, and a complete
-    // listing of it is the complete inventory of everything the profile tracks, which is what the sweep judged.
-    //
-    // A deferred reap keeps the latch (reapsDeferred) and, unless the provider lists everything on every poll, sets it. The
-    // bulk-disappearance guard held back deletions it could not corroborate, so this pass is no trusted inventory yet,
-    // and the corroboration is a SECOND complete FULL listing. An incremental pass would not report those paths missing
-    // again and the candidates would be forgotten, whether the deferring pass was a delta or itself a full listing (a
-    // first scan, a reset). A provider whose every poll is a full listing (deltaIsFullListing: S3, local folder) needs no
-    // latch: the next ordinary poll corroborates, and the latch would only back the poller off. The latch cannot stay up
-    // for ever: the corroborating listing reaps and settles it, and a listing that keeps ending incomplete is bounded by
-    // RemoteGather.boundIncompleteRecovery. A reap deferred for a hydration-cache edit (holdsUnsyncedEdit) does not keep
-    // it: that waits for a local upload, not for the remote's inventory, and holding the latch for it would relist the
-    // drive for as long as the upload is stuck.
+    // A deferred bulk reap keeps the latch (reapsDeferred) and, unless the provider lists everything on every poll, sets
+    // it: corroboration needs a SECOND complete FULL listing, and an incremental pass would not report those paths again.
+    // A provider whose every poll is a full listing (deltaIsFullListing) needs no latch. The latch cannot stay up for
+    // ever: the corroborating listing settles it, and repeated incomplete listings are bounded by
+    // boundIncompleteRecovery. A reap deferred for a hydration-cache edit does not keep it: that waits for an upload,
+    // not for the remote's inventory.
     private fun settleRecoveryLatch(
         remoteChanges: Map<String, CloudItem>,
         preGatherTrackedRows: Int,
@@ -594,7 +526,7 @@ class RemoteEnumeration(
     ) {
         val fullListing = gather.cursorState.lastGatherFull.strict == true
         val observedAlive = remoteChanges.values.count { !it.deleted }
-        // The held rows of a tree outside the drive root are not judged: the listing returned them (gkrost/unidrive-cli#862).
+        // The held rows of a tree outside the drive root are not judged: the listing returned them.
         val shrinkBaseline = gather.outsideRoot.baseline(preGatherTrackedRows)
         val shrinkWarning = if (fullListing) RemoteGather.remoteShrinkWarningOrNull(observedAlive, shrinkBaseline) else null
         if (shrinkWarning != null && db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY)?.equals("true", ignoreCase = true) == true) {
@@ -605,11 +537,8 @@ class RemoteEnumeration(
             )
         }
         gather.settleRecoveryLatch(scoped = false, shrinkWarning = shrinkWarning, reapsDeferred = reapsDeferred)
-        // archive#1032: a bulk disappearance held back is corroborated only by a SECOND full listing. After an incremental
-        // pass its tombstones came out of a delta that is consumed with the cursor; after a full listing the next poll is
-        // incremental when the latch is unset. Either way no later delta repeats the paths, and the held rows would stay
-        // alive until some full listing found them missing. Ask for that listing: the next pass lists the drive again,
-        // finds the same paths missing, and reaps what both passes saw.
+        // Held-back deletions came out of a delta consumed with the cursor, or the next poll is incremental: no later
+        // delta repeats them. Ask for the second full listing that reaps what both passes saw.
         if (reapsDeferred && !gather.deltaIsFullListing && db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY)?.equals("true", ignoreCase = true) != true) {
             db.setSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY, "true")
             log.info("enumerate: the deletions the bulk guard held back need a second full listing; the next pass lists the whole drive to corroborate them")
@@ -619,30 +548,24 @@ class RemoteEnumeration(
     companion object {
         private const val CAUSE_DEPTH = 8
 
-        // gkrost/unidrive-cli#442: how long a refresh that met a running pass waits for it (see enumerateOrJoin).
+        // How long a refresh that met a running pass waits for it (see enumerateOrJoin).
         const val JOIN_MAX_WAIT_MS: Long = 600_000
-        // archive#517 R3: sync_state key counting consecutive enumerations that ended in a
-        // provider failure. The daemon's enumerate poller seeds its backoff from it
-        // at start, so a restart into a known-bad remote doesn't re-run the doomed
-        // cycle at full cadence. Reset to "0" by any gather that comes back.
+        // sync_state key counting consecutive enumerations that ended in a provider failure. The daemon's enumerate poller
+        // seeds its backoff from it at start, so a restart into a known-bad remote does not run at full cadence. Reset to
+        // "0" by any gather that comes back.
         const val FAILURE_STREAK_KEY: String = "enumerate_failure_streak"
 
-        // Bulk-disappearance corroboration guard (mount-view-refresh-design.md §3.2):
-        // a complete enumeration flipping more than max(absolute, fraction × tracked
-        // rows) to deleted defers reaping until a second complete enumeration corroborates.
+        // Bulk-disappearance guard (mount-view-refresh-design.md §3.2): a complete enumeration deleting more than
+        // max(absolute, fraction x tracked rows) defers the reap until a second one corroborates.
         const val BULK_REAP_ABSOLUTE: Int = 50
         const val BULK_REAP_FRACTION: Double = 0.20
 
-        // archive#147: rows per merge transaction. Bounded so a concurrent mount read waits at
-        // most one chunk's commit rather than a whole-enumeration batch. A recording of the
-        // first scan of a 372,000-item drive put a chunk of 5,000 rows at about 3.7 s under the
-        // monitor (readers waited 3 to 6 s, 149 s in all); 1,000 rows hold it for about 0.75 s
-        // and cost one more commit per thousand rows.
+        // Rows per merge transaction, so a mount read waits at most one chunk's commit: on a 372,000-item drive 5,000 rows
+        // held the monitor about 3.7 s, 1,000 rows about 0.75 s for one more commit per thousand.
         const val MERGE_CHUNK_ROWS: Int = 1_000
 
-        // sync_state keys: what the last complete full enumeration found (live items, live folders)
-        // and how long its listing took, the estimate behind the next one's ETA. Not the
-        // last_scan_*_remote hints: a sync pass writes those for deltas too, so they are no total.
+        // sync_state keys: what the last complete full enumeration found and how long its listing took, the estimate for
+        // the next one's ETA. Not the last_scan_*_remote hints: a sync pass writes those for deltas too.
         const val FULL_ENUMERATION_ITEMS_KEY: String = "last_full_enumeration_items"
         const val FULL_ENUMERATION_FOLDERS_KEY: String = "last_full_enumeration_folders"
         const val FULL_ENUMERATION_MS_KEY: String = "last_full_enumeration_ms"
@@ -666,11 +589,10 @@ internal fun cacheEvictionSnapshot(
     cacheStamp(cache)?.let { CacheEviction(path, cache, it) }
 }
 
-// archive#149: the cache copies of reaped rows go after the batch commits — a filesystem delete is a non-transactional side effect
-// and must not lengthen the SQLite lock window (errors swallowed: the row flip is the truth and the cache copy is a
-// disk-space concern). The lock window is gone, so a hydration write may have recreated the path in between (archive#301 class):
-// a copy is kept when an upload is queued for it or the file is no longer the one the reap decided on. Each entry: the
-// row's path, its cache copy, and the copy's mtime at the reap.
+// The cache copies of reaped rows go after the batch commits, so the SQLite lock window stays short; errors are
+// swallowed (the row flip is the truth, the copy only takes disk space). A hydration write may have recreated the path
+// since, so a copy is kept when an upload is queued for it or its stamp (mtime, size, file key) is not the one the reap
+// decided on.
 internal fun evictCacheCopies(
     cacheEvictions: List<CacheEviction>,
     reapGuards: RemoteEnumeration.ReapGuards,
@@ -687,9 +609,8 @@ internal fun evictCacheCopies(
     }
 }
 
-// An item of the other kind took the path of [old] (archive#1030). The cache copy of a file is of the old file and stands in the
-// way of the folder's children, so it goes, unless it holds an edit that never reached the cloud. A folder's cache
-// directory goes when it is empty; copies below it stay.
+// An item of the other kind took the path of [old]. A file's cache copy stands in the way of the folder's children, so it
+// goes unless it holds an edit the cloud never got. A folder's cache directory goes when empty; copies below it stay.
 private fun dropReplacedCacheCopy(
     old: SyncEntry,
     reapGuards: RemoteEnumeration.ReapGuards,
@@ -705,9 +626,9 @@ private fun dropReplacedCacheCopy(
     if (!Files.exists(cache)) runCatching { reapGuards.onCacheCopyDropped(old.path) }
 }
 
-// The alive row a tombstone keyed at [path] is about (archive#1033). The key of a synthesized tombstone is the row's effective
-// remote path, or the decorated local path of a duplicate's row (archive#403): the local path finds the one, the remote path
-// the row of an aliased item or of one the drive holds under a server name.
+// The alive row a tombstone keyed at [path] is about. A synthesized tombstone's key is the row's effective remote path,
+// or the decorated local path of a duplicate's row: the local path finds that one, the remote path an aliased row or one
+// under a server name.
 internal fun rowOfTombstone(
     db: StateDatabase,
     path: String,

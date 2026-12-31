@@ -3,12 +3,8 @@ package org.krost.unidrive.internxt.model
 import kotlinx.serialization.Serializable
 
 /**
- * One row of `GET /storage/trash/paginated`'s `{result: [...]}` (drive-server-wip `TrashController.getTrashedFilesPaginated`,
- * #500): the file or folder row as the server stores it, plus the `parent` summary and the `expiresAt` the controller adds.
- * The server answers files and folders in separate pages (`type=files|folders` is mandatory), so [InternxtTrashRow] serves
- * both and the row's own [type] is not the discriminator but the file's EXTENSION (as in the normal listing, where the
- * name is `plainName.type`). Unknown keys are ignored ([InternxtJson]); a folder has no `size` on the wire, and
- * `deletedAt` may be absent, so both are nullable.
+ * One row of `GET /storage/trash/paginated` (drive-server-wip `getTrashedFilesPaginated`), for files and folders alike.
+ * [type] is a file's EXTENSION, not the discriminator. A folder has no `size`, and `deletedAt` may be absent.
  */
 @Serializable
 internal data class InternxtTrashRow(
@@ -23,7 +19,7 @@ internal data class InternxtTrashRow(
     val expiresAt: String? = null,
 )
 
-/** The trashed item's parent folder as the controller sums it up; `null` at the top of the tree. */
+/** `null` at the top of the tree. */
 @Serializable
 internal data class InternxtTrashParent(
     val uuid: String? = null,
@@ -31,7 +27,6 @@ internal data class InternxtTrashParent(
     val status: String? = null,
 )
 
-/** The page envelope of `GET /storage/trash/paginated`. */
 @Serializable
 internal data class InternxtTrashPage(
     val result: List<InternxtTrashRow> = emptyList(),

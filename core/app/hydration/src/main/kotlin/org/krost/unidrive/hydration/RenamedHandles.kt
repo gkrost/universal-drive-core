@@ -2,7 +2,7 @@ package org.krost.unidrive.hydration
 
 private typealias Handle = Pair<String, String>
 
-// #1754, #1759: where the file of a handle is now, once it was renamed while open. Guarded by the monitor of [ConnectionHandles].
+// Where a handle's file is now after a rename while open. Guarded by [ConnectionHandles]' monitor.
 internal class RenamedHandles {
     private class Entry(val now: String, val before: Set<String>, val rowGone: Boolean = false)
 

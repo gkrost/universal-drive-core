@@ -7,8 +7,8 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.sync.rekeyAlive
 
 /**
- * #1599: a path-keyed provider (S3 `a/b/`, localfs `/a/b`) gives a moved item, and each item below a moved folder, its new path's
- * key. Only an id that is its own remote path under a fixed prefix is derived: an id-keyed provider's ids are never touched.
+ * A path-keyed provider (S3 `a/b/`, localfs `/a/b`) gives a moved item, and everything below a moved folder, a new key.
+ * Only an id that is its own remote path under a fixed prefix is derived; id-keyed ids are never touched.
  */
 internal object PathKeys {
     /** The key of the item at [newRemote] when [id] is the key of [oldRemote]; null when [id] is not a path key. */
@@ -27,8 +27,8 @@ internal object PathKeys {
     }
 
     /**
-     * The rows below a folder moved from [before] to [row] take their new keys from the new prefix (a listing costs a request per
-     * folder for the same keys), once [moved]'s id proved the folder path-keyed. A row whose id is no path key keeps it for the poll.
+     * Rows below a moved folder take their keys from the new prefix (a listing would cost a request per folder), once
+     * [moved]'s id proved the folder path-keyed. An id that is no path key is left for the poll.
      */
     fun rekeyBelow(
         db: StateDatabase,

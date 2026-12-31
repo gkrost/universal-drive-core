@@ -3,8 +3,8 @@ package org.krost.unidrive.hydration
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The cold downloads of a mount that run now, one per path (the path's hydrate lock): the transfer that measures them
- * (gkrost/unidrive-cli#23, read by [progress]) and the staging file they write ([staging], for a streamed read, #1407).
+ * The cold downloads running now, one per path: the transfer that measures them ([progress]) and the staging file they
+ * write ([staging]).
  */
 internal class RunningDownloads {
     private val transfers = ConcurrentHashMap<String, PauseGate.Transfer>()
@@ -20,7 +20,7 @@ internal class RunningDownloads {
         transfers[path] = transfer
         stagings[path] = staging
         try {
-            return staging.countingDrops(block) // #1407: a streamed read counts the writers' drops of this staging
+            return staging.countingDrops(block) // a streamed read counts the writers' drops
         } finally {
             transfers.remove(path, transfer)
             stagings.remove(path, staging)

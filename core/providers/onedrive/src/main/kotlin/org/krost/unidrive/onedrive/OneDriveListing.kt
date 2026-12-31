@@ -23,7 +23,7 @@ internal class OneDriveListing(
         if (item.deleted != null || item.removed != null) return item
         if (item.isRemoteItemOnly) {
             val remote = checkNotNull(item.remoteItem)
-            // A shortcut to a OneNote notebook or another package has neither facet: a named skip, not a facetless item.
+            // A shortcut to a OneNote notebook or another package has neither facet: skip it by name.
             if (remote.folder == null && remote.file == null) return skipPackage(item, "shortcut target")
             // Use the target's facets and keep the shortcut's own identity and placement.
             return item.copy(reportedSize = if (item.size == 0L) remote.size ?: item.reportedSize else item.size, folder = remote.folder, file = remote.file)

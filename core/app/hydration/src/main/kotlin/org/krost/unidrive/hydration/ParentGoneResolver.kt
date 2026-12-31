@@ -5,12 +5,12 @@ import org.krost.unidrive.sync.forgetParentGoneAcknowledgement
 import org.krost.unidrive.sync.parentGoneRefusalCounts
 import org.krost.unidrive.sync.refusedParentGone
 
-/** What a client may ask of a cloud folder that is gone (gkrost/unidrive-cli#1104, owner decision 2026-11-30: ask the user). */
+/** What a client may ask of a gone cloud folder. */
 enum class ParentGoneAction(val wire: String) {
-    /** Upload the files again: make the cloud folder (and its parents) and offer each refused row once. */
+    /** Make the folder (and parents) and offer each refused row once. */
     RECREATE("recreate"),
 
-    /** Keep them only on this computer: the folder leaves `uploads.parent_gone`; the rows stay refused and the files stay. */
+    /** Keep them here: the folder leaves `uploads.parent_gone`; rows and files stay. */
     KEEP_LOCAL("keep_local"),
     ;
 
@@ -19,27 +19,26 @@ enum class ParentGoneAction(val wire: String) {
     }
 }
 
-/** The answer to a `uploads.parent_gone.resolve`. */
+/** Answer of `uploads.parent_gone.resolve`. */
 sealed class ParentGoneResolution {
-    /** [rows] refused rows were offered once. */
+    /** [rows] offered once. */
     data class Offered(val rows: Int) : ParentGoneResolution()
 
-    /** [rows] refused rows are no longer reported; the folder is acknowledged. */
+    /** [rows] no longer reported. */
     data class Acknowledged(val rows: Int) : ParentGoneResolution()
 
-    /** The folder is not a path the engine could have refused (empty, not absolute, the root). */
+    /** Not a path the engine could have refused. */
     data object FolderUnknown : ParentGoneResolution()
 
-    /** No alive row holds a refusal for this folder now (it was resolved already, or never refused). */
+    /** No alive row holds a refusal for it now. */
     data object NotParentGone : ParentGoneResolution()
 
-    /** The cloud folder could not be made; [reason] is the engine's or provider's redacted words. */
+    /** [reason] is redacted. */
     data class CreateFailed(val reason: String) : ParentGoneResolution()
 }
 
 /**
- * `uploads.parent_gone.resolve` (gkrost/unidrive-cli#1104). Removing the local copies is the client's, through its mass-delete
- * guard; the engine has no verb for it.
+ * Removing the local copies is the client's, through its mass-delete guard; the engine has no verb for it.
  */
 internal class ParentGoneResolver(
     private val impl: HydrationImpl,
@@ -49,7 +48,7 @@ internal class ParentGoneResolver(
         action: ParentGoneAction,
     ): ParentGoneResolution {
         if (!folder.startsWith("/") || folder.trimEnd('/').isEmpty()) return ParentGoneResolution.FolderUnknown
-        // What `daemon.status` reports: the rows whose refusal still holds for their bytes.
+        // As `daemon.status` reports them.
         val rows = impl.stateDb.parentGoneRefusalCounts()[folder] ?: 0
         if (rows == 0) return ParentGoneResolution.NotParentGone
         return when (action) {
@@ -68,7 +67,7 @@ internal class ParentGoneResolver(
             is MkdirResult.Failed -> return ParentGoneResolution.CreateFailed(made.error.message)
         }
         impl.stateDb.forgetParentGoneAcknowledgement(folder)
-        // The folder exists in the cloud again: clear and offer every row refused for it (and for the folders above, which now exist too).
+        // The folder exists again: offer the rows refused for it and for the folders above.
         val levels = folder.split('/').filter { it.isNotEmpty() }
         val rows = impl.stateDb.refusedParentGone((1..levels.size).map { "/" + levels.take(it).joinToString("/") })
         return ParentGoneResolution.Offered(impl.parentBackOffers.offerRows(rows))

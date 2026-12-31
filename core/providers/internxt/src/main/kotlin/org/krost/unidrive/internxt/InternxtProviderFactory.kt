@@ -34,22 +34,18 @@ class InternxtProviderFactory(
             tier = "EU-hosted",
             userRating = 4.3,
             benchmarkGrade = "C",
-            // archive#457: the wizard for a NEW profile prints this ("no account yet?"); a sign-up through it credits the project.
+            // Printed by the wizard for a NEW profile; a sign-up through it credits the project.
             affiliateUrl = "https://internxt.cello.so/wboSPv4MM19",
-            // gkrost/unidrive-cli#413: 4 uploads at once. The official clients run 4 (drive-desktop), 6 (drive-web) and
-            // 10 (internxt/cli); the IV hazards are per file and guarded (retry IV pinning, the resume content
-            // fingerprint). Live check of 2026-11-22: 326 files, SHA-256 identical at 2, 4 and 8, no 429 or
-            // finishUpload 409, resume after kill -9 held, 1.60x the throughput at 4 over 2.
+            // 4 uploads at once, as drive-desktop (drive-web 6, internxt/cli 10); the IV hazards are per file and guarded.
+            // Measured: identical content at 2, 4 and 8, no 429 or finishUpload 409, resume after kill -9 held, 1.6x the
+            // throughput at 4 over 2.
             maxConcurrentTransfers = 4,
-            // gkrost/unidrive-cli#392: a download is three serial round trips (Drive file meta, Bridge file info, the
-            // shard GET) and the upload's IV-pinning hazard above does not apply to it. None of them holds a permit of
-            // the service's budgets: the Drive meta call is paced only (no spacing until a throttle, then 500 ms, 1 s in
-            // a storm) and the Bridge budget is pace-only too. The bench of 2026-11-05 ran 4 at once with no throttle;
-            // the reference client does about 10 small files a second. 8 small ones at once.
+            // A download is three serial round trips and has no IV hazard. None holds a permit of the service's budgets
+            // (pacing only), and 4 at once ran without a throttle; the reference client does about 10 small files a
+            // second. So 8 small ones at once.
             maxConcurrentSmallDownloads = 8,
-            // gkrost/unidrive-cli#392: 4 is the Bridge budget's audited width (InternxtApiService's bridgeBudget,
-            // maxConcurrency 4, the reference client's Bottleneck). So 4 at once; a throttle narrows every download to
-            // maxConcurrentTransfers (also 4) for 60 s, which only cuts the small ones from 8 to 4.
+            // The reference client's Bridge width (bridgeBudget's maxConcurrency). A throttle narrows every download to
+            // maxConcurrentTransfers for 60 s.
             maxConcurrentLargeDownloads = 4,
         )
 
@@ -57,13 +53,9 @@ class InternxtProviderFactory(
         properties: Map<String, String?>,
         tokenPath: Path,
     ): CloudProvider {
-        // Destructive-overwrite guard: opt-in per profile via
-        // `[providers.<name>] keep_overwritten = true`. ProfileResolver
-        // funnels TOML keys through the properties map.
+        // Opt-in per profile: `[providers.<name>] keep_overwritten = true`.
         val keepOverwritten = properties["keep_overwritten"]?.toBooleanStrictOrNull() ?: false
-        // archive#578: the multipart upload policy keys, per profile. A malformed or
-        // out-of-range value is refused loudly — silently falling back to the
-        // default would make a typo'd key change nothing and hide why.
+        // Multipart policy keys: a malformed or out-of-range value is refused, not silently defaulted.
         fun intKey(
             key: String,
             default: Int,
@@ -131,7 +123,7 @@ class InternxtProviderFactory(
         }
     }
 
-    // gkrost/unidrive-cli#797 (P3): the mnemonic file is sealed under the vault key, so the profile starts locked.
+    // The mnemonic file is sealed under the vault key, so the profile starts locked.
     override fun needsCredentialSeal(profileDir: Path): Boolean =
         KeyedCredentialProtector.isSealed(profileDir.resolve("credentials.json"))
 
@@ -149,8 +141,6 @@ class InternxtProviderFactory(
 
         return try {
             val creds = credentialStore(profileDir).load() ?: return CredentialHealth.Missing("Invalid credentials")
-            // UD-010: JWT body decode + exp extraction lifted to JwtExtractor.
-            // UD-308 padding fix is preserved in the shared impl.
             val exp = JwtExtractor.extractExp(creds.jwt)
             if (exp != null && System.currentTimeMillis() / 1000 > exp) {
                 return CredentialHealth.ExpiresIn(0, "JWT expired")

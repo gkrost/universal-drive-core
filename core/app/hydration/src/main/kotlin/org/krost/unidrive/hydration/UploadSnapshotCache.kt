@@ -16,10 +16,9 @@ import org.slf4j.Logger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Everything [UploadSnapshot] is computed from, short of the slow part. [db] is state.db's change stamp (null while a manual
- * batch is open: never "unchanged"), [rules] the ignore rules' generation, [scope] the standing scope, [cloud] what the cloud-only count follows (see below), [slots] a digest of the
- * upload slots (path, when queued, retry time), [inFlight] and [conflicts] the two live counters. Equal inputs mean an
- * equal snapshot, except for the files in the cache that [UploadSnapshotCache.maxAgeMs] covers.
+ * The inputs of [UploadSnapshot] short of the slow part. [db] is state.db's change stamp (null during a manual batch:
+ * never "unchanged"), [cloud] what the cloud-only count follows, [slots] a digest of the upload slots. Equal inputs mean
+ * an equal snapshot, but for the cache files [UploadSnapshotCache.maxAgeMs] covers.
  */
 internal data class UploadInputs(
     val db: StateChangeStamp?,
@@ -34,21 +33,11 @@ internal data class UploadInputs(
 }
 
 /**
- * The upload queue as `daemon.status` serves it (gkrost/unidrive-cli#1080). The reading is O(pending rows), so it is taken when
- * an [UploadInputs] it depends on has changed, not per poll: a poll checks the inputs (a lookup of a few numbers, on the IO
- * dispatcher, because state.db's monitor may be held by a save) and takes the reading again only when they differ. A poll that
- * finds them equal serves the same reading with its stamp moved to now: the reading was verified current, and the stamp is how a
- * front-end tells that from a frozen one (archive#747).
- *
- * The cloud-only count (a COUNT over every alive row, not only the pending ones) is carried over from the previous reading until
- * an enumeration has finished or the cache was evicted or dehydrated ([UploadInputs.cloud]): the issue's own rule, "after an enumeration or an
- * eviction only". A download that hydrates a file shows after [maxAgeMs] at the latest.
- *
- * One input has no change to watch: whether a pending row's file is still in the cache (the engine drops a row whose file is gone).
- * [maxAgeMs] bounds it, the same 30 s the answer "present" is remembered for ([PendingUploads.DEFAULT_VERDICT_TTL_MS]).
- *
- * A status request waits for the very first reading up to the time it is given and for a later one only briefly
- * ([REFRESH_WAIT_MS]), serving the previous reading meanwhile. Null while there has never been a reading: unknown, not "nothing pending".
+ * The upload queue as `daemon.status` serves it. A reading is O(pending rows), so it is taken only when its
+ * [UploadInputs] changed; an unchanged one is served with its stamp moved to now, which is how a front-end tells it from
+ * a frozen one. The cloud-only count is carried over until an enumeration or an eviction or dehydrate. Whether a pending
+ * row's file is still cached has no change to watch, so [maxAgeMs] bounds it, as long as a "present" answer is kept
+ * ([PendingUploads.DEFAULT_VERDICT_TTL_MS]). Null until the first reading: unknown, not "nothing pending".
  */
 internal class UploadSnapshotCache(
     private val scope: CoroutineScope,
@@ -68,19 +57,19 @@ internal class UploadSnapshotCache(
     private val reading = AtomicReference<Reading?>(null)
     private val refresh = AtomicReference<Job?>(null)
 
-    // archive#747: the last "upload health unavailable" WARN and its cause, so the warning repeats at most once per minute per cause.
+    // Limits the unavailable WARN per cause.
     @Volatile private var lastWarnCause: String? = null
 
     @Volatile private var lastWarnAtMs: Long = 0
 
     suspend fun current(waitMs: Long): UploadSnapshot? {
-        // With a previous reading to serve there is little to wait for; without one, wait the full time.
+        // With a previous reading there is little to wait for.
         val wait = if (reading.get() == null) waitMs else minOf(waitMs, REFRESH_WAIT_MS)
         withTimeoutOrNull(wait) { refreshJob().join() }
         return reading.get()?.snapshot
     }
 
-    // Single flight: the running refresh, or a new one on the IO dispatcher.
+    // Single flight, on the IO dispatcher.
     private fun refreshJob(): Job {
         while (true) {
             val running = refresh.get()
@@ -94,7 +83,7 @@ internal class UploadSnapshotCache(
         }
     }
 
-    // Whatever the reading throws (a busy or damaged state.db, a vanished cache) leaves the previous reading in place.
+    // Any failure keeps the previous reading.
     @Suppress("TooGenericExceptionCaught")
     private suspend fun refreshIfChanged() {
         try {
@@ -112,8 +101,7 @@ internal class UploadSnapshotCache(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // archive#747: a permanently busy state.db used to repeat this WARN on every status request;
-            // once per minute per cause is enough to keep it in the log without flooding it.
+            // A permanently busy state.db must not flood the log.
             val message = e.message
             val now = clock()
             if (message != lastWarnCause || now - lastWarnAtMs >= WARN_INTERVAL_MS) {
@@ -125,10 +113,10 @@ internal class UploadSnapshotCache(
     }
 
     companion object {
-        /** archive#658: how long a status request waits for a re-reading when it has a previous reading to serve. */
+        /** Wait for a re-reading when a previous one can be served. */
         const val REFRESH_WAIT_MS: Long = 100
 
-        /** archive#747: the "upload health unavailable" WARN repeats at most this often (per cause). */
+        /** Per cause. */
         const val WARN_INTERVAL_MS: Long = 60_000
     }
 }

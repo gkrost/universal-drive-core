@@ -6,31 +6,20 @@ import org.krost.unidrive.sync.StateDatabase
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * gkrost/unidrive-cli#24: the spelling a client used first for each name, so that a second spelling of the same name is
- * refused instead of silently being the first one.
- *
- * The engine keys every path in NFC (archive#171): `caf` + U+00E9 and `cafe` + U+0301 are one row and one cloud path, and a
- * client that holds both as two files would otherwise have the second one's bytes replace the first one's content in the
- * cloud. Owner decision (2026-10-03): refuse such pairs. This remembers, per name below the root, the spelling of the
- * first mutating verb that named it; a later verb that names it by a different spelling clashes. Names that are plain
- * ASCII cannot have a twin and are not tracked.
- *
- * The record lives in state.db ([StateDbNameSpellingStore]): a daemon restart loads it back, so a pair whose first
- * mutation after the restart is the other member still clashes. A [store] of null is the in-memory guard alone (the
- * test harness; the daemon always passes one).
+ * The spelling a client used first for each name, so that a second spelling is refused: the engine keys paths in NFC,
+ * so two files spelled composed and decomposed would be one cloud path and overwrite each other. Plain ASCII names have
+ * no twin and are not tracked. The record persists in state.db across restarts; a null [store] is in memory only (tests).
  */
 internal class NameSpellings(private val store: NameSpellingStore? = null) {
-    // NFC path (a name and the folders above it, one entry each) -> the spelling record: the raw path as first
-    // named, how many claims hold it right now, and whether a verb has already succeeded with it.
+    // NFC path (the name and each folder above it) to its record.
     private val seen = ConcurrentHashMap<String, Spelling>()
 
-    // gkrost/unidrive-cli#948: the NFC paths of files whose earlier decomposed spelling the NFC arrival in flight may replace
-    // ([NfcSpellingWins]), and the records that swap put aside until its verb commits or fails.
+    // NFC files whose decomposed spelling the NFC arrival in flight may replace ([NfcSpellingWins]).
     private val permits = ConcurrentHashMap.newKeySet<String>()
     private val swapped = ConcurrentHashMap<String, Spelling>()
     private val dropped = ConcurrentHashMap<String, StaleSpelling>()
 
-    // The decomposed names whose NFC upload has not landed yet: the old object goes once it has ([NfcSpellingWins.landed]).
+    // Decomposed names whose NFC upload has not landed; the old object goes once it has.
     private val stale = ConcurrentHashMap<String, StaleSpelling>()
 
     fun takeStale(nfcPath: String): StaleSpelling? = stale.remove(nfcPath)
@@ -46,36 +35,32 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
     }
 
     private class Spelling(val raw: String) {
-        // The claims that hold this record: one per active claim of the same spelling. An increment/decrement
-        // pair per claim; a record with no claims and nothing committed is removed again.
+        // One per active claim; a record with no claims and nothing committed is removed.
         val claims = java.util.concurrent.atomic.AtomicInteger(0)
 
-        // Set when a verb has succeeded with this spelling: the record is then owned by the success, not by
-        // the claim, and outlives every rollback until [forget] lifts it with the name.
+        // A verb succeeded with this spelling: it outlives every rollback until [forget].
         @Volatile
         var committed = false
     }
 
     init {
-        // A record the store persisted was a past verb's success: it is owned by that success, not by any
-        // claim of this run, so a claim's rollback cannot lift it — only [forget] does, with the name.
+        // Persisted records were successes, which no rollback lifts.
         store?.load()?.forEach { (nfc, raw) -> seen[nfc] = Spelling(raw).also { it.committed = true } }
     }
 
-    /** True when [rawPath] names a name or a folder above it by another spelling than the one recorded for it. */
+    /** Whether a name in [rawPath] is spelled other than recorded. */
     fun clashes(rawPath: String): Boolean = walk(rawPath) { nfc, raw -> seen[nfc]?.let { it.raw != raw } ?: pairSpellingDiffers(nfc, raw) }
 
-    // gkrost/unidrive-cli#948: a name no verb has recorded yet, whose cloud listing brought in a twin pair: the survivor's
-    // spelling is the pair's, so the other spelling is a clash without a first verb having named the survivor.
+    // A twin pair the cloud listing brought in: the other spelling of the survivor's clashes.
     private fun pairSpellingDiffers(
         nfc: String,
         raw: String,
     ): Boolean = store?.known(nfc)?.let { it != raw } == true
 
-    /** The spelling recorded for the name [rawPath] ends in (not for a folder above it), or null. */
+    /** The record of the name [rawPath] ends in, not of a folder above. */
     fun leafRecord(rawPath: String): String? = seen[PathNormalizer.nfc(rawPath.trimEnd('/'))]?.raw
 
-    /** The spelling [rawPath] clashed with (a recorded one, or the one of a listed twin pair), or null when it clashes with none. */
+    /** The spelling [rawPath] clashed with, or null. */
     fun siblingOf(rawPath: String): String? {
         var found: String? = null
         walk(rawPath) { nfc, raw ->
@@ -87,16 +72,11 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
     }
 
     /**
-     * Atomically claims the spelling [rawPath] uses for every name in it that could have a twin, before the verb
-     * runs: the first claim inserts the record (the check and the reservation in one step), and a further claim
-     * of the SAME spelling takes a reference on the record that is already there — so two verbs naming one name
-     * by different spellings cannot both pass the guard however their calls interleave (gkrost/unidrive-cli#452).
-     * Answers null when a recorded spelling clashes, with nothing of this call left behind; otherwise the claimed
-     * (NFC prefix, raw prefix) pairs, for [commit] when the verb succeeds and [rollback] when it does not: a
-     * failed verb must not leave its spelling claimed, or the other spelling stays refused for nothing — but its
-     * rollback lifts a record only when it was its last reference and no success owns it (#517 review), so a
-     * shared or committed reservation survives it. The claim is the memory half only — the store is written on
-     * success, by [commit].
+     * Claims the spellings of [rawPath] before the verb runs. Check and reservation are one step, and a claim of the
+     * same spelling adds a reference, so two spellings cannot both pass however calls interleave. Null: a recorded
+     * spelling clashes and nothing is left. Otherwise the (NFC, raw) prefixes for [commit] on success or [rollback] on
+     * failure; a rollback removes a record only as its last reference with no success behind it. Only [commit] writes
+     * the store.
      */
     fun claim(rawPath: String): List<Pair<String, String>>? {
         val claimed = ArrayList<Pair<String, String>>()
@@ -112,7 +92,7 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
                         } else {
                             val fresh = Spelling(raw)
                             if (seen.putIfAbsent(nfc, fresh) != null) {
-                                raced = true // another thread claimed this name first: judge against its record
+                                raced = true // claimed first by another thread: judge against its record
                             } else {
                                 fresh.claims.incrementAndGet()
                                 claimed += nfc to raw
@@ -120,10 +100,10 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
                         }
                     else ->
                         if (known.raw != raw) {
-                            // The permitted NFC arrival takes the record over for the length of its verb.
+                            // The permitted NFC arrival takes the record over for its verb.
                             if (raw == nfc && nfc in permits) {
-                                // The row drops its decomposed cloud name now, before the verb's upload starts, atomically: a row that
-                                // changed underneath is not adopted. A failed verb gives the name back ([rollback]).
+                                // The row drops its decomposed cloud name before the upload starts, atomically: a row changed
+                                // underneath is not adopted. A failed verb gives the name back ([rollback]).
                                 val adoption = store?.adoptNfc(nfc) ?: Adoption.NothingToDrop
                                 val fresh = Spelling(raw)
                                 if (adoption is Adoption.Changed) {
@@ -155,7 +135,7 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
         return claimed
     }
 
-    /** Persists a succeeded verb's claim: the record is marked owned by the success and the store is written. */
+    /** The records of a succeeded verb are owned by the success and written to the store. */
     fun commit(claim: List<Pair<String, String>>) {
         val replaced = claim.filter { (nfc, _) -> swapped.remove(nfc) != null }
         for ((nfc, _) in replaced) dropped.remove(nfc)?.let { stale[nfc] = it }
@@ -173,9 +153,8 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
     }
 
     /**
-     * Takes a failed verb's claim back: the record's reference count drops, and the record itself is removed
-     * only when this was its last reference and no verb has succeeded with it — another claimant's live claim,
-     * or a committed success, keeps the reservation that this rollback must not take away (#517 review).
+     * Takes a failed verb's claim back. A record goes only as its last reference with no success: another claim or a
+     * commit keeps it.
      */
     fun rollback(claim: List<Pair<String, String>>) {
         for ((nfc, raw) in claim) {
@@ -191,17 +170,15 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
         }
     }
 
-    /** The name at [rawPath] and everything below it is gone (or has moved away): its spellings are free again. */
+    /** The name and everything below is gone or moved: its spellings are free. */
     fun forget(rawPath: String) {
         val nfc = PathNormalizer.nfc(rawPath.trimEnd('/'))
         if (nfc.isEmpty()) return
-        // The in-memory record mirrors the store (loaded whole at start, every new spelling written), so the store is asked only when
-        // something was dropped here: an unlink, rmdir or rename of an ASCII name must not cost a database write.
+        // The store mirrors memory, so it is asked only when something was dropped: an ASCII name costs no write.
         if (seen.keys.removeIf { it == nfc || it.startsWith("$nfc/") }) store?.forgetUnder(nfc)
     }
 
-    // Calls [visit] with (NFC prefix, raw prefix) for every prefix of the path whose last name is not plain ASCII;
-    // stops at, and answers, the first visit that says true.
+    // [visit] gets (NFC, raw) for every prefix whose last name is not ASCII; stops at the first true.
     private inline fun walk(
         rawPath: String,
         visit: (nfcPrefix: String, rawPrefix: String) -> Boolean,
@@ -223,58 +200,55 @@ internal class NameSpellings(private val store: NameSpellingStore? = null) {
     }
 }
 
-/** The persisted half of [NameSpellings]: what a daemon run records and the next one loads back. */
+/** The persisted half of [NameSpellings]. */
 interface NameSpellingStore {
     /**
-     * Every recorded spelling, as [NameSpellings] loads them at start. A store drops the records of names that no longer exist
-     * first: a name removed by other means than the IPC verbs (deleted in the cloud, reaped by a sync) must not refuse its
-     * other spelling for ever, as a restart used to clear it.
+     * Every recorded spelling. A store first drops names that no longer exist: one deleted in the cloud or reaped must
+     * not refuse its other spelling for ever.
      */
     fun load(): Map<String, String>
 
-    /** gkrost/unidrive-cli#948: the row at [nfcPath] is written by the NFC spelling now: it stops addressing its cloud item by a decomposed name. */
+    /** The row at [nfcPath] stops addressing its cloud item by a decomposed name. */
     fun adoptNfc(nfcPath: String): Adoption = Adoption.NothingToDrop
 
-    /** Gives back what [adoptNfc] dropped, when the NFC verb that adopted failed and the row is still the one it dropped it from. */
+    /** Gives back what [adoptNfc] dropped, when the adopting verb failed. */
     fun restoreSpelling(
         nfcPath: String,
         stale: StaleSpelling,
     ) {}
 
     /**
-     * gkrost/unidrive-cli#948: the spelling of the name at [nfcPath] that the state already holds although no verb recorded
-     * it: the item spelled in NFC that holds the name of a twin pair the cloud listing brought in (its decomposed twin sits
-     * under a decorated name). Null for every other name: a cloud name that is decomposed and has no twin takes either
-     * spelling, as decided on #24 (2026-11-02).
+     * The spelling the state holds although no verb recorded it: the NFC item of a listed twin pair. Null otherwise; a
+     * decomposed cloud name without a twin takes either spelling.
      */
     fun known(nfcPath: String): String? = null
 
-    /** The first spelling [rawPath] of the name whose NFC form is [nfcPath]; the first one wins. */
+    /** The first one wins. */
     fun record(
         nfcPath: String,
         rawPath: String,
     )
 
-    /** The name at [nfcPath] and everything below it is gone: its spellings are free again. */
+    /** Frees the name and everything below. */
     fun forgetUnder(nfcPath: String)
 }
 
-/** The decomposed name a row addressed its cloud item by, and the id the item had. */
+/** The decomposed name a row addressed its cloud item by, and the item's id. */
 data class StaleSpelling(val remotePath: String, val remoteId: String)
 
-/** What [NameSpellingStore.adoptNfc] did to the row at the NFC path. */
+/** What [NameSpellingStore.adoptNfc] did. */
 sealed class Adoption {
-    /** The row has no decomposed name to drop. */
+    /** No decomposed name to drop. */
     data object NothingToDrop : Adoption()
 
-    /** The row changed underneath (an upload in flight, an edit noted): nothing was dropped, the NFC arrival is not settled. */
+    /** The row changed underneath (upload in flight, edit noted): nothing was dropped. */
     data object Changed : Adoption()
 
-    /** The decomposed name is gone from the row; [stale] is what it was. */
+    /** [stale] is what the row had. */
     data class Dropped(val stale: StaleSpelling) : Adoption()
 }
 
-/** [NameSpellingStore] on the profile's state.db (the `name_spellings` table, gkrost/unidrive-cli#24). */
+/** On the profile's state.db (the `name_spellings` table). */
 class StateDbNameSpellingStore(private val db: StateDatabase) : NameSpellingStore {
     override fun load(): Map<String, String> {
         db.pruneNameSpellings()
@@ -284,7 +258,7 @@ class StateDbNameSpellingStore(private val db: StateDatabase) : NameSpellingStor
     override fun known(nfcPath: String): String? {
         val row = db.getEntry(nfcPath) ?: return null
         if (row.remotePath != null && row.remotePath != nfcPath) return null
-        // The twin sits in the folder of the name, under its decorated name: the folder's rows, not the table, are looked at.
+        // The twin sits under its decorated name, so the folder's rows are searched.
         val name = nfcPath.substringAfterLast('/')
         val twinned =
             db.listDirectChildren(nfcPath.substringBeforeLast('/', "")).any { twin ->
@@ -295,8 +269,7 @@ class StateDbNameSpellingStore(private val db: StateDatabase) : NameSpellingStor
         return nfcPath.takeIf { twinned }
     }
 
-    // One transaction: the row is read and written under the writer's monitor, so an upload that completes meanwhile is
-    // either before it (the row shows it, and the adoption backs off or finds the new state) or after it.
+    // One transaction, so a concurrent upload completion is wholly before or after.
     override fun adoptNfc(nfcPath: String): Adoption =
         db.batch {
             val row = db.getEntry(nfcPath)

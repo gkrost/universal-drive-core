@@ -11,90 +11,74 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 
 /**
- * gkrost/unidrive-cli#202: the content id (`remote_content_id`, gkrost/unidrive-cli#164) of the rows written before the column, filled
- * once per profile from one listing of each folder that holds such rows.
+ * Fills `remote_content_id` for rows written before the column, once per profile, from one listing per folder. The
+ * merge records it only for delivered items and Internxt's poll delivers only changes, so old rows would never get one,
+ * and a client could not tell their renames from new bytes.
  *
- * The merge records an item's content id when the item is delivered, and Internxt's incremental poll delivers only the items that
- * change. A row from before the column therefore named no bytes until its item changed, and a client that tells a rename from new
- * bytes by `content_id` (gkrost/unidrive-cli#171) could not do so for any file the profile held before the upgrade.
- *
- *  - **Which rows.** Alive files with a remote id and no content id, except a row whose cache copy may hold an edit the cloud has
- *    not seen (an upload queued or in flight, a pending first upload, a noted edit base, a copy newer than the watermark): its
- *    bytes are no cloud version. The folders of the trash namespace and of the views are skipped: no provider folder stands there.
- *  - **What is written.** A row takes the [CloudItem.contentId] of its own item (the same remote id) only when the listing shows
- *    the version the row records, by the rule the merge keeps a row's content id by: the same hash, version and size, or, for a row
- *    with neither hash nor version, the same size and modified time. Another version is left to the refresh, which delivers it and
- *    judges the row as for any change. The write is one compare-and-set of that column ([StateDatabase.fillContentId]): it applies
- *    only while the row is still the version the pass compared, and it changes nothing else (hydration, the cache copy, the
- *    baseline, the marks).
- *  - **The client.** A row that only learns its content id is no news for the merge ([org.krost.unidrive.engine.RemoteGather]),
- *    so the pass announces each folder in which it filled a row ([Mount.folderFilled]): a client lists that folder again, and learns
- *    the id of each file it holds unchanged. The folder, not each file: a client turns more paths than it batches into a walk of
- *    every folder.
- *  - **Cost.** Nothing at all for a provider that names no content ([reportsContentIds] false). Otherwise one listing per folder
- *    that holds such rows, one folder at a time, once per profile: the cursor ([AFTER_KEY]) names the last folder done and
- *    commits with that folder's rows, so a pass that a stop or a failure interrupts resumes after it, and a folder is never listed
- *    again once it is done, whatever its listing showed. A pass that reaches the end writes [DONE] under [STATE_KEY], and later
- *    passes read that one key and stop.
- *  - **When.** Only once an enumeration has completed (`delta_cursor` set): a first scan records the ids itself.
- *  - **Failure.** A folder the provider reports as not found is passed over (the refresh moves or reaps its rows). Any other
- *    failure stops the pass at that folder, for the next pass. It counts as a strike against the folder only while the provider is
- *    otherwise reachable and the credentials stand; after [MAX_STRIKES] strikes the folder is passed over, so a folder whose listing
- *    always fails costs that many listings and then holds back no folder after it.
+ *  - **Which rows.** Alive files with a remote id and no content id, unless the cache copy may hold an unsynced edit.
+ *    Trash and view folders are skipped.
+ *  - **What is written.** The item's [CloudItem.contentId], only when the listing shows the version the row records
+ *    ([isRowsVersion]); a compare-and-set of that column alone ([StateDatabase.fillContentId]).
+ *  - **The client.** The merge does not report such a row, so each folder filled is announced ([Mount.folderFilled]);
+ *    the folder, not each file, since a client turns too many paths into a walk of everything.
+ *  - **Resume.** The cursor ([AFTER_KEY]) commits with each folder's rows; [DONE] under [STATE_KEY] ends it for good.
+ *    Only after an enumeration has completed (a first scan records ids itself).
+ *  - **Failure.** A not-found folder is passed over. Another failure stops the pass there; it is a strike only while
+ *    the provider is reachable and the credentials stand, and after [MAX_STRIKES] the folder is passed over.
  */
 internal class ContentIdBackfill(
     private val db: StateDatabase,
-    // CloudProvider.reportsContentIds: false, and a pass reads one flag and does nothing else.
+    // CloudProvider.reportsContentIds; false makes a pass do nothing.
     private val reportsContentIds: Boolean,
     private val mount: Mount,
     private val log: Logger,
     private val pageFolders: Int = PAGE_FOLDERS,
 ) {
-    /** What a pass asks of the mount it runs in ([MountEngine]). */
+    /** What a pass asks of [MountEngine]. */
     interface Mount {
-        /** The trash namespace and the views: no provider folder stands behind such a path. */
+        /** Trash and views: no provider folder behind them. */
         fun isReadOnlyPath(path: String): Boolean
 
-        /** `RemoteEnumeration.ReapGuards.holdsUnsyncedEdit`: the cache copy of [row] may hold bytes the cloud has not seen. */
+        /** `RemoteEnumeration.ReapGuards.holdsUnsyncedEdit`. */
         fun holdsUnsyncedEdit(row: SyncEntry): Boolean
 
-        /** The path the cloud knows the folder [path] by (`MountEngine.remotePathOf`). */
+        /** `MountEngine.remotePathOf`. */
         fun remotePathOf(
             path: String,
             row: SyncEntry?,
         ): String
 
-        /** The provider's listing of the remote folder [remotePath], run with the mount's credential watch. */
+        /** With the mount's credential watch. */
         suspend fun listRemote(remotePath: String): List<CloudItem>
 
-        /** False while the enumeration's last attempt failed: a listing that fails then says nothing about its folder. */
+        /** False while the last enumeration attempt failed: a failing listing then says nothing about its folder. */
         fun providerReachable(): Boolean
 
-        /** Runs before each folder: the daemon's pause holds the pass as it holds the enumeration. */
+        /** The daemon's pause holds the pass. */
         suspend fun beforeFolder()
 
-        /** Rows of [folder] (the engine path, "" for the root) learned their content id. */
+        /** [folder] is an engine path, "" for the root. */
         fun folderFilled(folder: String)
     }
 
     /** What one [pass] did. */
     sealed class Outcome {
-        /** The provider names no content: nothing was read from it. */
+        /** The provider names no content. */
         data object NotNeeded : Outcome()
 
         /** An earlier pass reached the end. */
         data object AlreadyDone : Outcome()
 
-        /** No enumeration has completed yet; a later pass looks again. */
+        /** A later pass looks again. */
         data object AwaitingFirstScan : Outcome()
 
-        /** This pass reached the end: [folders] listed, [filled] rows named. */
+        /** Reached the end. */
         data class Finished(
             val folders: Int,
             val filled: Int,
         ) : Outcome()
 
-        /** A listing of [folder] failed; the next pass starts there. */
+        /** The next pass starts at [folder]. */
         data class Stopped(
             val folder: String,
         ) : Outcome()
@@ -110,7 +94,7 @@ internal class ContentIdBackfill(
         data object Failed : FolderResult()
     }
 
-    /** One pass from the cursor on, until the end or the first folder whose listing fails. */
+    /** From the cursor to the end or the first folder whose listing fails. */
     suspend fun pass(): Outcome {
         if (!reportsContentIds) return Outcome.NotNeeded
         if (db.getSyncState(STATE_KEY) == DONE) return Outcome.AlreadyDone
@@ -138,7 +122,7 @@ internal class ContentIdBackfill(
         return Outcome.Finished(listed, filled)
     }
 
-    // One folder, as the query names it (with its trailing '/'). Its cursor commits with its rows.
+    // [dir] has its trailing '/'. Its cursor commits with its rows.
     @Suppress("TooGenericExceptionCaught") // only a not-found answer passes the folder over; every other failure stops the pass
     private suspend fun folder(dir: String): FolderResult {
         val folder = dir.removeSuffix("/")
@@ -177,7 +161,7 @@ internal class ContentIdBackfill(
         return FolderResult.PassedOver
     }
 
-    // The cursor moves past [dir]; a strike recorded against it goes with it.
+    // A strike against [dir] goes with the cursor.
     private fun advance(dir: String) {
         db.setSyncState(AFTER_KEY, dir)
         if (!db.getSyncState(STRIKES_KEY).isNullOrEmpty()) db.setSyncState(STRIKES_KEY, "")
@@ -206,33 +190,32 @@ internal class ContentIdBackfill(
     }
 
     companion object {
-        /** `done` once a pass reached the end; absent before. */
+        /** `done` once a pass reached the end. */
         const val STATE_KEY: String = "content_id_backfill"
         const val DONE: String = "done"
 
         /** The last folder done, as [StateDatabase.foldersWithoutContentIds] names it. */
         const val AFTER_KEY: String = "content_id_backfill_after"
 
-        /** `<strikes> <folder>`: how often the listing of the folder after the cursor failed. */
+        /** `<strikes> <folder>`. */
         const val STRIKES_KEY: String = "content_id_backfill_strikes"
 
-        /** Failed listings of one folder, with the provider otherwise reachable, before it is passed over. */
+        /** Failed listings of one folder before it is passed over. */
         const val MAX_STRIKES: Int = 3
 
         /** Folders read from state.db at a time. */
         const val PAGE_FOLDERS: Int = 100
 
-        /** How long after the daemon starts the first pass runs: the start's own catch-up poll and listings come first. */
+        /** The daemon's own catch-up poll and listings come first. */
         const val START_DELAY_MS: Long = 60_000L
 
-        /** How long after a pass that stopped, or found no completed enumeration, the next one runs. */
+        /** Delay after a stopped pass or a missing first scan. */
         const val RETRY_MS: Long = 10 * 60_000L
 
 
         /**
-         * Whether [item] is the version [row] records, by the merge's rule for keeping a row's content id
-         * (`RemoteGather.mergedContentId`): the same item and size, and the same hash and version; a row with neither (no token
-         * to compare) by its size and modified time.
+         * The merge's rule for keeping a content id (`RemoteGather.mergedContentId`): same item, size, hash and version;
+         * without a token, size and modified time.
          */
         fun isRowsVersion(
             row: SyncEntry,

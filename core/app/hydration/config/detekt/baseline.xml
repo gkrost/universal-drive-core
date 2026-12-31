@@ -11,7 +11,6 @@
     <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$private fun validPath(path: String): Boolean</ID>
     <ID>CommentOverPrivateFunction:DeleteSweepProgress.kt$DeleteSweepProgress$private fun live(now: Long): Sweep?</ID>
     <ID>CommentOverPrivateFunction:HistoryRetryRounds.kt$HistoryRetryRounds$private fun admit( path: String, cachePath: java.nio.file.Path, ): String?</ID>
-    <ID>CommentOverPrivateFunction:HydrationEventWire.kt$private fun failedEventLine(e: HydrationEvent.Failed): String</ID>
     <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$@Suppress("TooGenericExceptionCaught") // whatever stops one, its record stays and the next start tries again private suspend fun settleReplaces(): List&lt;ReplaceIntent&gt;</ID>
     <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$@Suppress("TooGenericExceptionCaught") // whatever the probe or the delete meets, the upload that ended stays ended private suspend fun settleStaleSpelling( path: String, landedId: String?, )</ID>
     <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun cacheCopy(pass: CachePaths.Pass, path: String): Path?</ID>
@@ -34,7 +33,6 @@
     <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun replaceOver( oldNorm: String, newNorm: String, sourceEntry: org.krost.unidrive.sync.model.SyncEntry, destEntry: org.krost.unidrive.sync.model.SyncEntry, ): RenameResult</ID>
     <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun runTrackedTransferAttempt( path: String, cachePath: Path, baseEtag: String?, progress: (Long, Long) -&gt; Unit, tx: TransferHandle?, onPermitAcquired: () -&gt; Unit, transfer: PauseGate.Transfer, ): UploadOutcome</ID>
     <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun runWatchedTransferAttempt( path: String, cachePath: Path, baseEtag: String?, onProgress: (Long, Long) -&gt; Unit, tx: TransferHandle?, onPermitAcquired: () -&gt; Unit, ): UploadOutcome</ID>
-    <ID>CommentOverPrivateFunction:HydrationIpcHandler.kt$private fun serialiseViewPage(r: ViewPageResult.Ok): String</ID>
     <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private fun failUpload( e: Exception, path: String, size: Long, startedNanos: Long, prevHash: String?, tally: FileEventTally, ): Nothing</ID>
     <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private suspend fun adoptedOrFailed( e: RemoteConflictException, create: Boolean, path: String, cachePath: Path, size: Long, startedNanos: Long, prevHash: String?, tally: FileEventTally, ): CloudItem</ID>
     <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private suspend fun settleKeptBoth( path: String, cachePath: Path, remotePath: String, copy: CloudItem, sent: Pair&lt;Long, Long&gt;?, prevHash: String?, ): UploadOutcome</ID>
@@ -44,11 +42,6 @@
     <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private suspend fun confirmedDownloadSize( path: String, entry: SyncEntry, fetched: Fetched, ): Long</ID>
     <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private suspend fun downloadByIdOrLiveItem( path: String, entry: SyncEntry, item: CloudItem, staged: Path, tally: FileEventTally, ): Fetched</ID>
     <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private suspend fun unchangedCloudVersionOrNull( entry: SyncEntry, remotePath: String, cachePath: Path, size: Long, ): CloudItem?</ID>
-    <ID>CommentOverPrivateProperty:HistoryRetryRounds.kt$HistoryRetryRounds$/** * Paths whose history.retry submission is dispatched but has not registered its slot yet. Between the * admission and the launched coroutine's first dispatch the slot map does not show the path yet; this * marker keeps a second retry's admission from passing in that gap. Removed when the submission has been * queued (its slot exists) or ended. */ private val retrySubmissions = ConcurrentHashMap&lt;String, Unit&gt;()</ID>
-    <ID>CommentOverPrivateProperty:HydrationImpl.kt$HydrationImpl$/** * #86: the rows awaiting upload sorted by [PendingUploads.split] — the one definition behind `uploads.pending`, * the `auth.logout` gate and the drop of dead rows. A row is gone when neither the cache nor the profile's local root * holds its file; that is only judged while the cache folder itself exists, so a cache that moved or was wiped never * reads as "every file is gone" ([PendingUploads.localCopyCheck]). */ private val localCopyVerdicts = PendingUploads.LocalCopyVerdicts() // kept across snapshots: the queue is long and mostly unchanged</ID>
-    <ID>CommentOverPrivateProperty:HydrationImpl.kt$HydrationImpl.Companion$/** gkrost/unidrive-cli#1211: the provider statuses a mount folder create retries (see [isTransientFolderCreateFailure]). */ private val RETRYABLE_FOLDER_CREATE_STATUSES = setOf(500, 502, 503, 504)</ID>
-    <ID>CommentOverPrivateProperty:HydrationStats.kt$HydrationStats$/** The accesses since the last flush: path to the newest epoch ms seen (a merge keeps the newer). */ private val pending = ConcurrentHashMap&lt;String, Long&gt;()</ID>
-    <ID>ComplexCondition:HydrationIpcHandler.kt$HydrationIpcHandler$emptyInside || segment == "." || segment == ".." || segment.length &gt; MAX_SEGMENT_UTF16_UNITS || segment.any { it &lt; ' ' }</ID>
     <ID>CyclomaticComplexMethod:HydrationImpl.kt$HydrationImpl$suspend fun replayPendingUploads(): Int</ID>
     <ID>CyclomaticComplexMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, line: String, ): String</ID>
     <ID>LongMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, line: String, ): String</ID>
@@ -64,7 +57,6 @@
     <ID>TooManyFunctions:HydrationImpl.kt$HydrationImpl : Hydration</ID>
     <ID>TooManyFunctions:HydrationIpcHandler.kt$HydrationIpcHandler</ID>
     <ID>TooManyFunctions:MountEngine.kt$MountEngine : EnumerationEntryPoint</ID>
-    <ID>UnusedPrivateMember:MountOperationsParityTest.kt$MountOperationsParityTest$private suspend fun syncDown( e: SyncEngine, path: String, )</ID>
     <ID>UseCheckOrError:HydrationImpl.kt$HydrationImpl$throw IllegalStateException( "incomplete hydration for $path: cached $bytes of ${current.remoteSize} bytes", )</ID>
     <ID>UseCheckOrError:HydrationImplTest.kt$MinimalFakeProvider$throw IllegalStateException("injected upload failure")</ID>
     <ID>UseCheckOrError:MountEngine.kt$MountEngine$throw IllegalStateException( "uploadFromCache: row for $path vanished while the upload was queued; refusing to recreate it", )</ID>

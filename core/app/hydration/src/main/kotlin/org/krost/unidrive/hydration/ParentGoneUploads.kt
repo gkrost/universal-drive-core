@@ -11,8 +11,7 @@ data class ParentGoneFolder(
 )
 
 /**
- * gkrost/unidrive-cli#1104: the uploads whose cloud folder is gone, as one state. [count] is every such row, [folders] the
- * [PARENT_GONE_FOLDERS_CAP] folders with the most of them (ties by path); a client words "N files whose cloud folders were deleted".
+ * The uploads whose cloud folder is gone: [count] every such row, [folders] the [PARENT_GONE_FOLDERS_CAP] with most.
  */
 data class ParentGoneUploads(
     val count: Int = 0,
@@ -23,7 +22,7 @@ const val PARENT_GONE_FOLDERS_CAP = 10
 
 /** Taken with the upload snapshot (one aggregate query), never per status request. [skips] names the paths the mount keeps local: not in the queue, so not counted. */
 internal fun StateDatabase.parentGoneUploads(cap: Int = PARENT_GONE_FOLDERS_CAP, skips: (String) -> Boolean = { false }): ParentGoneUploads {
-    val acknowledged = acknowledgedParentGone() // the folders the user chose to keep local (#1104)
+    val acknowledged = acknowledgedParentGone() // the folders the user chose to keep local
     val counts = parentGoneRefusalCounts(skips).filterKeys { it !in acknowledged }
     val top = counts.map { ParentGoneFolder(it.key, it.value) }.sortedWith(compareBy({ -it.count }, { it.path })).take(cap)
     return ParentGoneUploads(counts.values.sum(), top)

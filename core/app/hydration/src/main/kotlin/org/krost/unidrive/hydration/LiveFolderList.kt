@@ -19,76 +19,56 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Browse while the first scan runs (gkrost/unidrive-cli#27): the rows of a folder that state.db does not know yet,
- * asked from the provider (one `listChildren`, paged by the provider) and saved the way the scan saves them.
+ * Browse while the first scan runs: the rows of a folder state.db does not know yet, listed from the provider and saved
+ * the way the scan saves them. A first enumeration writes its rows only at its end, hours on a big drive.
  *
- * `hydration.list` answers from state.db, and a profile's first enumeration writes its rows in one batch at the end
- * of a scan that takes hours on a big drive. Until then a folder shows nothing, or what an earlier, narrower scan left.
- * [rowsOrNull] fills the gap for the folder that is opened:
- *
- *  - **When.** Only while no enumeration has completed (`delta_cursor` empty) and the folder holds no row that came
- *    from the cloud. Both: a scope change empties the cursor on a populated database, and a pending upload is a row
- *    too, so counting rows would let one local file hide its cloud siblings. A folder state.db knows keeps answering
- *    from state.db, and once the first scan has completed nothing here applies (an empty folder is empty).
- *  - **Which folder.** The root, or a folder whose own row came from the cloud: its parent chain has been seen
- *    remotely, either by the scan or by a live listing of the parent. A folder outside the scope, in the trash
- *    namespace or in a view is not asked for.
- *  - **What is saved.** The scan's own merge (`RemoteGather.updateRemoteEntries`, the arguments the enumeration passes)
- *    in a state.db transaction, on the items the scan would admit: tracked by the scope, with a path the gather accepts,
- *    neither deleted nor in the provider's trash, and a name the folder holds once. A twin is left to the scan, which
- *    places both under their decorated names. The merge leaves a pending upload's row alone, so the file a client
- *    wrote stays its own and its cloud namesake meets the upload's collision handling.
- *  - **The race with the scan.** The rows are final-looking remote rows, written with the time of the write. The scan
- *    merges the same items later (an item it re-delivers unchanged changes nothing), and its sweep keeps a row written
- *    after its listing began (`RemoteGather.detectMissingAfterFullSync`), so nothing this saves is reaped by it. A
- *    row of an item deleted in the cloud since is judged by the next full listing, as any write that lands mid-scan.
- *  - **Cost.** One listing at a time per folder (a second caller finds the rows the first saved), at most
- *    [maxConcurrent] listings at once, and a folder the cloud holds empty is not asked again for [emptyTtlMs].
- *  - **Failure.** A failed listing throws and fails the `hydration.list` (the platform asks again): an empty answer
- *    would pass for the folder's content. A folder the provider reports as not found answers from state.db instead.
+ *  - **When.** Only while no enumeration has completed (`delta_cursor` empty) and the folder holds no row from the
+ *    cloud. Both: a scope change empties the cursor on a populated database, and a pending upload is a row too.
+ *  - **Which folder.** The root, or a folder whose own row came from the cloud; not outside the scope, in the trash or
+ *    in a view.
+ *  - **What is saved.** The scan's own merge on the items the scan would admit; a twin is left to the scan, and a
+ *    pending upload's row is left alone.
+ *  - **Race with the scan.** The scan's sweep keeps a row written after its listing began
+ *    (`RemoteGather.detectMissingAfterFullSync`), so nothing saved here is reaped by it.
+ *  - **Cost.** One listing per folder, [maxConcurrent] at once; an empty folder is not asked again for [emptyTtlMs].
+ *  - **Failure.** A failed listing fails the `hydration.list`: an empty answer would pass for the folder's content. A
+ *    folder gone in the cloud answers from state.db.
  */
 internal class LiveFolderList(
     private val db: StateDatabase,
     private val gather: RemoteGather,
     private val guard: RemoteOperationGuard,
-    // The path the cloud knows the folder by: its row's remote path, or the nearest folder above's, else the path itself.
+    // The row's remote path, else the nearest folder above's, else the path itself.
     private val remotePathOf: (path: String, row: SyncEntry?) -> String,
-    // The provider's listing of a remote folder, run with the mount's credential watch.
+    // Runs with the mount's credential watch.
     private val listRemote: suspend (remotePath: String) -> List<CloudItem>,
     private val log: Logger,
     private val maxConcurrent: Int = MAX_CONCURRENT,
     private val emptyTtlMs: Long = EMPTY_TTL_MS,
-    // gkrost/unidrive-cli#739: the clock at its full resolution, the one a row's lastSynced is taken from.
+    // Full resolution, like a row's lastSynced.
     private val now: () -> Instant = Instant::now,
 ) {
     private fun nowMs(): Long = now().toEpochMilli()
 
-    // One listing per folder at a time: a stripe of locks, so the set of folders needs no clean-up.
+    // Striped, so the set of folders needs no clean-up.
     private val folderLocks = Array(LOCK_STRIPES) { Mutex() }
     private val permits = Semaphore(maxConcurrent)
 
     // When a folder was last found empty in the cloud (epoch ms).
     private val foundEmpty = ConcurrentHashMap<String, Long>()
 
-    // When this daemon last listed a folder from the cloud, empty or not (epoch ms; gkrost/unidrive-cli#445).
+    // When this daemon last listed a folder from the cloud (epoch ms).
     private val listedAt = ConcurrentHashMap<String, Long>()
 
-    /** When this daemon last listed [folder] (an NFC engine path, "" the root) from the cloud in full, or null. */
+    /** [folder] is an NFC engine path, "" the root. */
     fun listedAtMs(folder: String): Long? = listedAt[folder]
 
     /**
-     * gkrost/unidrive-cli#445: whether the rows state.db holds for [folder] (the engine path, "" the root) are the whole
-     * folder (`hydration.list` `complete`), given the enumeration [status] the caller asked for. A folder is covered when
-     *  - a full enumeration has completed since the last cursor reset (the delta cursor is set), its last gather did not end
-     *    incomplete and no recovery listing runs: the polls since keep state.db current. `listedAtMs` is when the last
-     *    enumeration succeeded (null when this process does not know), or
-     *  - this daemon listed the folder live from the provider ([rowsOrNull]): `listedAtMs` is that listing.
-     * Anything else is not covered (`complete` false, `listedAtMs` null): a folder that an earlier, interrupted scan
-     * filled in part answers from state.db but may lack items.
+     * Whether the rows of [folder] are the whole folder (`hydration.list` `complete`): a full enumeration has completed
+     * since the last cursor reset, not incompletely, with no recovery listing running; or this daemon listed the folder
+     * live. A folder an interrupted scan filled in part is not covered.
      *
-     * Asking is the act of answering a client's list, so a folder answered whole is noted as whole now
-     * (gkrost/unidrive-cli#717): [lastWholeListing] is when a client could last read the folder whole, and the rmdir
-     * window guard refuses rows a delta indexed after it.
+     * Asking answers a client's list, so a covered folder is noted as whole now ([lastWholeListing]).
      */
     fun coverage(
         folder: String,
@@ -101,9 +81,7 @@ internal class LiveFolderList(
         return listedAtMs(path)?.let { noted(path, ListingCoverage(true, it)) } ?: ListingCoverage(false, null)
     }
 
-    // gkrost/unidrive-cli#717: when this daemon last answered hydration.list with `complete` for a folder. gkrost/unidrive-cli#739:
-    // at the clock's full resolution, not in whole milliseconds: a row written in the listing's millisecond but before it
-    // read as indexed after a stamp cut down to that millisecond.
+    // At full resolution: a stamp cut to milliseconds would count a row written just before it as indexed after it.
     private val listedToClient = ConcurrentHashMap<String, Instant>()
 
     private fun noted(
@@ -116,11 +94,8 @@ internal class LiveFolderList(
     }
 
     /**
-     * gkrost/unidrive-cli#717: when this daemon last had [folder] (the engine path, "" the root) whole and a client
-     * could read it so — the later of the folder's live listing ([listedAtMs]) and the last `complete` answer of
-     * [coverage] — or null when neither happened. The folder delete's window guard refuses rows a delta indexed
-     * after it: a child the client's comparison of the folder's cloud contents with the engine's listing cannot
-     * have seen.
+     * When a client could last read [folder] whole (live listing or `complete` answer), or null. The folder delete's
+     * window guard refuses rows indexed after it: the client's comparison cannot have seen them.
      */
     fun lastWholeListing(folder: String): Instant? {
         val live = listedAt[folder]?.let(Instant::ofEpochMilli)
@@ -129,8 +104,7 @@ internal class LiveFolderList(
     }
 
     /**
-     * The rows of [folder] after a live listing, or null when the folder is answered from state.db as it always was.
-     * [folder] is the engine path without the trailing slash ("" is the root).
+     * Null when the folder is answered from state.db. [folder] has no trailing slash ("" is the root).
      */
     suspend fun rowsOrNull(folder: String): List<SyncEntry>? {
         val path = PathNormalizer.nfc(folder)
@@ -139,17 +113,15 @@ internal class LiveFolderList(
         val folderRow = if (path.isEmpty()) null else db.getEntry(path)?.takeIf { it.isFolder && it.remoteId != null } ?: return null
         if (knowsCloudRows(path) || recentlyEmpty(path)) return null
         return folderLocks[Math.floorMod(path.hashCode(), LOCK_STRIPES)].withLock {
-            // A caller that waited here finds the rows of the one that listed.
+            // A caller that waited finds the rows the first one saved.
             if (knowsCloudRows(path) || recentlyEmpty(path)) return@withLock null
             permits.withPermit { list(path, folderRow) }
         }
     }
 
     /**
-     * gkrost/universal-drive-core#1385 proposal 2: [child], a live item of the listing [siblings] that holds no row, gets its row as
-     * the scan would write it (the scan's merge on the items it would admit, a pending upload's row left alone). False when the
-     * scan would not admit it here (out of scope, an unaccepted path, a twin of its name: a sibling of the same NFC name, or of
-     * the same name but for case where the profile folds case) or the merge wrote nothing: the scan places it then.
+     * Gives the live item [child] of the listing [siblings] its row as the scan would. False when the scan would not
+     * admit it (scope, path, a twin by NFC or by case where the profile folds case) or nothing was written.
      */
     fun indexUnobserved(
         child: CloudItem,
@@ -175,23 +147,21 @@ internal class LiveFolderList(
                 listRemote(remoteFolder.ifEmpty { "/" })
             } catch (e: Exception) {
                 if (!RemoteErrors.isNotFound(e)) throw e
-                // The row outlived the folder (deleted in the cloud since): the scan reaps it, state.db answers meanwhile.
+                // Deleted in the cloud since: the scan reaps the row.
                 LogPath.info(log, "live list: {} is gone in the cloud; answering from state", LogPath.hashed(path))
                 return null
             }
         val listedAtMs = nowMs()
         val (changes, withheld) = admitted(listed, remoteFolder.trimEnd('/'))
         if (changes.isEmpty()) {
-            // Coverage only for a folder that is empty in fact, not one whose entries the scan still owes (twins).
+            // Coverage only for a folder empty in fact, not one whose twins the scan still owes.
             if (!withheld) noteListed(path, listedAtMs)
             noteEmpty(path)
             return null
         }
-        // The scan's merge, in one transaction: against a concurrent chunk of the scan's own merge the transaction is
-        // the lock, and the merge reads the row it changes inside it.
+        // One transaction, which is the lock against a concurrent chunk of the scan's merge.
         db.batch { gather.updateRemoteEntries(changes, gather.canonicalToLocalTop(changes), changes, keepPendingUploads = true) }
-        // Only after the merge, and only when every admissible entry was written: a failed merge or withheld twins leave the
-        // reply not complete (gkrost/unidrive-cli#445).
+        // Only after a complete merge; a failure or withheld twins leave the reply not complete.
         if (!withheld) noteListed(path, listedAtMs)
         LogPath.info(log, "live list: {} item(s) of {} read from the cloud ahead of the first scan", changes.size, LogPath.hashed(path.ifEmpty { "/" }))
         return db.listDirectChildren(path)
@@ -205,7 +175,7 @@ internal class LiveFolderList(
         listedAt[path] = atMs
     }
 
-    // The items of the listing the scan would admit, keyed by their NFC remote path, and whether some were withheld for the scan.
+    // What the scan would admit, by NFC remote path, and whether some were withheld.
     private fun admitted(
         listed: List<CloudItem>,
         remoteFolder: String,
@@ -218,12 +188,12 @@ internal class LiveFolderList(
                 .mapNotNull(gather::resolveItemPath)
                 .filter { it.path.substringBeforeLast('/', "") == folder && gather.isTracked(it.path) }
                 .toList()
-        // Two items of one name: the scan places both under their decorated names, so neither is written here.
+        // The scan places both of one name under decorated names, so neither is written.
         val twinned = seen.groupingBy { it.path }.eachCount().filterValues { it > 1 }.keys
         return seen.filter { it.path !in twinned }.associateByTo(LinkedHashMap<String, CloudItem>()) { it.path } to twinned.isNotEmpty()
     }
 
-    // Whether the folder has a row that came from the cloud (not the pending upload of a file nobody sent yet).
+    // A row from the cloud, not a pending upload's.
     private fun knowsCloudRows(path: String): Boolean = db.hasCloudChild(path)
 
     private fun recentlyEmpty(path: String): Boolean {
@@ -239,10 +209,10 @@ internal class LiveFolderList(
     }
 
     companion object {
-        /** Listings run at once: Explorer asks for many folders together, and each is a request to the drive. */
+        /** Explorer asks for many folders together, each a request to the drive. */
         const val MAX_CONCURRENT: Int = 4
 
-        /** How long a folder the cloud holds empty is believed, before it is asked again. */
+        /** How long an empty folder is believed. */
         const val EMPTY_TTL_MS: Long = 10_000L
 
         private const val LOCK_STRIPES: Int = 32
@@ -250,7 +220,7 @@ internal class LiveFolderList(
     }
 }
 
-/** Whether a folder listing is the whole folder, and as of when (gkrost/unidrive-cli#445; see [LiveFolderList.coverage]). */
+/** Whether a listing is the whole folder, and as of when ([LiveFolderList.coverage]). */
 data class ListingCoverage(
     val complete: Boolean,
     val listedAtMs: Long?,

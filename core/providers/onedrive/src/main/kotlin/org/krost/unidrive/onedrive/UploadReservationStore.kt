@@ -9,11 +9,11 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * #69: the empty items this profile's own uploads made, by remote path and item id.
+ * The empty items this profile's own uploads made, by remote path and item id.
  *
- * A chunked create makes an empty file ([createUploadItem], or its `fail` session) that the final chunk fills. When it is cut
- * short, the next create meets that item. Only an empty item this store knows may be completed into: by its id, or, when the
- * answer of its create never arrived (#1672), by an [Announcement]. Any other empty file is someone's, and is kept.
+ * A chunked create makes an empty file ([createUploadItem], or its `fail` session) that the final chunk fills; cut short, the
+ * next create meets that item. Only an empty item this store knows may be completed into: by its id, or, when the answer of
+ * its create never arrived, by an [Announcement]. Any other empty file is someone's, and is kept.
  *
  * An entry outlives its session, as the item can: it goes when an upload to the path completes, or after [MAX_AGE].
  */
@@ -25,8 +25,8 @@ internal class UploadReservationStore(
     data class Reservation(
         val itemId: String,
         val recordedAt: String, // ISO-8601 Instant
-        // gkrost/universal-drive-core#1385: the server's clock (the `Date` of the session create's answer, whole seconds): an
-        // item created before it may predate the session and is never deleted as its placeholder. Null in older entries.
+        // The server's clock (`Date` of the session create's answer, whole seconds): an item created before it may predate
+        // the session and is never deleted as its placeholder. Null in older entries.
         val sessionServerTime: String? = null,
         // From the answer of [createUploadItem]: no clock is needed to tell it from someone's.
         val createdByEngine: Boolean = false,
@@ -84,7 +84,7 @@ internal class UploadReservationStore(
 
     private fun fresh(recordedAt: String): Boolean = Instant.parse(recordedAt).isAfter(now().minus(MAX_AGE))
 
-    /** Records that this profile's upload session, created at [sessionServerTime] by the server's clock, reserved the empty item [itemId] at [remotePath]. */
+    /** Records that this profile reserved the empty item [itemId] at [remotePath], [sessionServerTime] by the server's clock. */
     @Synchronized
     fun record(
         remotePath: String,
@@ -98,7 +98,6 @@ internal class UploadReservationStore(
         withdraw(remotePath)
     }
 
-    /** Whether [itemId] is the item an upload session of this profile reserved at [remotePath]. */
     @Synchronized
     fun holds(
         remotePath: String,
@@ -108,7 +107,6 @@ internal class UploadReservationStore(
         return reservation.itemId == itemId && fresh(reservation.recordedAt)
     }
 
-    /** The reservation an upload session of this profile recorded at [remotePath], null when none is recorded. */
     @Synchronized
     fun reserved(remotePath: String): Reservation? =
         store.load()[remotePath]?.takeIf { fresh(it.recordedAt) }
@@ -130,8 +128,8 @@ internal class UploadReservationStore(
 
 private val reservationLog = org.slf4j.LoggerFactory.getLogger(UploadReservationStore::class.java)
 
-// A `fail` session was just created for a new name: the item at the path is the empty one it reserved (no other upload can
-// create that name while the session holds it). Its id is recorded. Best effort.
+// A `fail` session was just created for a new name, so the item at the path is the empty one it reserved (no other upload
+// can create that name while the session holds it). Best effort.
 internal suspend fun GraphApiService.recordReservedItem(
     remotePath: String,
     sessionServerTime: java.time.Instant?,

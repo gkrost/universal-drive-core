@@ -2,15 +2,12 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private fun isHtmlBodyFailure(e: Throwable): Boolean</ID>
     <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private suspend fun resolveUploadSession( source: org.krost.unidrive.UploadSource, target: UploadTarget, fileSize: Long, fileSystemInfo: FileSystemInfo? = null, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): Pair&lt;String, Long&gt;</ID>
     <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private suspend fun uploadChunkWithRetry( uploadUrl: String, source: org.krost.unidrive.UploadSource, offset: Long, endByte: Long, fileSize: Long, ): ChunkUploadResult</ID>
     <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$@Suppress("TooGenericExceptionCaught") // any failure of the GET is one more attempt in the back-off; the poll covers it private fun openEndpoint(expected: Long)</ID>
-    <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$private fun onFailure( what: String, cause: Any?, )</ID>
     <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$private fun post( from: ChangeSocket, task: () -&gt; Unit, )</ID>
     <ID>CommentOverPrivateFunction:OneDriveProvider.kt$private fun usableTime(vararg candidates: String?): Instant?</ID>
     <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun beginConfig( profileDir: Path, properties: Map&lt;String, String?&gt;, ): OneDriveConfig</ID>
-    <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun finishFlow( profileDir: Path, handle: String, )</ID>
     <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun keepSlowerInterval( profileDir: Path, handle: String, state: OneDriveDeviceFlowState, intervalSeconds: Long, )</ID>
     <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun restorePendingFlow( profileDir: Path, handle: String, ): OneDriveDeviceFlowState?</ID>
     <ID>CommentOverPrivateFunction:OneDriveResume.kt$private fun prefixHash(partial: ResumableStaging): QuickXorHash</ID>
@@ -29,10 +26,10 @@
     <ID>SwallowedException:OneDriveIntegrationTest.kt$OneDriveIntegrationTest$e: Exception</ID>
     <ID>ThrowsCount:GraphApiService.kt$GraphApiService$private suspend fun uploadLargeFileOnce( source: org.krost.unidrive.UploadSource, target: UploadTarget, fileSize: Long, onProgress: ((Long, Long) -&gt; Unit)?, fileSystemInfo: FileSystemInfo?, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): DriveItem</ID>
     <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun downloadFileReading( itemId: String, destPath: Path, ): DownloadedFile</ID>
-    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun getDelta( link: String? = null, fromLatest: Boolean = false, // A preview must not reset the delta-cursor age clock that recordDeltaSeen maintains. readOnly: Boolean = false, ): DeltaResult</ID>
+    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun getDelta( link: String? = null, fromLatest: Boolean = false, // A preview must not reset the delta-cursor age clock. readOnly: Boolean = false, ): DeltaResult</ID>
     <ID>ThrowsCount:OAuthService.kt$OAuthService$suspend fun getDeviceCode(): DeviceCodeResponse</ID>
     <ID>ThrowsCount:OAuthService.kt$OAuthService$suspend fun pollForToken( deviceCode: String, interval: Long, ): Token</ID>
-    <ID>ThrowsCount:TokenManager.kt$TokenManager$suspend fun getValidToken( forceRefresh: Boolean = false, // The token the caller's rejected request carried (#215): when the stored token already differs // from it, another caller's refresh answered the 401 and this one must not rotate again. Without // it, the token observed at entry decides, as before. rejectedToken: String? = null, ): Token</ID>
+    <ID>ThrowsCount:TokenManager.kt$TokenManager$suspend fun getValidToken( forceRefresh: Boolean = false, // The token the rejected request carried: if the stored one already differs, another caller's refresh answered the 401 // and this one must not rotate again. Without it, the token observed at entry decides. rejectedToken: String? = null, ): Token</ID>
     <ID>TooGenericExceptionCaught:GraphApiService.kt$GraphApiService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:OAuthService.kt$OAuthService$e: Exception</ID>
     <ID>TooGenericExceptionCaught:OneDriveProviderFactory.kt$OneDriveProviderFactory$e: Exception</ID>

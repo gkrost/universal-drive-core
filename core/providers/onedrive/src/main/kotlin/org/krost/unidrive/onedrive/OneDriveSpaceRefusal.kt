@@ -6,9 +6,8 @@ import org.krost.unidrive.InsufficientRemoteSpaceException
 internal const val INSUFFICIENT_STORAGE = 507
 
 /**
- * #16: a 507 from Graph as the engine's typed space refusal. Nothing was stored, and the same bytes go once space is freed,
- * so the caller defers the item instead of failing it for good or retrying it at once (a 5xx retry would only meet the
- * same 507). [what] names the call, [detail] is Graph's (cut) error body.
+ * Graph's 507 as the engine's typed space refusal. Nothing was stored, and the same bytes go once space is freed, so the
+ * caller defers the item: it neither fails for good nor retries at once. [what] names the call, [detail] is Graph's (cut) error body.
  */
 internal fun remoteSpaceRefused(
     what: String,

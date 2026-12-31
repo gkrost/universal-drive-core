@@ -6,30 +6,24 @@ import org.krost.unidrive.ipc.NameClashReply
 import org.krost.unidrive.sync.PathNormalizer
 
 /**
- * Owner decision (2026-11-26) on gkrost/unidrive-cli#948: of two names that differ only in NFC/NFD form, the NFC spelling
- * always wins, whichever arrived first. A create, open_write or open_write_begin that names the NFC spelling of a file a
- * client first used in decomposed form replaces that earlier twin; the decomposed spelling arriving after an NFC one is a
- * `name_clash`, as before. Every `name_clash` names the sibling spelling it clashed with (`sibling`).
+ * Of two names differing only in NFC/NFD form, the NFC spelling wins: a create, open_write or open_write_begin naming it
+ * replaces an earlier decomposed twin, and every `name_clash` names its `sibling`. A twin holding bytes the cloud has
+ * not seen is not replaced (`reason: unsynced_bytes`).
  *
- * No data is lost to the rule: a decomposed twin that holds bytes the cloud has not seen (never uploaded, an edit not yet
- * uploaded, an upload running) is not replaced. The NFC arrival is refused with `reason: unsynced_bytes` and the twin named.
- *
- * The settlement changes state only for a request that passed validation and that the verb commits: before the verb runs
- * only reads are made and a permit is left for the verb's own claim ([NameSpellings.claim]), which swaps the recorded
- * spelling provisionally and gives it back when the verb fails. A create whose row is still the twin's is repeated once the
- * twin is deleted. A folder is never settled.
+ * State changes only when the verb commits: before it, only reads and a permit for the verb's claim
+ * ([NameSpellings.claim]), which swaps the spelling provisionally. A create whose row is still the twin's is repeated
+ * after the twin is deleted. A folder is never settled.
  */
 internal class NfcSpellingWins(
     private val spellings: NameSpellings,
     private val hydration: Hydration,
 ) {
-    /** The scope the old object's delete runs in (the daemon's, set by [HydrationIpcHandler.start]); none: nothing is deleted. */
+    /** Scope of the old object's delete; none: nothing is deleted. */
     @Volatile var scope: CoroutineScope? = null
 
     /**
-     * Owner decision (2026-11-26): the NFC upload of a name the cloud held in decomposed form landed, so the old object goes
-     * (to the trash where the provider has one) and one spelling is left. The delete runs outside the event's dispatch and
-     * never touches the NFC file; its failure is logged by [Hydration.deleteStaleSpelling].
+     * The NFC upload of a name the cloud held decomposed landed: the old object goes, outside the event's dispatch,
+     * without touching the NFC file.
      */
     fun landed(event: HydrationEvent) {
         if (event !is HydrationEvent.Completed || !event.ok || event.direction != HydrationEvent.Completed.Direction.UPLOAD) return
@@ -38,7 +32,7 @@ internal class NfcSpellingWins(
         scope?.launch { hydration.deleteStaleSpelling(stale.remotePath, stale.remoteId, event.path) }
     }
 
-    /** The refusal reply for [rawPath], naming the spelling it clashed with; [reason] is added when the clash is not a plain one. */
+    /** [reason] is added when the clash is not a plain one. */
     fun clashReply(
         rawPath: String,
         reason: String? = null,
@@ -46,7 +40,7 @@ internal class NfcSpellingWins(
         return NameClashReply(error = HydrationError.NAME_CLASH_TOKEN, sibling = spellings.siblingOf(rawPath), reason = reason).encode()
     }
 
-    /** Runs [verb] (the dispatch of [verbName], whose request names [rawPath]), settling an earlier decomposed twin around it. */
+    /** Runs [verb], settling an earlier decomposed twin around it. */
     suspend fun around(
         verbName: String,
         rawPath: String?,
@@ -66,14 +60,14 @@ internal class NfcSpellingWins(
         try {
             val reply = verb()
             if (!creates || !reply.contains(PATH_EXISTS)) return reply
-            // The row at the name is the twin's: it goes (its bytes are all in the cloud), then the create runs again.
+            // The row is the twin's, its bytes all in the cloud: delete, then create again.
             return if (hydration.unlink(nfcPath) is UnlinkResult.Ok) verb() else clashReply(raw, UNSYNCED_BYTES)
         } finally {
             spellings.endPermit(nfcPath)
         }
     }
 
-    // The NFC spelling of a file arrives where a client used another spelling of the name first, and nothing above it clashes.
+    // An NFC spelling of a file used under another spelling, with nothing clashing above.
     private suspend fun permitted(
         raw: String,
         nfcPath: String,
