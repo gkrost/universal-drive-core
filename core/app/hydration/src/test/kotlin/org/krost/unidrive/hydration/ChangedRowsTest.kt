@@ -156,6 +156,25 @@ class ChangedRowsTest {
     }
 
     @Test
+    fun `the byte cap counts what the line grows by, quotes and escapes included`() {
+        val env = env()
+        fun gone(last: Int, letter: String = "b") = changed(*(0 until 50).map { "/$it/${"a".repeat(198)}/${letter.repeat(last)}" }.toTypedArray())
+
+        val event = gone(122)
+        assertTrue(event.paths.sumOf { it.length } < ChangedRows.BYTE_CAP, "the bare paths are under the cap")
+        assertSame(event, env.attach(event), "their JSON is not")
+
+        val escaped = gone(70, "\"")
+        assertTrue(escaped.paths.sumOf { it.length + 3 } < ChangedRows.BYTE_CAP, "quotes and commas alone keep it under the cap")
+        assertSame(escaped, env.attach(escaped))
+
+        val under = gone(110)
+        val sent = env.attach(under)
+        assertEquals(50, sent.gone.size)
+        assertTrue(serialiseHydrationEvent(sent).length - serialiseHydrationEvent(under).length <= ChangedRows.BYTE_CAP)
+    }
+
+    @Test
     fun `before the first enumeration has completed the event is today's`() {
         val env = env()
         env.stateDb.insertUnhydratedEntry("/a.txt", 5)

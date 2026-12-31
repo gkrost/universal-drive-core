@@ -41,9 +41,11 @@ class ChangedRows(
         val answered = event.paths.filterNot { it in movedFolders || listAgain(it, found[it], event.namesRows) }
         val rows = answered.mapNotNull { path -> found[path]?.let(hydration::statEntryOf) }
         val gone = answered.filter { it !in found }
-        val bytes = serialiseListEntries(rows).encodeToByteArray().size + gone.sumOf { it.encodeToByteArray().size }
-        return if (bytes > BYTE_CAP) event else event.copy(rows = rows, gone = gone)
+        val carrying = event.copy(rows = rows, gone = gone)
+        return if (wireBytes(carrying) - wireBytes(event) > BYTE_CAP) event else carrying
     }
+
+    private fun wireBytes(event: HydrationEvent): Int = serialiseHydrationEvent(event).encodeToByteArray().size
 
     private fun listAgain(
         path: String,
@@ -64,7 +66,7 @@ class ChangedRows(
         /** The most paths an event names and still carries rows. */
         const val PATH_CAP = 50
 
-        /** The most bytes the rows and the gone paths of one event take on the wire. */
+        /** The most bytes the rows and the gone paths add to the line of one event. */
         const val BYTE_CAP = 16 * 1024
     }
 }
