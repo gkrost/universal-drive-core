@@ -2,5 +2,7 @@
 {"ok":false,"error":"unsupported"}
 {"verb":"trash.empty","expected_count":3}
 {"ok":false,"error":"unsupported"}
+{"verb":"trash.empty","expected_count":3,"expected_bytes":10}
+{"ok":false,"error":"unsupported"}
 {"verb":"trash.empty","expected_count":"x"}
 {"ok":false,"error":"unsupported"}

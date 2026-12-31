@@ -147,11 +147,11 @@ config section is still there.
 
 | | |
 |---|---|
-| Request | `{"verb":"trash.empty","expected_count":N,"presence":{…}}` (`expected_count` optional) |
+| Request | `{"verb":"trash.empty","expected_count":N,"expected_bytes":B,"presence":{…}}` (`expected_count` and, from contract level 41, `expected_bytes` optional) |
 | Reply | `{"ok":true,"result":"emptied"\|"queued","count":N}`, as `trash purge --remote --all --json` (`TrashCommand.kt:512-538`) |
-| Errors | `unsupported` (no `Capability.RemoteTrash`; checked first, as `TrashListRpcHandler.kt:48`), `trash_changed` (with `count`: the listing does not hold `expected_count` items; nothing was deleted), `invalid_expected_count`, `auth_required`, `provider_error` (redacted) |
+| Errors | `unsupported` (no `Capability.RemoteTrash`; checked first, as `TrashListRpcHandler.kt:48`), `trash_changed` (with `count`: the listing does not hold `expected_count` items, or not `expected_bytes` in its files, then with `file_bytes`; nothing was deleted), `invalid_expected_count`, `invalid_expected_bytes`, `auth_required`, `provider_error` (redacted) |
 | Capability | `trash.empty`, listed only where the provider declares `Capability.RemoteTrash` |
-| `params_hash` binds | `expected_count` when sent. Without it the proof binds "empty whatever is in the trash now" |
+| `params_hash` binds | `expected_count` and `expected_bytes` when sent. Without them the proof binds "empty whatever is in the trash now" |
 
 `expected_count` ties the approval to what the user saw: the client shows N items from `trash.list`, the proof covers N,
 and the daemon lists again before it empties. It narrows the race, it does not close it (an item trashed between the

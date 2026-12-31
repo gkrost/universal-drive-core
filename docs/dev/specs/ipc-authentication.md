@@ -192,7 +192,7 @@ The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`: `auth.logout`, th
 `deletes.sweep_begin` (gkrost/unidrive-cli#798), whose proof binds the count and the hash of the approved item list
 (design 4a of presence-destructive-verbs-design.md; the sweep's pages and its cancel are not guarded — the begin carried
 the proof, and the cancel can only reduce deleting), `trash.empty` (design 3.2), whose proof binds `expected_count`
-when the request sends one, `trash.purge` (design 3.2), whose proof binds its `ids` array, and `versions.restore` (#850),
+and `expected_bytes` when the request sends them, `trash.purge` (design 3.2), whose proof binds its `ids` array, and `versions.restore` (#850),
 which makes old bytes current and whose proof binds its `path`, `version_id` and `id`. The rest of the design's
 destructive list — `profile remove`, `trash purge --remote` (the CLI's `--all` signs the same `trash.empty` target and its
 `--id` the same `trash.purge` target over the same `ids`), `relocate --delete-source`, `xtra export-key`, `vault

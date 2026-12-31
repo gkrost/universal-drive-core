@@ -92,6 +92,7 @@ class HandlerReplyRoundTripTest {
         assertTrue(typed >= 3)
         assertEquals("""{"ok":true,"result":"emptied","count":2}""", TrashEmptyReply(result = "emptied", count = 2).encode())
         assertEquals("""{"ok":false,"error":"trash_changed","count":2}""", TrashChangedReply(count = 2).encode())
+        assertEquals("""{"ok":false,"error":"trash_changed","count":2,"file_bytes":0}""", TrashChangedReply(count = 2, fileBytes = 0).encode())
     }
 
     @Test

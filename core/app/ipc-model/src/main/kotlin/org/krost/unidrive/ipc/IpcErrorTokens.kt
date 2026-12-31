@@ -195,9 +195,10 @@ enum class IpcErrorTokens(
     NotInTrash("not_in_trash", false),
     NameTaken("name_taken", false),
 
-    // trash.empty: the trash no longer holds the expected_count the caller approved (the reply carries the `count` it holds).
+    // trash.empty: the trash no longer holds the expected_count or expected_bytes the caller approved (the reply says what it holds).
     TrashChanged("trash_changed", false),
     InvalidExpectedCount("invalid_expected_count", false),
+    InvalidExpectedBytes("invalid_expected_bytes", false),
 
     // trash.purge: no `ids` (absent, not an array, empty), or a member that is not a non-empty string.
     MissingIds("missing_ids", false),

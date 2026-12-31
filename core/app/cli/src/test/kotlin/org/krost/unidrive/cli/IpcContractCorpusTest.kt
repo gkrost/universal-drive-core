@@ -992,15 +992,15 @@ class IpcContractCorpusTest {
     /**
      * `sessions/trash-empty.ndjson` (presence-destructive-verbs-design.md section 3.2): the `trash.empty` verb on a live mount
      * daemon (require_presence off, so no proof is asked) whose provider has a trash of its own: `daemon.status` lists the
-     * `trash.empty` capability, a malformed `expected_count` is refused, a count the trash does not hold is `trash_changed`
-     * with the count it holds and deletes nothing, the matching count empties it, and a second empty finds it empty. The
+     * `trash.empty` capability, a malformed `expected_count` or `expected_bytes` is refused, a count or byte sum the trash does
+     * not hold is `trash_changed` with what it holds and deletes nothing, the matching values empty it, and a second empty finds it empty. The
      * refusal shapes of a provider without a trash are `trash.empty.ndjson`.
      */
     @Test
     fun trash_empty_session_matches_corpus_over_live_socket() = runBlocking {
         val trash =
             listOf(
-                TrashItem("t1", false, "a.txt"),
+                TrashItem("t1", false, "a.txt", 5L),
                 TrashItem("t2", true, "Old"),
             )
         replayOneConnectionSession("trash-empty", "ipc-contract-trash-empty") { StubProvider(trashItems = trash) }
