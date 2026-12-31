@@ -25,6 +25,10 @@ class CacheWriters(unittest.TestCase):
     def test_a_run_off_main_never_writes(self):
         self.assertIn("value: ${{ github.ref == 'refs/heads/main' && ", ACTION)
 
+    def test_the_action_marks_and_looks_up_only_on_main(self):
+        guards = re.findall(r"^ +if: (github\.ref == 'refs/heads/main')$", ACTION, re.M)
+        self.assertEqual(2, len(guards), "both steps of the action, the date and the lookup, carry the main guard")
+
     def test_a_second_run_of_the_day_does_not_write(self):
         self.assertIn("steps.marker.outputs.cache-hit != 'true' }}", ACTION)
         key = re.search(r"^ +key: (.+)$", ACTION, re.M).group(1)
