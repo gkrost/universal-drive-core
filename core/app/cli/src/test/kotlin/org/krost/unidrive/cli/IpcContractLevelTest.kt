@@ -298,6 +298,9 @@ class IpcContractLevelTest {
                 // 41 (#1808): `trash.empty` takes `expected_bytes` and refuses a trash whose files hold another sum `trash_changed`,
                 // then with `file_bytes`; an older daemon ignores the member.
                 setOf("field:trash.empty.expected_bytes"),
+                // 42 (#1723): a `view.invalidated` of a small change carries `rows` (hydration.list entries) and `gone`; an older
+                // engine sends the paths alone, so the capability names them.
+                setOf("capability:hydration.invalidated_rows"),
             )
     }
 }

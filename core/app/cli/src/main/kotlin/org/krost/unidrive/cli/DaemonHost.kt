@@ -45,6 +45,8 @@ internal fun viewInvalidationSink(
                 HydrationEvent.ViewInvalidated(
                     paths = changedPaths.toList(),
                     moved = moved.map { HydrationEvent.ViewInvalidated.Moved(it.from, it.to) },
+                    // A folder named alone may stand for what it holds (MountEngine's folderFilled and folderChanged).
+                    namesRows = changedPaths.size > 1,
                 )
             }
         link.dispatchEvent(event)

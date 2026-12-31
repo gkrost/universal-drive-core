@@ -175,7 +175,7 @@ data class MovedPath(
     val to: String,
 )
 
-/** Either [full] (the changed paths were too many to list) or [paths], with the rename hint [moved] only where there is one. */
+/** Either [full] (too many changed paths to list) or [paths], with [moved] where there is a rename and [rows] and [gone] after a small change. */
 @Serializable
 data class ViewInvalidatedEvent(
     @EncodeDefault val event: String = "view.invalidated",
@@ -183,6 +183,8 @@ data class ViewInvalidatedEvent(
     val paths: List<String>? = null,
     val full: Boolean = false,
     val moved: List<MovedPath>? = null,
+    val rows: List<ListEntry>? = null,
+    val gone: List<String>? = null,
 ) : HydrationEventLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }

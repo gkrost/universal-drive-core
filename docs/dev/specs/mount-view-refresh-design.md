@@ -95,6 +95,7 @@ After `enumerateRemoteIntoStateLocked` mutates `state.db` (upserts **and/or** re
 |---|---|
 | ≤ 256 changed paths | `{"event":"view.invalidated","paths":["/a","/b",…]}` |
 | … with renames (archive#595) | `…,"moved":[{"from":"/a","to":"/b"}]` — additive, omitted when there are none |
+| ≤ 50 changed paths (#1723) | `…,"rows":[{…}],"gone":["/c"]` — additive: the rows as `hydration.list` answers them, and the paths without one ([ipc-write-protocol.md](ipc-write-protocol.md) section 4) |
 | > 256 changed paths | `{"event":"view.invalidated","full":true}` |
 
 The cap (256) is `HydrationEvent.VIEW_INVALIDATED_PATH_CAP`. A `full:true` event means the co-daemon should invalidate its entire cache, not just the listed paths. A rename's old and new path always both appear in `paths`; `moved` is a hint a co-daemon may use to move its placeholder (keeping hydration state and pins) instead of deleting and recreating it — ignoring it and reconciling from `paths` is always correct.
