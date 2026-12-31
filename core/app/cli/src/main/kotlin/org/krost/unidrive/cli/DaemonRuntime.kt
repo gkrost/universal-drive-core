@@ -985,7 +985,7 @@ class DaemonRuntime(
         const val HISTORY_FILE_NAME = "history.db"
 
         // IPC wire-protocol version (daemon.status protocol_version), checked by the other clients. Bump ONLY on a
-        // breaking change. The golden corpus under src/test/resources/ipc-contract/ pins the shape.
+        // breaking change; 2 added the authentication of every connection (IpcAuth). The golden corpus under src/test/resources/ipc-contract/ pins the shape.
         const val IPC_PROTOCOL_VERSION: Int = IpcAuth.PROTOCOL_VERSION
 
         // Raised by one with every additive IPC change (verb, capability or field), so a client can order engine builds.
