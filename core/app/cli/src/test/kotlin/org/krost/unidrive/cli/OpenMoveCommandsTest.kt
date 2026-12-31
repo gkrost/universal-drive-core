@@ -72,6 +72,14 @@ class OpenMoveCommandsTest {
     }
 
     @Test
+    fun `get neither copies nor replaces a file of the user's at a name whose item is still to be moved there`() {
+        Files.writeString(local.resolve("b"), "not sent yet")
+        rows(row("/b", "/b", hydrated = false, mtime = null) to PendingLocal.move("/a"))
+        assertEquals(1, run("get", "/b").first)
+        assertEquals(mapOf("a" to "old, with an edit", "b" to "not sent yet"), Files.list(local).use { files -> files.toList() }.associate { it.fileName.toString() to Files.readString(it) })
+    }
+
+    @Test
     fun `get on a folder leaves it alone while an item in it is still to be moved there`() {
         rows(row("/d", "/d", hydrated = false, folder = true) to null, row("/d/b", "/b", hydrated = false) to PendingLocal.move("/a"))
         assertEquals(1, run("get", "/d").first)

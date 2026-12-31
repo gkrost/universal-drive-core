@@ -100,12 +100,9 @@ internal class UnappliedRemoteChanges(
         remoteTargetOf: (String) -> String?,
     ) {
         val id = entry.remoteId
-        // The item came back (same id), or another item took its path: the delete this mark remembers no longer
-        // describes the cloud. The normal plan for what was delivered stands.
-        if ((id != null && id in aliveById) || entry.path in occupied) {
-            db.clearDeleteMark(entry.path)
-            return
-        }
+        // The item came back (same id): the mark no longer describes the cloud. If another one took its path, the merge needs the mark to know this one is gone.
+        if (id != null && id in aliveById) return db.clearDeleteMark(entry.path)
+        if (entry.path in occupied) return
         if (deleteOrConflictPlanned(actions, entry.path)) return
         // A file edited since the failed delete is not the file the cloud deleted. Treated as the delete-vs-edit
         // conflict a delivered tombstone would have been. The mark stays until the conflict is settled.

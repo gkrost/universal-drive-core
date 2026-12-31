@@ -48,6 +48,11 @@ internal class MoveTestMirror(
     var forceDelete = false
     var reason = SyncReason.MANUAL
 
+    /** False: the provider says that its listing skipped a part of the cloud. */
+    var listsAll = true
+    var unreachable = emptySet<String>()
+    var standing = emptyList<String>()
+
     /** Counts the renames on disk that go through the engine's one primitive for them; [onMove] may throw before or after one. */
     var onMove: (from: String, to: String, done: Boolean) -> Unit = { _, _, _ -> }
 
@@ -89,6 +94,8 @@ internal class MoveTestMirror(
         val provider = FakeCloudProvider()
         cloud.forEach { (path, content) -> provider.files[path] = content.toByteArray() }
         val cursor = "cursor-${++passes}"
+        provider.deltaComplete = listsAll
+        provider.deltaUnreachableIds = unreachable
         provider.deltaItems = pages.flatMap { it }
         provider.deltaCursor = cursor
         if (pages.size > 1) provider.deltaPages = pages.mapIndexed { i, page -> page to if (i == pages.lastIndex) cursor else "$cursor-page-$i" }
@@ -103,6 +110,7 @@ internal class MoveTestMirror(
                 syncDirection = direction,
                 streamingReconciliation = streaming,
                 syncPaths = scope,
+                standingScope = standing,
                 excludePatterns = exclude,
                 propagateDeletes = true,
                 useTrash = onDelete == null,

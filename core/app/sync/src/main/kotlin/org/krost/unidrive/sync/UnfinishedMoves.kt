@@ -1,5 +1,6 @@
 package org.krost.unidrive.sync
 
+import org.krost.unidrive.CloudItem
 import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncAction
@@ -122,10 +123,18 @@ internal class UnfinishedMoves(
     /** What is delivered once and is not planned again from the rows: a new folder and a rename. [WaitingConflicts] keeps the deletes. */
     fun remember(action: SyncAction) {
         when (action) {
-            is SyncAction.CreatePlaceholder -> if (action.remoteItem.isFolder && db.pendingLocalMarkAt(action.path) == null) db.setPendingLocal(action.path, PendingLocal.untried(PendingLocal.MKDIR))
+            is SyncAction.CreatePlaceholder -> oweFolder(action.path, action.remoteItem)
+            is SyncAction.Conflict -> action.remoteItem?.takeIf { !it.deleted }?.let { oweFolder(action.path, it) }
             is SyncAction.MoveLocal -> db.getEntryByRemoteId(action.remoteItem.id)?.let { if (it.path != action.fromPath && db.pendingLocalMarkAt(it.path) == null) db.setPendingLocal(it.path, PendingLocal.move(action.fromPath)) }
             else -> Unit
         }
+    }
+
+    private fun oweFolder(
+        path: String,
+        item: CloudItem,
+    ) {
+        if (item.isFolder && db.pendingLocalMarkAt(path) == null) db.setPendingLocal(path, PendingLocal.untried(PendingLocal.MKDIR))
     }
 }
 
