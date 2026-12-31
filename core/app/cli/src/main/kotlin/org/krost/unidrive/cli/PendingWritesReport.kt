@@ -16,6 +16,7 @@ import org.krost.unidrive.sync.newerSchemaOf
 import org.krost.unidrive.sync.pendingSnapshot
 import org.krost.unidrive.sync.scanAliveRowsOncePerPath
 import org.krost.unidrive.sync.unfinishedLocalMoves
+import org.krost.unidrive.sync.waitingFolders
 import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.SQLException
@@ -116,11 +117,21 @@ internal fun waitingText(
     db: StateDatabase,
     conflicts: Int,
 ): List<String> {
-    val changedOnBothSides = if (conflicts == 0) emptyList() else listOf("Changed here and in the cloud, waiting for a normal sync: $conflicts file(s)")
+    val changedOnBothSides = (if (conflicts == 0) emptyList() else listOf("Changed here and in the cloud, waiting for a normal sync: $conflicts file(s)")) + waitingFolderText(profile, db)
     val moves = if (mirrorRootOf(profile) == null) emptyList() else db.unfinishedLocalMoves()
     if (moves.isEmpty()) return changedOnBothSides
     return changedOnBothSides + listOf("Renamed in the cloud, but could not be moved here yet, and changes to them wait: ${moves.size}") +
         moves.take(5).map { "  ${it.from} -> ${it.to} (${if (it.leftOut) "an exclude pattern or an ignore rule matches the new name" else "tried ${it.attempts} ${if (it.attempts == 1) "time" else "times"}"})" } + if (moves.size > 5) listOf("  and ${moves.size - 5} more") else emptyList()
+}
+
+private fun waitingFolderText(
+    profile: ProfileInfo,
+    db: StateDatabase,
+): List<String> {
+    val folders = if (mirrorRootOf(profile) == null) emptyList() else db.waitingFolders()
+    if (folders.isEmpty()) return emptyList()
+    return listOf("Folders that wait and are not synced: ${folders.size}") +
+        folders.map { "  ${it.name} (${it.stoodFor} is the cloud's ${it.name} on this computer; move its files there, or give it another name)" }
 }
 
 internal fun waitingConflictsOf(
