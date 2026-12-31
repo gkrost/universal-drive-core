@@ -33,6 +33,8 @@ class LocalScanner(
     // archive#660: the ignore rules (null = none), asked beside the exclude patterns: an ignored path is not reported, an
     // ignored folder is not walked.
     private val ignored: ((path: String, isDir: Boolean) -> Boolean)? = null,
+    // #1835: whether an item without a synced row lies in a folder that waits, and is left as it is.
+    private val waits: (path: String, row: SyncEntry?, isDir: Boolean) -> Boolean = { _, _, _ -> false },
     // Test seam: the walk. A test makes a folder fail to open, which a temp folder on Windows cannot be made to do;
     // production never sets it.
     private val walkFileTree: (Path, FileVisitor<Path>) -> Unit = { start, visitor -> Files.walkFileTree(start, visitor) },
@@ -287,7 +289,7 @@ class LocalScanner(
                     visited++
 
                     val entry = knownEntry(relativePath)
-                    if (isOwedOtherKind(entry, isDirectoryOnDisk = false, owedFolders)) return FileVisitResult.CONTINUE
+                    if (waits(relativePath, entry, false) || isOwedOtherKind(entry, isDirectoryOnDisk = false, owedFolders)) return FileVisitResult.CONTINUE
                     if (entry != null && entry.isFolder) {
                         // gkrost/unidrive-cli#723: a file where the tracked row is a folder. The row is left as it is: the plan deletes
                         // the folder through its remote id and then uploads this file, which a pending-upload row would prevent.
@@ -418,7 +420,7 @@ class LocalScanner(
                     seenPaths.add(relativePath)
 
                     // gkrost/unidrive-cli#723: a folder where the tracked row is a file is new too; the row stays for the plan's delete.
-                    if (knownEntry(relativePath)?.isFolder != true) {
+                    if (knownEntry(relativePath).let { it?.isFolder != true && !waits(relativePath, it, true) }) {
                         changes[relativePath] = ChangeState.NEW
                     }
                     return FileVisitResult.CONTINUE

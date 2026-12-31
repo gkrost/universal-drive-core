@@ -72,8 +72,8 @@ class StreamingFinalizeTest {
         deleted = deleted,
     )
 
-    private fun reconciler(xdg: Map<String, String> = emptyMap()) =
-        Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH, xdgUserDirsOverrides = xdg)
+    private fun reconciler(pairs: Map<String, String> = emptyMap()) =
+        Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH).also { it.folderPairs = { FolderPairs(pairs) } }
 
     private fun file(
         relative: String,
@@ -92,14 +92,13 @@ class StreamingFinalizeTest {
         local: Map<String, ChangeState>,
         syncPaths: List<String> = emptyList(),
         downloadOnly: Boolean = false,
-        stable: Set<String>? = null,
     ): List<SyncAction> {
         val buffer = StreamingReconcileBuffer()
         val safe = mutableListOf<SyncAction>()
         val seen = HashSet<SyncAction>()
         for (page in pages) {
             val actions =
-                reconciler.resolveSlice(page, local, syncPaths, stable, downloadOnly, buffer::landedIdAt)
+                reconciler.resolveSlice(page, local, syncPaths, downloadOnly, buffer::landedIdAt)
             buffer.classify(actions).filterTo(safe) { seen.add(it) }
         }
         return reconciler.finalizeStreaming(
@@ -108,19 +107,18 @@ class StreamingFinalizeTest {
             local,
             syncPaths,
             downloadOnly,
-            stableRemoteTopLevelNames = stable,
         )
     }
 
     private fun List<SyncAction>.at(path: String) = filter { it.path == path }
 
-    private val xdg = mapOf("XDG_PICTURES_DIR" to "Bilder")
+    private val pairs = mapOf("Bilder" to "Pictures")
 
-    // The delta carries /Pictures/photo.jpg but not the /Pictures folder item: only the pre-fetched top-level names know
+    // The delta carries /Pictures/photo.jpg but not the /Pictures folder item: only the pair of the pass knows
     // that /Bilder is /Pictures. The page maps its key to /Bilder/photo.jpg and plans it; scan-end must read the key as
     // carried too, or it plans a second action for the same file (an upload without the canonical target, a /Bilder tree).
     @Test
-    fun `scan-end reads an aliased path a page carried as carried, with the same stable names`() {
+    fun `scan-end reads an aliased path a page carried as carried, with the same pairs`() {
         Files.createDirectories(syncRoot.resolve("Bilder"))
         file("Bilder/photo.jpg", 77)
         val local = mapOf("/Bilder/photo.jpg" to ChangeState.NEW)
@@ -129,10 +127,9 @@ class StreamingFinalizeTest {
                 mapOf("/Pictures/photo.jpg" to item("/Pictures/photo.jpg", size = 77)),
                 mapOf("/Documents/f.txt" to item("/Documents/f.txt", size = 10)),
             )
-        val stable = setOf("Pictures", "Documents")
 
-        val pagesOnly = pages.flatMap { reconciler(xdg).resolveSlice(it, local, stableRemoteTopLevelNames = stable) }
-        val streamed = streamedPlan(reconciler(xdg), pages, local, stable = stable)
+        val pagesOnly = pages.flatMap { reconciler(pairs).resolveSlice(it, local) }
+        val streamed = streamedPlan(reconciler(pairs), pages, local)
 
         assertEquals(pagesOnly.at("/Bilder/photo.jpg"), streamed.at("/Bilder/photo.jpg"), "scan-end adds nothing for a carried path")
         assertTrue(streamed.none { it is SyncAction.CreateRemoteFolder && it.path.startsWith("/Bilder") }, "no /Bilder tree: $streamed")
@@ -153,7 +150,7 @@ class StreamingFinalizeTest {
                 mapOf("/Documents/f.txt" to item("/Documents/f.txt", size = 10)),
             )
 
-        val streamed = streamedPlan(reconciler(xdg), pages, local, stable = setOf("Pictures", "Documents"))
+        val streamed = streamedPlan(reconciler(pairs), pages, local)
 
         assertEquals(
             listOf<SyncAction>(SyncAction.Upload("/Bilder/other.jpg", remoteTarget = "/Pictures/other.jpg")),
@@ -162,15 +159,15 @@ class StreamingFinalizeTest {
         assertTrue(streamed.none { it is SyncAction.CreateRemoteFolder && it.path.startsWith("/Bilder") }, "no /Bilder tree: $streamed")
     }
 
-    // The same local-only file with an incremental delta that carries no /Pictures item: only the stable names alias it.
+    // The same local-only file with an incremental delta that carries no /Pictures item: only the pair aliases it.
     @Test
-    fun `scan-end aliases a local-only file with the stable names when the delta carries no folder item`() {
+    fun `scan-end aliases a local-only file by the pair when the delta carries no folder item`() {
         Files.createDirectories(syncRoot.resolve("Bilder"))
         file("Bilder/other.jpg", 5)
         val local = mapOf("/Bilder/other.jpg" to ChangeState.NEW)
         val pages = listOf(mapOf("/Documents/f.txt" to item("/Documents/f.txt", size = 10)))
 
-        val streamed = streamedPlan(reconciler(xdg), pages, local, stable = setOf("Pictures", "Documents"))
+        val streamed = streamedPlan(reconciler(pairs), pages, local)
 
         val uploads = streamed.filterIsInstance<SyncAction.Upload>().filter { it.path == "/Bilder/other.jpg" }
         assertEquals(listOf("/Pictures/other.jpg"), uploads.map { it.remoteTarget }, "plan: $streamed")

@@ -1,0 +1,1376 @@
+state full, buffered, bidirectional, Bilder made after the first sync, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, Bilder made after the first sync, pass 2
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, Bilder made after the first sync, pass 3
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.conflict-local-b.jpg|/Pictures/cloud.conflict-local-b.jpg|n3|12|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.conflict-local-b.jpg|in-the-cloud
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local-b.jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, pass 4
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.conflict-local-b.jpg|/Pictures/cloud.conflict-local-b.jpg|n3|12|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.conflict-local-b.jpg|in-the-cloud
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local-b.jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, pass 5
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/cloud.conflict-local-b.jpg|/Pictures/cloud.conflict-local-b.jpg|n3|12|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local-b.jpg|in-the-cloud
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local-b.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, pass 6
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/cloud.conflict-local-b.jpg|/Pictures/cloud.conflict-local-b.jpg|n3|12|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local-b.jpg|in-the-cloud
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local-b.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, pass 7
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/cloud.conflict-local (3).jpg|/Pictures/cloud.conflict-local (3).jpg|n5|12|
+row /Bilder/cloud.conflict-local-b.jpg|/Pictures/cloud.conflict-local-b.jpg|n3|12|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/cloud.conflict-local-b.jpg|in-the-cloud
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local-b.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (3).jpg|in-the-cloud
+state full, buffered, bidirectional, both folders at the first sync, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, both folders at the first sync, pass 2
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.jpg|/Pictures/mine.jpg|n2|17|
+row /Pictures||n0||
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, both folders at the first sync, pass 3
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, both folders at the first sync, pass 4
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.conflict-local.jpg|/Pictures/mine.conflict-local.jpg|n4|17|
+row /Bilder/mine.jpg|/Pictures/mine.jpg|n2|17|
+row /Pictures||n0||
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/mine.conflict-local.jpg|added-in-Pictures
+state full, buffered, bidirectional, both folders at the first sync, pass 5
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.conflict-local.jpg|/Pictures/mine.conflict-local.jpg|n4|17|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/mine.conflict-local.jpg|added-in-Pictures
+state full, buffered, bidirectional, both folders at the first sync, pass 6
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.conflict-local (2).jpg|/Pictures/mine.conflict-local (2).jpg|n5|17|
+row /Bilder/mine.conflict-local.jpg|/Pictures/mine.conflict-local.jpg|n4|17|
+row /Bilder/mine.jpg|/Pictures/mine.jpg|n2|17|
+row /Pictures||n0||
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.conflict-local (2).jpg|added-in-Pictures
+here Bilder/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/mine.conflict-local.jpg|added-in-Pictures
+cloud /Pictures/mine.conflict-local (2).jpg|added-in-Pictures
+state full, buffered, bidirectional, both folders at the first sync, pass 7
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.conflict-local (2).jpg|/Pictures/mine.conflict-local (2).jpg|n5|17|
+row /Bilder/mine.conflict-local.jpg|/Pictures/mine.conflict-local.jpg|n4|17|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.conflict-local (2).jpg|added-in-Pictures
+here Bilder/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/mine.conflict-local.jpg|added-in-Pictures
+cloud /Pictures/mine.conflict-local (2).jpg|added-in-Pictures
+state full, buffered, bidirectional, only Bilder at the first sync, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/local.jpg|/Pictures/local.jpg|n2|15|
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+state full, buffered, upload, Bilder made after the first sync, pass 1
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|0|placeholder
+row /Pictures||n0||placeholder
+here Bilder/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state full, buffered, upload, both folders at the first sync, pass 1
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|0|placeholder
+row /Pictures||n0||
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+state full, buffered, upload, only Bilder at the first sync, pass 1
+row /Bilder|/Pictures|n0||placeholder
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|0|placeholder
+row /Bilder/local.jpg|/Pictures/local.jpg|n2|15|
+here Bilder/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+state full, buffered, download, Bilder made after the first sync, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state full, buffered, download, Bilder made after the first sync, pass 2
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|||15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/cloud.jpg|||12|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state full, buffered, download, both folders at the first sync, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/mine.jpg|||17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state full, buffered, download, both folders at the first sync, pass 2
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local.jpg|||15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/mine.jpg|||17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state full, buffered, download, only Bilder at the first sync, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/local.jpg|||15|
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state full, streaming, bidirectional, Bilder made after the first sync, pass 3
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+state full, streaming, bidirectional, Bilder made after the first sync, pass 4
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+state full, streaming, bidirectional, Bilder made after the first sync, pass 5
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local (3).jpg|/Pictures/cloud.conflict-local (3).jpg|n4|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (3).jpg|in-the-cloud
+state full, streaming, bidirectional, Bilder made after the first sync, pass 6
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local (3).jpg|/Pictures/cloud.conflict-local (3).jpg|n4|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (3).jpg|in-the-cloud
+state full, streaming, bidirectional, Bilder made after the first sync, pass 7
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local (3).jpg|/Pictures/cloud.conflict-local (3).jpg|n4|12|
+row /Bilder/cloud.conflict-local (4).jpg|/Pictures/cloud.conflict-local (4).jpg|n5|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/cloud.conflict-local (4).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (3).jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (4).jpg|in-the-cloud
+state feed, buffered, bidirectional, Bilder made after the first sync, pass 1
+row /Bilder||n2||
+row /Bilder/cloud.jpg||n3|15|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, Bilder made after the first sync, pass 2
+row /Bilder||n2||
+row /Pictures||n0||
+row /Pictures/cloud.jpg|/Bilder/cloud.jpg|n3|15|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, Bilder made after the first sync, pass 3
+row /Bilder||n2||
+row /Bilder/cloud.jpg||n3|15|
+row /Pictures||n0||
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, Bilder made after the first sync, pass 4
+row /Bilder||n2||
+row /Bilder/cloud.jpg||n3|15|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|15|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, pass 2
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+row /Pictures/cloud.conflict-local.jpg||n3|15|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, pass 3
+row /Bilder||n4||
+row /Bilder/cloud.conflict-local.jpg||n5|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+row /Pictures/cloud.conflict-local.jpg||n3|15|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, pass 4
+row /Bilder||n4||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+row /Pictures/cloud.conflict-local.jpg|/Bilder/cloud.conflict-local.jpg|n5|15|
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, pass 5
+row /Bilder||n4||
+row /Bilder/cloud.conflict-local.jpg||n5|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, pass 2
+row /Bilder|/Pictures|n0||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/local.jpg||n2|15|
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+here Pictures/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, pass 3
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/local.jpg||n4|15|
+row /Pictures||n0||
+row /Pictures/local.jpg||n2|15|
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+here Pictures/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, pass 4
+row /Bilder||n3||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures/local.jpg|/Bilder/local.jpg|n4|15|
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+here Pictures/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, pass 5
+row /Bilder||n3||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/local.jpg||n4|15|
+row /Pictures||n0||
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+here Pictures/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, pass 6
+row /Bilder||n3||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/local.jpg||n4|15|
+row /Pictures||n0||
+row /Pictures/local.jpg||n2|15|
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/local.jpg|added-in-Bilder
+here Pictures/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/local.jpg|added-in-Bilder
+state feed, buffered, upload, Bilder made after the first sync, pass 1
+row /Bilder||n2||
+row /Bilder/cloud.jpg||n3|15|
+row /Pictures||n0||placeholder
+row /Pictures/cloud.jpg||n1|0|placeholder
+here Bilder/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/cloud.jpg|added-in-Bilder
+state feed, buffered, upload, both folders at the first sync, pass 2
+row /Bilder||n3||
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|0|placeholder
+row /Pictures||n0||
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Bilder/
+state feed, buffered, download, Bilder made after the first sync, pass 1
+row /Bilder/cloud.jpg|||15|
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state feed, streaming, bidirectional, Bilder made after the first sync, pass 1
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|15|
+row /Pictures||n0||
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|added-in-Bilder
+state feed, streaming, bidirectional, Bilder made after the first sync, pass 2
+row /Pictures||n0||
+row /Pictures/cloud.jpg||n1|12|
+here Bilder/cloud.jpg|added-in-Bilder
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+state feed, streaming, bidirectional, Bilder made after the first sync, pass 3
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state feed, streaming, bidirectional, Bilder made after the first sync, pass 5
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+state feed, streaming, bidirectional, Bilder made after the first sync, pass 7
+row /Bilder/cloud.conflict-local (2).jpg|/Pictures/cloud.conflict-local (2).jpg|n3|12|
+row /Bilder/cloud.conflict-local (3).jpg|/Pictures/cloud.conflict-local (3).jpg|n4|12|
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n2|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+here Bilder/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/cloud.conflict-local (3).jpg|in-the-cloud
+state feed, streaming, bidirectional, both folders at the first sync, pass 3
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Pictures||n0||
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+state feed, streaming, bidirectional, both folders at the first sync, pass 5
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.conflict-local.jpg|/Pictures/mine.conflict-local.jpg|n4|17|
+row /Pictures||n0||
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/mine.conflict-local.jpg|added-in-Pictures
+state feed, streaming, bidirectional, both folders at the first sync, pass 7
+row /Bilder/cloud.conflict-local.jpg|/Pictures/cloud.conflict-local.jpg|n3|15|
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|12|
+row /Bilder/mine.conflict-local (2).jpg|/Pictures/mine.conflict-local (2).jpg|n5|17|
+row /Bilder/mine.conflict-local.jpg|/Pictures/mine.conflict-local.jpg|n4|17|
+row /Pictures||n0||
+row /Pictures/mine.jpg||n2|17|
+here Bilder/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/cloud.jpg|in-the-cloud
+here Bilder/mine.conflict-local (2).jpg|added-in-Pictures
+here Bilder/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/mine.jpg|added-in-Pictures
+here Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|in-the-cloud
+cloud /Pictures/mine.jpg|added-in-Pictures
+cloud /Pictures/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/mine.conflict-local.jpg|added-in-Pictures
+cloud /Pictures/mine.conflict-local (2).jpg|added-in-Pictures
+state feed, streaming, upload, Bilder made after the first sync, pass 1
+row /Bilder/cloud.jpg|/Pictures/cloud.jpg|n1|15|
+row /Pictures||n0||placeholder
+here Bilder/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/cloud.jpg|added-in-Bilder
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 2
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|12|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 3
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 4
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|12|
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 5
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local (3).jpg|/Pictures/sub/cloud.conflict-local (3).jpg|n5|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local (3).jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 6
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local (3).jpg|/Pictures/sub/cloud.conflict-local (3).jpg|n5|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|12|
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local (3).jpg|in-the-cloud
+state full, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 7
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local (3).jpg|/Pictures/sub/cloud.conflict-local (3).jpg|n5|12|
+row /Bilder/sub/cloud.conflict-local (4).jpg|/Pictures/sub/cloud.conflict-local (4).jpg|n6|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local (3).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local (4).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local (3).jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local (4).jpg|in-the-cloud
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 2
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.jpg|/Pictures/sub/mine.jpg|n3|17|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 3
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 4
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.conflict-local.jpg|/Pictures/sub/mine.conflict-local.jpg|n5|17|
+row /Bilder/sub/mine.jpg|/Pictures/sub/mine.jpg|n3|17|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/mine.conflict-local.jpg|added-in-Pictures
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 5
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.conflict-local.jpg|/Pictures/sub/mine.conflict-local.jpg|n5|17|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/mine.conflict-local.jpg|added-in-Pictures
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 6
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.conflict-local (2).jpg|/Pictures/sub/mine.conflict-local (2).jpg|n6|17|
+row /Bilder/sub/mine.conflict-local.jpg|/Pictures/sub/mine.conflict-local.jpg|n5|17|
+row /Bilder/sub/mine.jpg|/Pictures/sub/mine.jpg|n3|17|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.conflict-local (2).jpg|added-in-Pictures
+here Bilder/sub/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/mine.conflict-local.jpg|added-in-Pictures
+cloud /Pictures/sub/mine.conflict-local (2).jpg|added-in-Pictures
+state full, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 7
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.conflict-local (2).jpg|/Pictures/sub/mine.conflict-local (2).jpg|n6|17|
+row /Bilder/sub/mine.conflict-local.jpg|/Pictures/sub/mine.conflict-local.jpg|n5|17|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.conflict-local (2).jpg|added-in-Pictures
+here Bilder/sub/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/mine.conflict-local.jpg|added-in-Pictures
+cloud /Pictures/sub/mine.conflict-local (2).jpg|added-in-Pictures
+state full, buffered, bidirectional, only Bilder at the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/local.jpg|/Pictures/sub/local.jpg|n3|15|
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+state full, buffered, upload, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|0|placeholder
+row /Pictures||n0||placeholder
+row /Pictures/sub||n1||placeholder
+here Bilder/sub/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state full, buffered, upload, both folders at the first sync, in a subfolder, pass 1
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|0|placeholder
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+state full, buffered, upload, only Bilder at the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||placeholder
+row /Bilder/sub|/Pictures/sub|n1||placeholder
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|0|placeholder
+row /Bilder/sub/local.jpg|/Pictures/sub/local.jpg|n3|15|
+here Bilder/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+state full, buffered, download, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state full, buffered, download, Bilder made after the first sync, in a subfolder, pass 2
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|||15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/cloud.jpg|||12|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state full, buffered, download, both folders at the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/mine.jpg|||17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state full, buffered, download, both folders at the first sync, in a subfolder, pass 2
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|||15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/mine.jpg|||17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state full, buffered, download, only Bilder at the first sync, in a subfolder, pass 1
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/local.jpg|||15|
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state feed, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder||n3||
+row /Bilder/sub||n4||
+row /Bilder/sub/cloud.jpg||n5|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|12|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 2
+row /Bilder||n3||
+row /Bilder/sub||n4||
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg|/Bilder/sub/cloud.jpg|n5|15|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 3
+row /Bilder||n3||
+row /Bilder/sub||n4||
+row /Bilder/sub/cloud.jpg||n5|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, Bilder made after the first sync, in a subfolder, pass 4
+row /Bilder||n3||
+row /Bilder/sub||n4||
+row /Bilder/sub/cloud.jpg||n5|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|15|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 2
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.conflict-local.jpg||n4|15|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 3
+row /Bilder||n5||
+row /Bilder/sub||n6||
+row /Bilder/sub/cloud.conflict-local.jpg||n7|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.conflict-local.jpg||n4|15|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 4
+row /Bilder||n5||
+row /Bilder/sub||n6||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.conflict-local.jpg|/Bilder/sub/cloud.conflict-local.jpg|n7|15|
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, both folders at the first sync, in a subfolder, pass 5
+row /Bilder||n5||
+row /Bilder/sub||n6||
+row /Bilder/sub/cloud.conflict-local.jpg||n7|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, in a subfolder, pass 2
+row /Bilder|/Pictures|n0||
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/local.jpg||n3|15|
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+here Pictures/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, in a subfolder, pass 3
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/local.jpg||n6|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/local.jpg||n3|15|
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+here Pictures/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, in a subfolder, pass 4
+row /Bilder||n4||
+row /Bilder/sub||n5||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures/sub/local.jpg|/Bilder/sub/local.jpg|n6|15|
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+here Pictures/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, in a subfolder, pass 5
+row /Bilder||n4||
+row /Bilder/sub||n5||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/local.jpg||n6|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+here Pictures/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/local.jpg|added-in-Bilder
+state feed, buffered, bidirectional, only Bilder at the first sync, in a subfolder, pass 6
+row /Bilder||n4||
+row /Bilder/sub||n5||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/local.jpg||n6|15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/local.jpg||n3|15|
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/local.jpg|added-in-Bilder
+here Pictures/sub/local.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/local.jpg|added-in-Bilder
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/local.jpg|added-in-Bilder
+state feed, buffered, upload, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder||n3||
+row /Bilder/sub||n4||
+row /Bilder/sub/cloud.jpg||n5|15|
+row /Pictures||n0||placeholder
+row /Pictures/sub||n1||placeholder
+row /Pictures/sub/cloud.jpg||n2|0|placeholder
+here Bilder/sub/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Bilder/
+cloud /Bilder/sub/
+cloud /Bilder/sub/cloud.jpg|added-in-Bilder
+state feed, buffered, upload, both folders at the first sync, in a subfolder, pass 2
+row /Bilder||n4||
+row /Bilder/sub||n5||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|0|placeholder
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Bilder/
+cloud /Bilder/sub/
+state feed, buffered, download, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder/sub/cloud.jpg|||15|
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|12|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state feed, streaming, bidirectional, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|15|
+row /Pictures||n0||
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|added-in-Bilder
+state feed, streaming, bidirectional, Bilder made after the first sync, in a subfolder, pass 2
+row /Pictures||n0||
+row /Pictures/sub||n1||
+row /Pictures/sub/cloud.jpg||n2|12|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+state feed, streaming, bidirectional, Bilder made after the first sync, in a subfolder, pass 3
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state feed, streaming, bidirectional, Bilder made after the first sync, in a subfolder, pass 5
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+state feed, streaming, bidirectional, Bilder made after the first sync, in a subfolder, pass 7
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local (2).jpg|/Pictures/sub/cloud.conflict-local (2).jpg|n4|12|
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n3|15|
+row /Bilder/sub/cloud.conflict-local-b.jpg|/Pictures/sub/cloud.conflict-local-b.jpg|n5|12|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+here Bilder/sub/cloud.conflict-local (2).jpg|in-the-cloud
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.conflict-local-b.jpg|in-the-cloud
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/cloud.conflict-local (2).jpg|in-the-cloud
+cloud /Pictures/sub/cloud.conflict-local-b.jpg|in-the-cloud
+state feed, streaming, bidirectional, both folders at the first sync, in a subfolder, pass 3
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Pictures||n0||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+state feed, streaming, bidirectional, both folders at the first sync, in a subfolder, pass 5
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.conflict-local.jpg|/Pictures/sub/mine.conflict-local.jpg|n5|17|
+row /Pictures||n0||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/mine.conflict-local.jpg|added-in-Pictures
+state feed, streaming, bidirectional, both folders at the first sync, in a subfolder, pass 7
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.conflict-local.jpg|/Pictures/sub/cloud.conflict-local.jpg|n4|15|
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|12|
+row /Bilder/sub/mine.conflict-local (2).jpg|/Pictures/sub/mine.conflict-local (2).jpg|n6|17|
+row /Bilder/sub/mine.conflict-local.jpg|/Pictures/sub/mine.conflict-local.jpg|n5|17|
+row /Pictures||n0||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.conflict-local.jpg|added-in-Bilder
+here Bilder/sub/cloud.jpg|in-the-cloud
+here Bilder/sub/mine.conflict-local (2).jpg|added-in-Pictures
+here Bilder/sub/mine.conflict-local.jpg|added-in-Pictures
+here Bilder/sub/mine.jpg|added-in-Pictures
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/sub/cloud.conflict-local.jpg|added-in-Bilder
+cloud /Pictures/sub/mine.conflict-local.jpg|added-in-Pictures
+cloud /Pictures/sub/mine.conflict-local (2).jpg|added-in-Pictures
+state feed, streaming, upload, Bilder made after the first sync, in a subfolder, pass 1
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|15|
+row /Pictures||n0||placeholder
+here Bilder/sub/cloud.jpg|added-in-Bilder
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|added-in-Bilder
+state feed, streaming, upload, both folders at the first sync, in a subfolder, pass 2
+row /Bilder/sub|/Pictures/sub|n1||
+row /Bilder/sub/cloud.jpg|/Pictures/sub/cloud.jpg|n2|0|placeholder
+row /Pictures||n0||
+row /Pictures/sub/mine.jpg||n3|17|
+here Bilder/sub/cloud.jpg|added-in-Bilder
+here Pictures/sub/mine.jpg|added-in-Pictures
+cloud /Pictures/
+cloud /Pictures/sub/
+cloud /Pictures/sub/cloud.jpg|in-the-cloud
+cloud /Pictures/sub/mine.jpg|added-in-Pictures

@@ -66,7 +66,7 @@ fun mountCoreHost(
         viewInvalidationSink = viewInvalidationSink,
         uploadInFlight = uploadInFlight,
         auditLog = auditLog,
-        localTopAliases = localRoot::canonicalToLocalTop,
+        localTopAliases = { db.folderPairs().localOf },
         localFolderExists = localRoot::holdsFolder,
         matchesGlob = ExcludeGlob::matches,
         acceptExcludePatterns = ExcludePatterns::accepted,
