@@ -79,8 +79,9 @@ class ReconcilerSliceCostTest {
     /** The current reconciler with a lookup that counts the rows it returns. */
     private fun counting(
         counter: RowCounter,
-        xdg: Map<String, String> = emptyMap(),
-    ) = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH, xdgUserDirsOverrides = xdg).also {
+        pairs: Map<String, String> = emptyMap(),
+    ) = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH).also {
+        it.folderPairs = { FolderPairs(pairs) }
         it.entryLookup = { paths ->
             val found = Reconciler.entriesByPathsChunked(db, paths)
             counter.lookups++
@@ -92,8 +93,9 @@ class ReconcilerSliceCostTest {
     /** The pre-fix behaviour: every slice materialises the whole table, whatever the page needs. */
     private fun legacy(
         counter: RowCounter,
-        xdg: Map<String, String> = emptyMap(),
-    ) = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH, xdgUserDirsOverrides = xdg).also {
+        pairs: Map<String, String> = emptyMap(),
+    ) = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH).also {
+        it.folderPairs = { FolderPairs(pairs) }
         it.entryLookup = { _ ->
             val all = db.getAllEntries()
             counter.lookups++
@@ -152,7 +154,7 @@ class ReconcilerSliceCostTest {
     @Test
     fun `slice plans equal the whole-table plans on a mixed fixture with renames, deletes and aliased paths`() {
         Files.createDirectories(syncRoot.resolve("Bilder"))
-        val xdg = mapOf("XDG_PICTURES_DIR" to "Bilder")
+        val pairs = mapOf("Bilder" to "Pictures")
 
         // Table: untouched files, a remote-modified file, a remote-deleted file, a rename source,
         // a locally modified and a locally deleted file, a pending-upload row, an aliased row.
@@ -180,7 +182,6 @@ class ReconcilerSliceCostTest {
         for (i in 0 until Reconciler.ENTRY_LOOKUP_CHUNK + 250) localChanges["/many/n$i.txt"] = ChangeState.NEW
         for (i in 0 until 40) localChanges["/bulk/b$i.txt"] = ChangeState.MODIFIED
 
-        val stableTop = setOf("Pictures", "docs", "bulk")
         val pages =
             listOf(
                 mapOf(
@@ -210,13 +211,13 @@ class ReconcilerSliceCostTest {
                 },
             )
 
-        val current = counting(RowCounter(), xdg)
-        val reference = legacy(RowCounter(), xdg)
+        val current = counting(RowCounter(), pairs)
+        val reference = legacy(RowCounter(), pairs)
         val currentActions = mutableListOf<SyncAction>()
         val referenceActions = mutableListOf<SyncAction>()
         for (page in pages) {
-            val now = current.resolveSlice(page, localChanges, stableRemoteTopLevelNames = stableTop)
-            val old = reference.resolveSlice(page, localChanges, stableRemoteTopLevelNames = stableTop)
+            val now = current.resolveSlice(page, localChanges)
+            val old = reference.resolveSlice(page, localChanges)
             assertEquals(old, now, "page ${page.keys.take(2)} plans different actions")
             currentActions += now
             referenceActions += old

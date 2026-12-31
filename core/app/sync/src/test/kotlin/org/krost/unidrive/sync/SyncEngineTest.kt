@@ -3650,8 +3650,9 @@ class SyncEngineTest {
         }
 
     @Test
-    fun `a cancel during the streaming gather's root listing stops the pass instead of falling back to an empty set`() =
+    fun `a cancel while the cloud is asked for a localised folder stops the pass instead of deciding without it`() =
         runTest {
+            Files.createDirectories(syncRoot.resolve("Bilder"))
             provider.files["/a.txt"] = ByteArray(10)
             provider.deltaItems = listOf(cloudItem("/a.txt", size = 10))
             provider.deltaCursor = "after-streaming"
@@ -4608,6 +4609,7 @@ class SyncEngineTest {
             Files.write(syncRoot.resolve("Bilder/x.jpg"), bytes)
 
             // Cloud already holds the canonical /Pictures folder → adoption fires.
+            provider.childrenByParent["/"] = listOf(cloudItem("/Pictures", isFolder = true))
             provider.deltaItems = listOf(cloudItem("/Pictures", isFolder = true))
             engine.syncOnce()
 
@@ -4660,6 +4662,7 @@ class SyncEngineTest {
             val bytes = ByteArray(64) { (it and 0xff).toByte() }
             Files.createDirectories(syncRoot.resolve("Bilder"))
             Files.write(syncRoot.resolve("Bilder/x.jpg"), bytes)
+            provider.childrenByParent["/"] = listOf(cloudItem("/Pictures", isFolder = true))
             provider.deltaItems = listOf(cloudItem("/Pictures", isFolder = true))
             engine.syncOnce()
 

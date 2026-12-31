@@ -1,6 +1,5 @@
 package org.krost.unidrive.sync
 
-import org.krost.unidrive.CloudItem
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -18,25 +17,6 @@ class LocalRootQuestions(
         if (!Files.isDirectory(local, LinkOption.NOFOLLOW_LINKS)) return false
         val real = runCatching { local.toRealPath(LinkOption.NOFOLLOW_LINKS) }.getOrNull() ?: return false
         return PathNormalizer.nfc(real.toString().replace(real.fileSystem.separator, "/")).endsWith(PathNormalizer.nfc(remotePath))
-    }
-
-    // archive#115: canonical top-level cloud name -> the locale-aliased folder the sync root holds for it.
-    fun canonicalToLocalTop(remoteChanges: Map<String, CloudItem>): Map<String, String> {
-        val topLevelNames = remoteChanges.keys
-            .filter { it.count { c -> c == '/' } == 1 && !remoteChanges[it]!!.deleted }
-            .map { it.removePrefix("/") }
-            .toSet()
-        val aliases = XdgLocaleDirAliases.build(
-            remoteTopLevelNames = topLevelNames,
-            userDirsOverrides = xdgUserDirsOverrides,
-        )
-        if (aliases.isEmpty) return emptyMap()
-        val rev = HashMap<String, String>()
-        for ((localTop, canonical) in aliases.localToCanonicalMap()) {
-            if (canonical in rev.values) continue
-            if (Files.isDirectory(syncRoot.resolve(localTop))) rev[canonical] = localTop
-        }
-        return rev
     }
 
     companion object {

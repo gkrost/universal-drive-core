@@ -92,14 +92,6 @@ class Reconciler(
     // regression test inject a counting stub and assert the bound, and
     // the algorithm fix groups uploads by size from a single pre-pass.
     private val localFsProbe: (Path) -> LocalFileInfo? = ::probeRealFs,
-    // archive#115: XDG-user-dir locale aliasing.  Injectable user-dirs.dirs content
-    // (XDG_*_DIR key → basename).  Empty map = rely on the static alias table
-    // alone.  SyncEngine wires the real ~/.config/user-dirs.dirs content here
-    // at construction time; tests inject synthetic maps so they are host-
-    // independent.  Alias resolution happens at the start of each reconcile()
-    // / resolveSlice() call using the remote top-level names from that call's
-    // remoteChanges argument (canonical name = existing cloud folder).
-    private val xdgUserDirsOverrides: Map<String, String> = emptyMap(),
     // archive#532: content-equality for the MODIFIED/MODIFIED branch. The engine wires HashVerifier
     // (hash of the local file, provider algorithm, vs the remote item's hash). Null keeps the
     // plain conflict — a provider without a content hash has nothing to compare.
@@ -244,7 +236,7 @@ class Reconciler(
         // pair with the alias-named local row / on-disk folder. Built before the
         // un-trash pre-pass so resurrected paths are already real-local-keyed
         // and the main loop's `path in resurrectedPaths` skip matches.
-        val alias = buildAliasContext(remoteChanges)
+        val alias = aliasContext()
 
         // Reverse-map remote-delta keys (canonical) into the real-local
         // namespace so the main loop reconciles against the alias-named local
@@ -431,7 +423,7 @@ class Reconciler(
             }
             // archive#115: preserve any persisted canonical remote path as remoteTarget
             // so the retry uploads to the same canonical the row was keyed at.
-            actions.add(SyncAction.Upload(entry.path, remoteTarget = entry.remotePath))
+            actions.add(SyncAction.Upload(entry.path, remoteTarget = entry.remotePath ?: aliasTarget(alias, entry.path)))
         }
 
         // UD-901b: orphan recovery emits Upload (and DownloadContent) for files
@@ -486,6 +478,7 @@ class Reconciler(
         deferIncompleteRemoteCreatesIn(actions, localChanges, enumerationComplete)
         keepFoldersHoldingUnsyncedLocalContent(actions, localChanges, allDbEntries, alias)
         retargetBelowTwinFolders(actions, allDbEntries)
+        keepFolderPairsApart(actions, folderPairs(), pairing, entryByPath, ::refusal)
 
         val sorted = sortReconcileActions(actions)
         log.info(
@@ -496,8 +489,8 @@ class Reconciler(
         return sorted
     }
 
-    /** archive#115: the real-local path of the remote [path] under the XDG alias context of [stable]. */
-    fun remoteToLocal(path: String, stable: Set<String>): String = buildAliasContext(emptyMap(), stable).remoteToLocal(path)
+    /** archive#115: the real-local path of the remote [path]. */
+    fun remoteToLocal(path: String): String = folderPairs().toLocal(path)
 
     /**
      * Streaming reconciliation entry point — per-page slice.
@@ -525,12 +518,6 @@ class Reconciler(
         pageRemote: Map<String, CloudItem>,
         localChanges: Map<String, ChangeState>,
         syncPaths: List<String> = emptyList(),
-        // archive#115 streaming fix: stable set of ALL remote top-level folder names known
-        // across all pages, supplied by the streaming gather before any slice fires.
-        // When null (single-shot reconcile or test call without the argument), the
-        // alias context falls back to deriving top-level names from pageRemote alone
-        // — which is the pre-fix behaviour and is correct for non-streaming callers.
-        stableRemoteTopLevelNames: Set<String>? = null,
         // archive#160: mirror of the same flag on reconcile() — re-download hydrated rows
         // whose local file is absent instead of emitting DeleteRemote.
         downloadOnly: Boolean = false,
@@ -539,10 +526,8 @@ class Reconciler(
         // disk" as an applied delete: the download lands afterwards and would stay.
         landedRemoteId: LandedIds = LandedIds { null },
     ): List<SyncAction> {
-        // archive#115: alias context, using the stable full-scan top-level set when
-        // provided by the streaming gather. Action paths stay real-local; the
-        // canonical remote path is carried out-of-band via remoteTarget.
-        val alias = buildAliasContext(pageRemote, stableRemoteTopLevelNames)
+        // archive#115: action paths stay real-local, remoteTarget carries the canonical one.
+        val alias = aliasContext()
         // Reverse-map this page's remote-delta keys (canonical) into the
         // real-local namespace so they pair with the alias-named local row.
         val pageRemoteLocal =
@@ -673,8 +658,6 @@ class Reconciler(
         // archive#200(b): mirror of the same flag on reconcile() — defer new-local creates
         // when the (cross-page) enumeration that produced fullRemote was incomplete.
         enumerationComplete: Boolean = true,
-        // archive#115: the stable top-level names the pages used; the local-only paths are alias-mapped with the same set.
-        stableRemoteTopLevelNames: Set<String>? = null,
     ): List<SyncAction> {
         if (streamedActions.isEmpty() && nothingToPlan(db, fullRemote, fullLocal)) return emptyList<SyncAction>().also { lastUnhydratedFolderDeletes = emptyList() }
         val allDbEntries = db.getAllEntries()
@@ -683,8 +666,8 @@ class Reconciler(
         val caseCollisionKeys = entriesByCaseKey.filterValues { entries -> entries.size > 1 }.keys
         val entryByRemoteId = allDbEntries.mapNotNull { e -> e.remoteId?.let { it to e } }.toMap()
 
-        // archive#115: alias context, the stable set the pages used: action paths stay real-local, remoteTarget carries the canonical one.
-        val alias = buildAliasContext(fullRemote, stableRemoteTopLevelNames)
+        // archive#115: action paths stay real-local, remoteTarget carries the canonical one.
+        val alias = aliasContext()
         // fullLocal is real-local-keyed; the remote keys are reverse-mapped like reconcile does.
         val fullRemoteLocal =
             if (alias.isEmpty) fullRemote else fullRemote.entries.associate { (k, v) -> alias.remoteToLocal(k) to v }
@@ -743,7 +726,7 @@ class Reconciler(
                 continue
             }
             // archive#115: preserve persisted canonical remote path as remoteTarget.
-            actions.add(SyncAction.Upload(entry.path, remoteTarget = entry.remotePath))
+            actions.add(SyncAction.Upload(entry.path, remoteTarget = entry.remotePath ?: aliasTarget(alias, entry.path)))
         }
 
         // UD-901b — synthesize missing-parent CreateRemoteFolder for recovery-emitted actions.
@@ -781,6 +764,7 @@ class Reconciler(
         deferIncompleteRemoteCreatesIn(actions, fullLocal, enumerationComplete)
         keepFoldersHoldingUnsyncedLocalContent(actions, fullLocal, allDbEntries, alias)
         retargetBelowTwinFolders(actions, allDbEntries)
+        keepFolderPairsApart(actions, folderPairs(), pairing, entryByPath, ::refusal)
 
         return sortReconcileActions(actions)
     }
@@ -993,52 +977,12 @@ class Reconciler(
         }
     }
 
-    private fun buildAliasContext(
-        remoteTopLevelMap: Map<String, CloudItem>,
-        // archive#115: when non-null, the stable set of ALL top-level names across pages, used instead of remoteTopLevelMap's.
-        stableRemoteTopLevelNames: Set<String>? = null,
-    ): AliasContext {
-        val topLevelNames = stableRemoteTopLevelNames
-            ?: remoteTopLevelMap.keys
-                .filter { it.count { c -> c == '/' } == 1 && !remoteTopLevelMap[it]!!.deleted }
-                .map { it.removePrefix("/") }
-                .toSet()
-        val xdgAliases = XdgLocaleDirAliases.build(
-            remoteTopLevelNames = topLevelNames,
-            userDirsOverrides = xdgUserDirsOverrides,
-        )
-        if (xdgAliases.isEmpty) return AliasContext.IDENTITY
+    // #1835: the pairs of this pass. The engine sets them, a test without an engine too.
+    internal var folderPairs: () -> FolderPairs = { FolderPairs.NONE }
+    internal var pairing: FolderPairing? = null
 
-        // Reverse top-level map (canonical → local alias). Built from the
-        // local→canonical mapping, but only for alias folders that ACTUALLY
-        // exist on disk under the sync root — that's the local folder the
-        // canonical remote tree must reconcile against. Multiple locale
-        // variants can share a canonical; the on-disk check disambiguates.
-        val reverseTopLevel = HashMap<String, String>()
-        for ((localTop, canonical) in xdgAliases.localToCanonicalMap()) {
-            if (canonical in reverseTopLevel.values) continue // first on-disk wins
-            if (Files.isDirectory(safeResolveLocal(syncRoot, "/$localTop"))) {
-                reverseTopLevel[canonical] = localTop
-            }
-        }
-
-        fun substituteTop(path: String, newTop: String): String {
-            val noSlash = path.removePrefix("/")
-            val slash = noSlash.indexOf('/')
-            val rest = if (slash < 0) "" else noSlash.substring(slash)
-            return "/$newTop$rest"
-        }
-
-        val localToRemote: (String) -> String = { path -> xdgAliases.translatePath(path) }
-        val remoteToLocal: (String) -> String = { path ->
-            val noSlash = path.removePrefix("/")
-            val slash = noSlash.indexOf('/')
-            val top = if (slash < 0) noSlash else noSlash.substring(0, slash)
-            val localTop = reverseTopLevel[top]
-            if (localTop != null) substituteTop(path, localTop) else path
-        }
-        return AliasContext(isEmpty = false, localToRemote = localToRemote, remoteToLocal = remoteToLocal)
-    }
+    private fun aliasContext(): AliasContext =
+        folderPairs().let { if (it.isEmpty) AliasContext.IDENTITY else AliasContext(isEmpty = false, localToRemote = it::toCloud, remoteToLocal = it::toLocal) }
 
     // archive#115: canonical remote path for [path] under the current alias context,
     // or null when it equals [path] (non-aliased → remoteTarget left null so
@@ -1294,7 +1238,7 @@ class Reconciler(
     }
 
     private fun policyForPath(path: String): ConflictPolicy =
-        conflictPolicyFor(conflictOverrides, path, defaultPolicy)
+        if (pairing?.keepsBoth(path) == true) ConflictPolicy.KEEP_BOTH else conflictPolicyFor(conflictOverrides, path, defaultPolicy)
 
     // archive#403: a new local item below a twin folder (kept under its decorated name) has no remote place of its own name:
     // the folder is the canonical one in the cloud. Aim the create at the canonical path; a provider that holds two

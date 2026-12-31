@@ -11,6 +11,7 @@ import org.krost.unidrive.io.Os
 import org.krost.unidrive.sync.audit.AuditLog
 import org.krost.unidrive.sync.audit.asSink
 import org.krost.unidrive.sync.ignore.IgnoreSettings
+import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -97,14 +98,30 @@ class MountCoreHostTest {
     }
 
     @Test
-    fun `the gather asks the local root for scope roots and locale-named folders`() {
+    fun `the gather asks the local root for scope roots`() {
         Files.createDirectories(root.resolve("new"))
-        Files.createDirectories(root.resolve("Bilder"))
 
         assertEquals(setOf("/new"), both { it.mountWiring.gather.creatableScopeRoots() }, "#22: a folder here and no row of the cloud")
-        val changes = mapOf("/Pictures" to folder("/Pictures"), "/Documents" to folder("/Documents"))
-        assertEquals(mapOf("Pictures" to "Bilder"), both { it.mountWiring.gather.canonicalToLocalTop(changes) }, "archive#115")
     }
+
+    @Test
+    fun `#1835 a mount takes the pairs of a converted mirror from its rows and never forms one`() {
+        Files.createDirectories(root.resolve("Bilder"))
+        val changes = mapOf("/Pictures" to folder("/Pictures"), "/Documents" to folder("/Documents"))
+        assertEquals(emptyMap(), both { it.mountWiring.gather.canonicalToLocalTop(changes) }, "a folder in the profile's root is no pair")
+
+        db.upsertEntry(pairRow("/Bilder", "/Pictures"))
+
+        assertEquals("Bilder", both { it.mountWiring.gather.canonicalToLocalTop(changes)["Pictures"] }, "the row is")
+    }
+
+    private fun pairRow(
+        path: String,
+        cloudPath: String,
+    ) = SyncEntry(
+        path = path, remotePath = cloudPath, remoteId = "id-$cloudPath", remoteHash = null, remoteSize = 0, remoteModified = Instant.EPOCH,
+        localMtime = 1, localSize = 0, isFolder = true, isPinned = false, isHydrated = true, lastSynced = Instant.EPOCH,
+    )
 
     @Test
     fun `the case policy asks the local root's file system`() {

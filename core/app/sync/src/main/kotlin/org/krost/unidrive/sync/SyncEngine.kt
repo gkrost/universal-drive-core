@@ -329,6 +329,10 @@ open class SyncEngine(
 
     private val localRoot = xdgUserDirsOverridesForTest?.let { LocalRootQuestions(syncRoot, it) } ?: LocalRootQuestions(syncRoot)
 
+    // #1835: which folders here stand for cloud folders of another name.
+    private val folderPairing = FolderPairing(db, syncRoot, localRoot.xdgUserDirsOverrides, CloudFolderSource(provider), ::mayPairFolder, reporter::onWarning)
+    private var pairingPass = FolderPairing.Pass(gathers = false, scoped = false, settles = false)
+
     // #265 E2: the profile's shared core — the guard, the gather, the enumeration, the cache layout and the
     // mount's ignore rules — is the EngineCoreHost this engine runs on; the members below delegate to it. The
     // host's init refreshes the trash and backups namespaces from state.db; the two mirror-only lines above stay here.
@@ -363,7 +367,7 @@ open class SyncEngine(
             onScanProgress = { count -> reporter.onScanProgress("remote", count) },
             onWarning = { message -> reporter.onWarning(message) },
             onSkippedOp = { label, path, reason, dryRun -> logSkippedOp(label, path, reason, dryRun) },
-            localTopAliases = localRoot::canonicalToLocalTop,
+            localTopAliases = { folderPairing.forMerge.localOf },
             localFolderExists = localRoot::holdsFolder,
             matchesGlob = Reconciler::matchesGlob,
             acceptExcludePatterns = ExcludePatterns::accepted,
@@ -405,8 +409,10 @@ open class SyncEngine(
     private val scanner =
         LocalScanner(
             syncRoot, db, planExcludePatterns, provider.hashAlgorithm(), syncPaths,
-            ignored = mirrorRules?.let { ::ignoredByRules },
+            ignored = ::ignoredByRules, waits = folderPairing::waits,
         )
+
+    private fun mayPairFolder(path: String) = planExcludePatterns.none { Reconciler.matchesGlob(path, it) } && !ignoredByRules(path, true) && !guard.isReadOnlyPath(path)
 
     /**
      * archive#660: true when the mirror's rules ignore [path]: the scan and the plan treat it as excluded. A rule file that
@@ -417,6 +423,7 @@ open class SyncEngine(
         path: String,
         isDir: Boolean,
     ): Boolean {
+        if (folderPairing.pairs.nameTakenHere(path)?.let { cloudPath -> planExcludePatterns.any { Reconciler.matchesGlob(cloudPath, it) } } == true) return true
         val v = mirrorRules?.explain(path, isDir) ?: return false
         if (!v.ignored) return false
         return !(v.layer == org.krost.unidrive.sync.ignore.IgnoreLayer.UNREADABLE && v.rule?.source == path.trim('/'))
@@ -430,12 +437,12 @@ open class SyncEngine(
         val row = db.getEntry(path)
         if (syncDirection == SyncDirection.UPLOAD) {
             val here = safeResolveLocalOrNull(syncRoot, path)?.takeIf(::holdsRules)
-            if (here != null) return false.also { olderRules.check(path, row, passRemoteChanges[path], here) }
+            if (here != null) return false.also { olderRules.check(path, row, passRemoteChanges[folderPairing.pairs.toCloud(path)], here) }
         }
         if (syncDirection == SyncDirection.DOWNLOAD && holdsRuleEdit(row, safeResolveLocalOrNull(syncRoot, path))) return false
-        val listed = passRemoteChanges[path].takeIf { syncDirection != SyncDirection.UPLOAD }
+        val listed = passRemoteChanges[folderPairing.pairs.toCloud(path)].takeIf { syncDirection != SyncDirection.UPLOAD }
         if (row != null) return !row.isFolder && row.remoteId != null && (!row.isHydrated || staleLocalRuleFile(row, listed, safeResolveLocalOrNull(syncRoot, path)))
-        val item = passRemoteChanges[path] ?: return false
+        val item = passRemoteChanges[folderPairing.pairs.toCloud(path)] ?: return false
         if (item.deleted || item.isFolder) return false
         val local = safeResolveLocalOrNull(syncRoot, path) ?: return false
         return !Files.exists(local)
@@ -465,19 +472,18 @@ open class SyncEngine(
 
     private val reconciler = Reconciler(
         db, syncRoot, conflictPolicy, conflictOverrides, planExcludePatterns,
-        // archive#115: wire real user-dirs.dirs content so the reconciler can map locale-
-        // aliased local folder names to their cloud-canonical equivalents.
-        xdgUserDirsOverrides = localRoot.xdgUserDirsOverrides,
         // archive#532: identical edits on both sides are convergence, not a conflict — compare the
         // local file against the remote item with the provider's own content hash. Strict
         // (compare, not verify): a provider without a hash answers "cannot tell" (null), never "same".
         sameContent = { localFile, item -> HashVerifier.compare(localFile, item.hash, provider.hashAlgorithm()) },
     ).also { r ->
         r.foldCase = caseFolds
+        r.folderPairs = { folderPairing.pairs }
+        r.pairing = folderPairing
         r.unappliedRemoteChanges.maxPendingAttempts = maxPendingAttempts
         r.unappliedRemoteChanges.isUnfinished = { unfinishedMoves.holds(it) }
         // archive#660: the mirror's ignore rules, applied wherever the exclude patterns are.
-        if (mirrorRules != null) r.isIgnored = ::ignoredByRules
+        r.isIgnored = ::ignoredByRules
         // archive#503: the local names the last scan refused as an NFC clash, asked by the reconciler's folder walk
         // (a remote folder delete must not take a blocked member with it). Read at call time: the scanner rebuilds
         // its clash set on every scan.
@@ -505,9 +511,6 @@ open class SyncEngine(
         set(value) {
             remoteGather.fastBootstrapActive = value
         }
-
-    // The remote top-level folder names of the last streamed gather: finalizeStreaming alias-maps with the set the pages used.
-    internal var streamedTopLevelNames: Set<String>? = null
 
     // archive#116: per-run cache of the remote root's direct children indexed by name,
     // populated lazily on the first top-level CreateRemoteFolder while
@@ -609,7 +612,8 @@ open class SyncEngine(
 
     private fun applyScopeTransition() = remoteGather.applyScopeTransition()
 
-    private fun promotePendingCursor(applying: Boolean) {
+    private fun promotePendingCursor(applying: Boolean) = db.batch {
+        folderPairing.ended(pairingPass)
         if (!applying) {
             remoteGather.promotePendingCursor()
         } else if (!cursorState.promoteRefreshed() && cursorState.pendingCursor != cursorState.deltaCursor) {
@@ -788,6 +792,7 @@ open class SyncEngine(
             try {
                 doSyncOnce(dryRun, forceDelete, scanId, reason, startTime, skipTransfers, skipRemoteGather)
             } finally {
+                folderPairing.over()
                 // The pass gathers outside the enumeration and writes the cursor and the listing figures the
                 // enumeration's status tells; that status is answered from what its last attempt left.
                 enumeration.settleStatus()
@@ -1104,6 +1109,8 @@ open class SyncEngine(
         // exception: the scan waits until this pass's listing is visible, so a
         // cloud-only rule file holds its folder back on the same pass. The
         // non-streaming path keeps the historical remote-then-local order.
+        pairingPass = FolderPairing.Pass(gathers = !skipRemoteGather, scoped = runScope.isNotEmpty() || standingScope.isNotEmpty(), settles = syncDirection == SyncDirection.BIDIRECTIONAL && !skipTransfers && !dryRun)
+        folderPairing.begin(pairingPass)
         val localChangesForStreaming: Map<String, ChangeState>?
         val streamingActions: List<SyncAction>?
         val allRemoteChanges: Map<String, CloudItem>
@@ -1179,7 +1186,7 @@ open class SyncEngine(
         mirrorRules?.revalidate()
         val remoteChanges =
             if (runScope.isNotEmpty()) {
-                allRemoteChanges.filterKeys { SyncScope.contains(it, runScope) }
+                allRemoteChanges.filterKeys { SyncScope.contains(folderPairing.pairs.toLocal(it), runScope) }
             } else {
                 allRemoteChanges
             }
@@ -1242,6 +1249,7 @@ open class SyncEngine(
         // Streaming captured these above so the per-page reconcile could see them; non-streaming runs the
         // scan here, after the listing is published, on the historical order.
         val localChanges: Map<String, ChangeState> = localChangesForStreaming ?: scanLocalNow()
+        folderPairing.scanned(scoped = pairingPass.scoped)
 
         // UD-240g: pass reporter so the phase emits a
         // heartbeat instead of going silent for many seconds on big first-syncs;
@@ -1259,8 +1267,7 @@ open class SyncEngine(
             if (streamingActions != null) {
                 reconciler.finalizeStreaming(streamingActions, remoteChanges, localChanges, runScope,
                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
-                    enumerationComplete = enumerationComplete,
-                    stableRemoteTopLevelNames = streamedTopLevelNames)
+                    enumerationComplete = enumerationComplete)
             } else {
                 reconciler.reconcile(remoteChanges, localChanges, reporter, runScope,
                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
@@ -2079,6 +2086,7 @@ open class SyncEngine(
         val rules = mirrorRules ?: return
         if (!ruleFilesBeforePlan || syncDirection == SyncDirection.UPLOAD) return
         listing
+            .mapKeys { (cloudPath, _) -> folderPairing.pairs.toLocal(cloudPath) }
             .filter { (path, item) ->
                 !item.deleted && !item.isFolder && rules.isRuleFile(path) && (scope.isEmpty() || SyncScope.contains(path, scope))
             }
@@ -2155,7 +2163,6 @@ open class SyncEngine(
         executedPaths: MutableSet<String>,
         transferSemaphore: kotlinx.coroutines.sync.Semaphore,
     ): Triple<Map<String, CloudItem>, List<SyncAction>, Map<String, ChangeState>> = withContext(Priority.Background) {
-        streamedTopLevelNames = null // an early return (fast bootstrap) must not hand finalizeStreaming the last pass's set
         val resolvedLocal = java.util.concurrent.atomic.AtomicReference(localChanges ?: emptyMap())
         val deferUntilListing = localChanges == null
         val retryIncompleteEnumeration =
@@ -2301,45 +2308,6 @@ open class SyncEngine(
             )
         }
 
-        // archive#115 streaming fix (page-order-independent): obtain the complete set of
-        // remote top-level folder names with ONE cheap listing of the root's direct
-        // children BEFORE the streaming loop starts.  XDG aliasing only concerns
-        // top-level folders, so this single call is sufficient and does not defeat
-        // streaming (we are NOT fetching the full tree — just root/children).
-        //
-        // This replaces the previous 1-page-lookahead accumulator
-        // (accumulatedTopLevelNames), which failed when the canonical folder
-        // (e.g. /Pictures) arrived more than one page after the slice carrying the
-        // aliasable children (e.g. /Bilder/...) — remote delta/enumeration order
-        // is NOT guaranteed to be parent-first.  With a stable pre-fetched set,
-        // every resolveSlice() call receives the same complete set regardless of
-        // which page the canonical folder's delta entry falls on.
-        val stableRemoteTopLevelNames: Set<String> =
-            try {
-                provider
-                    .listChildren("/")
-                    .filter { it.isFolder && !it.deleted }
-                    .mapTo(mutableSetOf()) { it.name }
-            } catch (e: CancellationException) {
-                // A stop is not a failed listing: the pass ends here, it does not go on without the set (#439).
-                throw e
-            } catch (e: Exception) {
-                // Non-fatal: if the preliminary listing fails (e.g. network glitch,
-                // provider doesn't support it), fall back to an empty set so
-                // resolveSlice() derives alias context from each page's own items
-                // (pre-fix behaviour — still better than crashing the sync).
-                LogPath.warn(
-                    log,
-                    "#115: preliminary root-children listing failed ({}: {}); " +
-                        "XDG aliasing may not fire for streaming pages whose canonical " +
-                        "folder entry falls on a later page.",
-                    e.nameAndStatus(),
-                    LogPath.atDebug(e.message),
-                )
-                emptySet()
-            }
-        streamedTopLevelNames = stableRemoteTopLevelNames
-
         // Per-page reconciliation with 1-page rename-coalescing lookahead
         // (spec §3) on a bounded backpressure channel (spec §4).
         //
@@ -2364,12 +2332,6 @@ open class SyncEngine(
         data class PageSlice(
             val slice: Map<String, CloudItem>,
             val ids: List<String>,
-            // The complete set of remote top-level folder names, pre-fetched
-            // before the streaming loop (page-order-independent).  Passed to
-            // resolveSlice() so XDG-alias context is built from the FULL stable
-            // set regardless of which delta page the canonical folder entry
-            // (e.g. /Pictures) falls on.
-            val stableRemoteTopLevelNames: Set<String>,
             val withdrawn: List<CloudItem>,
         )
 
@@ -2409,7 +2371,7 @@ open class SyncEngine(
                     launch {
                         val movedFolders = HashSet<String>()
                         for (pageSlice in pageChannel) {
-                            withdrawals.apply(pageSlice.withdrawn, pageSlice.slice, safeAccumulator, accumulatedOnce, sentToExecutor, buffer) { reconciler.remoteToLocal(it, pageSlice.stableRemoteTopLevelNames) }
+                            withdrawals.apply(pageSlice.withdrawn, pageSlice.slice, safeAccumulator, accumulatedOnce, sentToExecutor, buffer) { reconciler.remoteToLocal(it) }
                             if (pageSlice.slice.isEmpty()) continue
                             val pageLocal = resolvedLocal.get()
                             val pageActions =
@@ -2417,7 +2379,6 @@ open class SyncEngine(
                                     pageSlice.slice,
                                     pageLocal,
                                     scope,
-                                    pageSlice.stableRemoteTopLevelNames,
                                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
                                     landedRemoteId = buffer,
                                 )
@@ -2549,8 +2510,7 @@ open class SyncEngine(
                             }
                         }
                         reporter.onScanProgress("remote", changes.size)
-                        // Pass the pre-fetched complete top-level set (page-order-independent).
-                        val page = PageSlice(slice, ids, stableRemoteTopLevelNames, withdrawals.take())
+                        val page = PageSlice(slice, ids, withdrawals.take())
                         if (deferUntilListing) deferredSlices.add(page) else pageChannel.send(page)
                     }
 
@@ -2635,13 +2595,12 @@ open class SyncEngine(
         // A re-keyed tombstone too: scan-end counts its new key as carried, so only this meets a local change there.
         val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id }
         if (rekeyed.isNotEmpty()) {
-            dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it, stableRemoteTopLevelNames) }, buffer, executedPaths) { path, id -> (db.getEntry(path)?.remoteId == id).also { if (it) dropStreamedCopy(path) } }
+            dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it) }, buffer, executedPaths) { path, id -> (db.getEntry(path)?.remoteId == id).also { if (it) dropStreamedCopy(path) } }
             val rekeyedActions =
                 reconciler.resolveSlice(
                     rekeyed,
                     resolvedLocal.get().filterKeys { it in rekeyed },
                     scope,
-                    stableRemoteTopLevelNames,
                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
                 )
             safeAccumulator.addAll(buffer.classify(rekeyedActions))
@@ -2676,7 +2635,6 @@ open class SyncEngine(
                     sweepTombstones,
                     resolvedLocal.get().filterKeys { it in sweepLocalPaths },
                     scope,
-                    stableRemoteTopLevelNames,
                     downloadOnly = syncDirection == SyncDirection.DOWNLOAD,
                 )
             safeAccumulator.addAll(buffer.classify(sweepActions))
@@ -4394,7 +4352,7 @@ open class SyncEngine(
             // cloud deleted the item there is nothing to replace: the edit goes up as a new one.
             val replacedRemote = action.remoteItem?.takeUnless { it.deleted }
             applyUpload(
-                SyncAction.Upload(action.path, remoteId = replacedRemote?.id),
+                SyncAction.Upload(action.path, remoteId = replacedRemote?.id, remoteTarget = folderPairing.pairs.toCloud(action.path).takeIf { it != action.path }),
                 replaces = replacedRemote,
                 resolveRefusal = false,
             )

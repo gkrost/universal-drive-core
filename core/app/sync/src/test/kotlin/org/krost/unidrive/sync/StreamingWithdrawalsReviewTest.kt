@@ -83,9 +83,9 @@ class StreamingWithdrawalsReviewTest {
         val db = StateDatabase(TestScratch.directory("ud-withdraw-alias-db").resolve("state.db"))
         db.initialize()
         try {
-            val reconciler = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH, xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"))
-            assertEquals("/Bilder/a.jpg", reconciler.remoteToLocal("/Pictures/a.jpg", setOf("Pictures")))
-            assertEquals("/Docs/a.jpg", reconciler.remoteToLocal("/Docs/a.jpg", setOf("Pictures", "Docs")))
+            val reconciler = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH).also { it.folderPairs = { FolderPairs(mapOf("Bilder" to "Pictures")) } }
+            assertEquals("/Bilder/a.jpg", reconciler.remoteToLocal("/Pictures/a.jpg"))
+            assertEquals("/Docs/a.jpg", reconciler.remoteToLocal("/Docs/a.jpg"))
         } finally {
             db.close()
         }

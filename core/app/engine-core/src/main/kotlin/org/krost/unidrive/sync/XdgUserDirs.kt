@@ -3,15 +3,13 @@ package org.krost.unidrive.sync
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 
 /**
  * XDG user-dir locale aliasing.
  *
- * A German install calls `Pictures` `Bilder`, while the cloud holds whichever name was created there first (the
- * canonical name). Without aliasing the reconciler would see the local folder as new and create a parallel cloud tree.
- * [XdgLocaleDirAliases] maps a local top-level name to the canonical one. Only top-level folders are aliased, and the
- * existing cloud folder wins. The alias groups and the user-dirs.dirs path are passed in, so tests inject their own.
+ * A German install calls `Pictures` `Bilder`, while the cloud holds whichever name was created there first. [PairForming]
+ * matches such a folder to the cloud's once, and [FolderPairs] holds the result (#1835). Only top-level folders are
+ * matched. The names and the user-dirs.dirs content are passed in, so tests do not depend on the host.
  */
 
 /** Well-known folder names per XDG dir across common locales: any two names of one set are aliases. */
@@ -72,114 +70,5 @@ fun parseUserDirsFile(path: Path): Map<String, String> {
         // A local infrastructure path, in clear on purpose; cloud paths are hashed.
         LoggerFactory.getLogger("XdgUserDirs").warn("Could not parse user-dirs file {}: {}", path, e.message)
         emptyMap()
-    }
-}
-
-/**
- * Resolves local folder names to their cloud-canonical names when the two are locale aliases of one XDG user dir.
- *
- * @param localToCanonical `localFolderName` -> cloud canonical name (see [build]).
- */
-class XdgLocaleDirAliases private constructor(
-    private val localToCanonical: Map<String, String>,
-) {
-    /** The canonical cloud name for [localName], or null when no alias applies. */
-    fun canonicalFor(localName: String): String? = localToCanonical[localName]
-
-    /**
-     * The full `localAliasName` -> canonical mapping, every locale variant: the reconciler builds the reverse lookup from
-     * it (a delta at `/Pictures/...` onto the local `/Bilder/...`) and resolves several aliases against the disk.
-     */
-    fun localToCanonicalMap(): Map<String, String> = localToCanonical
-
-    /** True when this instance has no mappings (fast-path no-op). */
-    val isEmpty: Boolean get() = localToCanonical.isEmpty()
-
-    /** [path] with an aliased top-level component replaced: `/Bilder/a.jpg` -> `/Pictures/a.jpg`. */
-    fun translatePath(path: String): String {
-        if (isEmpty) return path
-        val noSlash = path.removePrefix("/")
-        val slash = noSlash.indexOf('/')
-        val top = if (slash < 0) noSlash else noSlash.substring(0, slash)
-        val canonical = localToCanonical[top] ?: return path
-        val rest = if (slash < 0) "" else noSlash.substring(slash) // includes leading '/'
-        return "/$canonical$rest"
-    }
-
-    companion object {
-        /** A no-op instance that never translates anything. */
-        val NONE: XdgLocaleDirAliases = XdgLocaleDirAliases(emptyMap())
-
-        /**
-         * Builds the mapping from the existing cloud top-level folder names.
-         *
-         * @param userDirsOverrides `XDG_*_DIR` -> the current locale's folder name from user-dirs.dirs.
-         * @param aliasGroups replaces [XDG_ALIAS_GROUPS] in tests.
-         */
-        fun build(
-            remoteTopLevelNames: Set<String>,
-            userDirsOverrides: Map<String, String> = emptyMap(),
-            aliasGroups: List<Set<String>> = XDG_ALIAS_GROUPS,
-        ): XdgLocaleDirAliases {
-            if (remoteTopLevelNames.isEmpty()) return NONE
-
-            // Reverse lookup for this call's aliasGroups.
-            val nameToGroup = HashMap<String, Set<String>>()
-            for (group in aliasGroups) {
-                for (name in group) nameToGroup[name.lowercase()] = group
-            }
-
-            val mapping = HashMap<String, String>()
-
-            // For each cloud folder in an alias group, every OTHER name of the group is a local alias of it.
-            for (remoteName in remoteTopLevelNames) {
-                val group = nameToGroup[remoteName.lowercase()] ?: continue
-                // The table's spelling of the remote name, which may differ from the remote's in case.
-                val canonical = group.firstOrNull { it.equals(remoteName, ignoreCase = true) }
-                    ?: continue
-                for (alias in group) {
-                    if (alias.equals(canonical, ignoreCase = true)) continue
-                    // Another cloud folder with the alias name is a distinct folder, not an alias.
-                    if (alias in remoteTopLevelNames) continue
-                    mapping[alias] = canonical
-                }
-            }
-
-            // user-dirs.dirs names not mapped yet. A locale name absent from the table finds its group by the XDG key
-            // (XDG_PICTURES_DIR -> "pictures"), then maps to the cloud name of that group.
-            for ((xdgKey, localName) in userDirsOverrides) {
-                if (localName in mapping) continue          // already covered
-                if (localName in remoteTopLevelNames) continue // IS the canonical
-                val group: Set<String> = nameToGroup[localName.lowercase()]
-                    ?: run {
-                        if (!xdgKey.startsWith("XDG_") || !xdgKey.endsWith("_DIR")) return@run null
-                        val keyHint = xdgKey.removePrefix("XDG_").removeSuffix("_DIR").lowercase()
-                        aliasGroups.firstOrNull { g -> g.any { it.lowercase() == keyHint } }
-                    }
-                    ?: continue
-                // The cloud name of the same group is the canonical.
-                val canonical = remoteTopLevelNames.firstOrNull { r ->
-                    group.any { it.equals(r, ignoreCase = true) }
-                } ?: continue
-                mapping[localName] = canonical
-            }
-
-            return if (mapping.isEmpty()) NONE else XdgLocaleDirAliases(mapping)
-        }
-
-        /** Reads the real `~/.config/user-dirs.dirs`. */
-        fun fromUserDirsFile(
-            remoteTopLevelNames: Set<String>,
-            userDirsPath: Path = Paths.get(
-                System.getenv("HOME") ?: System.getProperty("user.home"),
-                ".config", "user-dirs.dirs",
-            ),
-            aliasGroups: List<Set<String>> = XDG_ALIAS_GROUPS,
-        ): XdgLocaleDirAliases =
-            build(
-                remoteTopLevelNames = remoteTopLevelNames,
-                userDirsOverrides = parseUserDirsFile(userDirsPath),
-                aliasGroups = aliasGroups,
-            )
     }
 }

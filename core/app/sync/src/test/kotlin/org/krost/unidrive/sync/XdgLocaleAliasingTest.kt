@@ -12,9 +12,7 @@ import org.krost.unidrive.testing.TestScratch
  * Tests for XDG-user-dir locale alias resolution (archive#115).
  *
  * All tests use in-memory fake data (no live network, no host filesystem
- * dependencies) — user-dirs.dirs content is injected via
- * [Reconciler.xdgUserDirsOverrides], and remoteChanges/localChanges are
- * built by hand.
+ * dependencies): the pairs, remoteChanges and localChanges are built by hand.
  */
 class XdgLocaleAliasingTest {
     private lateinit var db: StateDatabase
@@ -51,6 +49,12 @@ class XdgLocaleAliasingTest {
         hash = hash,
         mimeType = if (isFolder) null else "application/octet-stream",
     )
+
+    /** A planner in a pass with these pairs, local name to cloud name; FolderPairing decides them in the engine. */
+    private fun paired(
+        vararg pairs: Pair<String, String>,
+        sameContent: ((Path, CloudItem) -> Boolean?)? = null,
+    ) = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH, sameContent = sameContent).also { it.folderPairs = { FolderPairs(pairs.toMap()) } }
 
     /** Create a real directory inside the syncRoot for the given relative path. */
     private fun mkLocalDir(relPath: String) {
@@ -104,11 +108,7 @@ class XdgLocaleAliasingTest {
             "/Bilder/new.jpg" to ChangeState.NEW,
         )
 
-        // user-dirs.dirs says XDG_PICTURES_DIR is "Bilder"
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"),
-        )
+        val reconciler = paired("Bilder" to "Pictures")
 
         val actions = reconciler.reconcile(remoteChanges, localChanges)
 
@@ -182,11 +182,7 @@ class XdgLocaleAliasingTest {
             "/Bilder/holiday.jpg" to ChangeState.NEW,
         )
 
-        // user-dirs.dirs says XDG_PICTURES_DIR is "Bilder" — but no Pictures on cloud
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"),
-        )
+        val reconciler = paired()
 
         val actions = reconciler.reconcile(remoteChanges, localChanges)
 
@@ -208,32 +204,6 @@ class XdgLocaleAliasingTest {
     // ── Additional edge-case tests ────────────────────────────────────────────
 
     /**
-     * Edge case: static alias table works even without user-dirs.dirs override.
-     * The table alone should resolve "Bilder" → "Pictures" when the cloud has
-     * "/Pictures".
-     */
-    @Test
-    fun `static alias table resolves locale name without user-dirs override`() {
-        val remoteChanges = mapOf(
-            "/Pictures" to cloudItem("/Pictures", isFolder = true),
-        )
-        mkLocalDir("/Bilder")
-
-        val localChanges = mapOf("/Bilder" to ChangeState.NEW)
-
-        // No xdgUserDirsOverrides — static table only
-        val reconciler = Reconciler(db, syncRoot, ConflictPolicy.KEEP_BOTH)
-
-        val actions = reconciler.reconcile(remoteChanges, localChanges)
-
-        val mkdirs = actions.filterIsInstance<SyncAction.CreateRemoteFolder>().map { it.path }
-        assertFalse(
-            mkdirs.any { it == "/Bilder" || it.startsWith("/Bilder") },
-            "Static alias table must suppress CreateRemoteFolder for /Bilder; got mkdirs=$mkdirs",
-        )
-    }
-
-    /**
      * Edge case: non-XDG folder is not affected.  A folder named "Archive"
      * is not in any alias group and must be created normally.
      */
@@ -250,10 +220,7 @@ class XdgLocaleAliasingTest {
             "/Archive/old.zip" to ChangeState.NEW,
         )
 
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"),
-        )
+        val reconciler = paired("Bilder" to "Pictures")
 
         val actions = reconciler.reconcile(remoteChanges, localChanges)
 
@@ -287,10 +254,7 @@ class XdgLocaleAliasingTest {
             "/SomeDir/Bilder/photo.jpg" to ChangeState.NEW,
         )
 
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"),
-        )
+        val reconciler = paired("Bilder" to "Pictures")
 
         val actions = reconciler.reconcile(remoteChanges, localChanges)
 
@@ -375,12 +339,7 @@ class XdgLocaleAliasingTest {
             "/Pictures" to cloudItem("/Pictures", isFolder = true),
         )
 
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"),
-            // A rename in place: the provider's hash says b.jpg holds a.jpg's bytes.
-            sameContent = { _, item -> item.hash == "hash-a" },
-        )
+        val reconciler = paired("Bilder" to "Pictures") { _, item -> item.hash == "hash-a" }
 
         val actions = reconciler.reconcile(remoteChanges, localChanges)
 
@@ -418,20 +377,13 @@ class XdgLocaleAliasingTest {
      *   page 3 → another unrelated item (/Music/song.mp3)
      *   page 4 → /Pictures (canonical folder) — arrives LAST
      *
-     * A 1-page lookahead fails here: when page 1's slice fires, the
-     * lookahead has only seen page 2 (/Documents/...) — "Pictures" is
-     * NOT in the accumulated set → alias is empty → emits
-     * CreateRemoteFolder("/Bilder") + Upload("/Bilder/photo.jpg").
-     *
-     * With the fix (Option A — preliminary root listing): resolveSlice
-     * receives the pre-fetched complete set {"Pictures"} for every page,
-     * so the alias fires from page 1 onward and NO /Bilder-prefixed
+     * The pair is settled before the first page (#1835), so the alias fires from page 1 onward and NO /Bilder-prefixed
      * action is emitted across any of the 4 slices.
      *
      * Transparent-adoption model (archive#115): the alias FIRING is now observed via
      * `remoteTarget`/suppressed CreateRemoteFolder, not via a rewritten action
      * `path` (which always stays real-local /Bilder). When the alias does NOT
-     * fire (broken empty-set lookahead) the alias folder is created on remote
+     * fire the alias folder is created on remote
      * (CreateRemoteFolder("/Bilder")) and the Upload carries NO remoteTarget;
      * when it DOES fire, no CreateRemoteFolder for /Bilder is emitted and the
      * Upload carries remoteTarget=/Pictures/photo.jpg.
@@ -463,53 +415,23 @@ class XdgLocaleAliasingTest {
             "/Pictures" to cloudItem("/Pictures", isFolder = true),
         )
 
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Bilder"),
-        )
-
-        // ── Part A: confirm the 1-page-lookahead approach FAILS ──────────────
-        // Simulate the broken state: when page 1's slice fires under a
-        // 1-page lookahead, the look-ahead page is page 2 (/Documents/...) —
-        // it adds NO top-level folder name.  Pass emptySet() to model this.
-        // With no alias firing, the alias folder is created on remote and the
-        // upload carries no remoteTarget (regression sentinel).
-        val brokenActionsPage1 = reconciler.resolveSlice(
-            pageRemote = page1Remote,
-            localChanges = localChanges,
-            stableRemoteTopLevelNames = emptySet(),   // lookahead didn't reach /Pictures
-        )
-        val brokenMkdir = brokenActionsPage1.filterIsInstance<SyncAction.CreateRemoteFolder>()
-        val brokenUploadTargets = brokenActionsPage1.filterIsInstance<SyncAction.Upload>().mapNotNull { it.remoteTarget }
-        assertTrue(
-            brokenMkdir.any { it.path == "/Bilder" } || brokenUploadTargets.isEmpty(),
-            "Broken lookahead must fail to adopt: either mkdir /Bilder or no canonical remoteTarget " +
-                "(regression sentinel); got brokenActionsPage1=$brokenActionsPage1",
-        )
-
-        // ── Part B: confirm the fix (complete pre-fetched set) PASSES ────────
-        // The complete set is known upfront via provider.listChildren("/").
-        val stableTopLevelNames = setOf("Pictures", "Documents", "Music")
+        val reconciler = paired("Bilder" to "Pictures")
 
         val actionsPage1 = reconciler.resolveSlice(
             pageRemote = page1Remote,
             localChanges = localChanges,
-            stableRemoteTopLevelNames = stableTopLevelNames,
         )
         val actionsPage2 = reconciler.resolveSlice(
             pageRemote = page2Remote,
             localChanges = localChanges,
-            stableRemoteTopLevelNames = stableTopLevelNames,
         )
         val actionsPage3 = reconciler.resolveSlice(
             pageRemote = page3Remote,
             localChanges = localChanges,
-            stableRemoteTopLevelNames = stableTopLevelNames,
         )
         val actionsPage4 = reconciler.resolveSlice(
             pageRemote = page4Remote,
             localChanges = localChanges,
-            stableRemoteTopLevelNames = stableTopLevelNames,
         )
 
         val allActions = actionsPage1 + actionsPage2 + actionsPage3 + actionsPage4
@@ -527,7 +449,7 @@ class XdgLocaleAliasingTest {
         // canonical remoteTarget is planned.
         val fullRemote = page1Remote + page2Remote + page3Remote + page4Remote
         val buffered = reconciler.reconcile(fullRemote, localChanges)
-        val finalized = reconciler.finalizeStreaming(allActions, fullRemote, localChanges, stableRemoteTopLevelNames = stableTopLevelNames)
+        val finalized = reconciler.finalizeStreaming(allActions, fullRemote, localChanges)
         val atPhoto = { actions: List<SyncAction> -> actions.filter { it.path == "/Bilder/photo.jpg" } }
         assertTrue(atPhoto(buffered).isNotEmpty(), "the oracle plans the aliased file: $buffered")
         assertEquals(atPhoto(buffered), atPhoto(finalized), "the streamed plan for /Bilder/photo.jpg equals the buffered plan, action by action")
@@ -559,13 +481,7 @@ class XdgLocaleAliasingTest {
             "/Musik/song.mp3" to ChangeState.NEW,
         )
 
-        val reconciler = Reconciler(
-            db, syncRoot, ConflictPolicy.KEEP_BOTH,
-            xdgUserDirsOverrides = mapOf(
-                "XDG_PICTURES_DIR" to "Bilder",
-                "XDG_MUSIC_DIR" to "Musik",
-            ),
-        )
+        val reconciler = paired("Bilder" to "Pictures", "Musik" to "Music")
 
         val actions = reconciler.reconcile(remoteChanges, localChanges)
 
@@ -584,86 +500,9 @@ class XdgLocaleAliasingTest {
     }
 }
 
-// ── Unit tests for XdgLocaleDirAliases.build() ──────────────────────────────
+// ── The desktop's own names of the user folders; what is made of them: XdgFolderPairTest, XdgFolderWaitsTest ──
 
 class XdgLocaleDirAliasesTest {
-    @Test
-    fun `build returns NONE when remote is empty`() {
-        val aliases = XdgLocaleDirAliases.build(emptySet())
-        assertTrue(aliases.isEmpty)
-        assertNull(aliases.canonicalFor("Bilder"))
-    }
-
-    @Test
-    fun `build maps static alias to canonical when cloud has canonical`() {
-        val aliases = XdgLocaleDirAliases.build(setOf("Pictures"))
-        assertEquals("Pictures", aliases.canonicalFor("Bilder"))
-        assertEquals("Pictures", aliases.canonicalFor("Imágenes"))
-        assertEquals("Pictures", aliases.canonicalFor("Images"))
-        assertNull(aliases.canonicalFor("Pictures")) // canonical itself is not an alias
-    }
-
-    @Test
-    fun `build does not alias when canonical name is not on cloud`() {
-        val aliases = XdgLocaleDirAliases.build(setOf("Documents"))
-        assertNull(aliases.canonicalFor("Bilder")) // Pictures not on cloud
-        assertEquals("Documents", aliases.canonicalFor("Dokumente"))
-    }
-
-    @Test
-    fun `build does not alias a name that is itself a remote folder`() {
-        // If the cloud has both "Pictures" and "Bilder" as distinct folders,
-        // "Bilder" must NOT be aliased to "Pictures".
-        val aliases = XdgLocaleDirAliases.build(setOf("Pictures", "Bilder"))
-        assertNull(aliases.canonicalFor("Bilder"))
-    }
-
-    @Test
-    fun `translatePath rewrites top-level component only`() {
-        val aliases = XdgLocaleDirAliases.build(setOf("Pictures"))
-        assertEquals("/Pictures/Urlaub/photo.jpg", aliases.translatePath("/Bilder/Urlaub/photo.jpg"))
-        assertEquals("/Pictures", aliases.translatePath("/Bilder"))
-        // Non-aliased path unchanged
-        assertEquals("/Documents/file.txt", aliases.translatePath("/Documents/file.txt"))
-    }
-
-    @Test
-    fun `translatePath is identity when isEmpty`() {
-        assertTrue(XdgLocaleDirAliases.NONE.isEmpty)
-        assertEquals("/Bilder/photo.jpg", XdgLocaleDirAliases.NONE.translatePath("/Bilder/photo.jpg"))
-    }
-
-    @Test
-    fun `static_alias_table_covers_name_in_injected_groups`() {
-        // A hypothetical locale name "Kuvat" (Finnish) injected via aliasGroups —
-        // exercises the static-table lookup path, not the userDirsOverrides loop.
-        val customGroups = listOf(setOf("Pictures", "Bilder", "Kuvat"))
-        val aliases = XdgLocaleDirAliases.build(
-            remoteTopLevelNames = setOf("Pictures"),
-            aliasGroups = customGroups,
-        )
-        assertEquals("Pictures", aliases.canonicalFor("Kuvat"))
-    }
-
-    @Test
-    fun `user_dirs_override_resolves_locale_name_absent_from_static_table`() {
-        // "Kuvat" (Finnish) is NOT in the production static table.  The second
-        // for-loop in XdgLocaleDirAliases.build() handles locale names found in
-        // user-dirs.dirs but absent from the static groups — this test exercises
-        // that path exclusively (aliasGroups defaults to XDG_ALIAS_GROUPS which
-        // does NOT contain "Kuvat").
-        val aliases = XdgLocaleDirAliases.build(
-            remoteTopLevelNames = setOf("Pictures"),
-            userDirsOverrides = mapOf("XDG_PICTURES_DIR" to "Kuvat"),
-        )
-        assertEquals(
-            "Pictures",
-            aliases.canonicalFor("Kuvat"),
-            "userDirsOverrides loop must resolve 'Kuvat' → 'Pictures' even though " +
-                "'Kuvat' is absent from the static alias table",
-        )
-    }
-
     @Test
     fun `parseUserDirsFile returns empty map for non-existent path`() {
         val result = parseUserDirsFile(java.nio.file.Paths.get("/nonexistent/user-dirs.dirs"))

@@ -432,7 +432,13 @@ class EnumerateRemoteIntoStateTest {
     @Test
     fun `enumerate_emits_view_invalidation_with_aliased_view_path_not_canonical_remote_key`() =
         runTest {
-            Files.createDirectories(syncRoot.resolve("Dokumente"))
+            // The row a mirror left (#1835): a mount takes the pair from it and forms none from a folder it finds.
+            db.upsertEntry(
+                org.krost.unidrive.sync.model.SyncEntry(
+                    path = "/Dokumente", remotePath = "/Documents", remoteId = "id-/Documents", remoteHash = null, remoteSize = 0, remoteModified = null,
+                    localMtime = 1, localSize = 0, isFolder = true, isPinned = false, isHydrated = true, lastSynced = Instant.EPOCH,
+                ),
+            )
 
             val sinkInvocations = mutableListOf<Set<String>>()
             val engineWithSink =
