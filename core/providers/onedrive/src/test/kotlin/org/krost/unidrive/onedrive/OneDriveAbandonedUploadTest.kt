@@ -395,6 +395,9 @@ class OneDriveAbandonedUploadTest {
                 // The throttle pauses are delays against the budget's clock: both on virtual time, so none passes for real.
                 val budget = HttpRetryBudget(maxConcurrency = 8, clock = { currentTime })
                 assertFails("a transient lookup failure is thrown ($failure)") { abandon(drive, budget) }
+                if (failure == HttpStatusCode.TooManyRequests) {
+                    assertEquals(6, drive.requests.count { it == "GET root:/big.bin" }, "the throttled lookup ran the whole retry path: ${drive.requests}")
+                }
                 assertTrue(drive.itemDeleteIfMatch.isEmpty())
                 tearDown()
                 setUp()
