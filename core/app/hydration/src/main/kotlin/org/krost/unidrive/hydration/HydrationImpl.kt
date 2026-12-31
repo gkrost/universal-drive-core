@@ -76,10 +76,10 @@ import java.util.concurrent.atomic.AtomicLong
 @Suppress("LargeClass", "LongParameterList") // one parameter per tuning knob; see the baseline entries this replaces
 class HydrationImpl(
     // The mount operations (hydrate, upload, remote create/delete/rename) run here.
-    internal val mount: MountEngine, // gkrost/unidrive-cli#848: the retry admission resolves the cache path through it
-    internal val stateDb: StateDatabase, // gkrost/unidrive-cli#848: the retry admission reads the row it re-queues
-    internal val recoveryUploadScope: CoroutineScope = defaultRecoveryUploadScope(), // gkrost/unidrive-cli#848: the rounds and the retry submission launch here
-    internal val statsFlushMs: Long = 0, // gkrost/unidrive-cli#606: the hydration_stats access-flush sweep; 0 = off (tests drive the flush)
+    internal val mount: MountEngine, // the retry admission resolves the cache path through it
+    internal val stateDb: StateDatabase, // the retry admission reads the row it re-queues
+    internal val recoveryUploadScope: CoroutineScope = defaultRecoveryUploadScope(), // retry rounds and submissions launch here
+    internal val statsFlushMs: Long = 0, // hydration_stats access flush; 0 = off (tests drive the flush)
     // The queue depth bounds uploads submitted but not yet running; a burst beyond it suspends the open_write callers.
     // Retry i+1 waits uploadRetryDelaysMs[i], without holding a transfer permit.
     val uploadQueueDepth: Int = DEFAULT_UPLOAD_QUEUE_DEPTH,
@@ -106,7 +106,7 @@ class HydrationImpl(
     // one gave up; the list's length is the cap. Empty = only the next daemon start replays the row.
     val exhaustedRetryDelaysMs: List<Long> = DEFAULT_EXHAUSTED_RETRY_DELAYS_MS,
     // Finished transfers are recorded here; null = no history. The history never fails or slows a transfer.
-    internal val history: TransferHistory? = null, // gkrost/unidrive-cli#848: the retry records its outcome through it
+    internal val history: TransferHistory? = null, // also records a retry's outcome
 ) : Hydration {
 
     /** Test seam: holds a startup cache scan in flight. */
@@ -274,11 +274,11 @@ class HydrationImpl(
 
     internal val stampingEvents = StampingEvents() // internal: the collaborators beside this file emit through it
     override val events: Flow<HydrationEvent> = stampingEvents.flow.asSharedFlow()
-    override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { stampingEvents.emit(event) } // #445 item 7
+    override suspend fun emitInOrder(event: HydrationEvent): Boolean = true.also { stampingEvents.emit(event) }
 
     internal val handles = ConnectionHandles()
     internal val openSets = handles.paths
-    internal val deletedOpen = DeletedWhileOpen(this) // #1767
+    internal val deletedOpen = DeletedWhileOpen(this)
 
     override fun hasRegisteredWriteHandle(connectionId: String, handleId: String, path: String): Boolean =
         handles.hasWrite(connectionId, handleId, path)
@@ -313,12 +313,12 @@ class HydrationImpl(
         }
     }
     private val uploadSlots = ConcurrentHashMap<String, UploadSlot>()
-    internal fun isUploading(path: String): Boolean = uploadSlots.containsKey(path) // gkrost/unidrive-cli#848: busy while a slot holds the path
+    internal fun isUploading(path: String): Boolean = uploadSlots.containsKey(path)
 
     // Old spelling of each never-uploaded file renamed by case only, keyed by the new NFC spelling: a stale cloud item
     // of the file is looked for under it once its upload ends ([settleStaleSpelling]).
     private val caseRenamedFrom = ConcurrentHashMap<String, String>()
-    private val abandons = UploadAbandons { mount.abandonNewUpload(it) } // gkrost/universal-drive-core#1385
+    private val abandons = UploadAbandons { mount.abandonNewUpload(it) }
 
     // One running download per path, stopped when its last waiter is cancelled. [SharedRead.tx] is the history handle
     // of the caller that started it.
@@ -367,11 +367,11 @@ class HydrationImpl(
     // Acquired by the submitter and released only when the job gets a transfer permit, so the bound covers uploads
     // waiting for their path or for the budget.
     private val queueSlots = Semaphore(uploadQueueDepth)
-    internal fun uploadQueueHasRoom(): Boolean = queueSlots.availablePermits > 0 // gkrost/unidrive-cli#848: busy when full
+    internal fun uploadQueueHasRoom(): Boolean = queueSlots.availablePermits > 0
 
     // Last open, create or write per path, for the LRU order. After a restart the file's own times stand in.
     private val lastAccess = ConcurrentHashMap<String, Long>()
-    internal val stats = statsFlushMs.takeIf { it > 0 }?.let { HydrationStats(stateDb, recoveryUploadScope, it) } // gkrost/unidrive-cli#606: the hydration_stats write half, null while off
+    internal val stats = statsFlushMs.takeIf { it > 0 }?.let { HydrationStats(stateDb, recoveryUploadScope, it) } // null while off
     private val evictionMutex = Mutex()
     private val evictionRequested = AtomicBoolean(false)
 
@@ -384,10 +384,10 @@ class HydrationImpl(
     private val cacheReclaims: Boolean = cacheMaxBytes != 0L
 
     init {
-        // gkrost/unidrive-cli#391: a cache copy the enumeration's reap removes leaves the running total at once.
+        // A cache copy the reap removes leaves the running total at once.
         mount.onReapedCacheCopy { path -> forgetCacheFile(path) }
         mount.onMovingCacheCopy { from, to, move -> if (handles.following(from, to, move)) moveCacheAccounting(from, to) }
-        mount.onEnumeratedPaths { parentBackOffers.onEnumerated(it) } // gkrost/unidrive-cli#951: evidence that a gone folder exists again
+        mount.onEnumeratedPaths { parentBackOffers.onEnumerated(it) } // evidence that a gone folder exists again
         mount.onFolderListed { parentBackOffers.onFolderListed(it) }
         pause.onResume { recoveryUploadScope.launch { offerFailedPendingUploadsAgain() } } // test drive 2 E3
     }
@@ -581,7 +581,7 @@ class HydrationImpl(
             stampingEvents.emit(HydrationEvent.Hydrating(path))
             val hydrated =
                 when (val outcome = awaitDownload(path, SharedDownloads.Waiter(connectionId, handleId), tx)) {
-                    is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache.also { coroutineContext[StreamedRead]?.checkUnchanged(path) } // #1407: a drop no poll saw fails a streamed read
+                    is SharedDownloads.Outcome.Done -> outcome.value.also { served = it.tx }.cache.also { coroutineContext[StreamedRead]?.checkUnchanged(path) } // a drop no poll saw fails a streamed read
                     SharedDownloads.Outcome.Cancelled -> return cancelledRead(path, handleId)
                 }
             val p = hydrated.path
@@ -599,7 +599,7 @@ class HydrationImpl(
                 )
             }
             served.endDownload(bytes)
-            stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched)); if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ) // gkrost/unidrive-cli#606: the download placed the content
+            stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = hydrated.fetched)); if (hydrated.fetched) stats?.placement(path, HydrationStats.PLACED_BY_READ)
             stampingEvents.emit(
                 HydrationEvent.Completed(
                     path = path,
@@ -3209,7 +3209,7 @@ class HydrationImpl(
             }
             return reportedRename(log, renames, oldNorm, newNorm, sourceEntry, replace = true) { replaceOver(oldNorm, newNorm, sourceEntry, destEntry) }
         }
-        return reportedRename(log, renames, oldNorm, newNorm, sourceEntry, replace = false) { moveEntry(oldNorm, newNorm, sourceEntry) } // #630
+        return reportedRename(log, renames, oldNorm, newNorm, sourceEntry, replace = false) { moveEntry(oldNorm, newNorm, sourceEntry) }
     }
 
     /**
