@@ -107,10 +107,8 @@ class FolderPairing(
         waitingFolders.remember(waiting, forget = !scoped)
     }
 
-    /** The pass got through: called in the transaction that ends it. */
     fun ended(pass: Pass) = repair.ended(pass)
 
-    /** The pass is over, however it ended. */
     fun over() {
         running = false
     }

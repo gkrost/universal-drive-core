@@ -16,7 +16,6 @@ class FolderPairs(
     private val elsewhere: Map<String, String> = emptyMap(),
     private val foldersElsewhere: Set<String> = emptySet(),
 ) {
-    /** Cloud name to local name. */
     val localOf: Map<String, String> = cloudOf.entries.associate { (local, cloud) -> cloud to local }
 
     private val elsewhereHere: Map<String, String> = elsewhere.entries.associate { (cloud, local) -> local to cloud }

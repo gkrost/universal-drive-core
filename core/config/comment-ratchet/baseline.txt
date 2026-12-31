@@ -6,8 +6,8 @@ app/cli 7339
 app/cli-spi 51
 app/core 2626
 app/daemon 1103
-app/engine-core 5665
-app/hydration 2938
+app/engine-core 5662
+app/hydration 2939
 app/ipc-model 292
 app/sync 4359
 app/sync-tracking 302
