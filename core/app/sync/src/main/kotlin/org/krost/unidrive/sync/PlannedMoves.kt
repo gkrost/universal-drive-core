@@ -83,7 +83,6 @@ internal class PlannedMoves(
 
     private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
 
-    // Of the folders something in them can go along with: also those the delivery shows at the path they had, or their content would follow the folder around them.
     private fun newPlaces(
         affected: Map<String, SyncEntry>,
         merged: Map<String, SyncEntry>,

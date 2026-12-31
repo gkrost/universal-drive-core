@@ -1149,7 +1149,7 @@ class RemoteGather(
             log.debug("Refusing remote item id={} path='{}': {}; it is skipped until the provider names it otherwise", item.id, item.path, refusal)
             return null
         }
-        if (item.deleted) refusedPathIds.remove(item.id) // also one without a path
+        if (item.deleted) refusedPathIds.remove(item.id)
         // archive#171: canonicalize the remote path to NFC so it matches the NFC local key
         // in the reconciler (copy only when the form actually changes).
         if (item.path != "/" && item.path.isNotEmpty() && refusal == null) {

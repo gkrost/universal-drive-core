@@ -11,7 +11,6 @@ import java.time.Instant
  * folders. The engine holds all their rows alike; the status counts the two kinds apart.
  */
 class GatheredUnreachable {
-    /** When the listing began: [RemoteGather.listingStartedAt], for a resumed scan the start of that scan. */
     var startedAt: Instant = Instant.now()
     val deletedIds = HashSet<String>()
     val deletedPaths = HashSet<String>()

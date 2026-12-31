@@ -4,11 +4,7 @@ import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
 
-/**
- * UD-360: the ids of those [rows] the last gather proved gone: a tombstone of the item or of the folder it was in, or a
- * [complete] gather that did not name it in any way, by the absence sweep's own exceptions. A folder with something in it
- * that is not proven gone is not gone either.
- */
+/** UD-360: the ids of those [rows] the last gather proved gone: a tombstone of the item or of the folder it was in, or a [complete] gather that did not name it in any way, by the absence sweep's own exceptions. A delta names only what changed: what is in a folder it shows went along. A folder with something in it that is not proven gone is not gone either. */
 fun RemoteGather.provenGone(
     db: StateDatabase,
     rows: Collection<SyncEntry>,
@@ -56,7 +52,6 @@ private class GoneProof(
         !row.lastSynced.isBefore(listing.startedAt) ||
             gather.recentlyUploaded[row.remotePath ?: row.path]?.isAfter(listing.startedAt.minus(RemoteGather.RECENT_UPLOAD_REAP_GRACE)) == true
 
-    // The nearest folder above [path] that the listing says anything about.
     private fun namedFolderAbove(path: String): SyncEntry? {
         val folder = parentOf(path)
         if (folder.isEmpty()) return null
@@ -64,7 +59,6 @@ private class GoneProof(
         return namedAbove[folder]
     }
 
-    // A delta names what changed: what is in a folder that is there went along with it, unless another item has its place there.
     private fun isCarried(
         row: SyncEntry,
         folder: SyncEntry,
