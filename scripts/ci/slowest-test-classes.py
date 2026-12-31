@@ -26,7 +26,7 @@ def main() -> None:
         try:
             suite = ET.parse(file).getroot()
             rows.append((float(suite.attrib["time"]), module, suite.attrib["name"]))
-        except (OSError, ET.ParseError, KeyError, ValueError):
+        except (OSError, ET.ParseError, LookupError, ValueError):  # LookupError: no `time`, or an encoding Python does not know
             unreadable.append(file.relative_to(root).as_posix())
 
     print("### Slowest test classes")
