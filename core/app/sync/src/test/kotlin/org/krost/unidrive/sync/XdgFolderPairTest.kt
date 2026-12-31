@@ -248,11 +248,11 @@ class XdgFolderPairTest {
 
     @Test
     fun `state left by the engine before - it settles, nothing deleted, lost or sent again`() =
-        inEveryCell(listOf(true)) { cell -> fromEveryState(cell) { it.toSend() } }
+        inEveryCell(listOf(true), sideBySide = true) { cell -> fromEveryState(cell) { it.toSend() } }
 
     @Test
     fun `state left by the engine before, with unsent edits everywhere - no edit is lost`() =
-        inEveryCell(listOf(true)) { cell ->
+        inEveryCell(listOf(true), sideBySide = true) { cell ->
             fromEveryState(cell) { state ->
                 // The edited version replaces the content it was made from.
                 state.here.keys.forEach { edit(it) }
@@ -264,7 +264,7 @@ class XdgFolderPairTest {
 
     @Test
     fun `state left by the engine before, then the cloud's folder is deleted here - what Bilder holds stays`() =
-        inEveryCell(listOf(true)) { cell ->
+        inEveryCell(listOf(true), sideBySide = true) { cell ->
             fromEveryState(cell, mayDelete = true) { state ->
                 if (state.here.keys.any { it.startsWith("Pictures/") }) removeHere("Pictures")
                 val kept = state.here.filterKeys { it.startsWith("Bilder/") }.values
@@ -276,7 +276,7 @@ class XdgFolderPairTest {
     // The upload and the conflict's download ran at the same time: whichever came first decided whether the cloud's version survived.
     @Test
     fun `state left by the engine before, two files here for one cloud file in a subfolder - none is sent over the cloud's`() =
-        inEveryCell(listOf(true)) { cell ->
+        inEveryCell(listOf(true), sideBySide = true) { cell ->
             statesOfMain().filter { "in a subfolder" in it.name }.flatMap { state ->
                 val world = XdgWorld(cell)
                 try {

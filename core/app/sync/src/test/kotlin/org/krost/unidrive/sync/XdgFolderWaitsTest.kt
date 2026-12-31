@@ -351,7 +351,7 @@ class XdgFolderWaitsTest {
 
     @Test
     fun `killed in any request, the next passes lose nothing and settle - old state`() =
-        inEveryCell(listOf(true)) { cell ->
+        inEveryCell(listOf(true), sideBySide = true) { cell ->
             val interesting = statesOfMain().filter { "subfolder" !in it.name && Regex("pass [1247]$").containsMatchIn(it.name) && "upload" !in it.name && "download" !in it.name }
             interesting.flatMap { state ->
                 killedAnywhere(cell) {
@@ -457,7 +457,7 @@ class XdgFolderWaitsTest {
     @Test
     fun `a one-way pass before the repair is over loses nothing`() {
         for (way in listOf(SyncDirection.UPLOAD, SyncDirection.DOWNLOAD)) {
-            inEveryCell(listOf(true)) { cell ->
+            inEveryCell(listOf(true), sideBySide = true) { cell ->
                 statesOfMain().filter { "subfolder" !in it.name }.flatMap { state ->
                     val world = XdgWorld(cell)
                     try {

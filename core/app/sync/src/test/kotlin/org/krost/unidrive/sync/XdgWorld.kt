@@ -3,6 +3,8 @@ package org.krost.unidrive.sync
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.ignore.IgnoreSettings
@@ -215,31 +217,44 @@ internal fun statesOfMain(): List<XdgStateOfMain> =
 internal const val XDG_SETTLE = 5
 internal const val XDG_QUIET = 4
 
-/** Runs [scenario] in every cell; a failure names its cells. */
+/**
+ * Runs [scenario] in every cell; a failure names its cells. Each cell is a runTest of its own, with its own time limit.
+ * [sideBySide]: four cells at a time, for a scenario of many states that shares nothing between its cells.
+ */
 internal fun inEveryCell(
     foldings: List<Boolean> = listOf(true, false),
+    sideBySide: Boolean = false,
     scenario: suspend XdgWorld.(XdgCell) -> List<String>,
-) =
-    runTest {
-        val red = mutableListOf<String>()
-        for (folds in foldings) {
-            for (full in listOf(true, false)) {
-                for (streaming in listOf(false, true)) {
-                    for (policy in listOf(ConflictPolicy.KEEP_BOTH, ConflictPolicy.LAST_WRITER_WINS)) {
-                        val cell = XdgCell(folds, full, streaming, policy)
-                        val world = XdgWorld(cell)
-                        val wrong =
-                            try {
-                                world.scenario(cell)
-                            } catch (e: Exception) {
-                                listOf("threw $e")
-                            } finally {
-                                world.db.close()
-                            }
-                        if (wrong.isNotEmpty()) red += "$cell: ${wrong.joinToString("; ")}"
-                    }
+) {
+    val cells =
+        foldings.flatMap { folds ->
+            listOf(true, false).flatMap { full ->
+                listOf(false, true).flatMap { streaming ->
+                    listOf(ConflictPolicy.KEEP_BOTH, ConflictPolicy.LAST_WRITER_WINS).map { XdgCell(folds, full, streaming, it) }
                 }
             }
         }
-        assertEquals(emptyList<String>(), red, "${red.size} of ${foldings.size * 8} cells:\n" + red.joinToString("\n"))
+    val pool = Executors.newFixedThreadPool(if (sideBySide) 4 else 1)
+    try {
+        val red = cells.map { cell -> pool.submit(Callable { redIn(cell, scenario) }) }.mapNotNull { it.get() }
+        assertEquals(emptyList<String>(), red, "${red.size} of ${cells.size} cells:\n" + red.joinToString("\n"))
+    } finally {
+        pool.shutdownNow()
     }
+}
+
+private fun redIn(
+    cell: XdgCell,
+    scenario: suspend XdgWorld.(XdgCell) -> List<String>,
+): String? {
+    val world = XdgWorld(cell)
+    var wrong = emptyList<String>()
+    try {
+        runTest(timeout = MANY_PASSES_LIMIT) { wrong = world.scenario(cell) }
+    } catch (e: Exception) {
+        wrong = listOf("threw $e")
+    } finally {
+        world.db.close()
+    }
+    return if (wrong.isEmpty()) null else "$cell: ${wrong.joinToString("; ")}"
+}
