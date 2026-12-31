@@ -57,6 +57,10 @@ internal class MoveTestMirror(
 
     /** False: the provider says that its listing skipped a part of the cloud. */
     var listsAll = true
+
+    /** True: every delta is the whole cloud, as with localfs. */
+    var listsWhole = false
+    var trashes = true
     var unreachable = emptySet<String>()
     var standing = emptyList<String>()
 
@@ -106,6 +110,7 @@ internal class MoveTestMirror(
             false
         }
         provider.deltaComplete = listsAll
+        provider.deltaFullListing = listsWhole
         provider.deltaUnreachableIds = unreachable
         provider.deltaItems = pages.flatMap { it }
         provider.deltaCursor = cursor
@@ -124,7 +129,7 @@ internal class MoveTestMirror(
                 standingScope = standing,
                 excludePatterns = exclude,
                 propagateDeletes = true,
-                useTrash = onDelete == null,
+                useTrash = trashes && onDelete == null,
             ).also(engine).syncOnce(dryRun = dryRun, forceDelete = forceDelete, reason = reason)
         } finally {
             if (dryRun) state.close()
@@ -180,7 +185,7 @@ internal class MoveTestMirror(
     suspend fun quietPasses(count: Int = 10) = repeat(count) { nextPass(emptyList()) }
 
     /** After a delete the mirror could not place (#743) it asks for the whole cloud once, not for the [delta]. */
-    suspend fun nextPass(delta: List<CloudItem>) = pass(if (db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY) == "true") listing() else delta)
+    suspend fun nextPass(delta: List<CloudItem>) = pass(if (listsWhole || db.getSyncState(RemoteGather.INCOMPLETE_ENUMERATION_KEY) == "true") listing() else delta)
 
     // What the cloud was given, and what the engine sent since: the fake makes an id of the path.
     private fun listing(): List<CloudItem> {

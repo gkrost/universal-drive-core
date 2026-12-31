@@ -2663,14 +2663,14 @@ open class SyncEngine(
         if (action.remoteItem.isFolder && Files.isRegularFile(localPath)) keepAppearedFileAside(action.path, localPath, "is a folder in the cloud now")
     }
 
-    private val folderNamed = HashSet<String>()
+    private val foldersNamed = HashSet<String>()
 
     private fun waitsForFolder(
         path: String,
         localPath: Path,
     ): Boolean {
-        if (!Files.isDirectory(localPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false
-        if (folderNamed.add(path)) reporter.onWarning("$path is a file in the cloud now, but here it is still a folder that is not empty. Nothing in it is synced. The file arrives once the folder is empty, moved away or renamed.")
+        val warning = db.folderInTheWay(path, localPath) ?: return false
+        if (foldersNamed.add(warning)) reporter.onWarning(warning)
         return true
     }
 

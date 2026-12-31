@@ -66,7 +66,8 @@ internal class StreamingReconcileBuffer : LandedIds {
         item: CloudItem?,
         row: SyncEntry?,
     ) {
-        if (item?.deleted == false && row?.remoteId != null && row.remoteId != item.id) taken[path] = item.id
+        if (item == null || item.deleted || row?.remoteId == null) return
+        if (row.remoteId != item.id || row.isFolder != item.isFolder) taken[path] = item.id
     }
 
     /**

@@ -7,10 +7,12 @@ internal class ReplacedFile(
     val mtime: Long,
     val size: Long,
     val markedAt: String,
+    val hash: String? = null,
 ) {
     val isFolder get() = size == FOLDER
     var at = markedAt
     var done = false
+    var skipped = false
     var problem: Exception? = null
 
     companion object {
@@ -24,18 +26,19 @@ internal class ReplacedFiles(
 ) {
     fun read(): List<ReplacedFile> =
         db.getSyncState(KEY).orEmpty().split('\n').filter { it.isNotEmpty() }.mapNotNull { line ->
-            val (mtime, size, at) = line.split('\t', limit = 3).takeIf { it.size == 3 } ?: return@mapNotNull null
-            ReplacedFile(mtime.toLongOrNull() ?: return@mapNotNull null, size.toLongOrNull() ?: return@mapNotNull null, unescaped(at))
+            val (mtime, bytes, at) = line.split('\t', limit = 3).takeIf { it.size == 3 } ?: return@mapNotNull null
+            val size = bytes.substringBefore(' ').toLongOrNull() ?: return@mapNotNull null
+            ReplacedFile(mtime.toLongOrNull() ?: return@mapNotNull null, size, unescaped(at), bytes.substringAfter(' ', "").ifEmpty { null })
         }
 
     fun add(gone: List<Pair<SyncEntry, String>>) {
-        val new = gone.mapNotNull { (row, at) -> if (row.isFolder) ReplacedFile(0, ReplacedFile.FOLDER, at) else row.localMtime?.let { mtime -> row.localSize?.let { ReplacedFile(mtime, it, at) } } }
+        val new = gone.mapNotNull { (row, at) -> if (row.isFolder) ReplacedFile(0, ReplacedFile.FOLDER, at) else row.localMtime?.let { mtime -> row.localSize?.let { ReplacedFile(mtime, it, at, row.localHash) } } }
         if (new.isEmpty()) return
         val places = new.mapTo(HashSet()) { it.at }
         write(read().filter { it.at !in places } + new)
     }
 
-    fun write(files: List<ReplacedFile>) = db.setSyncState(KEY, files.filterNot { it.done }.joinToString("\n") { "${it.mtime}\t${it.size}\t${escaped(it.at)}" })
+    fun write(files: List<ReplacedFile>) = db.setSyncState(KEY, files.filterNot { it.done }.joinToString("\n") { "${it.mtime}\t${listOfNotNull(it.size, it.hash).joinToString(" ")}\t${escaped(it.at)}" })
 
     private fun escaped(path: String) = path.replace("\\", "\\\\").replace("\n", "\\n")
 

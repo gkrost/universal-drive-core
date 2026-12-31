@@ -63,6 +63,8 @@ internal class LocalMoveRows(
         mark: String?,
     ): Boolean = mark != null && (PendingLocal.isDelete(mark) || PendingLocal.placeOf(mark) == path)
 
+    fun replacedFiles(skip: (SyncEntry) -> Boolean): List<ReplacedFile> = replaced.read().onEach { it.skipped = db.getEntry(it.at)?.let(skip) == true }
+
     fun write(
         all: List<OpenMove>,
         gone: List<ReplacedFile>,

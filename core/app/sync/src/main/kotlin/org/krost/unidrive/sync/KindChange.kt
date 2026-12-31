@@ -5,6 +5,11 @@ import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
+import java.io.IOException
+import java.nio.file.DirectoryIteratorException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
 
 // gkrost/unidrive-cli#723: the scan reports NEW for a path whose tracked row is of the other kind (a file replaced by a
 // folder, a folder by a file) and keeps the row. The create [action] the reconciler resolved for it carries no remote id;
@@ -46,7 +51,38 @@ internal fun isOwedOtherKind(
         else -> !hasBytes(row)
     }
 
+/** #1823: with ids that are paths, the new item of the other kind has the id of the old one. */
+internal fun isTurned(
+    row: SyncEntry,
+    delivered: Map<String, CloudItem>,
+): Boolean = delivered[row.remotePath ?: row.path].let { it != null && !it.deleted && it.id == row.remoteId && it.isFolder != row.isFolder }
+
+internal fun StateDatabase.oweOtherKind(old: SyncEntry) {
+    clearPendingLocal(old.path)
+    if (!old.isFolder) setPendingLocal(old.path, PendingLocal.untried(PendingLocal.MKDIR))
+}
+
 internal fun StateDatabase.awaitsFileAt(path: String): Boolean = getEntry(path)?.let { it.remoteId != null && !it.isFolder && !hasBytes(it) } == true
+
+internal fun StateDatabase.folderInTheWay(
+    path: String,
+    localPath: Path,
+): String? {
+    if (!Files.isDirectory(localPath, NOFOLLOW_LINKS)) return null
+    val holds = holdsSomething(localPath)
+    val folder = if (holds == null) "a folder that cannot be read" else if (holds) "a folder that is not empty" else "an empty folder that is not known to be the old one"
+    val until = if (holds == true && ReplacedFiles(this).read().any { it.isFolder && it.at == path }) "empty" else "removed"
+    return "$path is a file in the cloud now, but here it is still $folder. Nothing in it is synced. The file arrives once the folder is $until, moved away or renamed."
+}
+
+private fun holdsSomething(folder: Path): Boolean? =
+    try {
+        Files.newDirectoryStream(folder).use { it.iterator().hasNext() }
+    } catch (_: IOException) {
+        null
+    } catch (_: DirectoryIteratorException) {
+        null
+    }
 
 /** The cloud has a file at a path and something is to happen below it: nothing is sent there, and what a partial listing shows there waits. */
 internal fun StateDatabase.withoutActionsBelowFiles(plan: List<SyncAction>): List<SyncAction> {
