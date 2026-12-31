@@ -23,16 +23,16 @@ object IgnoreDefaults {
 
     /**
      * Content defaults, the lowest layer: any rule of the account or of a rule file overrides them (`!.git`).
-     * Version-control metadata (directories, and the `.git` file of a worktree or submodule), then desktop, OS and
-     * editor junk. The same set as the old default excludes ([org.krost.unidrive.sync.SyncConfig.DEFAULT_EXCLUDE_PATTERNS]),
-     * re-expressed in git syntax; IgnoreTreeTest asserts the two name the same set (#757).
+     * Version-control metadata (directories, and the `.git` file of a worktree or submodule), then desktop, OS and editor
+     * junk. The same set as [org.krost.unidrive.sync.SyncConfig.DEFAULT_EXCLUDE_PATTERNS] in git syntax; IgnoreTreeTest
+     * asserts they name the same set.
      */
     val CONTENT: List<String> =
         listOf(
             ".git", ".svn", ".hg", ".bzr",
             ".directory.lock", ".DS_Store", "._*", "Thumbs.db", "ehthumbs.db", "desktop.ini",
             "~\$*", "*.part", "*.crdownload", "*.swp", "*.swx", "*.tmp", "*${FrozenNames.STAGING_SUFFIX}", "*${FrozenNames.DOWNLOAD_STAGING_INFIX}*", "*~",
-            // #757: Windows shell caches and volume folders, LibreOffice locks, macOS volume metadata. `Icon\r` (a folder's
+            // Windows shell caches and volume folders, LibreOffice locks, macOS volume metadata. `Icon\r` (a folder's
             // custom icon) is written with its CR doubled: the parser strips one trailing CR as a line ending.
             "ehthumbs_vista.db", "IconCache.db", "Thumbs.db:encryptable", "\$RECYCLE.BIN", "System Volume Information",
             ".~lock.*#", ".Spotlight-V100", ".Trashes", ".fseventsd", ".TemporaryItems", ".AppleDouble", "Icon\r\r",
@@ -115,11 +115,10 @@ data class IgnoreProblem(
  * rule says about the path itself (git's re-include limit): that is why a rule file inside an excluded directory is
  * never read.
  *
- * Caching: a directory's rule files are probed once per scan and parsed once per change of their stamp (size and
- * modification time). [revalidate] starts a new scan, [invalidate] forces one directory to be read again (for a
- * change the stamp cannot see). Thread-safe, and no monitor is held while a rule file is probed (#212): a probe of
- * a cloud rule file waits for its transfer, and an upload holding a permit must not queue behind that wait on the
- * directory's node monitor.
+  * Caching: a directory's rule files are probed once per scan and parsed once per change of their stamp (size and
+  * modification time). [revalidate] starts a new scan, [invalidate] forces one directory to be read again (for a change
+  * the stamp cannot see). Thread-safe, and no monitor is held while a rule file is probed: a probe of a cloud rule file
+  * waits for its transfer, and an upload holding a permit must not queue behind that wait on the directory's monitor.
  */
 // One cache of rule files: the probe, apply, chain and trim steps of a directory belong together.
 @Suppress("TooManyFunctions")
@@ -180,8 +179,8 @@ class IgnoreTree(
     private val nodes = ConcurrentHashMap<String, DirNode>()
     private val statEpoch = AtomicLong(0)
 
-    // gkrost/unidrive-cli#1080: counts the moments a verdict may have changed (a rule file read anew with other rules,
-    // or invalidated), so a reader of verdicts can tell "same rules as before" without asking every path again.
+    // Bumped whenever a verdict may have changed (a rule file read with other rules, or invalidated), so a reader of
+    // verdicts need not ask every path again.
     private val rulesGeneration = AtomicLong(0)
     private val chainEpoch = AtomicLong(0)
     private val useClock = AtomicLong(0)
@@ -343,17 +342,16 @@ class IgnoreTree(
         node.lastUsed = useClock.incrementAndGet()
         if (created) trimIfNeeded()
         if (node.memoEpoch == epoch && node.chainParent === parent) node.memo?.let { return it }
-        // #212: the probes run outside the monitor (probesForRefresh), so a probe waiting for a transfer permit holds
-        // no lock a permit-holding upload of this folder could need. Only the load and the node's state, neither of
-        // which waits for the cloud, run under it.
+        // The probes run outside the monitor (probesForRefresh), so a probe waiting for a transfer permit holds no lock
+        // that a permit-holding upload of this folder could need. Only the load and the node's state, neither of which
+        // waits for the cloud, run under it.
         var probed = probesForRefresh(node, dir)
         var retries = 0
         while (true) {
             synchronized(node) {
-                // A scan that started while the probes ran makes them its predecessor's answer, and applyProbes would
-                // refuse them: probe again outside the monitor (probesForRefresh is null when another thread has
-                // answered for this scan meanwhile). Bounded; past it the call goes on without them and the next use
-                // probes.
+                // A scan that started while the probes ran makes them stale and applyProbes would refuse them: probe
+                // again outside the monitor (null when another thread answered meanwhile). Bounded; past it the call
+                // goes on without them and the next use probes.
                 val taken = probed
                 if (taken == null || taken.statEpoch == statEpoch.get() || retries >= MAX_PROBE_RETRIES) {
                     return finishChain(node, dir, parent, epoch, taken)
@@ -394,11 +392,10 @@ class IgnoreTree(
     }
 
     /**
-     * The rule-file probes of [dir] for the next [applyProbes], taken outside the node's monitor: a probe of a cloud
-     * rule file waits for its transfer there ([CloudRuleFiles.probe]), and a monitor held across that wait would
-     * serialize a permit-holding upload of the same folder behind it (#212). Null when the node's rule files have
-     * been read at this scan already. An [invalidate] that lands while the probes run is answered by the next use,
-     * not by these probes.
+     * The rule-file probes of [dir] for the next [applyProbes], taken outside the node's monitor: a cloud probe waits for
+     * its transfer ([CloudRuleFiles.probe]), and a monitor held across it would serialize a permit-holding upload of the
+     * folder behind it. Null when the node's rule files were read at this scan already. An [invalidate] that lands while
+     * the probes run is answered by the next use, not by these.
      */
     private fun probesForRefresh(
         node: DirNode,
