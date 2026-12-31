@@ -218,6 +218,7 @@ class DaemonHostTest {
     fun `a converted profile keeps the rows of its locale-named top folder`() {
         fake.deltaItems = listOf(folder("/Pictures"), folder("/Pictures/Trip"))
         Files.createDirectories(syncRoot.resolve("Bilder"))
+        seedPairRow("/Bilder", "/Pictures")
 
         daemon(ProfileMode.MOUNT) { runtime ->
             refresh()
@@ -225,6 +226,47 @@ class DaemonHostTest {
             assertNotNull(runtime.db!!.getEntry("/Bilder/Trip"), "the row stays at the local folder's name")
             assertNull(runtime.db!!.getEntry("/Pictures/Trip"), "and no second tree appears beside it")
         }
+    }
+
+    @Test
+    fun `a converted profile without the folder's own row keeps old and new items in one folder`() {
+        fake.deltaItems = listOf(folder("/Pictures"), folder("/Pictures/Trip"), folder("/Pictures/New"))
+        Files.createDirectories(syncRoot.resolve("Bilder"))
+        seedPairRow("/Bilder/Trip", "/Pictures/Trip")
+
+        daemon(ProfileMode.MOUNT) { runtime ->
+            refresh()
+
+            assertEquals(
+                listOf("/Bilder", "/Bilder/New", "/Bilder/Trip"),
+                runtime.db!!.getAllEntries().map { it.path }.sorted(),
+                "the row below the folder says which cloud folder it is (#1835)",
+            )
+        }
+    }
+
+    @Test
+    fun `a mount does not take a local folder for the cloud's by its name alone`() {
+        fake.deltaItems = listOf(folder("/Pictures"), folder("/Pictures/Trip"))
+        Files.createDirectories(syncRoot.resolve("Bilder"))
+
+        daemon(ProfileMode.MOUNT) { runtime ->
+            refresh()
+
+            assertNotNull(runtime.db!!.getEntry("/Pictures/Trip"), "the cloud's name, as no row says otherwise")
+            assertNull(runtime.db!!.getEntry("/Bilder"), "and no pair is formed (#1835)")
+        }
+    }
+
+    /** The row a mirror leaves for a cloud folder that has another name here. */
+    private fun seedPairRow(
+        path: String,
+        remotePath: String,
+    ) {
+        val db = StateDatabase(tempDir.resolve("state.db")).also { it.initialize() }
+        db.insertFolder(path = path, remoteId = "id-$remotePath", mtime = Instant.EPOCH)
+        db.upsertEntry(db.getEntry(path)!!.copy(remotePath = remotePath))
+        db.close()
     }
 
     @Test

@@ -107,5 +107,15 @@ internal fun userFolderOf(name: String): Set<String>? = XDG_ALIAS_GROUPS.firstOr
 
 internal fun Set<String>.holdsName(name: String): Boolean = any { it.equals(name, ignoreCase = true) }
 
-/** The pairs of a host that takes no part in forming them (a mount): what the rows say. */
-fun StateDatabase.folderPairs(): FolderPairs = FolderPairs.of(listDirectChildren(""))
+/** The pairs of a host that takes no part in forming them (a mount): what the rows say, a folder's own or else those below it. */
+fun StateDatabase.folderPairs(): FolderPairs {
+    val rows = listDirectChildren("")
+    val placed = rows.filter { it.isFolder && it.remoteId != null }.mapTo(HashSet()) { FolderPairs.topOf(it.remotePath ?: it.path) }
+    val byRowsBelow =
+        XDG_ALIAS_GROUPS.flatMap { names ->
+            names
+                .filter { local -> rows.none { it.path == "/$local" } }
+                .mapNotNull { local -> cloudTopBelow(local)?.takeIf { it != local && it !in placed && names.holdsName(it) }?.let { local to it } }
+        }.distinctBy { (_, cloud) -> cloud }
+    return FolderPairs(FolderPairs.of(rows).cloudOf + byRowsBelow)
+}
