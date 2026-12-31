@@ -229,20 +229,24 @@ class SpilledChangesTest {
         SpilledChanges.nextTo(db, log).use { spill ->
             spill["/a"] = item("a", "/a")
             spill["/b"] = item("b", "/b")
-            assertFailsWith<java.sql.SQLException> { rowsReadByAnotherConnection() }
+            assertFailsWith<java.sql.SQLException> { rowsReadByAnotherConnection(spillFile) }
             assertEquals(listOf("/a", "/b"), spill.keys.toList())
         }
     }
 
     @Test
     fun `a failed pass leaves no scratch file and no lock on the next one`() {
+        lateinit var oldInode: Path
         assertFailsWith<IllegalStateException> {
             SpilledChanges.nextTo(db, log).use { spill ->
                 spill["/a"] = item("a", "/a")
+                oldInode = tmp.resolve(SpilledChanges.FILE_NAME + "-failed")
+                Files.createLink(oldInode, spillFile)
                 error("the listing failed")
             }
         }
         assertFalse(Files.exists(spillFile))
+        assertEquals(1, rowsReadByAnotherConnection(oldInode), "the old inode reads: the failed pass closed its connection")
         SpilledChanges.nextTo(db, log).use { spill ->
             spill["/b"] = item("b", "/b")
             assertEquals(listOf("/b"), spill.keys.toList())
@@ -250,8 +254,8 @@ class SpilledChangesTest {
         assertFalse(Files.exists(spillFile))
     }
 
-    private fun rowsReadByAnotherConnection(): Int =
-        java.sql.DriverManager.getConnection("jdbc:sqlite:$spillFile").use { other ->
+    private fun rowsReadByAnotherConnection(file: Path): Int =
+        java.sql.DriverManager.getConnection("jdbc:sqlite:$file").use { other ->
             other.createStatement().use { stmt ->
                 stmt.execute("PRAGMA busy_timeout=0")
                 stmt.executeQuery("SELECT COUNT(*) FROM changes").use { rs -> rs.getInt(1) }
