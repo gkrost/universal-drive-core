@@ -1,0 +1,32 @@
+name: Gradle cache writer
+description: >
+  Says whether this run is to write the Gradle cache (#1722): on main only, and once per UTC day and OS, or again as soon
+  as the dependencies, the toolchain or the Gradle version change. Every write adds about 80 MB per OS to the 10 GB
+  store, so a write per push evicts entries that pull requests need. The day's marker is saved after the job succeeded:
+  a failed or cancelled run leaves the write to the next one. It says that a writing run succeeded, not that
+  its entry was stored: when that save only warns, the entry before it serves one day longer. If the lookup fails, the run writes.
+
+outputs:
+  write:
+    description: "'true' when this run writes; anything else, a skipped step included, means read-only"
+    value: ${{ github.ref == 'refs/heads/main' && steps.marker.outputs.cache-hit != 'true' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Day of the write
+      id: day
+      if: github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        mkdir -p ~/gradle-cache-writer && touch ~/gradle-cache-writer/marker
+        echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+    - name: Look up today's marker
+      id: marker
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 (node24)
+      with:
+        path: ~/gradle-cache-writer/marker
+        key: gradle-writer-${{ runner.os }}-${{ steps.day.outputs.date }}-${{ hashFiles('core/gradle/libs.versions.toml', 'core/gradle/verification-metadata.xml', 'core/gradle/wrapper/gradle-wrapper.properties') }}
+        lookup-only: true
