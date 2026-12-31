@@ -132,16 +132,16 @@ class XdgLocaleDirAliases private constructor(
             val mapping = HashMap<String, String>()
 
             // For each cloud folder in an alias group, every OTHER name of the group is a local alias of it.
-            for (remoteName in remoteTopLevelNames.sorted()) {
+            for (remoteName in remoteTopLevelNames) {
                 val group = nameToGroup[remoteName.lowercase()] ?: continue
-                // The target is the cloud's own spelling. A sibling spelled exactly as in the table takes precedence.
-                val tableName = group.first { it.equals(remoteName, ignoreCase = true) }
-                if (remoteName != tableName && tableName in remoteTopLevelNames) continue
+                // The table's spelling of the remote name, which may differ from the remote's in case.
+                val canonical = group.firstOrNull { it.equals(remoteName, ignoreCase = true) }
+                    ?: continue
                 for (alias in group) {
-                    if (alias.equals(remoteName, ignoreCase = true)) continue
+                    if (alias.equals(canonical, ignoreCase = true)) continue
                     // Another cloud folder with the alias name is a distinct folder, not an alias.
                     if (alias in remoteTopLevelNames) continue
-                    mapping[alias] = remoteName
+                    mapping[alias] = canonical
                 }
             }
 
