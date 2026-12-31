@@ -266,4 +266,83 @@ class IncompleteListingTest {
                 assertSettled(stays + far + bTakesA)
             }
         }
+
+    // ---- complete listings that are silent for another reason ----
+
+    private val s = cloudFolder("/n/s", "SUB")
+    private val inS = a.at("/n/s/a")
+
+    /** After [shown] every file of [kept] is still here. */
+    private fun assertStillHere(
+        before: List<CloudItem>,
+        shown: List<CloudItem>,
+        kept: String,
+        arrange: MoveTestMirror.() -> Unit = {},
+    ) = runTest {
+        withBothGathers {
+            sync(stays + far + before)
+            hold(stays + far + shown)
+            val deleted = mutableListOf<String>()
+            onDelete = { path, done -> if (done) deleted += path }
+            arrange()
+            pass(shown)
+            assertTrue(has(kept), "deleted=$deleted ${state()}")
+        }
+    }
+
+    @Test
+    fun `the files of a renamed folder that a delta names alone stay when both its names are taken`() =
+        runTest {
+            val od = cloudFolder("/o/d", "D")
+            val ody = cloudFile("/o/d/y", "y1", "Y")
+            val newO = cloudFolder("/o", "NEW")
+            val now = stays + far + listOf(o.at("/n"), ox.at("/n/x"), od.at("/n/d"), ody.at("/n/d/y"), newO)
+            for (killed in listOf(false, true)) withBothGathers {
+                sync(stays + far + listOf(o, ox, od, ody, n, na))
+                hold(now)
+                val delta = gone(n) + listOf(o.at("/n"), newO)
+                if (killed) passKilledAfterTheMerge(delta)
+                pass(delta)
+                quietPasses(2)
+                assertSettled(now)
+            }
+        }
+
+    @Test
+    fun `what is in a folder that keeps its path stays with it when a delta renames the folder around it`() =
+        runTest {
+            val od = cloudFolder("/o/d", "D")
+            val ody = cloudFile("/o/d/y", "y1", "Y")
+            val newO = cloudFolder("/o", "NEW")
+            val now = stays + far + listOf(o.at("/n"), ox.at("/n/x"), newO, od, ody)
+            withBothGathers {
+                sync(stays + far + listOf(o, ox, od, ody))
+                hold(now)
+                pass(listOf(o.at("/n"), newO, od))
+                quietPasses(2)
+                assertSettled(now)
+            }
+        }
+
+    @Test
+    fun `a file whose folder an incomplete listing names unreachable is not deleted with the folder around it`() =
+        assertStillHere(listOf(o, ox, n, s, inS), gone(n) + o.at("/n"), "a1") {
+            listsAll = false
+            unreachable = setOf("SUB")
+        }
+
+    @Test
+    fun `a folder with an unreachable file in it is not deleted when another one takes the name of the folder around it`() =
+        assertStillHere(listOf(o, ox, n, s, inS), gone(n) + oTakesN, "a1") { unreachable = setOf("A") }
+
+    @Test
+    fun `a file that was deleted and is back at a path that is refused is not deleted here`() = assertStillHere(listOf(a, b), gone(a) + a.at("/x/../q") + bTakesA, "a1")
+
+    @Test
+    fun `a file written after a resumed listing began is not deleted when another one takes its name`() =
+        assertStillHere(listOf(a, b), stays + far + bTakesA, "a1") {
+            db.beginScan(initialMarker = "page 2")
+            val began = checkNotNull(db.getActiveScan(java.time.Duration.ofHours(1))).startedAt
+            db.upsertEntry(checkNotNull(db.getEntry("/a")).copy(lastSynced = began))
+        }
 }

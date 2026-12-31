@@ -145,4 +145,35 @@ class DeleteUnderTakenPathTest {
         val q = cloudFile("/p/q", "q22", "Q")
         follow(listOf(o, x, p, q), listOf(o.at("/p"), p.at("/o"), q.at("/o/x")), gone(x) + listOf(o.at("/p"), p.at("/o"), q.at("/o/x")))
     }
+
+    @Test
+    fun `such a file stays when the listing names it as unreachable beside its delete`() =
+        runTest {
+            val o = cloudFolder("/o", "O")
+            val x = cloudFile("/o/x", "x1", "X")
+            val p = cloudFolder("/p", "P")
+            val q = cloudFile("/p/q", "q22", "Q")
+            val after = listOf(o.at("/p"), p.at("/o"), q.at("/o/x"))
+            withBothGathers {
+                sync(stays + o + x + p + q)
+                hold(stays + after)
+                unreachable = setOf("X")
+                pass(gone(x) + after)
+                quietPasses(2)
+                assertEquals("x1", local()["/p/x"], state())
+            }
+        }
+
+    @Test
+    fun `what the listing names as unreachable in the deleted folder stays, with the folder it is in`() =
+        runTest {
+            for (held in listOf("Z", "D")) withBothGathers {
+                sync(stays + old + y + sub)
+                hold(stays + new)
+                unreachable = setOf(held)
+                pass(gone(old) + new)
+                quietPasses(2)
+                assertEquals(mapOf("/n/d/z" to "z333"), local().filterKeys { it.startsWith("/n") }, state())
+            }
+        }
 }

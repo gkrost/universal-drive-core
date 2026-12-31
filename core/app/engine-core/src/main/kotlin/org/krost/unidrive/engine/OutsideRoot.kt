@@ -11,7 +11,7 @@ import java.time.Instant
  * folders. The engine holds all their rows alike; the status counts the two kinds apart.
  */
 class GatheredUnreachable {
-    val startedAt: Instant = Instant.now()
+    var startedAt: Instant = Instant.now()
     val deletedIds = HashSet<String>()
     val deletedPaths = HashSet<String>()
     var twins: Set<String> = emptySet()

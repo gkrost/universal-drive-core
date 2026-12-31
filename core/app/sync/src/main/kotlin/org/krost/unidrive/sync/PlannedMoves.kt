@@ -53,7 +53,7 @@ internal class PlannedMoves(
         val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
         movedRows = renames || db.hasFolderAt(moving.filterValues { !it.deleted && it.isFolder && it.id !in before }.keys)
         if (!movedRows && db.pendingLocalMarks().isEmpty()) return merge()
-        if (movedRows) rememberDeletes(plan, delivered)
+        if (movedRows) deleted += db.rememberDeletes(plan, delivered)
         val marked = db.pendingLocalMarks()
         val marks = marked.associate { (row, mark) -> row.remoteId to mark }
         val places = marked.mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.let { row.path to it } }.toMap()
@@ -71,7 +71,7 @@ internal class PlannedMoves(
         places.values.filter { moving[it]?.deleted == false }.forEach(db::dropScannedRowAt)
         merge()
         val merged = db.getEntriesByRemoteIds(affected.keys)
-        val folders = affected.filter { (id, row) -> row.isFolder && !PlacedNamespace.isRootId(id) && merged[id].let { it != null && it.path != row.path } }.entries.associate { (id, row) -> row.path to merged.getValue(id).path } +
+        val folders = newPlaces(affected, merged, alive) +
             overtaken.mapNotNull { (row, place) -> merged[row.remoteId]?.let { place to it.path } }
         follow(undelivered, folders, marks, alive)
         retire(affected, was, gone)
@@ -85,15 +85,16 @@ internal class PlannedMoves(
         }
         markPlaces(now, was, marks, roots)
         if (renames) disown(replaced, affected.keys, gone)
-        oweLost(lost.map(affected::getValue), plan)
+        oweLost(lost.intersect(gone).map(affected::getValue), plan)
     }
 
-    private fun rememberDeletes(
-        plan: List<SyncAction>,
-        delivered: Map<String, CloudItem>,
-    ) {
-        for (action in plan) if (isDelete(action)) db.rememberDelete(action, delivered)?.let { deleted[action.path] = it }
-    }
+    private fun newPlaces(
+        affected: Map<String, SyncEntry>,
+        merged: Map<String, SyncEntry>,
+        alive: Set<String>,
+    ): Map<String, String> =
+        affected.filter { (id, row) -> row.isFolder && !PlacedNamespace.isRootId(id) && merged[id].let { it != null && (it.path != row.path || id in alive) } }
+            .entries.associate { (id, row) -> row.path to merged.getValue(id).path }
 
     private fun follow(
         left: List<SyncEntry>,
@@ -223,6 +224,11 @@ internal class PlannedMoves(
 
     private fun isPresent(path: String): Boolean = safeResolveLocalOrNull(syncRoot, path)?.let { Files.exists(it, NOFOLLOW_LINKS) } == true
 }
+
+private fun StateDatabase.rememberDeletes(
+    plan: List<SyncAction>,
+    delivered: Map<String, CloudItem>,
+): List<Pair<String, String>> = plan.filter(::isDelete).mapNotNull { action -> rememberDelete(action, delivered)?.let { action.path to it } }
 
 private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
 
