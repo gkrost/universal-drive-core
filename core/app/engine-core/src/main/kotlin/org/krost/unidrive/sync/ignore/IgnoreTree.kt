@@ -115,10 +115,10 @@ data class IgnoreProblem(
  * rule says about the path itself (git's re-include limit): that is why a rule file inside an excluded directory is
  * never read.
  *
-  * Caching: a directory's rule files are probed once per scan and parsed once per change of their stamp (size and
-  * modification time). [revalidate] starts a new scan, [invalidate] forces one directory to be read again (for a change
-  * the stamp cannot see). Thread-safe, and no monitor is held while a rule file is probed: a probe of a cloud rule file
-  * waits for its transfer, and an upload holding a permit must not queue behind that wait on the directory's monitor.
+ * Caching: a directory's rule files are probed once per scan and parsed once per change of their stamp (size and
+ * modification time). [revalidate] starts a new scan, [invalidate] forces one directory to be read again (for a change
+ * the stamp cannot see). Thread-safe, and no monitor is held while a rule file is probed: a probe of a cloud rule file
+ * waits for its transfer, and an upload holding a permit must not queue behind that wait on the directory's monitor.
  */
 // One cache of rule files: the probe, apply, chain and trim steps of a directory belong together.
 @Suppress("TooManyFunctions")

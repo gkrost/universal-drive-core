@@ -33,12 +33,12 @@ import java.util.UUID
  *   query the `alive_entries` view; tombstones are reachable only via
  *   [recovery]. This is the compiler-enforced split — there is no method
  *   on `StateDatabase` that returns a non-EXISTS row.
-  * - A tombstone says only which side noticed (TRASHED: a remote delta reported
-  *   the deletion; DELETED: the engine deleted or reaped the row), not whether
-  *   the bytes are recoverable: ask the provider's trash for that.
+ * - A tombstone says only which side noticed (TRASHED: a remote delta reported
+ *   the deletion; DELETED: the engine deleted or reaped the row), not whether
+ *   the bytes are recoverable: ask the provider's trash for that.
  *
-  * Upgrade: a DB with `sync_state` but no `schema_version` drops `sync_entries`
-  * and recreates it; the next scan repopulates. See [bootstrapSchema].
+ * Upgrade: a DB with `sync_state` but no `schema_version` drops `sync_entries`
+ * and recreates it; the next scan repopulates. See [bootstrapSchema].
  */
 class StateDatabase(
     private val dbPath: Path,
@@ -993,9 +993,9 @@ class StateDatabase(
     }
 
     /**
-      * Called first by every method that writes, with the monitor held. If another thread's manual batch
-      * has the connection's transaction open, closes it so this write is not part of it; if this thread
-      * owns a batch whose transaction was closed that way, reopens it. A no-op when no batch is open.
+     * Called first by every method that writes, with the monitor held. If another thread's manual batch
+     * has the connection's transaction open, closes it so this write is not part of it; if this thread
+     * owns a batch whose transaction was closed that way, reopens it. A no-op when no batch is open.
      */
     internal fun beginWrite() {
         committedRows.written = true; val owner = batchOwner ?: return

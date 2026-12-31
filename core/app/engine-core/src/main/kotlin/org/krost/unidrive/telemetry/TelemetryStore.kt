@@ -112,8 +112,8 @@ internal class TelemetryStore private constructor(
     }
 
     /**
-      * A file written before the added columns gets them as nullable columns, without a schema version of its own: an
-      * older build ignores columns it does not name, so a downgrade still opens the file.
+     * A file written before the added columns gets them as nullable columns, without a schema version of its own: an
+     * older build ignores columns it does not name, so a downgrade still opens the file.
      */
     private fun addMissingTransferColumns(c: Connection) {
         val have =
@@ -302,8 +302,8 @@ internal class TelemetryStore private constructor(
     }
 
     /**
-      * The `history.retry` mappings live as long as the rows they answer for: one recorded before [cutoffMs] goes with the
-      * retention, and so does one this build cannot read. Returns the keys removed.
+     * The `history.retry` mappings live as long as the rows they answer for: one recorded before [cutoffMs] goes with the
+     * retention, and so does one this build cannot read. Returns the keys removed.
      */
     private fun pruneRetryOutcomes(
         c: Connection,
