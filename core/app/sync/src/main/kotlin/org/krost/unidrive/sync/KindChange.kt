@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.sync.model.ChangeState
+import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
 
@@ -30,3 +31,31 @@ internal fun isTombstoneOfOtherItem(
     item: CloudItem,
     entry: SyncEntry?,
 ): Boolean = item.deleted && item.id.isNotEmpty() && entry?.remoteId?.let { it.isNotEmpty() && it != item.id } == true
+
+internal fun StateDatabase.owedFolders(): Set<String> = pendingLocalMarks().filter { (_, mark) -> PendingLocal.base(mark) == PendingLocal.MKDIR }.mapTo(HashSet()) { (row, _) -> row.path }
+
+/** #1793: the cloud has an item of the other kind at the path of [row], and it was never here. What is on disk is what the old item left, or the user's. */
+internal fun isOwedOtherKind(
+    row: SyncEntry?,
+    isDirectoryOnDisk: Boolean,
+    owedFolders: Set<String>,
+): Boolean =
+    when {
+        row?.remoteId == null || row.isFolder == isDirectoryOnDisk -> false
+        row.isFolder -> row.path in owedFolders
+        else -> !hasBytes(row)
+    }
+
+internal fun StateDatabase.awaitsFileAt(path: String): Boolean = getEntry(path)?.let { it.remoteId != null && !it.isFolder && !hasBytes(it) } == true
+
+/** The cloud has a file at a path and something is to happen below it: nothing is sent there, and what a partial listing shows there waits. */
+internal fun StateDatabase.withoutActionsBelowFiles(plan: List<SyncAction>): List<SyncAction> {
+    val files = HashMap<String, SyncEntry?>()
+
+    fun fileAt(path: String) = files.getOrPut(path) { getEntry(path)?.takeIf { it.remoteId != null && !it.isFolder } }
+    return plan.filter { action ->
+        val arrives = action is SyncAction.DownloadContent || action is SyncAction.CreatePlaceholder
+        val isDelete = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry
+        isDelete || ancestors(action.path).mapNotNull(::fileAt).none { arrives || !hasBytes(it) }
+    }
+}

@@ -51,7 +51,8 @@ internal class PlannedMoves(
         goneWithFolder.clear()
         val before = db.getEntriesByRemoteIds(moving.values.map { it.id })
         val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
-        movedRows = renames || db.hasFolderAt(moving.filterValues { !it.deleted && it.isFolder && it.id !in before }.keys)
+        val new = moving.filterValues { !it.deleted && it.id !in before }
+        movedRows = renames || db.hasFolderReplacedOrReplacing(new)
         if (!movedRows && db.pendingLocalMarks().isEmpty()) return merge()
         if (movedRows) deleted += db.rememberDeletes(plan, delivered)
         val marked = db.pendingLocalMarks()
@@ -84,7 +85,7 @@ internal class PlannedMoves(
             marks[id]?.takeIf { PendingLocal.placeOf(it) == null }?.let { db.setPendingLocal(row.path, it) }
         }
         markPlaces(now, was, marks, roots)
-        if (renames) disown(replaced, affected.keys, gone)
+        if (movedRows) disown(replaced, affected.keys + new.values.filterNot { it.isFolder }.map { it.id }, gone)
         oweLost(lost.intersect(gone).map(affected::getValue), plan)
     }
 
@@ -237,7 +238,8 @@ internal fun ancestors(path: String): Sequence<String> = generateSequence(path.s
 /** As the merge drops a row whose path another item takes. A trashed one would come back as an item that is here already. */
 internal fun StateDatabase.dropRowOf(row: SyncEntry) = getEntryByRemoteId(checkNotNull(row.remoteId))?.let { deleteEntry(it.path) }
 
-private fun StateDatabase.hasFolderAt(paths: Set<String>): Boolean = paths.isNotEmpty() && getEntriesByPaths(paths).values.any { it.isFolder && it.remoteId != null }
+private fun StateDatabase.hasFolderReplacedOrReplacing(new: Map<String, CloudItem>): Boolean =
+    new.isNotEmpty() && getEntriesByPaths(new.keys).any { (path, row) -> row.remoteId != null && (row.isFolder || new[path]?.isFolder == true) }
 
 private fun StateDatabase.dropScannedRowAt(place: String) {
     if (getEntry(place)?.let { it.remoteId == null } == true) deleteEntry(place)

@@ -1326,7 +1326,7 @@ open class SyncEngine(
 
         var actions = if (syncDirection == SyncDirection.BIDIRECTIONAL) allActions else allActions.filter { syncDirection.applies(it, propagateDeletes) }
         if (syncDirection == SyncDirection.UPLOAD) actions = uploadOnlyNames.withoutWaiting(actions) { keepsCloudName(it, runScope) }
-        actions = unfinishedMoves.withoutWaiting(actions)
+        actions = db.withoutActionsBelowFiles(unfinishedMoves.withoutWaiting(actions))
         actions = waitingConflicts.leaveFrom(allActions, actions, allRemoteChanges, { syncDirection.settles(it, cloudWins(it, localFileOf(it))) }, skipTransfers, dryRun)
 
         // UD-201: pass both pre-filter (reconciler verdict) and post-filter
@@ -2422,7 +2422,7 @@ open class SyncEngine(
                                 )
                             val safeNow = buffer.classify(pageActions)
                             safeNow.filterTo(safeAccumulator) { accumulatedOnce.add(it) }
-                            for (action in streamableNow(safeNow, movedFolders, buffer.taken)) {
+                            for (action in db.withoutActionsBelowFiles(streamableNow(safeNow, movedFolders, buffer.taken))) {
                                 if ((action is SyncAction.DownloadContent || action is SyncAction.Upload) && syncDirection.applies(action, propagateDeletes)) {
                                     // archive#200(b): a NEW-local upload must NOT dispatch mid-gather —
                                     // enumeration completeness isn't known until scan-end. It stays in
@@ -2706,6 +2706,24 @@ open class SyncEngine(
         db.deleteEntry(path)
     }
 
+    private suspend fun keepFileWhereFolderGoes(
+        action: SyncAction.CreatePlaceholder,
+        localPath: Path,
+    ) {
+        if (action.remoteItem.isFolder && Files.isRegularFile(localPath)) keepAppearedFileAside(action.path, localPath, "is a folder in the cloud now")
+    }
+
+    private val folderNamed = HashSet<String>()
+
+    private fun waitsForFolder(
+        path: String,
+        localPath: Path,
+    ): Boolean {
+        if (!Files.isDirectory(localPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false
+        if (folderNamed.add(path)) reporter.onWarning("$path is a file in the cloud now, but here it is still a folder that is not empty. Nothing in it is synced. The file arrives once the folder is empty, moved away or renamed.")
+        return true
+    }
+
     // Internal for the placeholder-overwrite guard test (#768).
     internal suspend fun applyCreatePlaceholder(
         action: SyncAction.CreatePlaceholder,
@@ -2762,6 +2780,7 @@ open class SyncEngine(
         val placementGuard = if (shouldDownload) placementGuard(action.path, localPath, keepNow, lostBytesBackedUp) else null
         val before = if (shouldDownload) db.getEntry(action.path) else null // #1018 item 16: its upload digest
 
+        keepFileWhereFolderGoes(action, localPath)
         withEchoSuppression(action.path) {
             if (item.isFolder) {
                 placeholder.createFolder(action.path, item.modified)
@@ -2969,6 +2988,7 @@ open class SyncEngine(
         // placeholder — materialising the very name the mode refuses to materialise.
         if (quarantineForCloudName(action.path, action.remoteItem.id)) return
         val localPath = placeholder.resolveLocal(action.path)
+        if (waitsForFolder(action.path, localPath)) return
         // A download replaces the local bytes only when the file still has the stats the row recorded at scan
         // time. An edit that lands between the scan and this placement (pass 2 queued, a long streaming gather)
         // has another mtime or size, and the provider places the download over it with nothing logged. The edit
@@ -3069,8 +3089,10 @@ open class SyncEngine(
         // archive#115: the copy belongs next to the canonical remote file, as the reconciler's own Upload would.
         val canonicalCopy = canonicalRemoteParent + "/" + keptLocalEdit.substringAfterLast('/')
         val copyTarget = if (canonicalCopy != keptLocalEdit) canonicalCopy else null
+        val upload = SyncAction.Upload(keptLocalEdit, remoteTarget = copyTarget)
+        if (db.withoutActionsBelowFiles(listOf(upload)).isEmpty()) return
         try {
-            applyUpload(SyncAction.Upload(keptLocalEdit, remoteTarget = copyTarget), resolveRefusal = false)
+            applyUpload(upload, resolveRefusal = false)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: AuthenticationException) {
