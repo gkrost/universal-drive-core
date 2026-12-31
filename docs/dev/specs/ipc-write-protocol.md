@@ -400,6 +400,7 @@ hydration.rmdir   {path[,recursive[,discard_local]][,permanent][,sweep_total]} -
   it; a mark that fails stays owed; the fields clear when the last one lands, or when no marked delete reaches the
   engine for a while. A mark with no sweep under way starts one; a repeat of the same total keeps it; a different
   total starts the next sweep with a new id. An engine without the capability ignores the mark and answers as before.
+  A value above `DeleteSweepProgress.SWEEP_TOTAL_MAX` reads as absent.
 - `"sweep_id":"…"` (gkrost/unidrive-cli#798; `contract_level` 33; `daemon.status` lists
   `deletes.sweep_guard`): the held-delete sweep token of section 3.11. The delete runs only when a **sealed sweep** —
   approved by `deletes.sweep_begin` under a presence proof — holds an unspent item that matches the verb, the path and
@@ -430,6 +431,7 @@ makes every missing folder above the path, then the folder, and is idempotent:
 
 Without `parents`, a folder that is there already (the provider's 409, the folder at the path adopted) answers
 `{"ok":false,"error":"path_exists"}` (EEXIST), as `hydration.create` does; `existed` is only the `mkdir -p` answer.
+When the drive's 409 says that a file holds the name, the plain verb answers `path_is_file` too.
 An engine before this change answers `{"ok":true,"existed":true}` to a plain mkdir over an existing folder; a client that must
 work with both treats `path_exists` and `existed` alike.
 
@@ -506,17 +508,34 @@ hydration.refuse_name {path, clear:true} -> {"ok":true,"cleared":true|false}
 - A name without a row gets a row that holds no bytes. A never-uploaded row (its file was created before the twin
   arrived) keeps its bytes and is marked. A cloud row is not marked (`path_exists`): a blocked row's delete and rename
   stay local, which a cloud item must not. Only files: a folder is `path_is_folder`, a missing parent `parent_not_found`.
+  The verb also answers `read_only`, `outside_scope` and `invalid_path`.
 - `clear` when the clash is over (one of the two renamed or deleted): a row that was only the refusal goes, a marked row
   keeps its bytes and waits for its upload again. A client clears before it creates the name: the refusal's row would
   otherwise answer that create with `path_exists`.
 - `daemon.status` lists `hydration.refuse_name` in `capabilities` on an engine that answers the verb; a client sends it
   only then, and keeps the refusal to itself on an older engine.
 
-**`hydration.matches_local`.** `daemon.status` lists `hydration.matches_local` in `capabilities` on a daemon with a hydration layer
-(`MATCHES_LOCAL_CAPABILITY`, `StatusHealthJson.kt`). The verb takes a path and an absolute `local_path` and answers, without downloading the
-cloud copy, `same`, `differs` or `unknown` (with a reason; `unknown` is never a difference: the caller falls back to a download and a byte
-compare). It is write class although it changes nothing, because it reads a file the caller names (`ipc-authentication.md`). The request
-and reply are described in the KDoc of `HydrationIpcHandler`; `invalid_local_path` and `local_file_unreadable` are its refusals.
+**Is a local file the cloud copy (`hydration.matches_local`).** `daemon.status` lists `hydration.matches_local` in
+`capabilities` on a daemon with a hydration layer (`MATCHES_LOCAL_CAPABILITY`, `StatusHealthJson.kt`). The verb answers
+whether the PLAIN file at `local_path` (an absolute path of the daemon's computer; a cloud placeholder would be recalled
+by the read) holds exactly the bytes of the cloud copy of `path`, proven **without** downloading that copy: by the size,
+the row's content hash (OneDrive quickXor), the SHA-256 the engine recorded for bytes it wrote or sent itself, or the
+provider's stored-object proof (Internxt: the hash of the ciphertext of the local file under the file's own key). It is
+write class although it changes nothing, because it reads a file the caller names (`ipc-authentication.md`).
+
+```
+{"verb":"hydration.matches_local","path":"/foo.txt","local_path":"C:\\data\\foo.txt"}
+{"ok":true,"result":"same","method":"<m>"}       a real comparison found them equal
+{"ok":true,"result":"differs","method":"<m>"}    a real comparison found them different
+{"ok":true,"result":"unknown","reason":"<r>"}    no proof is possible here
+{"ok":false,"error":"invalid_local_path"}        not an absolute path of this computer
+{"ok":false,"error":"local_file_unreadable"}     not a regular file, or unreadable
+{"ok":false,"error":"missing_local_path"}
+```
+
+`unknown` is **never** a difference: the caller falls back to a download and a byte compare. `reason` is `unknown_path`,
+`no_cloud_copy`, `no_proof`, `paused` or `proof_failed`. `method` is `size`, `quickxor`, `sha256`, `recorded-sha256`,
+`internxt-shard-hash` or `empty`. No reply carries a hash value.
 
 **Browsing before the first scan has finished (`hydration.list_live`).** A profile's first enumeration writes its rows at
 the end of a scan that takes hours on a big drive (#27). On an engine that lists `hydration.list_live` in the
@@ -758,6 +777,15 @@ is listed.
 {"ok":true,"entry":{...one hydration.list entry...}}
 {"ok":false,"error":"unknown_path"}   no row for the path
 {"ok":false,"error":"<msg>"}          EIO
+```
+
+**Fetching a file without a handle (`hydration.hydrate`).** Brings the cache copy of `path` up to date and registers
+no handle. While the daemon is paused it answers `paused` for a file that is not in the cache.
+
+```
+{"verb":"hydration.hydrate","path":"/docs/report.txt"}
+{"ok":true}
+{"ok":false,"error":"<token>"}        section 7
 ```
 
 **When the row was last synced (`hydration.last_synced`, read class).** The local mtime state.db recorded for the path
