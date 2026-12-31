@@ -127,6 +127,9 @@ internal class XdgTreeCloud(
     fun tree(): Map<String, String?> =
         nodes.filter { n -> !n.folder || nodes.none { it.path.startsWith(n.path + "/") } }.associate { it.path to if (it.folder) null else String(it.bytes) }
 
+    // The engine sends and fetches in parallel; the lists here are plain ones.
+    private fun <T> locked(request: () -> T): T = synchronized(nodes) { request() }
+
     private fun need(path: String) = find(path) ?: throw ProviderException("Item not found: $path", httpStatus = 404)
 
     private fun needId(id: String) = nodes.firstOrNull { it.id == id } ?: throw ProviderException("Item not found: $id", httpStatus = 404)
@@ -135,20 +138,22 @@ internal class XdgTreeCloud(
 
     var rootListings = 0
 
-    override suspend fun listChildren(path: String): List<CloudItem> {
-        onRequest("list $path")
-        if (path == "/") {
-            rootListings++
-            if (rootUnlisted) throw ProviderException("The root cannot be listed", httpStatus = 501)
+    override suspend fun listChildren(path: String): List<CloudItem> =
+        locked {
+            onRequest("list $path")
+            if (path == "/") {
+                rootListings++
+                if (rootUnlisted) throw ProviderException("The root cannot be listed", httpStatus = 501)
+            }
+            val parent = path.trimEnd('/')
+            return@locked nodes.filter { it.path.substringBeforeLast('/').equals(parent, ignoreCase = folds) }.map { it.item() }
         }
-        val parent = path.trimEnd('/')
-        return nodes.filter { it.path.substringBeforeLast('/').equals(parent, ignoreCase = folds) }.map { it.item() }
-    }
 
-    override suspend fun getMetadata(path: String): CloudItem {
-        onRequest("look at $path")
-        return need(path).item()
-    }
+    override suspend fun getMetadata(path: String): CloudItem =
+        locked {
+            onRequest("look at $path")
+            return@locked need(path).item()
+        }
 
     private fun write(
         node: Node,
@@ -162,19 +167,21 @@ internal class XdgTreeCloud(
     override suspend fun download(
         remotePath: String,
         destination: Path,
-    ): Long {
-        onRequest("download $remotePath")
-        return write(need(remotePath), destination)
-    }
+    ): Long =
+        locked {
+            onRequest("download $remotePath")
+            return@locked write(need(remotePath), destination)
+        }
 
     override suspend fun downloadById(
         remoteId: String,
         remotePath: String,
         destination: Path,
-    ): Long {
-        onRequest("download $remotePath")
-        return write(needId(remoteId), destination)
-    }
+    ): Long =
+        locked {
+            onRequest("download $remotePath")
+            return@locked write(needId(remoteId), destination)
+        }
 
     override suspend fun upload(
         localPath: Path,
@@ -182,28 +189,30 @@ internal class XdgTreeCloud(
         existingRemoteId: String?,
         ifMatchETag: String?,
         onProgress: ((Long, Long) -> Unit)?,
-    ): CloudItem {
-        if (failUploads > 0) {
-            failUploads--
-            throw ProviderException("Upload refused", httpStatus = 500)
+    ): CloudItem =
+        locked {
+            if (failUploads > 0) {
+                failUploads--
+                throw ProviderException("Upload refused", httpStatus = 500)
+            }
+            onRequest("upload $remotePath id=$existingRemoteId")
+            calls += "upload $remotePath id=$existingRemoteId"
+            val byId = existingRemoteId?.let { id -> nodes.firstOrNull { it.id == id } }
+            val node = byId ?: find(remotePath) ?: add(placed(remotePath), folder = false)
+            node.bytes = Files.readAllBytes(localPath)
+            sent += String(node.bytes)
+            node.version += 1000
+            node.written = Instant.now()
+            log += node.item()
+            return@locked node.item()
         }
-        onRequest("upload $remotePath id=$existingRemoteId")
-        calls += "upload $remotePath id=$existingRemoteId"
-        val byId = existingRemoteId?.let { id -> nodes.firstOrNull { it.id == id } }
-        val node = byId ?: find(remotePath) ?: add(placed(remotePath), folder = false)
-        node.bytes = Files.readAllBytes(localPath)
-        sent += String(node.bytes)
-        node.version += 1000
-        node.written = Instant.now()
-        log += node.item()
-        return node.item()
-    }
 
-    override suspend fun createFolder(path: String): CloudItem {
-        onRequest("createFolder $path")
-        calls += "createFolder $path"
-        return (find(path) ?: add(placed(path), folder = true)).item()
-    }
+    override suspend fun createFolder(path: String): CloudItem =
+        locked {
+            onRequest("createFolder $path")
+            calls += "createFolder $path"
+            return@locked (find(path) ?: add(placed(path), folder = true)).item()
+        }
 
     private fun remove(node: Node) {
         nodes.filter { it === node || it.path.startsWith(node.path + "/") }.forEach {
@@ -215,30 +224,33 @@ internal class XdgTreeCloud(
     override suspend fun delete(
         remotePath: String,
         ifMatchETag: String?,
-    ) {
-        onRequest("DELETE $remotePath")
-        calls += "DELETE $remotePath"
-        remove(need(remotePath))
-    }
+    ) =
+        locked {
+            onRequest("DELETE $remotePath")
+            calls += "DELETE $remotePath"
+            remove(need(remotePath))
+        }
 
     override suspend fun deleteById(
         remoteId: String,
         remotePath: String,
-    ) {
-        onRequest("DELETE $remotePath id=$remoteId")
-        calls += "DELETE $remotePath id=$remoteId"
-        remove(needId(remoteId))
-    }
+    ) =
+        locked {
+            onRequest("DELETE $remotePath id=$remoteId")
+            calls += "DELETE $remotePath id=$remoteId"
+            remove(needId(remoteId))
+        }
 
     override suspend fun move(
         fromPath: String,
         toPath: String,
         ifMatchETag: String?,
-    ): CloudItem {
-        onRequest("MOVE $fromPath -> $toPath")
-        calls += "MOVE $fromPath -> $toPath"
-        return relocate(need(fromPath), toPath)
-    }
+    ): CloudItem =
+        locked {
+            onRequest("MOVE $fromPath -> $toPath")
+            calls += "MOVE $fromPath -> $toPath"
+            return@locked relocate(need(fromPath), toPath)
+        }
 
     private fun relocate(
         node: Node,
@@ -259,22 +271,23 @@ internal class XdgTreeCloud(
         cursor: String?,
         onPageProgress: ((itemsSoFar: Int) -> Unit)?,
         scanContext: ScanContext?,
-    ): DeltaPage {
-        onRequest("delta $cursor")
-        // A cursor between two pages: what it started from, how much is served, where the feed goes on.
-        val (from, served, end) = if (cursor != null && ':' in cursor) cursor.split(':') else listOf(cursor.orEmpty(), "0", log.size.toString())
-        if (from.isEmpty() && served == "0") fullListings++
-        val all =
-            if (fullListing || from.isEmpty()) {
-                nodes.sortedByDescending { it.path }.map { it.item() }
-            } else {
-                log.subList(from.toInt(), end.toInt()).associateBy { it.id }.values.toList()
-            }
-        val page = all.drop(served.toInt()).take(pageSize)
-        val next = served.toInt() + page.size
-        val more = next < all.size
-        return DeltaPage(items = page, cursor = if (more) "$from:$next:$end" else end, hasMore = more, complete = !incomplete)
-    }
+    ): DeltaPage =
+        locked {
+            onRequest("delta $cursor")
+            // A cursor between two pages: what it started from, how much is served, where the feed goes on.
+            val (from, served, end) = if (cursor != null && ':' in cursor) cursor.split(':') else listOf(cursor.orEmpty(), "0", log.size.toString())
+            if (from.isEmpty() && served == "0") fullListings++
+            val all =
+                if (fullListing || from.isEmpty()) {
+                    nodes.sortedByDescending { it.path }.map { it.item() }
+                } else {
+                    log.subList(from.toInt(), end.toInt()).associateBy { it.id }.values.toList()
+                }
+            val page = all.drop(served.toInt()).take(pageSize)
+            val next = served.toInt() + page.size
+            val more = next < all.size
+            return@locked DeltaPage(items = page, cursor = if (more) "$from:$next:$end" else end, hasMore = more, complete = !incomplete)
+        }
 
     override suspend fun quota(): QuotaInfo = QuotaInfo(total = 1L shl 40, used = 0, remaining = 1L shl 40)
 }

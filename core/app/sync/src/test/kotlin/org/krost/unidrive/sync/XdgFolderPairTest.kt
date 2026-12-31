@@ -272,4 +272,23 @@ class XdgFolderPairTest {
                 Int.MAX_VALUE
             }
         }
+
+    // The upload and the conflict's download ran at the same time: whichever came first decided whether the cloud's version survived.
+    @Test
+    fun `state left by the engine before, two files here for one cloud file in a subfolder - none is sent over the cloud's`() =
+        inEveryCell(listOf(true)) { cell ->
+            statesOfMain().filter { "in a subfolder" in it.name }.flatMap { state ->
+                val world = XdgWorld(cell)
+                try {
+                    world.restore(state)
+                    val held = world.cloud.nodes.filter { !it.folder }.map { it.path }
+                    val over = java.util.concurrent.CopyOnWriteArrayList<String>()
+                    world.cloud.onRequest = { request -> held.filterTo(over) { request == "upload $it id=null" } }
+                    world.passes(XDG_SETTLE)
+                    if (over.isEmpty()) emptyList() else listOf("[${state.name}: sent over $over]")
+                } finally {
+                    world.db.close()
+                }
+            }
+        }
 }

@@ -5,7 +5,7 @@ import org.krost.unidrive.sync.model.SyncEntry
 
 /**
  * #1835: what a plan must not do where a folder here stands for a cloud folder of another name.
- *  - A new file is not sent to a cloud path that a row elsewhere stands for: it would replace that item. It waits.
+ *  - A new file is not sent to a cloud path that a row or an action elsewhere stands for: it would replace that item. It waits.
  *  - Nothing is sent from a folder that waits ([FolderPairing.leavesOut]).
  *  - A file moved into the folder that waits is not deleted in the cloud, nor is a folder it was in: here it still exists.
  *  - A cloud folder is not deleted with its folder here while it holds an item whose row is elsewhere here.
@@ -22,8 +22,14 @@ internal fun keepFolderPairsApart(
     fun leftOut(action: SyncAction) =
         (action is SyncAction.Upload && action.remoteId == null || action is SyncAction.CreateRemoteFolder) && pairing?.leavesOut(action.path) == true
 
-    fun wouldReplace(action: SyncAction) =
-        action is SyncAction.Upload && action.remoteId == null && pairs.rowElsewhere(action.remoteTarget ?: action.path).let { it != null && it != action.path }
+    val claimed = entryByPath.keys + actions.map { it.path }
+
+    fun wouldReplace(action: SyncAction): Boolean {
+        if (action !is SyncAction.Upload || action.remoteId != null) return false
+        val target = action.remoteTarget ?: action.path
+        if (pairs.rowElsewhere(target).let { it != null && it != action.path }) return true
+        return pairs.toLocal(target).let { it != action.path && it in claimed }
+    }
 
     fun stillNeeded(row: SyncEntry) = row.isFolder && pairs.holdsForeign(row.remotePath ?: row.path, row.path) || pairing?.movedToWaiting(row) == true
 
