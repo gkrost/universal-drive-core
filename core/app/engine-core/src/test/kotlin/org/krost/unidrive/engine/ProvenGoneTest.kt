@@ -81,6 +81,7 @@ class ProvenGoneTest {
             assertEquals(lost, gather.deletedUnderTakenPath(listOf(file), mapOf("/d/s/x" to atItsPath)))
         }
         assertEquals(emptySet(), gather.deletedUnderTakenPath(listOf(file), emptyMap()))
+        assertEquals(emptySet(), gather.deletedUnderTakenPath(listOf(file), mapOf("/d/s/x" to item("/d/s/x", "NEW"), "/z" to item("/z", "X"))), "it is back")
     }
 
     @Test

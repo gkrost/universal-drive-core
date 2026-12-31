@@ -47,24 +47,24 @@ fun RemoteGather.expandReplacedFolders(
     val listing = outsideRoot.lastListing ?: return
     val told = db.getEntriesByRemoteIds(listing.deletedIds).values + db.getEntriesByPaths(listing.deletedPaths).values
     val lost = deletedUnderTakenPath(told.filter { it.isFolder }, changes)
-    if (lost.isNotEmpty()) addTombstonesBelow(db, changes, told.filter { it.remoteId in lost }, there = listing.held)
+    if (lost.isEmpty()) return
+    val folders = told.filter { it.remoteId in lost }
+    addTombstonesBelow(db, changes, folders, only = provenGone(db, folders.flatMap { db.getEntriesByPrefix(it.path + "/") }, changes, complete = false))
 }
 
 internal fun addTombstonesBelow(
     db: StateDatabase,
     changes: MutableMap<String, CloudItem>,
     folders: List<SyncEntry>,
-    there: Collection<String> = emptySet(),
+    only: Set<String>? = null,
 ) {
     if (folders.isEmpty()) return
     val deliveredAlive = changes.values.asSequence().filterNot { it.deleted }.mapTo(HashSet()) { it.id }
     for (folder in folders) {
-        val rows = db.getEntriesByPrefix(folder.path.trimEnd('/') + "/")
-        val movedOut = rows.filter { it.isFolder && it.remoteId in deliveredAlive }.map { it.path + "/" }
-        for (row in rows) {
-            val id = row.remoteId?.takeIf { movedOut.none(row.path::startsWith) } ?: continue
+        for (row in db.getEntriesByPrefix(folder.path.trimEnd('/') + "/")) {
+            val id = row.remoteId ?: continue
             val rowKey = DuplicateNames.keyOf(row.path, row.remotePath) ?: (row.remotePath ?: row.path)
-            if (id in deliveredAlive || id in there || rowKey in changes) continue
+            if (id in deliveredAlive || only?.contains(id) == false || rowKey in changes) continue
             changes[rowKey] =
                 CloudItem(
                     id = id,
