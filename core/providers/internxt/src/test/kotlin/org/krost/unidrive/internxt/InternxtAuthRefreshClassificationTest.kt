@@ -195,6 +195,21 @@ class InternxtAuthRefreshClassificationTest {
         }
 
     @Test
+    fun `an unreadable 200 answer names no token, is no rejected sign-in and keeps the stored token`() =
+        withTempDir { dir ->
+            val auth = newAuth(dir, engineAnswering(HttpStatusCode.OK, body = """{"newToken":{"v":"made-up-refreshed-token"}}"""))
+            try {
+                val failure = assertFailsWith<kotlinx.serialization.SerializationException> { auth.getValidCredentials(forceRefresh = true) }
+
+                val told = generateSequence<Throwable>(failure) { it.cause }.joinToString("\n") { it.toString() }
+                assertFalse("made-up-refreshed-token" in told, "the token is quoted")
+                assertEquals(staleJwt, auth.currentCredentials?.jwt)
+            } finally {
+                auth.close()
+            }
+        }
+
+    @Test
     fun `200 is unchanged and rotates the token`() =
         withTempDir { dir ->
             val auth = newAuth(dir, engineAnswering(HttpStatusCode.OK, body = """{"newToken":"fresh-jwt"}"""))
