@@ -100,6 +100,7 @@ class PathIdKindChangeTest {
         }
     }
 
+    /** Asserts the whole warning: a folder with a record is reported as kept until it is empty, not until it is removed. */
     @Test
     fun `a folder with something of the user's in it is kept, and the file arrives once it is empty`() {
         for (name in listOf("mine", ".hidden", "mine.skip")) {
@@ -109,7 +110,12 @@ class PathIdKindChangeTest {
                 pass(after, reporter = reporter, exclude = listOf("*.skip"))
                 assertEquals("mine", Files.readString(at("/n/$name")), state())
                 assertEquals(emptyList(), sent, state())
-                assertTrue(warnings.any { it.startsWith("/n is a file in the cloud now, but here it is still a folder that is not empty.") }, "$warnings")
+                assertTrue(
+                    warnings.any {
+                        it == "/n is a file in the cloud now, but here it is still a folder that is not empty. Nothing in it is synced. The file arrives once the folder is empty, moved away or renamed."
+                    },
+                    "$warnings",
+                )
                 Files.delete(at("/n/$name"))
                 quietPasses(2)
                 assertSettled(after)
