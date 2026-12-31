@@ -15,7 +15,7 @@ internal class MultipartProgress(
     private val inFlight = HashMap<Int, Long>()
     private var reported = -1L
 
-        /** [completedSizes]: ciphertext sizes of the parts the session already holds, by index. */
+    /** [completedSizes]: ciphertext sizes of the parts the session already holds, by index. */
     fun startSession(completedSizes: Map<Int, Long>) =
         synchronized(lock) {
             doneBytes = completedSizes.values.sum()

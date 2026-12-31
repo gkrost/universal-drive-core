@@ -119,7 +119,7 @@ private suspend fun bridgeIndexIs(
     } catch (e: java.io.IOException) {
         bridgeLookupFailed(fileId, e)
     } catch (e: IllegalArgumentException) {
-                // An undecodable body proves nothing either.
+        // An undecodable body proves nothing either.
         bridgeLookupFailed(fileId, e)
     }
 

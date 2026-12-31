@@ -19,6 +19,6 @@ internal class ServerClock(
 
     fun observe(server: Instant) = seen.set(Seen(server, monotonicNanos()))
 
-        /** Null while no answer has carried a time. */
+    /** Null while no answer has carried a time. */
     fun nowOrNull(): Instant? = seen.get()?.let { it.server.plusNanos(monotonicNanos() - it.atNanos) }
 }

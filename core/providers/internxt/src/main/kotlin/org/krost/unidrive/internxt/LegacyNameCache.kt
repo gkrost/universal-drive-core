@@ -23,7 +23,7 @@ internal class LegacyNameCache(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String?>): Boolean = size > maxEntries
         }
 
-        /** Null when [encryptedName] does not decrypt. */
+    /** Null when [encryptedName] does not decrypt. */
     fun resolve(
         encryptedName: String,
         mnemonic: String,

@@ -76,47 +76,47 @@ internal class InternxtDownloadBudgetExhaustedException(
 // One constructor parameter per test seam; a parameter object would only move them.
 class InternxtApiService @Suppress("LongParameterList") constructor(
     private val config: InternxtConfig,
-        // On a forced refresh [rejectedJwt] is the token of the refused request, so the auth layer can take a stored jwt
-        // that already differs from it as fresh instead of rotating again.
+    // On a forced refresh [rejectedJwt] is the token of the refused request, so the auth layer can take a stored jwt
+    // that already differs from it as fresh instead of rotating again.
     private val credentialsProvider: suspend (forceRefresh: Boolean, rejectedJwt: String?) -> InternxtCredentials,
-        // Two budgets matching drive-desktop's `bottleneck` config:
-        //   - Drive REST: maxConcurrency=2, minSpacing=500ms (1000ms in a storm), one slot reserved for user requests.
-        //   - Bridge upload: maxConcurrency=4, minSpacing=0.
-        // The spacing paces every call (awaitSlot). maxConcurrency is a real permit only where a caller takes it
-        // (withPermit), which only the heavy Drive listings do. A background enumeration gets one of the two permits, so
-        // its heavy listings run one after the other.
-        // Order on the Drive REST surface: `retryOnTransient { withAuthRetry { budget.awaitSlot(); ... } }`. The budget
-        // MUST stay innermost so every attempt re-acquires a slot, and `withAuthRetry` sits between so a 401 replay reuses
-        // the current attempt's delay budget. Bridge calls use HTTP Basic auth and are not wrapped.
-        // internal so a test can read it.
+    // Two budgets matching drive-desktop's `bottleneck` config:
+    //   - Drive REST: maxConcurrency=2, minSpacing=500ms (1000ms in a storm), one slot reserved for user requests.
+    //   - Bridge upload: maxConcurrency=4, minSpacing=0.
+    // The spacing paces every call (awaitSlot). maxConcurrency is a real permit only where a caller takes it
+    // (withPermit), which only the heavy Drive listings do. A background enumeration gets one of the two permits, so
+    // its heavy listings run one after the other.
+    // Order on the Drive REST surface: `retryOnTransient { withAuthRetry { budget.awaitSlot(); ... } }`. The budget
+    // MUST stay innermost so every attempt re-acquires a slot, and `withAuthRetry` sits between so a 401 replay reuses
+    // the current attempt's delay budget. Bridge calls use HTTP Basic auth and are not wrapped.
+    // internal so a test can read it.
     internal val driveBudget: HttpRetryBudget =
         HttpRetryBudget(maxConcurrency = 2, minSpacingMs = 500, stormSpacingMs = 1_000, reservedForUserSlots = 1),
     private val bridgeBudget: HttpRetryBudget =
         HttpRetryBudget(maxConcurrency = 4, minSpacingMs = 0, stormSpacingMs = 0),
-        // A parameter so that loopback tests can use a small one.
+    // A parameter so that loopback tests can use a small one.
     private val listingSocketTimeoutMs: Long = LISTING_SOCKET_TIMEOUT_MS,
-        // The daemon attaches its request-attempt recorder here; no sink, no metrics.
+    // The daemon attaches its request-attempt recorder here; no sink, no metrics.
     private val requestMetrics: RequestMetricsTap = RequestMetricsTap(),
-        // The attempts open now, for daemon.status's `requests` object; a parameter so that a test can read it.
+    // The attempts open now, for daemon.status's `requests` object; a parameter so that a test can read it.
     private val requestInFlight: RequestInFlight = RequestInFlight(),
-        // Tests pass a client on a MockEngine. The token path's leaf is the profile name, so the request log lines carry
-        // the account independent of the thread's MDC.
+    // Tests pass a client on a MockEngine. The token path's leaf is the profile name, so the request log lines carry
+    // the account independent of the thread's MDC.
     private val httpClient: HttpClient = defaultHttpClient(requestMetrics, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight),
-        // Limits of the shard PUT's write-progress watchdog; a parameter for loopback tests.
+    // Limits of the shard PUT's write-progress watchdog; a parameter for loopback tests.
     private val shardPutWatchdog: UploadWatchdogLimits = UploadWatchdogLimits.DEFAULT,
-        // How long a GET inside an [EnumerationOutageRetry] retries a connect failure with no response.
+    // How long a GET inside an [EnumerationOutageRetry] retries a connect failure with no response.
     private val connectOutageBudgetMs: Long = CONNECT_OUTAGE_BUDGET_MS,
 ) : AutoCloseable {
     private val log = LoggerFactory.getLogger(InternxtApiService::class.java)
 
-        // The server's clock, from the `Date` header of the newest successful drive answer. var only for tests.
+    // The server's clock, from the `Date` header of the newest successful drive answer. var only for tests.
     internal var serverClock = ServerClock()
 
     fun attachRequestMetrics(sink: RequestMetricsSink?) {
         requestMetrics.sink = sink
     }
 
-        /** Open calls and free and reserved budget slots, for daemon.status's `requests` object. Reads state only. */
+    /** Open calls and free and reserved budget slots, for daemon.status's `requests` object. Reads state only. */
     fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
         org.krost.unidrive.http.RequestStatusSnapshot(
             requestInFlight.snapshot(),
@@ -125,7 +125,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             mapOf("drive" to driveBudget.reservedSlots, "bridge" to bridgeBudget.reservedSlots),
         )
 
-        /**
+    /**
      * The server's clock now, advanced by the monotonic clock from the newest `Date` header ([ServerClock]), so a later
      * correction of the client's wall clock does not move it. Null when no answer has carried one.
      */
@@ -152,19 +152,19 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         private const val OUTAGE_FIRST_DELAY_MS: Long = 2_000L
         private const val OUTAGE_MAX_DELAY_MS: Long = 30_000L
 
-                /**
+        /**
          * Bounds on a server's Retry-After hint in the throttle ladders, the provider's shard-commit ladder included.
          */
         internal const val MIN_THROTTLE_WAIT_MS: Long = 1_000L
         internal const val MAX_THROTTLE_WAIT_MS: Long = 60_000L
 
-                /** Shard pointers one [getBridgeMirrors] query asks for; an object with more shards cannot be judged from it. */
+        /** Shard pointers one [getBridgeMirrors] query asks for; an object with more shards cannot be judged from it. */
         internal const val BRIDGE_MIRROR_LIMIT: Int = 3
 
-                /** Safety bound of one paged per-folder stream. */
+        /** Safety bound of one paged per-folder stream. */
         internal const val MAX_LISTING_PAGES: Int = 10_000
 
-                /** How often one offset-paged folder stream starts over because the folder changed while it was read. */
+        /** How often one offset-paged folder stream starts over because the folder changed while it was read. */
         internal const val MAX_OFFSET_RESTARTS: Int = 2
 
         /** The most files the server's recents route answers with; it refuses a larger limit. */
@@ -191,7 +191,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                     socketTimeoutMillis = HttpDefaults.SOCKET_TIMEOUT_MS
                     requestTimeoutMillis = HttpDefaults.REQUEST_TIMEOUT_MS
                 }
-                                // Per-request correlation id, DEBUG request/response logging and the attempt metrics.
+                // Per-request correlation id, DEBUG request/response logging and the attempt metrics.
                 install(org.krost.unidrive.http.RequestId) {
                     metrics = tap
                     this.inFlight = inFlight
@@ -204,9 +204,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             return if (engine != null) HttpClient(engine, configure) else org.krost.unidrive.http.unidriveHttpClient(configure = configure)
         }
 
-                // Ktor's request timeout runs until the end of the `execute` block, so the client's flat 600 s would cut a long
-                // download that is still moving: take the larger of 600 s and the time at 50 KiB/s for the declared size.
-                // Without a size the call is unbounded and the read-idle socket timeout is the only watchdog.
+        // Ktor's request timeout runs until the end of the `execute` block, so the client's flat 600 s would cut a long
+        // download that is still moving: take the larger of 600 s and the time at 50 KiB/s for the declared size.
+        // Without a size the call is unbounded and the read-idle socket timeout is the only watchdog.
         internal fun downloadRequestTimeoutMs(declaredSize: Long?): Long =
             if (declaredSize == null || declaredSize <= 0L) {
                 HttpTimeoutConfig.INFINITE_TIMEOUT_MS
@@ -216,15 +216,15 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
 
         private val TRANSIENT_STATUSES = setOf(429, 500, 502, 503, 504)
 
-                // What the write ladder ([retryOnTransient] without retryServerErrors) retries: neither a rate limit nor an
-                // unavailable server carries a committed effect. A gateway can answer 500/502/504 after its origin committed the
-                // write, so those are left to the caller's reconcile paths (file create). Calls that reconcile their own repeat
-                // (deletes, trash), overwrite with the same bytes (PUT) or re-apply the same end state on the same uuid (renames,
-                // moves) retry all of [TRANSIENT_STATUSES].
+        // What the write ladder ([retryOnTransient] without retryServerErrors) retries: neither a rate limit nor an
+        // unavailable server carries a committed effect. A gateway can answer 500/502/504 after its origin committed the
+        // write, so those are left to the caller's reconcile paths (file create). Calls that reconcile their own repeat
+        // (deletes, trash), overwrite with the same bytes (PUT) or re-apply the same end state on the same uuid (renames,
+        // moves) retry all of [TRANSIENT_STATUSES].
         private val RETRYABLE_WRITE_STATUSES = setOf(429, 503)
 
-                // Cloudflare's answers for an origin that did not answer (520 to 524). A GET treats them like 502/503/504 and
-                // ends them as a 503, which the callers' fallbacks act on.
+        // Cloudflare's answers for an origin that did not answer (520 to 524). A GET treats them like 502/503/504 and
+        // ends them as a 503, which the callers' fallbacks act on.
         private val GATEWAY_ORIGIN_ERRORS = setOf(520, 521, 522, 523, 524)
 
         // Answered after the gateway has waited for the origin for about two minutes: the same request gets the same answer.
@@ -239,7 +239,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 else -> "the origin timed out"
             }
 
-                // The gateway's own status and body stay in the cause, its Retry-After on the exception.
+        // The gateway's own status and body stay in the cause, its Retry-After on the exception.
         private fun gatewayUnavailable(
             e: InternxtApiException,
             url: String,
@@ -254,10 +254,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 cause = e,
             )
 
-                // The integer seconds of `"retry_after"` in Cloudflare / Internxt JSON error bodies.
+        // The integer seconds of `"retry_after"` in Cloudflare / Internxt JSON error bodies.
         private val RETRY_AFTER_REGEX = Regex(""""retry_after"\s*:\s*(\d+)""")
 
-                // The place a kotlinx decoding error names: field names and indices only.
+        // The place a kotlinx decoding error names: field names and indices only.
         private val JSON_PATH = Regex("""at path:? (\$[A-Za-z0-9_.\[\]]*)""")
 
         internal fun listingQueryParams(
@@ -279,32 +279,32 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             return params
         }
 
-                // The socket timeout of the listings. Seen: a whole-drive offset page takes 25-56 s, and a flat folder of
-                // 29,000 files needed 106 s and 31 MB in one body, so getFolderContents uses it too. Every Drive REST call goes
-                // through the Cloudflare gateway, which answers its own 524 at about 125 s, so this only bounds a connection
-                // that hangs without any answer.
+        // The socket timeout of the listings. Seen: a whole-drive offset page takes 25-56 s, and a flat folder of
+        // 29,000 files needed 106 s and 31 MB in one body, so getFolderContents uses it too. Every Drive REST call goes
+        // through the Cloudflare gateway, which answers its own 524 at about 125 s, so this only bounds a connection
+        // that hangs without any answer.
         internal const val LISTING_SOCKET_TIMEOUT_MS: Long = 150_000
 
-                // Floor of the shard PUT's outer safety net: only an upload slower than this on average is cut while it moves.
+        // Floor of the shard PUT's outer safety net: only an upload slower than this on average is cut while it moves.
         private const val OVH_PUT_MIN_THROUGHPUT_BPS: Long = 10L * 1024
 
-                // A shard PUT has no minimum-throughput read timeout: it cut every large upload on a slow link at the same point
-                // and each retry restarted from byte 0. It runs under the write-progress watchdog (UploadProgressWatchdog.kt),
-                // which cuts only a body that stopped moving or a server that does not answer.
+        // A shard PUT has no minimum-throughput read timeout: it cut every large upload on a slow link at the same point
+        // and each retry restarted from byte 0. It runs under the write-progress watchdog (UploadProgressWatchdog.kt),
+        // which cuts only a body that stopped moving or a server that does not answer.
 
         private const val SHARD_PUT = "Shard upload"
 
-                // How often a running shard PUT reports the bytes it has sent.
+        // How often a running shard PUT reports the bytes it has sent.
         const val SHARD_PROGRESS_INTERVAL_MS = 250L
     }
 
     private val json = InternxtJson
     private val baseUrl = config.apiBaseUrl
 
-        // One InFlightDedup per call site: concurrent walks over overlapping subtrees share one round-trip.
+    // One InFlightDedup per call site: concurrent walks over overlapping subtrees share one round-trip.
     internal val folderContentsDedup = InFlightDedup<String, FolderContentResponse>()
 
-        // Every Drive answer that carries files records them, so a download of a listed file can skip the meta call.
+    // Every Drive answer that carries files records them, so a download of a listed file can skip the meta call.
     internal val fileHints = FileContentHints()
     internal val trashedFolders = RecentlyTrashedFolders()
     internal val fileMetaDedup = InFlightDedup<String, InternxtFile>()
@@ -320,7 +320,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
 
     internal val folderContentsPagedDedup = InFlightDedup<String, FolderContentResponse>()
 
-        /**
+    /**
      * The paged per-folder listing, the fallback for a folder whose combined content call fails or cannot fit the
      * gateway (29k files need about 105 s in one 30 MB body and the gateway cuts at about 125 s).
      *
@@ -353,7 +353,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
 
     internal val childFoldersPagedDedup = InFlightDedup<String, List<InternxtFolder>>()
 
-        /**
+    /**
      * The child FOLDERS of a folder through the paged listing alone, for the second look at a path segment the combined
      * call did not show. The result is the complete list, never a first page: a stream that cannot end fails. The files
      * stream is not read, as the walk never needs it.
@@ -389,9 +389,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             offsetFolderStream(folderUuid, stream, uuidOf, parseOffsetPage)
         }
 
-        // One stream of the cursor listing: pages until one names no next cursor. A server that ignores the cursor would
-        // serve the same page for ever, so a repeated first item, the sent cursor named again or more than
-        // [MAX_LISTING_PAGES] fail the stream with a 503 (the walk reports the folder as incomplete).
+    // One stream of the cursor listing: pages until one names no next cursor. A server that ignores the cursor would
+    // serve the same page for ever, so a repeated first item, the sent cursor named again or more than
+    // [MAX_LISTING_PAGES] fail the stream with a 503 (the walk reports the folder as incomplete).
     private suspend fun <T> cursorFolderStream(
         folderUuid: String,
         stream: String,
@@ -432,15 +432,15 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        // One stream of the deprecated offset listing. The server may serve fewer items than `limit`, so a short page is no
-        // sign of the last one.
-        //
-        // An offset counts positions in a list that can change between two pages: when an earlier item is removed, the item
-        // at the page boundary is never served. So the pages overlap by one, and each must start with the previous page's
-        // last item. If one does not, the folder changed: start over, at most [MAX_OFFSET_RESTARTS] times. A page of the
-        // overlap item alone is no proof of the end; the position after it is asked once, and only an empty answer ends the
-        // stream. Everything else (a server ignoring `offset`, too many pages or restarts) fails as incomplete (503), never
-        // a prefix answered as complete.
+    // One stream of the deprecated offset listing. The server may serve fewer items than `limit`, so a short page is no
+    // sign of the last one.
+    //
+    // An offset counts positions in a list that can change between two pages: when an earlier item is removed, the item
+    // at the page boundary is never served. So the pages overlap by one, and each must start with the previous page's
+    // last item. If one does not, the folder changed: start over, at most [MAX_OFFSET_RESTARTS] times. A page of the
+    // overlap item alone is no proof of the end; the position after it is asked once, and only an empty answer ends the
+    // stream. Everything else (a server ignoring `offset`, too many pages or restarts) fails as incomplete (503), never
+    // a prefix answered as complete.
     @Suppress("ThrowsCount") // One exit per broken-listing reason, each with its own message.
     private suspend fun <T> offsetFolderStream(
         folderUuid: String,
@@ -500,8 +500,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 last = null
                 continue
             } else if (page.size == 1) {
-                                // The overlap item alone: ask once by position; an empty page is the end, an item there is a listing
-                                // this stream cannot finish.
+                // The overlap item alone: ask once by position; an empty page is the end, an item there is a listing
+                // this stream cannot finish.
                 if (++pages > MAX_LISTING_PAGES) {
                     throw InternxtApiException(
                         "The paged $stream listing of folder $folderUuid exceeded $MAX_LISTING_PAGES pages without ending",
@@ -556,9 +556,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             json.decodeFromString<List<InternxtFolder>>(body)
         }
 
-        // The cursor listings of a full enumeration. The first page names [updatedAt], every later page only the [cursor]
-        // of the page before, with the same status and limit; the server refuses a cursor sent with another status than
-        // it was issued for. A null [status] sends no filter: rows then name their own status.
+    // The cursor listings of a full enumeration. The first page names [updatedAt], every later page only the [cursor]
+    // of the page before, with the same status and limit; the server refuses a cursor sent with another status than
+    // it was issued for. A null [status] sends no filter: rows then name their own status.
     suspend fun getFoldersSync(
         updatedAt: String?,
         cursor: String?,
@@ -595,7 +595,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             json.decodeFromString<InternxtFile>(body).also(fileHints::record)
         }
 
-        // An unreadable 200 body comes back the same on every attempt: not retried, told apart from HTTP errors.
+    // An unreadable 200 body comes back the same on every attempt: not retried, told apart from HTTP errors.
     suspend fun getFolderMeta(uuid: String): InternxtFolder =
         folderMetaDedup.load(uuid, currentPriority()) {
             val reply = authenticatedGetReply("$baseUrl/folders/$uuid/meta")
@@ -606,8 +606,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
 
-        // Never the decoder's message or the exception as a cause: both quote the body, which holds names, ids and, on
-        // some routes, keys.
+    // Never the decoder's message or the exception as a cause: both quote the body, which holds names, ids and, on
+    // some routes, keys.
     @OptIn(ExperimentalSerializationApi::class) // MissingFieldException.missingFields: names of fields only
     private fun unreadableReason(e: SerializationException): String {
         if (e is MissingFieldException) return "a required field is missing: ${e.missingFields.joinToString()}"
@@ -615,9 +615,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return if (at == null) e.javaClass.simpleName else "${e.javaClass.simpleName} at $at"
     }
 
-        // `GET /backup/deviceAsFolder`: each backup device is a folder without a parent. Null when the account has no
-        // backups (400 while backups are not enabled, 404 from a gateway without the route). The GET stays outside the
-        // connect-outage budget and records no throttle: a failure must not stall a gather or open the storm circuit.
+    // `GET /backup/deviceAsFolder`: each backup device is a folder without a parent. Null when the account has no
+    // backups (400 while backups are not enabled, 404 from a gateway without the route). The GET stays outside the
+    // connect-outage budget and records no throttle: a failure must not stall a gather or open the storm circuit.
     internal suspend fun getBackupDevices(): List<BackupDevice>? {
         val body =
             try {
@@ -631,8 +631,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return json.decodeFromString<List<BackupDevice>>(body)
     }
 
-        // One attempt: no outage schedule, no retry ladder, no throttle or I/O-retry count. A 401 is still refreshed once.
-        // Ends on the same statuses as [authenticatedGetReply] (0 connect failure, 503 closed before any response).
+    // One attempt: no outage schedule, no retry ladder, no throttle or I/O-retry count. A 401 is still refreshed once.
+    // Ends on the same statuses as [authenticatedGetReply] (0 connect failure, 503 closed before any response).
     private suspend fun measurementGet(url: String): String =
         withAuthRetry { creds ->
             driveBudget.awaitSlot()
@@ -654,7 +654,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
 
-        /**
+    /**
      * What the account shares by itself: `GET /sharings/folders` and `/files`, paged until a short page. Each route
      * answers both directions, so only live items with `sharedWithMe == false` count, once each by uuid (the server's
      * paging has no stable order: a page can repeat an item and skip one), at most [MAX_SHARED_REFS]. A 404 or 405 on
@@ -693,7 +693,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return collected.result()
     }
 
-        /**
+    /**
      * `GET /files/recents?limit=<n>`: the files changed most recently (the server's window of seven days), newest
      * first. The uuids of the live ones; null on a 404 or 405. [limit] is clamped to 1..1000, as the server answers
      * 400 outside it.
@@ -719,7 +719,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         val truncated: Boolean,
     )
 
-        /**
+    /**
      * `GET /favorites?type=folder|file`, one offset-paged stream per type (folders first), until a short page. Live
      * items only, once each by uuid (offset paging over a changing list can repeat or skip one), at most
      * [MAX_FAVORITE_REFS] per type so folders never crowd out files. Null on a 404 or 405 on a stream's first page.
@@ -742,7 +742,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return FavoriteList(collected.refs.values.toList(), collected.truncated)
     }
 
-        // Once each by uuid; truncated once a live item beyond its type's cap turns up.
+    // Once each by uuid; truncated once a live item beyond its type's cap turns up.
     private class FavoriteCollector {
         val refs = LinkedHashMap<String, ViewRef>()
         private val seen = HashSet<String>()
@@ -751,7 +751,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         var truncated = false
             private set
 
-                /** Takes one page; false when the stream is full and must not be read further. */
+        /** Takes one page; false when the stream is full and must not be read further. */
         fun offer(
             rows: List<FavoriteRow>,
             isFolder: Boolean,
@@ -774,7 +774,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         val live: Boolean,
     )
 
-        // Null on a 404 or 405 on the first page.
+    // Null on a 404 or 405 on the first page.
     private suspend fun favoritesPage(
         isFolder: Boolean,
         offset: Int,
@@ -803,7 +803,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
 
     private fun sharingsRoute(isFolder: Boolean): String = if (isFolder) "folders" else "files"
 
-        // Null on a 404 or 405 on page 0.
+    // Null on a 404 or 405 on page 0.
     private suspend fun sharingsPage(
         isFolder: Boolean,
         page: Int,
@@ -820,8 +820,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return decodeSharingsPage(reply, isFolder, route, page)
     }
 
-        // The requested route's array is required: a missing or null one is an unreadable answer, not an empty page that
-        // would end a "complete" listing. An empty array is a valid empty page.
+    // The requested route's array is required: a missing or null one is an unreadable answer, not an empty page that
+    // would end a "complete" listing. An empty array is a valid empty page.
     private fun decodeSharingsPage(
         reply: GetReply,
         isFolder: Boolean,
@@ -833,7 +833,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             ?: throw unreadableSharingsPage(reply, route, page, "the $route array is missing or null")
     }
 
-        // Never the decoder's message or the exception as a cause: they quote the body, which holds the secrets.
+    // Never the decoder's message or the exception as a cause: they quote the body, which holds the secrets.
     @OptIn(ExperimentalSerializationApi::class) // MissingFieldException.missingFields: names of fields only
     @Suppress("SwallowedException")
     private fun readSharingsAnswer(
@@ -863,7 +863,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         size: Long,
         type: String?,
         fileId: String? = null,
-                // Without it the server stamps the upload time.
+        // Without it the server stamps the upload time.
         modificationTime: java.time.Instant? = null,
     ): InternxtFile =
         retryOnTransient {
@@ -896,7 +896,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
 
-        /**
+    /**
      * Replaces a file's content in place (`PUT /files/{uuid}`): `fileId` (new bucket entry), `size` and optionally
      * `modificationTime`; bucket, encrypted name, parent and encryptVersion stay, as does the uuid. `fileId` is
      * required when `size > 0` and must be absent for an empty file, which has no bucket entry.
@@ -934,7 +934,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
 
-        /**
+    /**
      * Creates up to 5 folders under one parent (`POST /folders`, bulk form). The bulk 200 answer is not documented in
      * the swagger, so `{result: [...]}` and the shapes below are tried. A 409 answers `{message, existentFolders}`
      * (names, not uuids) with no per-item partial success; the caller recovers. Only `plainName` is sent, as the
@@ -946,7 +946,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     ): List<InternxtFolder> {
         require(items.isNotEmpty()) { "createFoldersBatch requires at least one item" }
         require(items.size <= 5) { "POST /folders bulk form is server-capped at 5; got ${items.size}" }
-                // Same ladder as [createFolder]: the retry after a committed answer is reconciled by the caller.
+        // Same ladder as [createFolder]: the retry after a committed answer is reconciled by the caller.
         return retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
@@ -976,7 +976,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                         checkResponse(response)
                         response
                     }
-                                // `{result: [FolderDto]}`, `{folders: [...]}` or a bare array.
+                // `{result: [FolderDto]}`, `{folders: [...]}` or a bare array.
                 val text = answer.bodyAsText()
                 val rootElement = json.parseToJsonElement(text)
                 val arr =
@@ -1005,7 +1005,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         parentUuid: String,
         plainName: String,
     ): InternxtFolder =
-                // A 500/502/504 may follow a committed create; the caller adopts the one live folder of the name on 409.
+        // A 500/502/504 may follow a committed create; the caller adopts the one live folder of the name on 409.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
@@ -1028,7 +1028,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
 
-        /**
+    /**
      * Renames a file (`PUT /files/{uuid}/meta`). The endpoint takes no encrypted `name`, which therefore stays stale
      * after a rename: nothing may rely on it for paths, the engine resolves by `plainName`.
      */
@@ -1037,8 +1037,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         plainName: String,
         type: String?,
     ): InternxtFile =
-                // Retrying a 500/502/504 is safe: the same update on the same uuid re-applies the same end state. A 404 on a
-                // repeat means the file was deleted between the attempts, and propagates.
+        // Retrying a 500/502/504 is safe: the same update on the same uuid re-applies the same end state. A 404 on a
+        // repeat means the file was deleted between the attempts, and propagates.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
@@ -1046,7 +1046,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                         val requestBody =
                             kotlinx.serialization.json.buildJsonObject {
                                 put("plainName", kotlinx.serialization.json.JsonPrimitive(plainName))
-                                                                // The server requires type; an empty string is valid for extensionless files.
+                                // The server requires type; an empty string is valid for extensionless files.
                                 put("type", kotlinx.serialization.json.JsonPrimitive(type ?: ""))
                             }
                         val response =
@@ -1062,12 +1062,12 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             }
         }
 
-        /** Renames a folder (`PUT /folders/{uuid}/meta`); the encrypted-name caveat of [renameFile] applies. */
+    /** Renames a folder (`PUT /folders/{uuid}/meta`); the encrypted-name caveat of [renameFile] applies. */
     suspend fun renameFolder(
         uuid: String,
         plainName: String,
     ): InternxtFolder =
-                // Retried like [renameFile]; a repeat's 404 is a folder deleted between the attempts and propagates.
+        // Retried like [renameFile]; a repeat's 404 is a folder deleted between the attempts and propagates.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
@@ -1093,8 +1093,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         uuid: String,
         destinationFolderUuid: String,
     ): InternxtFile =
-                // Safe to retry: the same destination on the same uuid, which a move leaves live (the provider's cross-folder
-                // legs compose on that). A repeat's 404 is a file deleted between the attempts and propagates.
+        // Safe to retry: the same destination on the same uuid, which a move leaves live (the provider's cross-folder
+        // legs compose on that). A repeat's 404 is a file deleted between the attempts and propagates.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
@@ -1120,7 +1120,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         uuid: String,
         destinationFolderUuid: String,
     ): InternxtFolder =
-                // Retried like [moveFile]; a repeat's 404 is a folder deleted between the attempts and propagates.
+        // Retried like [moveFile]; a repeat's 404 is a folder deleted between the attempts and propagates.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 val answer =
@@ -1143,8 +1143,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
 
     suspend fun deleteFile(uuid: String) {
-                // 404 is already gone, handled before checkResponse. A repeat of a committed 500/502/504 answers that same 404,
-                // so the 5xx are retried too.
+        // 404 is already gone, handled before checkResponse. A repeat of a committed 500/502/504 answers that same 404,
+        // so the 5xx are retried too.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 budgeted(driveBudget) {
@@ -1159,7 +1159,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         fileHints.forget(uuid) // the stored object goes with the file
     }
 
-        /**
+    /**
      * Moves items to the trash (`POST /storage/trash/add`), from which the user can restore them within the retention
      * window. The server caps a call at 50 items; the caller chunks.
      */
@@ -1169,9 +1169,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         require(items.all { it.second == "file" || it.second == "folder" }) {
             "type must be 'file' or 'folder'; got ${items.map { it.second }.distinct()}"
         }
-                // Server errors are retried: the first attempt may have committed. For one item a 400 after a 500/502/504 means
-                // already trashed. In a batch one stale uuid causes the same 400 while others are still live, so it reaches the
-                // caller, which retries item by item before forgetting hints.
+        // Server errors are retried: the first attempt may have committed. For one item a 400 after a 500/502/504 means
+        // already trashed. In a batch one stale uuid causes the same 400 while others are still live, so it reaches the
+        // caller, which retries item by item before forgetting hints.
         var ambiguous = false
         retryOnTransient(retryServerErrors = true) {
             try {
@@ -1183,7 +1183,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                                 contentType(ContentType.Application.Json)
                                 setBody(trashItemsBody(items))
                             }
-                                                // A first-attempt 400 means at least one uuid was invalid; let it surface.
+                        // A first-attempt 400 means at least one uuid was invalid; let it surface.
                         checkResponse(response)
                     }
                 }
@@ -1196,11 +1196,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 throw e
             }
         }
-                // A trashed file is not read by its hint any more: an answer that names it again (a restore) is newer.
+        // A trashed file is not read by its hint any more: an answer that names it again (a restore) is newer.
         items.forEach { (uuid, type) -> if (type == "file") fileHints.forget(uuid) else trashedFolders.remember(uuid) }
     }
 
-        /**
+    /**
      * One page of the trash (`GET /storage/trash/paginated`). `type` is mandatory, [limit] is capped at 50 and
      * `root=true` is what the official SDK sends (drive-server-wip `TrashController`).
      */
@@ -1218,7 +1218,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return json.decodeFromString<InternxtTrashPage>(body)
     }
 
-        /**
+    /**
      * Empties the trash (`DELETE /storage/trash/all`); a repeat after a committed 5xx is harmless. A trash of more than
      * 10,000 items is enqueued and answered `status: "processing"`, a smaller one is deleted inline and answered
      * "completed" (drive-server-wip `TrashUseCases`). Returns that status, null when the body carries none.
@@ -1244,10 +1244,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return status
     }
 
-        // Purges trashed items for good (`DELETE /storage/trash`, cap 50, not split here). ONE attempt: the server deletes by
-        // uuid with no trashed-status condition, so a resend after a committed 5xx could delete an item restored in between;
-        // [purgeInternxtTrashItems] lists the trash again before any new attempt. Only a 401 is replayed: the server refused
-        // that request before acting on it.
+    // Purges trashed items for good (`DELETE /storage/trash`, cap 50, not split here). ONE attempt: the server deletes by
+    // uuid with no trashed-status condition, so a resend after a committed 5xx could delete an item restored in between;
+    // [purgeInternxtTrashItems] lists the trash again before any new attempt. Only a 401 is replayed: the server refused
+    // that request before acting on it.
     internal suspend fun deleteTrashedItems(items: List<Pair<String, String>>) {
         require(items.size in 1..TRASH_BATCH_MAX) { "deleteTrashedItems takes 1..$TRASH_BATCH_MAX items; got ${items.size}" }
         withAuthRetry { creds ->
@@ -1264,9 +1264,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     }
 
     suspend fun deleteFolder(uuid: String) {
-                // 404 is already gone; the 5xx are retried as in [deleteFile].
-                // The folder's own route with no body (drive-server-wip `@Delete('/:uuid')`, 204). `DELETE /folders` with an
-                // items body hits the collection route (orphan cleanup), which answers 400 without its `status` query.
+        // 404 is already gone; the 5xx are retried as in [deleteFile].
+        // The folder's own route with no body (drive-server-wip `@Delete('/:uuid')`, 204). `DELETE /folders` with an
+        // items body hits the collection route (orphan cleanup), which answers 400 without its `status` query.
         retryOnTransient(retryServerErrors = true) {
             withAuthRetry { creds ->
                 budgeted(driveBudget) {
@@ -1288,7 +1288,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             false
         }
 
-        /**
+    /**
      * Streams the shard through [cipher] to [destination], hashing plaintext before atomic publication.
      * [expectedShardHash] has no default: null publishes without the ciphertext check, so each caller states it (the
      * provider passes null only under `allow_unverified_shard_hash`).
@@ -1322,14 +1322,14 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 val plan = ShardBodyPlan(destination, cipher, expectedSize, expectedShardHash, targetMtimeMillis, onProgress, resume, from)
                 val downloaded =
                     httpClient.prepareGet(downloadUrl) {
-                                                // The client's flat 600 s cap would cut a big file however steadily it moves.
+                        // The client's flat 600 s cap would cut a big file however steadily it moves.
                         timeout { requestTimeoutMillis = downloadRequestTimeoutMs(expectedSize) }
                         if (from > 0L) header(HttpHeaders.Range, "bytes=$from-")
                     }.execute { response ->
                         if (org.krost.unidrive.http.discardIfRangeRefused(response.status.value, from, destination)) return@execute null
                         if (!response.status.isSuccess()) {
-                                                        // A throttling storage host's Retry-After reaches the shard-commit retry and the bridge budget. The
-                                                        // presigned URL's error body is not quoted (it can echo the signed request).
+                            // A throttling storage host's Retry-After reaches the shard-commit retry and the bridge budget. The
+                            // presigned URL's error body is not quoted (it can echo the signed request).
                             throw InternxtApiException(
                                 "Download failed: ${response.status}",
                                 response.status.value,
@@ -1344,7 +1344,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                     bridgeBudget.recordSuccess()
                     return downloaded
                 }
-                                // The Range answer was not usable: ask again for the whole shard (no cipher byte was used).
+                // The Range answer was not usable: ask again for the whole shard (no cipher byte was used).
                 from = 0L
             }
         } catch (e: InternxtApiException) {
@@ -1366,7 +1366,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     ): String {
         val answer =
             budgeted(bridgeBudget) {
-                                // Bridge auth is HTTP Basic, so a JWT refresh would change nothing: not wrapped in withAuthRetry.
+                // Bridge auth is HTTP Basic, so a JWT refresh would change nothing: not wrapped in withAuthRetry.
                 val creds = credentialsProvider(false, null)
                 val authHeader = InternxtCrypto.bridgeAuthHeader(creds.bridgeUser, creds.bridgeUserId)
                 val response =
@@ -1389,7 +1389,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
     ): String {
         val answer =
             budgeted(bridgeBudget) {
-                                // Bridge auth is HTTP Basic: not wrapped in withAuthRetry.
+                // Bridge auth is HTTP Basic: not wrapped in withAuthRetry.
                 val creds = credentialsProvider(false, null)
                 val authHeader = InternxtCrypto.bridgeAuthHeader(creds.bridgeUser, creds.bridgeUserId)
                 val response =
@@ -1431,7 +1431,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return json.decodeFromString<StartUploadResponse>(body)
     }
 
-        /**
+    /**
      * Registers the uploaded shard. [shardHash] is sent as it is: the upload passes RIPEMD-160(SHA-256(ciphertext)) as
      * 40 hex like the official clients ([ShardHashWire.forFinish]).
      */
@@ -1454,7 +1454,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return json.decodeFromString<BucketEntry>(body)
     }
 
-        // Retried at the provider layer, which keeps or redraws indexBytes / iv / fileKey. [open] is the body, [file] by default.
+    // Retried at the provider layer, which keeps or redraws indexBytes / iv / fileKey. [open] is the body, [file] by default.
     suspend fun putEncryptedShardFromFile(
         url: String,
         file: java.nio.file.Path,
@@ -1467,8 +1467,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         watchedShardPut(url, size, onBytesSent, progressIntervalMs) { progress -> progressTrackingFileBody(file, size, progress, open = open) }
     }
 
-        // The same files/start endpoint with multiparts=N and ONE part spec carrying the total size; the bridge answers one
-        // descriptor with a presigned PUT URL per part and the UploadId.
+    // The same files/start endpoint with multiparts=N and ONE part spec carrying the total size; the bridge answers one
+    // descriptor with a presigned PUT URL per part and the UploadId.
     suspend fun startMultipartUpload(
         bucket: String,
         totalSize: Long,
@@ -1490,9 +1490,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return descriptor
     }
 
-        // PUTs one part of the staged ciphertext to its presigned URL under the same watchdog as a whole shard. The returned
-        // ETag must be echoed per part at finish. Parts are spaced by the session's own [budget]; a part's 429/503 is also
-        // recorded on the bridge budget by watchedShardPut, which keeps bridge calls spaced during a large upload.
+    // PUTs one part of the staged ciphertext to its presigned URL under the same watchdog as a whole shard. The returned
+    // ETag must be echoed per part at finish. Parts are spaced by the session's own [budget]; a part's 429/503 is also
+    // recorded on the bridge budget by watchedShardPut, which keeps bridge calls spaced during a large upload.
     suspend fun putEncryptedPartFromFile(
         url: String,
         file: java.nio.file.Path,
@@ -1513,8 +1513,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        // The same finish endpoint, the shard carrying the session's upload id and the ordered part list. Never call it
-        // before every part has landed (the provider asserts that). [hash] as in [finishUpload].
+    // The same finish endpoint, the shard carrying the session's upload id and the ordered part list. Never call it
+    // before every part has landed (the provider asserts that). [hash] as in [finishUpload].
     suspend fun finishMultipartUpload(
         bucket: String,
         indexHex: String,
@@ -1544,11 +1544,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return json.decodeFromString<BucketEntry>(body)
     }
 
-        // One shard PUT under the write-progress watchdog: cut only when no body byte was written for the idle window, or
-        // the server did not answer within the response wait after the last byte. A slow upload that keeps moving is never
-        // cut (a socket timeout sized for 2 MiB/s cut a 1.36 GB file at 650 s on a 1.98 MB/s link, on every attempt). The
-        // client's socket and request timeouts are raised to the outer net: the read-idle timer runs from the start and the
-        // server is silent while the body flows.
+    // One shard PUT under the write-progress watchdog: cut only when no body byte was written for the idle window, or
+    // the server did not answer within the response wait after the last byte. A slow upload that keeps moving is never
+    // cut (a socket timeout sized for 2 MiB/s cut a 1.36 GB file at 650 s on a 1.98 MB/s link, on every attempt). The
+    // client's socket and request timeouts are raised to the outer net: the read-idle timer runs from the start and the
+    // server is silent while the body flows.
     private suspend fun watchedShardPut(
         url: String,
         sizeBytes: Long,
@@ -1556,8 +1556,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         progressIntervalMs: Long = SHARD_PROGRESS_INTERVAL_MS,
         body: (UploadProgress) -> io.ktor.http.content.OutgoingContent,
     ): String? {
-                // The presigned URL is a bearer capability: over plain http it travels in clear and the ciphertext can be
-                // replaced on the way. The URL is never named: it can carry a signed token.
+        // The presigned URL is a bearer capability: over plain http it travels in clear and the ciphertext can be
+        // replaced on the way. The URL is never named: it can carry a signed token.
         if (!isHttps(url)) {
             throw org.krost.unidrive.InsecureShardUrlUploadException("Internxt shard URL is not https; refusing to upload over an unprotected connection")
         }
@@ -1591,7 +1591,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                     }
                 }
             if (!response.status.isSuccess()) {
-                                // As for the shard GET: Retry-After is carried, the body is not quoted.
+                // As for the shard GET: Retry-After is carried, the body is not quoted.
                 throw InternxtApiException(
                     "Shard upload failed: ${response.status}",
                     response.status.value,
@@ -1600,8 +1600,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 )
             }
             bridgeBudget.recordSuccess()
-                        // The part's ETag, echoed back per part by the multipart finish, without the S3 quotes. Null when the storage
-                        // layer sends none (the single-part path ignores it).
+            // The part's ETag, echoed back per part by the multipart finish, without the S3 quotes. Null when the storage
+            // layer sends none (the single-part path ignores it).
             return response.headers["ETag"]?.trim('"')
         } catch (e: InternxtApiException) {
             if (e.statusCode == 429 || e.statusCode == 503) bridgeBudget.recordThrottle(e.retryAfterMs ?: 0L)
@@ -1614,9 +1614,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        // While [block] (the PUT) runs, reports the body bytes the transport accepted, at most once per [intervalMs] and only
-        // on a change. That count runs ahead of the server by the socket buffers, ten MiB at most. A request the client
-        // repeats (a redirect) starts again at 0.
+    // While [block] (the PUT) runs, reports the body bytes the transport accepted, at most once per [intervalMs] and only
+    // on a change. That count runs ahead of the server by the socket buffers, ten MiB at most. A request the client
+    // repeats (a redirect) starts again at 0.
     private suspend fun <T> reportingBytesSent(
         progress: UploadProgress,
         onBytesSent: ((Long) -> Unit)?,
@@ -1644,9 +1644,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        // Says which side ended a shard PUT that broke with an IOException the watchdog did not raise. The client's own timers
-        // report as "the server prematurely closed the connection" over TLS, so an end at about the outer limit is named as
-        // ours. Stays an IOException so retryShardCommit keeps retrying it and no throttle is recorded.
+    // Says which side ended a shard PUT that broke with an IOException the watchdog did not raise. The client's own timers
+    // report as "the server prematurely closed the connection" over TLS, so an end at about the outer limit is named as
+    // ours. Stays an IOException so retryShardCommit keeps retrying it and no throttle is recorded.
     private fun shardPutFailure(
         progress: UploadProgress,
         outerLimitMs: Long,
@@ -1664,7 +1664,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return java.io.IOException(text, e)
     }
 
-        /** The one cheap authenticated GET that proves the stored session; the body is not read. */
+    /** The one cheap authenticated GET that proves the stored session; the body is not read. */
     suspend fun checkSession() {
         authenticatedGet("$baseUrl/users/usage")
     }
@@ -1678,7 +1678,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return QuotaInfo(total = maxBytes, used = usedBytes, remaining = maxBytes - usedBytes)
     }
 
-        /** `GET /files/limits`: the per-tier file size cap. A null `maxUploadFileSize` means no cap. */
+    /** `GET /files/limits`: the per-tier file size cap. A null `maxUploadFileSize` means no cap. */
     suspend fun getFileLimits(): FileLimitsResponse {
         val body = authenticatedGet("$baseUrl/files/limits")
         return json.decodeFromString<FileLimitsResponse>(body)
@@ -1690,7 +1690,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
     ): String = authenticatedGetReply(url, params, socketTimeoutMs).body
 
-        // With the server's id of the answer, for a caller that may have to report the body.
+    // With the server's id of the answer, for a caller that may have to report the body.
     private class GetReply(
         val body: String,
         val requestId: String?,
@@ -1702,11 +1702,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS,
     ): GetReply {
         var lastException: InternxtApiException? = null
-                // Two retry gaps for three attempts.
+        // Two retry gaps for three attempts.
         val delays = listOf(2_000L, 4_000L)
-                // The budget slot is taken per attempt, so a retrying call holds none through its backoff. The 401 replay sits
-                // inside one attempt, so it does not restart the ladder. A connect failure (status 0) during an enumeration
-                // follows its own longer schedule without using up the ladder (see EnumerationOutageRetry).
+        // The budget slot is taken per attempt, so a retrying call holds none through its backoff. The 401 replay sits
+        // inside one attempt, so it does not restart the ladder. A connect failure (status 0) during an enumeration
+        // follows its own longer schedule without using up the ladder (see EnumerationOutageRetry).
         val outageRetry = coroutineContext[EnumerationOutageRetry] != null
         var outageWaitedMs = 0L
         var outageStep = 0
@@ -1715,15 +1715,15 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             index++
             if (index > delays.size) break
             val delay = delays.getOrElse(index) { delays.last() }
-                        // Taken after the slot is granted, so the elapsed time matches what the socket watchdog measures. 0 = no
-                        // attempt started.
+            // Taken after the slot is granted, so the elapsed time matches what the socket watchdog measures. 0 = no
+            // attempt started.
             var attemptStartNanos = 0L
             try {
                 return withAuthRetry { creds ->
-                                        // Listings whose cost grows with what they list (marked by the elevated socket timeout) hold a drive
-                                        // permit for the request: at most the budget's concurrency in flight, one less for background
-                                        // callers (the reserved slot), fewer in a throttle storm. The permit is taken before the slot, so
-                                        // the pacing is claimed by a request that can start.
+                    // Listings whose cost grows with what they list (marked by the elevated socket timeout) hold a drive
+                    // permit for the request: at most the budget's concurrency in flight, one less for background
+                    // callers (the reserved slot), fewer in a throttle storm. The permit is taken before the slot, so
+                    // the pacing is claimed by a request that can start.
                     val attempt: suspend () -> GetReply = {
                         driveBudget.awaitSlot()
                         attemptStartNanos = System.nanoTime()
@@ -1732,11 +1732,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                                 httpClient.get(url) {
                                     applyAuth(creds)
                                     params.forEach { (k, v) -> parameter(k, v) }
-                                                                        // At the default limit the request stays byte-identical.
+                                    // At the default limit the request stays byte-identical.
                                     if (socketTimeoutMs != HttpDefaults.SOCKET_TIMEOUT_MS) {
                                         timeout {
                                             socketTimeoutMillis = socketTimeoutMs
-                                                                                        // Above the watchdog, so the read-idle timer trips on a stall, not the flat cap.
+                                            // Above the watchdog, so the read-idle timer trips on a stall, not the flat cap.
                                             requestTimeoutMillis = socketTimeoutMs + 60_000
                                         }
                                     }
@@ -1756,7 +1756,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 if (e.statusCode in GATEWAY_ORIGIN_ERRORS) {
                     val elapsedMs = if (attemptStartNanos != 0L) (System.nanoTime() - attemptStartNanos) / 1_000_000 else null
                     val unavailable = gatewayUnavailable(e, url, elapsedMs)
-                                        // A repeat of a 524 gets the same answer after the same two-minute wait.
+                    // A repeat of a 524 gets the same answer after the same two-minute wait.
                     if (e.statusCode == GATEWAY_ORIGIN_TIMEOUT) throw unavailable
                     lastException = unavailable
                     if (index < delays.size) kotlinx.coroutines.delay(delay)
@@ -1770,19 +1770,19 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                     throw e
                 }
             } catch (e: java.io.IOException) {
-                                // A network error without a status is retried like a 5xx (the matrix in HttpRetryBudget). Ktor reports a
-                                // connection closed before any response byte as a ClosedReadChannelException that only WRAPS the
-                                // EOFException, so the cause chain is walked. It is the commonest case: the gateway cuts a slow
-                                // /drive/files request after a minute or two, and the retry and the /files -> folder walk fallback
-                                // (500/503 only) depend on the 503.
+                // A network error without a status is retried like a 5xx (the matrix in HttpRetryBudget). Ktor reports a
+                // connection closed before any response byte as a ClosedReadChannelException that only WRAPS the
+                // EOFException, so the cause chain is walked. It is the commonest case: the gateway cuts a slow
+                // /drive/files request after a minute or two, and the retry and the /files -> folder walk fallback
+                // (500/503 only) depend on the 503.
                 val elapsedMs = (System.nanoTime() - attemptStartNanos) / 1_000_000
                 if (attemptStartNanos != 0L &&
                     e.cutBeforeResponse() &&
                     UploadTimeoutPolicy.isSocketWatchdogCut(elapsedMs, socketTimeoutMs)
                 ) {
-                                        // A cut at the request's own read-idle limit is not a server event, and retrying with identical
-                                        // parameters measured 2 of 26 wins for folder pages and 0 of 22 for file pages, at about 62 s each.
-                                        // A 503 at once starts the caller's tree-walk fallback.
+                    // A cut at the request's own read-idle limit is not a server event, and retrying with identical
+                    // parameters measured 2 of 26 wins for folder pages and 0 of 22 for file pages, at about 62 s each.
+                    // A 503 at once starts the caller's tree-walk fallback.
                     throw InternxtApiException(
                         "Socket watchdog fired for GET $url after ${elapsedMs}ms (limit ${socketTimeoutMs}ms) — " +
                             "a cut at the limit is our own read-idle timer, not the server; " +
@@ -1800,7 +1800,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                     }
                 if (outageRetry && lastException.statusCode == 0) {
                     val remainingMs = connectOutageBudgetMs - outageWaitedMs
-                                        // Falling through would run the rest of the ladder as immediate attempts.
+                    // Falling through would run the rest of the ladder as immediate attempts.
                     if (remainingMs <= 0) break
                     val waitMs =
                         (OUTAGE_FIRST_DELAY_MS shl outageStep.coerceAtMost(10))
@@ -1819,21 +1819,21 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         throw lastException!!
     }
 
-        // A GET on the listing socket timeout holds a drive permit; any other GET only takes its slot.
+    // A GET on the listing socket timeout holds a drive permit; any other GET only takes its slot.
     private suspend fun heavyListingPermit(
         socketTimeoutMs: Long,
         attempt: suspend () -> GetReply,
     ): GetReply = if (socketTimeoutMs != HttpDefaults.SOCKET_TIMEOUT_MS) driveBudget.withPermit(attempt) else attempt()
 
-        // The server closed the connection before it answered: an EOFException anywhere in the cause chain.
+    // The server closed the connection before it answered: an EOFException anywhere in the cause chain.
     private fun Throwable.closedBeforeResponse(): Boolean = generateSequence(this) { it.cause }.take(8).any { it is java.io.EOFException }
 
-        // The read-idle timer fired. OkHttp reports it as a SocketTimeoutException; CIO showed the same cut as a closed
-        // connection. A cut at the timer's limit is ours, however the client words it.
+    // The read-idle timer fired. OkHttp reports it as a SocketTimeoutException; CIO showed the same cut as a closed
+    // connection. A cut at the timer's limit is ours, however the client words it.
     private fun Throwable.readIdleTimeout(): Boolean = generateSequence(this) { it.cause }.take(8).any { it is java.net.SocketTimeoutException }
 
-        // No answer came, either way. Both end as 503, which the ladder and the walk fallback act on; a connect failure stays
-        // status 0 (an outage).
+    // No answer came, either way. Both end as 503, which the ladder and the walk fallback act on; a connect failure stays
+    // status 0 (an outage).
     private fun Throwable.cutBeforeResponse(): Boolean = closedBeforeResponse() || readIdleTimeout()
 
     private fun HttpRequestBuilder.applyAuth(creds: InternxtCredentials) {
@@ -1841,15 +1841,15 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         applyInternxtHeaders(config)
     }
 
-        // The server's own request id, the `x-request-id` header (the SDK's `AxiosResponseError.xRequestId`).
+    // The server's own request id, the `x-request-id` header (the SDK's `AxiosResponseError.xRequestId`).
     private fun extractRequestId(response: HttpResponse): String? = response.headers["x-request-id"]
 
-        // The sharings routes answer with other parties' credentials, keys and tokens, and a gateway may echo them in an error
-        // body: their error text names the status and nothing of the body. `retry_after` travels in the exception instead.
+    // The sharings routes answer with other parties' credentials, keys and tokens, and a gateway may echo them in an error
+    // body: their error text names the status and nothing of the body. `retry_after` travels in the exception instead.
     private fun HttpResponse.isSharingsRoute(): Boolean = "sharings" in request.url.encodedPath.split('/')
 
-        // Other routes quote a masked excerpt ([ErrorBodyExcerpt]). `retry_after` is read from the whole body, so the cut
-        // cannot lose it.
+    // Other routes quote a masked excerpt ([ErrorBodyExcerpt]). `retry_after` is read from the whole body, so the cut
+    // cannot lose it.
     private suspend fun checkResponse(response: HttpResponse) {
         val quoteBody = !response.isSharingsRoute()
         if (response.status == HttpStatusCode.Unauthorized) {
@@ -1871,10 +1871,10 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        // One forced refresh and replay on a 401, naming the rejected jwt; a second 401 propagates. Concurrent callers
-        // coalesce in [AuthService.refreshToken], so N replays cost one HTTP refresh.
-        //
-        // Bridge calls (HTTP Basic auth) MUST NOT be wrapped: their 401 means wrong credentials, not an expired JWT.
+    // One forced refresh and replay on a 401, naming the rejected jwt; a second 401 propagates. Concurrent callers
+    // coalesce in [AuthService.refreshToken], so N replays cost one HTTP refresh.
+    //
+    // Bridge calls (HTTP Basic auth) MUST NOT be wrapped: their 401 means wrong credentials, not an expired JWT.
     private suspend fun <T> withAuthRetry(body: suspend (InternxtCredentials) -> T): T {
         var refreshed = false
         var rejectedJwt: String? = null
@@ -1894,11 +1894,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        // One call against [budget]: waits for its slot, runs [call], and records a success, or a throttle on a 429 or 503.
-        // Parsing happens after this returns, so a body that does not parse still counts as a success.
-        //
-        // The budget's innermost wrapper: each retry takes a slot of its own. The streaming download, the shard and part
-        // PUTs and the enumeration GETs record their own outcomes.
+    // One call against [budget]: waits for its slot, runs [call], and records a success, or a throttle on a 429 or 503.
+    // Parsing happens after this returns, so a body that does not parse still counts as a success.
+    //
+    // The budget's innermost wrapper: each retry takes a slot of its own. The streaming download, the shard and part
+    // PUTs and the enumeration GETs record their own outcomes.
     private suspend inline fun <T> budgeted(
         budget: HttpRetryBudget,
         call: () -> T,
@@ -1915,7 +1915,7 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         return answer
     }
 
-        /**
+    /**
      * The retry ladder of the calls that WRITE. By default only 429 and 503 ([RETRYABLE_WRITE_STATUSES]), which cannot
      * have committed. A gateway can answer 500/502/504 after its origin committed: a repeated file create would make a
      * second file, so it reaches the caller, which reconciles. A network error without a status is not retried here
@@ -1940,8 +1940,8 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
                 if (e.statusCode !in retryable) throw e
                 attempt++
                 if (attempt >= maxAttempts) throw e
-                                // Precedence: the Retry-After header, then the body's `retry_after` (parsed back out of the message),
-                                // then exponential backoff.
+                // Precedence: the Retry-After header, then the body's `retry_after` (parsed back out of the message),
+                // then exponential backoff.
                 val cappedMs =
                     throttleWaitMs(
                         e.retryAfterMs ?: parseRetryAfter(e.message),

@@ -58,7 +58,7 @@ internal suspend fun restoreInternxtTrashItem(
             else -> throw e
         }
     }
-        // The folder is live again: it must not be waited out as one this provider trashed.
+    // The folder is live again: it must not be waited out as one this provider trashed.
     if (item.isFolder) api.trashedFolders.forget(item.id)
     val parentPath = restoredParentPath(api, parent, rootUuid)
     return TrashRestoreOutcome.Restored(parentPath?.let { "$it/${item.name}" })
@@ -92,7 +92,7 @@ internal suspend fun resolveInternxtTrashPaths(
     val folders = HashMap<String, InternxtFolder>()
     val unfetchable = HashSet<String>()
     val parentPaths = HashMap<String, String?>()
-        // A failed lookup is recorded, so no folder is asked for twice.
+    // A failed lookup is recorded, so no folder is asked for twice.
     val fetch: suspend (String) -> InternxtFolder? = { uuid ->
         try {
             api.getFolderMeta(uuid)
@@ -104,7 +104,7 @@ internal suspend fun resolveInternxtTrashPaths(
     }
     return items.map { item ->
         val parent = item.originalParentId ?: return@map item
-                // containsKey: a stored null (failed lookup) must not be asked again.
+        // containsKey: a stored null (failed lookup) must not be asked again.
         if (!parentPaths.containsKey(parent)) {
             parentPaths[parent] = buildFolderPathFetching(parent, folders, root, unfetchable, fetch)
         }

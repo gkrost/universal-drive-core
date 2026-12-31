@@ -8,7 +8,7 @@ package org.krost.unidrive.internxt
 internal class InternxtListedParents(
     private val capacity: Int = MAX_REMEMBERED,
 ) {
-        // Access-ordered; guarded by its own monitor.
+    // Access-ordered; guarded by its own monitor.
     private val parents =
         object : LinkedHashMap<String, ListedParent>(INITIAL_CAPACITY, LOAD_FACTOR, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ListedParent>?) = size > capacity
@@ -31,7 +31,7 @@ internal class InternxtListedParents(
     internal fun size(): Int = synchronized(parents) { parents.size }
 
     companion object {
-                // Room for a large account's tree (264k rows seen).
+        // Room for a large account's tree (264k rows seen).
         internal const val MAX_REMEMBERED = 1 shl 19
         private const val INITIAL_CAPACITY = 1024
         private const val LOAD_FACTOR = 0.75f

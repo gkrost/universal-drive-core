@@ -22,24 +22,24 @@ import java.util.HexFormat
 internal class UploadTombstoneStore(
     private val tombstoneDir: Path,
 ) {
-        // Test seam: the failure [write] injects, to hold a sidecar write back.
+    // Test seam: the failure [write] injects, to hold a sidecar write back.
     @Volatile
     internal var writeFailure: (UploadTombstone) -> java.io.IOException? = { null }
 
-        // Test seams: how many sweeps ran, and which sidecar a sweep read.
+    // Test seams: how many sweeps ran, and which sidecar a sweep read.
     internal val sweepCount = java.util.concurrent.atomic.AtomicInteger()
 
     @Volatile
     internal var sidecarReadObserver: (String) -> Unit = {}
 
-        // Test seam: runs just before a caller claims the sweep flag.
+    // Test seam: runs just before a caller claims the sweep flag.
     @Volatile
     internal var beforeSweepClaim: () -> Unit = {}
 
     private val sweeping = java.util.concurrent.atomic.AtomicBoolean(false)
     private val lastSweepAtMs = java.util.concurrent.atomic.AtomicLong(Long.MIN_VALUE)
 
-        /**
+    /**
      * [gc] gated for the per-upload call: it sweeps once per [intervalMs] and never twice at once (one sweep per
      * upload made a queue pass O(n^2)).
      */
@@ -52,7 +52,7 @@ internal class UploadTombstoneStore(
         beforeSweepClaim()
         if (!sweeping.compareAndSet(false, true)) return
         try {
-                        // Read only while holding the flag, so a claimant after another's sweep sees that sweep's start.
+            // Read only while holding the flag, so a claimant after another's sweep sees that sweep's start.
             val now = nowMs()
             val last = lastSweepAtMs.get()
             if (last != Long.MIN_VALUE && now - last < intervalMs) return
@@ -63,14 +63,14 @@ internal class UploadTombstoneStore(
             sweeping.set(false)
         }
     }
-        /** Null when the sidecar is absent, malformed, unreadable right now or of another schema; see [readTombstone]. */
+    /** Null when the sidecar is absent, malformed, unreadable right now or of another schema; see [readTombstone]. */
     fun read(pathHash: String): UploadTombstone? =
         when (val read = readTombstone(pathHash)) {
             is TombstoneRead.Parsed -> read.tombstone
             else -> null
         }
 
-        /** The typed read behind [read]: only a malformed sidecar is garbage, an unreadable one may be being rewritten. */
+    /** The typed read behind [read]: only a malformed sidecar is garbage, an unreadable one may be being rewritten. */
     fun readTombstone(pathHash: String): TombstoneRead {
         val jsonPath = tombstoneDir.resolve("$pathHash.json")
         if (!Files.exists(jsonPath)) return TombstoneRead.Absent
@@ -91,7 +91,7 @@ internal class UploadTombstoneStore(
         }
     }
 
-        /**
+    /**
      * Atomic write of the sidecar; the caller refreshes [UploadTombstone.tombstoneWrittenAtMillis]. The replace forces
      * the temp file to disk before the move (an empty tombstone after a power loss forced a re-encrypt) and retries
      * while a reader holds the target (Windows: AccessDeniedException, brief).
@@ -109,14 +109,14 @@ internal class UploadTombstoneStore(
         )
     }
 
-        /** Drops the sidecar and the ciphertext of [pathHash]; missing files are ignored. */
+    /** Drops the sidecar and the ciphertext of [pathHash]; missing files are ignored. */
     fun discard(pathHash: String) {
         Files.deleteIfExists(tombstoneDir.resolve("$pathHash.json"))
         Files.deleteIfExists(tombstoneDir.resolve("$pathHash.json.tmp"))
         Files.deleteIfExists(ciphertextPath(pathHash))
     }
 
-        /** Drops everything in the store (sign-out); a file that cannot be removed is skipped. */
+    /** Drops everything in the store (sign-out); a file that cannot be removed is skipped. */
     fun discardAll() {
         if (!Files.isDirectory(tombstoneDir)) return
         val entries =
@@ -129,15 +129,15 @@ internal class UploadTombstoneStore(
             try {
                 Files.deleteIfExists(path)
             } catch (_: Exception) {
-                                // The next sign-in's bucket check keeps a leftover from being resumed anyway.
+                // The next sign-in's bucket check keeps a leftover from being resumed anyway.
             }
         }
     }
 
-        /** The deterministic ciphertext file of [pathHash]. */
+    /** The deterministic ciphertext file of [pathHash]. */
     fun ciphertextPath(pathHash: String): Path = tombstoneDir.resolve("$pathHash.enc")
 
-        /**
+    /**
      * Sweeps tombstones whose local file is gone or which are older than [maxAgeMs]. It deletes only on proof: uploads
      * in [inFlightPathHashes] are skipped, a sidecar whose file mtime is younger than [graceMs] is left (it may be
      * mid-rewrite), and an unreadable one is left alone. A garbage one past the grace period goes.
@@ -158,7 +158,7 @@ internal class UploadTombstoneStore(
                 return
             }
         for (path in entries) {
-                        // A delete that loses a race with a holder of the file must not fail the upload this runs under.
+            // A delete that loses a race with a holder of the file must not fail the upload this runs under.
             runCatching {
                 val name = path.fileName.toString()
                 if (!name.endsWith(".json")) return@runCatching
@@ -171,7 +171,7 @@ internal class UploadTombstoneStore(
                 when (val read = readTombstone(pathHash)) {
                     is TombstoneRead.Unreadable -> return@runCatching
                     is TombstoneRead.Malformed, is TombstoneRead.ForeignSchema -> {
-                                                // Not a tombstone at all.
+                        // Not a tombstone at all.
                         discard(pathHash)
                     }
                     is TombstoneRead.Parsed -> {
@@ -200,7 +200,7 @@ internal class UploadTombstoneStore(
     }
 
     private fun tryRestrictPermissions(path: Path) {
-                // POSIX only; on Windows the parent profile dir carries the ACLs.
+        // POSIX only; on Windows the parent profile dir carries the ACLs.
         try {
             val view = Files.getFileAttributeView(path, java.nio.file.attribute.PosixFileAttributeView::class.java)
             if (view != null) {
@@ -213,27 +213,27 @@ internal class UploadTombstoneStore(
                 view.setPermissions(perms)
             }
         } catch (_: Exception) {
-                        // The parent profile dir already restricts access.
+            // The parent profile dir already restricts access.
         }
     }
 
     companion object {
         private val json: Json = UnidriveJson
 
-                // Read buffer of contentFingerprint.
+        // Read buffer of contentFingerprint.
         private const val FINGERPRINT_BUFFER_BYTES: Int = 64 * 1024
 
-                // Not hex, so it never equals a hashed fingerprint.
+        // Not hex, so it never equals a hashed fingerprint.
         private const val NO_RESUME_FINGERPRINT: String = "no-resume"
 
-                /** The per-upload key: SHA-256 of the path string as given; the caller normalises. */
+        /** The per-upload key: SHA-256 of the path string as given; the caller normalises. */
         fun pathHash(localPathString: String): String {
             val digest = MessageDigest.getInstance("SHA-256")
             val bytes = digest.digest(localPathString.toByteArray(Charsets.UTF_8))
             return HexFormat.of().formatHex(bytes)
         }
 
-                /**
+        /**
          * SHA-256 over the whole file. mtime and size do not prove content identity (writers can restore mtime), so the
          * tombstone pins this and the provider compares it before reusing `indexBytes`. Head and tail alone let a
          * same-size rewrite in the middle resume onto the old ciphertext. A read error throws, so nothing resumes on a
@@ -241,7 +241,7 @@ internal class UploadTombstoneStore(
          */
         fun contentFingerprint(localPath: Path): String = Files.newInputStream(localPath).use(::sha256Hex)
 
-                /**
+        /**
          * The fingerprint of an [org.krost.unidrive.UploadSource]. One without a resume key is not read: its tombstone
          * is one-off, so nothing compares it.
          */
@@ -293,19 +293,19 @@ internal suspend fun <T> restartingColdOnce(staged: suspend () -> T): T =
  * an upload that is rewriting it.
  */
 internal sealed interface TombstoneRead {
-        /** No sidecar on disk. */
+    /** No sidecar on disk. */
     data object Absent : TombstoneRead
 
-        /** Reading threw (an IO error, on Windows a sharing violation). */
+    /** Reading threw (an IO error, on Windows a sharing violation). */
     data class Unreadable(val cause: Exception) : TombstoneRead
 
-        /** The bytes do not parse. */
+    /** The bytes do not parse. */
     data object Malformed : TombstoneRead
 
-        /** Parses, but not the current schema. */
+    /** Parses, but not the current schema. */
     data object ForeignSchema : TombstoneRead
 
-        /** A current-shape tombstone. */
+    /** A current-shape tombstone. */
     data class Parsed(val tombstone: UploadTombstone) : TombstoneRead
 }
 
@@ -331,7 +331,7 @@ internal data class UploadTombstone(
     val encryptedSize: Long? = null,
     val hashHex: String? = null,
     val existingRemoteId: String? = null,
-        /**
+    /**
      * Whole-file SHA-256 from cold start, or `no-resume`. Missing or mismatched forces a fresh upload with new index
      * bytes.
      */
@@ -339,17 +339,17 @@ internal data class UploadTombstone(
     val stage: Stage,
     val startedAtMillis: Long,
     val tombstoneWrittenAtMillis: Long,
-        /**
+    /**
      * Multipart session state, only when the upload went out in parts. A resume within the URL TTL PUTs only the missing
      * parts; past it the part records are dropped and all parts are PUT again from the staged `.enc`, never re-encrypted.
      */
     val multipart: MultipartResume? = null,
-        /**
+    /**
      * The Bridge's file id once `finishUpload` answered ([Stage.FINISH_DONE]): a resume goes on to createFile instead of
      * finishing the exhausted session again (409, and a refusal when no entry is listed yet). Null in an older sidecar.
      */
     val bridgeFileId: String? = null,
-        /**
+    /**
      * The [existingRemoteId] the keep_overwritten rename already archived. If the create after it fails, the retry
      * neither renames again nor checks the write token (the rename changed the modification time).
      */
@@ -363,7 +363,7 @@ internal data class UploadTombstone(
     }
 
     companion object {
-                // Schema 1 has no content fingerprint, so such a tombstone is discarded, never resumed.
+        // Schema 1 has no content fingerprint, so such a tombstone is discarded, never resumed.
         const val CURRENT_SCHEMA: Int = 2
     }
 }
@@ -388,7 +388,7 @@ internal data class MultipartResume(
     val urls: List<String>,
     val parts: List<MultipartPartRecord> = emptyList(),
     val bucketEntryId: String? = null,
-        // When the URLs were minted. Their expiry is absolute, so a session's age runs from here, never from the last
-        // sidecar write. 0 (an older sidecar) reads as expired.
+    // When the URLs were minted. Their expiry is absolute, so a session's age runs from here, never from the last
+    // sidecar write. 0 (an older sidecar) reads as expired.
     val issuedAtMillis: Long = 0,
 )

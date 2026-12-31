@@ -90,7 +90,7 @@ internal fun hasResumableTreeWalk(
 ): Boolean {
     val decoded = decodeTreeMarker(marker) ?: return false
     if (decoded.roots != scopeRoots) return false
-        // Null only when a finished start folder has no tree row to show for it.
+    // Null only when a finished start folder has no tree row to show for it.
     return decoded.startsDone.isEmpty() || staged.any(::isTreeStaged)
 }
 
@@ -106,7 +106,7 @@ internal fun treeResumeOf(
 ): TreeResume? {
     val decoded = decodeTreeMarker(marker) ?: return null
     if (decoded.roots != scopeRoots) return null
-        // One pass; the rows are not kept.
+    // One pass; the rows are not kept.
     val files = mutableListOf<InternxtFile>()
     val folders = mutableListOf<InternxtFolder>()
     val listedFolders = HashSet<String>()

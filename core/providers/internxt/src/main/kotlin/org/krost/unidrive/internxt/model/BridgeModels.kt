@@ -52,8 +52,8 @@ data class UploadDescriptor(
     val index: Int = 0,
     val uuid: String,
     val url: String? = null,
-        // A multipart session answers ONE descriptor with a presigned PUT URL per part in `urls` and the upload id; `url` is
-        // the single-part form.
+    // A multipart session answers ONE descriptor with a presigned PUT URL per part in `urls` and the upload id; `url` is
+    // the single-part form.
     val urls: List<String> = emptyList(),
     @kotlinx.serialization.SerialName("UploadId") val uploadId: String? = null,
 )

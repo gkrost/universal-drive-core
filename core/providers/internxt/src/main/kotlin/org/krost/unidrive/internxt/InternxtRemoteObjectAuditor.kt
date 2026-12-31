@@ -36,7 +36,7 @@ internal class InternxtRemoteObjectAuditor(
         val metadata =
             when (val result = lookup { getFileMeta(item.id) }) {
                 is Lookup.Found -> result.value
-                                // The drive file was removed after the listing: not a stored object gone missing.
+                // The drive file was removed after the listing: not a stored object gone missing.
                 is Lookup.Failed ->
                     return record(
                         item,
@@ -49,8 +49,8 @@ internal class InternxtRemoteObjectAuditor(
                             },
                     )
             }
-                // A null size is unknown, not 0, or a file without any bridge reference would read as empty and healthy. The
-                // listing carries the same field, so the two must agree.
+        // A null size is unknown, not 0, or a file without any bridge reference would read as empty and healthy. The
+        // listing carries the same field, so the two must agree.
         val driveSize = metadata.size?.toLongOrNull()
         if (driveSize == null || driveSize < 0L || driveSize != item.size) {
             return record(
@@ -95,7 +95,7 @@ internal class InternxtRemoteObjectAuditor(
             )
         }
 
-                // One mirror query returns at most BRIDGE_MIRROR_LIMIT pointers; a shard not asked for is not gone.
+        // One mirror query returns at most BRIDGE_MIRROR_LIMIT pointers; a shard not asked for is not gone.
         val shardCount = bridgeInfo.shards.filter { it.url.isNotBlank() }.map { it.index }.toSet().size
         if (shardCount > InternxtApiService.BRIDGE_MIRROR_LIMIT) {
             return record(
@@ -199,8 +199,8 @@ internal class InternxtRemoteObjectAuditor(
         ) : Lookup<Nothing>
     }
 
-        // Cancellation and a dead session end the whole audit: a rejected token would otherwise mark the remaining drive
-        // unverified at one request per 500 ms.
+    // Cancellation and a dead session end the whole audit: a rejected token would otherwise mark the remaining drive
+    // unverified at one request per 500 ms.
     private suspend fun <T> lookup(call: suspend () -> T): Lookup<T> =
         try {
             Lookup.Found(call())

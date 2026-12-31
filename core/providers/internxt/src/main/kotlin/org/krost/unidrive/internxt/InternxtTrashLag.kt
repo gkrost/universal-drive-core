@@ -28,7 +28,7 @@ internal class RecentlyTrashedFolders(
             while (trashedAt.size > capacity) trashedAt.remove(trashedAt.keys.first())
         }
 
-        /** A folder restored from the trash is live again. */
+    /** A folder restored from the trash is live again. */
     fun forget(uuid: String) {
         synchronized(trashedAt) { trashedAt.remove(uuid) }
     }
@@ -45,7 +45,7 @@ internal class RecentlyTrashedFolders(
         const val DEFAULT_TTL_MS: Long = 5 * 60_000L
         const val DEFAULT_CAPACITY: Int = 1_000
 
-                // About two minutes in all, the upper end of the measured lag.
+        // About two minutes in all, the upper end of the measured lag.
         val DEFAULT_CREATE_RETRY_DELAYS_MS: List<Long> = listOf(5_000L, 10_000L, 20_000L, 40_000L, 45_000L)
     }
 }

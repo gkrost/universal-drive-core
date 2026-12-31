@@ -14,7 +14,7 @@ data class InternxtFile(
     val type: String? = null,
     val size: String? = null,
     val bucket: String? = null,
-        // Null when the server names no folder row. folderUuid is what is read.
+    // Null when the server names no folder row. folderUuid is what is read.
     val folderId: Long? = null,
     val folderUuid: String? = null,
     val encryptVersion: String? = null,
@@ -26,7 +26,7 @@ data class InternxtFile(
     val removed: Boolean = false,
     val deleted: Boolean = false,
 ) {
-        // Parsed eagerly, for the hot delta() loop.
+    // Parsed eagerly, for the hot delta() loop.
     @Transient
     val creationInstant: Instant? = tryParseInternxtInstant(creationTime)
 

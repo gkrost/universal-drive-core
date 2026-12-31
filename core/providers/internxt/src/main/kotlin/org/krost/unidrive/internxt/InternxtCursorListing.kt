@@ -261,7 +261,7 @@ internal fun cursorResumeOf(
     staged: Iterable<CloudItem>,
 ): CursorResume? {
     val decoded = decodeCursorMarker(marker) ?: return null
-        // Lazy views: the rows of a long listing are not held here.
+    // Lazy views: the rows of a long listing are not held here.
     val mine = Iterable { staged.asSequence().filter(::isCursorStaged).iterator() }
     val claimsProgress = decoded.folders != StreamPosition() || decoded.files != StreamPosition()
     if (claimsProgress && mine.none()) return null
@@ -370,9 +370,9 @@ private fun requestFor(
     }
 
 /**
- * [pageCursorStream] with a way out of a cursor the server cannot answer. Pages of an
- * [StreamPosition.unfiltered] position hold rows of every status, which the caller filters. [onPosition] persists a
- * position that changes without a page.
+ * [pageCursorStream] with a way out of a cursor the server cannot answer. Pages of an [StreamPosition.unfiltered]
+ * position hold rows of every status, which the caller filters. [onPosition] persists a position that changes without a
+ * page.
  *
  * A [failureKindOf] failure is recorded and propagates. The same one again on the same cursor (also after a restart)
  * switches to [unfilteredPositionAfter]. Failures of that stream, other kinds and first pages propagate unchanged.

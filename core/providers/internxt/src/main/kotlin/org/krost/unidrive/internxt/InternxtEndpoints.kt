@@ -21,7 +21,7 @@ internal object InternxtEndpoints {
             bridgeSeamHost = InternxtConfig.bridgeSeamLoopbackHost(System.getenv("INTERNXT_BRIDGE_URL")),
         )
 
-        /** [seamHost] and [bridgeSeamHost] are the loopback hosts of the test seams, classified by path like the API hosts. */
+    /** [seamHost] and [bridgeSeamHost] are the loopback hosts of the test seams, classified by path like the API hosts. */
     internal fun classifierFor(
         seamHost: String?,
         bridgeSeamHost: String? = null,

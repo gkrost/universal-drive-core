@@ -34,18 +34,18 @@ class InternxtProviderFactory(
             tier = "EU-hosted",
             userRating = 4.3,
             benchmarkGrade = "C",
-                        // Printed by the wizard for a NEW profile; a sign-up through it credits the project.
+            // Printed by the wizard for a NEW profile; a sign-up through it credits the project.
             affiliateUrl = "https://internxt.cello.so/wboSPv4MM19",
-                        // 4 uploads at once, as drive-desktop (drive-web 6, internxt/cli 10); the IV hazards are per file and guarded.
-                        // Measured: identical content at 2, 4 and 8, no 429 or finishUpload 409, resume after kill -9 held, 1.6x the
-                        // throughput at 4 over 2.
+            // 4 uploads at once, as drive-desktop (drive-web 6, internxt/cli 10); the IV hazards are per file and guarded.
+            // Measured: identical content at 2, 4 and 8, no 429 or finishUpload 409, resume after kill -9 held, 1.6x the
+            // throughput at 4 over 2.
             maxConcurrentTransfers = 4,
-                        // A download is three serial round trips and has no IV hazard. None holds a permit of the service's budgets
-                        // (pacing only), and 4 at once ran without a throttle; the reference client does about 10 small files a
-                        // second. So 8 small ones at once.
+            // A download is three serial round trips and has no IV hazard. None holds a permit of the service's budgets
+            // (pacing only), and 4 at once ran without a throttle; the reference client does about 10 small files a
+            // second. So 8 small ones at once.
             maxConcurrentSmallDownloads = 8,
-                        // The reference client's Bridge width (bridgeBudget's maxConcurrency). A throttle narrows every download to
-                        // maxConcurrentTransfers for 60 s.
+            // The reference client's Bridge width (bridgeBudget's maxConcurrency). A throttle narrows every download to
+            // maxConcurrentTransfers for 60 s.
             maxConcurrentLargeDownloads = 4,
         )
 
@@ -53,9 +53,9 @@ class InternxtProviderFactory(
         properties: Map<String, String?>,
         tokenPath: Path,
     ): CloudProvider {
-                // Opt-in per profile: `[providers.<name>] keep_overwritten = true`.
+        // Opt-in per profile: `[providers.<name>] keep_overwritten = true`.
         val keepOverwritten = properties["keep_overwritten"]?.toBooleanStrictOrNull() ?: false
-                // Multipart policy keys: a malformed or out-of-range value is refused, not silently defaulted.
+        // Multipart policy keys: a malformed or out-of-range value is refused, not silently defaulted.
         fun intKey(
             key: String,
             default: Int,
@@ -123,7 +123,7 @@ class InternxtProviderFactory(
         }
     }
 
-        // The mnemonic file is sealed under the vault key, so the profile starts locked.
+    // The mnemonic file is sealed under the vault key, so the profile starts locked.
     override fun needsCredentialSeal(profileDir: Path): Boolean =
         KeyedCredentialProtector.isSealed(profileDir.resolve("credentials.json"))
 

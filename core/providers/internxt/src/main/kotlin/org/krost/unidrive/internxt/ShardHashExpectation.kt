@@ -11,15 +11,15 @@ import java.util.HexFormat
  * Anything else is [Unrecognised]. The recorded value never appears in a message.
  */
 internal sealed interface ShardHashExpectation {
-        /** The shape, never the value. */
+    /** The shape, never the value. */
     val description: String
 
-        /** A shape that can be checked. */
+    /** A shape that can be checked. */
     sealed interface Checkable : ShardHashExpectation {
-                /** For messages. */
+        /** For messages. */
         val algorithm: String
 
-                /** Matches the SHA-256 digest of the whole downloaded ciphertext against the recorded hash. */
+        /** Matches the SHA-256 digest of the whole downloaded ciphertext against the recorded hash. */
         fun matches(ciphertextSha256: ByteArray): Boolean
     }
 
@@ -41,7 +41,7 @@ internal sealed interface ShardHashExpectation {
         override fun matches(ciphertextSha256: ByteArray): Boolean = MessageDigest.isEqual(expected, Ripemd160.digest(ciphertextSha256))
     }
 
-        /** Carries only length and character class. */
+    /** Carries only length and character class. */
     class Unrecognised(
         val length: Int,
         val characterClass: String,
@@ -60,7 +60,7 @@ internal sealed interface ShardHashExpectation {
                 else -> Unrecognised(recorded.length, characterClassOf(recorded))
             }
 
-                // Only 0-9, a-f, A-F; Character.digit also accepts digits of other scripts.
+        // Only 0-9, a-f, A-F; Character.digit also accepts digits of other scripts.
         private fun String.isHex(): Boolean = isNotEmpty() && all { HexFormat.isHexDigit(it.code) }
 
         private fun characterClassOf(value: String): String =

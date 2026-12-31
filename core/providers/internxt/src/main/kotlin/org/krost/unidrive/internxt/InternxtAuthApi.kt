@@ -11,7 +11,7 @@ suspend fun authenticateInternxt(
     email: String,
     password: String,
     tfaCode: String? = null,
-        // Test seam: the service the sign-in runs on.
+    // Test seam: the service the sign-in runs on.
     service: (InternxtConfig) -> AuthService = ::AuthService,
 ): InternxtCredentials =
     service(config).use { svc ->

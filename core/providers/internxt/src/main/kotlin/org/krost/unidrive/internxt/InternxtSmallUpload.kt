@@ -117,23 +117,23 @@ internal class InternxtSmallUpload(
 
     private class Landed(val indexHex: String, val cipherSha256: String, val plainSha256: String, val shardUuid: String)
 
-        /** The bucket entry and the record written for it (sidecar 5). */
+    /** The bucket entry and the record written for it (sidecar 5). */
     suspend fun entry(job: SmallUploadJob): Pair<BucketEntry, UploadTombstone> {
         val base = job.record
         var firstIndex: ByteArray? = job.indexBytes
         var landed: Landed? = null
-                // Opened before the ladder: a vanished file fails at once instead of being retried like a broken connection.
+        // Opened before the ladder: a vanished file fails at once instead of being retried like a broken connection.
         var firstInput: InputStream? = openSource(job)
         val entry =
             try {
                 retry({
-                                        // A finish-409 whose reconcile found nothing: forget the PUT, the one recovery sends the file again.
+                    // A finish-409 whose reconcile found nothing: forget the PUT, the one recovery sends the file again.
                     landed = null
                 }) {
                     val put =
                         landed ?: run {
-                                                        // Always a session of its own: the attempt sends new ciphertext, and reusing the earlier URL
-                                                        // could let a late first PUT leave the shard with ciphertext the finished index cannot decrypt.
+                            // Always a session of its own: the attempt sends new ciphertext, and reusing the earlier URL
+                            // could let a late first PUT leave the shard with ciphertext the finished index cannot decrypt.
                             val s = start(base, job.remotePath)
                             val index = firstIndex ?: ByteArray(32).also(random::nextBytes)
                             firstIndex = null // every later PUT re-reads the source, so it gets its own key and IV
@@ -171,7 +171,7 @@ internal class InternxtSmallUpload(
                 bridgeFileId = entry.id,
                 tombstoneWrittenAtMillis = System.currentTimeMillis(),
             )
-                // Sidecar 5. The commit is done: a failed write must not fail the upload, the record only serves a later attempt.
+        // Sidecar 5. The commit is done: a failed write must not fail the upload, the record only serves a later attempt.
         try {
             withContext(Dispatchers.IO) { store().write(job.pathHash, record) }
         } catch (e: IOException) {
@@ -197,7 +197,7 @@ internal class InternxtSmallUpload(
 
     private suspend fun openSource(job: SmallUploadJob): InputStream = withContext(Dispatchers.IO) { withLocalIoRetry { job.source.open(0) } }
 
-        // One PUT of [input] (closed here), encrypted under [index] while the body streams.
+    // One PUT of [input] (closed here), encrypted under [index] while the body streams.
     @Suppress("TooGenericExceptionCaught", "ThrowsCount") // whatever the transport raises, a failure of the source itself is the one that counts
     private suspend fun put(
         job: SmallUploadJob,
@@ -262,10 +262,10 @@ internal class EncryptPassStream(
     var failure: Exception? = null
         private set
 
-        /** Every ciphertext byte was handed out. */
+    /** Every ciphertext byte was handed out. */
     val complete: Boolean get() = done && pos == limit
 
-        /**
+    /**
      * This stream as a request body, once: a replay would encrypt the source again under the same key and IV, and the
      * source may have changed in between.
      */
@@ -274,7 +274,7 @@ internal class EncryptPassStream(
         return this
     }
 
-        /** A request answered without reading the whole body cannot have stored this ciphertext. */
+    /** A request answered without reading the whole body cannot have stored this ciphertext. */
     fun requireSent() {
         if (!complete) throw IOException("the shard PUT of $what answered before its body was read")
     }
@@ -313,7 +313,7 @@ internal class EncryptPassStream(
             val n = plain.readNBytes(inBuf, 0, want)
             consumed += n
             val last = consumed == length
-                        // Before the block is handed out: a source that ends early or holds more than it was sized with.
+            // Before the block is handed out: a source that ends early or holds more than it was sized with.
             val changed =
                 when {
                     n < want -> "$length bytes when sized, $consumed read"

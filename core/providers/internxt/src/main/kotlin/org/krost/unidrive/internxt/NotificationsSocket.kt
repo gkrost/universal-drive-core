@@ -8,7 +8,7 @@ import java.net.URI
 
 /** The slice of socket.io's [Socket] that [NotificationsClient] uses; a test seam. */
 internal interface NotificationsSocket {
-        /** [listener] receives the event's arguments. */
+    /** [listener] receives the event's arguments. */
     fun on(
         event: String,
         listener: (List<Any?>) -> Unit,

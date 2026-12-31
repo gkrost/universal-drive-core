@@ -108,7 +108,7 @@ internal fun recomposedFullName(file: InternxtFile): String {
 
 /** The candidate pick after a 409 on POST /files. */
 internal sealed interface CreateCollisionPick {
-        /** One candidate for the content-identity check. */
+    /** One candidate for the content-identity check. */
     class Candidate(val file: InternxtFile) : CreateCollisionPick
 
     /** The name is held, but no live candidate can be proven or guessed: keep both (conflict copy). */
@@ -130,9 +130,9 @@ internal fun pickCreateCollisionCandidate(
     remotePath: String,
     log: org.slf4j.Logger,
 ): CreateCollisionPick {
-        // Only a live folder of the name refuses the file create, not a trashed one.
+    // Only a live folder of the name refuses the file create, not a trashed one.
     if (children.any { folder -> folder.isLive() && InternxtProvider.sanitizeName(folder.plainName ?: folder.name ?: "") == wantedName }) {
-                // Nothing can prove content identity with a folder, so the refusal stands.
+        // Nothing can prove content identity with a folder, so the refusal stands.
         log.warn("UD-366: 409 on POST /files for {}: the parent listing ({} files) holds a folder of that name; rethrowing", LogPath.of(remotePath), files.size)
         log.debug("UD-366: 409 on POST /files for {}: the parent listing ({} files) holds a folder of that name; rethrowing", remotePath, files.size)
         return CreateCollisionPick.Refuse

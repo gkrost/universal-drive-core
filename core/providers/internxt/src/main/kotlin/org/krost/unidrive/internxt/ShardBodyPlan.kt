@@ -69,8 +69,8 @@ private class ShardRun(val cipher: Cipher) {
     var ciphertextBytes = 0L
     var written = 0L
 
-        // The kept prefix is plaintext: running it through the cipher (CTR is its own inverse) gives the ciphertext for the
-        // shard hash and leaves the cipher at the prefix's end, a partial block included.
+    // The kept prefix is plaintext: running it through the cipher (CTR is its own inverse) gives the ciphertext for the
+    // shard hash and leaves the cipher at the prefix's end, a partial block included.
     fun replay(prefix: ResumableStaging) {
         prefix.replayPrefix { buf, n ->
             plaintextDigest.update(buf, 0, n)
@@ -135,7 +135,7 @@ private suspend fun stageShard(
 ): InternxtDownloadedContent {
     val destination = plan.destination
     Files.createDirectories(destination.parent)
-        // A name near the 255-byte limit cannot take the suffix: stage short.
+    // A name near the 255-byte limit cannot take the suffix: stage short.
     val tmpPath =
         partial?.partialPath
             ?: destination.parent.resolve(org.krost.unidrive.io.stagingSiblingName(destination.fileName.toString(), FrozenNames.STAGING_SUFFIX))
@@ -199,7 +199,7 @@ private suspend fun copyShardBody(
     out: OutputStream,
 ) {
     val buf = ByteArray(256 * 1024)
-        // One output buffer for the body; the allocating update made an array per read (about 4,000 per GiB).
+    // One output buffer for the body; the allocating update made an array per read (about 4,000 per GiB).
     val plain = ByteArray(plan.cipher.getOutputSize(buf.size))
     while (!channel.isClosedForRead) {
         val n = channel.readAvailable(buf)
@@ -219,7 +219,6 @@ private suspend fun copyShardBody(
 // A wrong length is refused while still staged, or the move would replace the previous local copy; before the hash, as
 // the length is then the truthful reason. CTR is malleable, so the ciphertext is checked against the recorded hash
 // (algorithm by its shape) before any plaintext is published.
-// "SHA-256 mismatch".
 @Suppress("ThrowsCount") // each refusal is its own typed failure
 private fun checkWholeShard(
     plan: ShardBodyPlan,
@@ -238,8 +237,8 @@ private fun checkWholeShard(
     }
     plan.expectedShardHash?.let { expected ->
         if (!expected.matches(run.ciphertextDigest.digest())) {
-                        // A kept prefix that fails the hash is a damaged local file, not proof against the remote: drop it and retry
-                        // from byte 0.
+            // A kept prefix that fails the hash is a damaged local file, not proof against the remote: drop it and retry
+            // from byte 0.
             if (partial != null && resumedFrom > 0L) {
                 partial.discard()
                 throw IOException("Internxt shard ${expected.algorithm} mismatch after resuming from byte ${resumedFrom}; the kept prefix is dropped, the retry starts from zero")

@@ -32,7 +32,7 @@ import kotlinx.serialization.json.longOrNull
 open class AuthService(
     private val config: InternxtConfig,
     private val crypto: InternxtCrypto = InternxtCrypto(),
-        // The timeouts keep a slow-loris auth endpoint from hanging the sync. A parameter so tests can pass a MockEngine.
+    // The timeouts keep a slow-loris auth endpoint from hanging the sync. A parameter so tests can pass a MockEngine.
     private val httpClient: HttpClient =
         org.krost.unidrive.http.unidriveHttpClient {
             expectSuccess = false
@@ -50,7 +50,7 @@ open class AuthService(
     @Volatile
     private var credentials: InternxtCredentials? = initialCredentials
 
-        // Set while the proactive refresh keeps failing transiently, so the fallback is logged once per outage.
+    // Set while the proactive refresh keeps failing transiently, so the fallback is logged once per outage.
     @Volatile private var transientRefreshFailureLogged = false
 
     private val refreshLatch = RefreshableTokenLatch()
@@ -58,11 +58,11 @@ open class AuthService(
     companion object {
         private const val CREDENTIALS_FILE = "credentials.json"
 
-                // One-day pre-expiry refresh margin, so a long sync rotates the token silently and does not run into a 401
-                // or a re-auth prompt mid-way.
+        // One-day pre-expiry refresh margin, so a long sync rotates the token silently and does not run into a 401
+        // or a re-auth prompt mid-way.
         const val JWT_REFRESH_MARGIN_MS: Long = 24L * 60 * 60 * 1000
 
-                // A Cloudflare error page is tens of KB of HTML; only this much of a refresh error body is quoted.
+        // A Cloudflare error page is tens of KB of HTML; only this much of a refresh error body is quoted.
         private const val REFRESH_ERROR_BODY_CHARS = 200
 
         // `"retry_after": <seconds>` in Cloudflare / Internxt JSON error bodies.
@@ -74,14 +74,14 @@ open class AuthService(
     val currentCredentials: InternxtCredentials?
         get() = credentials
 
-        /** Decodes the stored JWT; no network call. Absent, unparseable or without `exp` counts as expired. */
+    /** Decodes the stored JWT; no network call. Absent, unparseable or without `exp` counts as expired. */
     fun isJwtExpired(): Boolean {
         val jwt = credentials?.jwt ?: return true
         val exp = JwtExtractor.extractExp(jwt) ?: return true
         return System.currentTimeMillis() / 1000 > exp
     }
 
-        /** True too for an expired, absent or unparseable token: a superset of [isJwtExpired]. */
+    /** True too for an expired, absent or unparseable token: a superset of [isJwtExpired]. */
     fun isJwtNearExpiry(thresholdMs: Long): Boolean {
         val jwt = credentials?.jwt ?: return true
         val exp = JwtExtractor.extractExp(jwt) ?: return true
@@ -106,7 +106,7 @@ open class AuthService(
         refreshLatch.replace { credentials = loaded }
     }
 
-        /**
+    /**
      * Drops the credentials from memory after a sign-out removed the stored ones; a refresh still under way stores
      * nothing. The stored credentials are not touched.
      */
@@ -115,7 +115,7 @@ open class AuthService(
         transientRefreshFailureLogged = false
     }
 
-        // The console's readers. No stdin fallback: a headless caller must get the typed refusal, never a blocking read.
+    // The console's readers. No stdin fallback: a headless caller must get the typed refusal, never a blocking read.
     private fun SignInConsole.line(prompt: String): String =
         readLine(prompt)?.trim()
             ?: throw AuthenticationException("No input provided")
@@ -124,7 +124,7 @@ open class AuthService(
         readSecret(prompt)
             ?: throw AuthenticationException("No input provided")
 
-        /**
+    /**
      * Non-interactive login.
      *
      * With `tfa: true` in the challenge, a null [tfaCode] throws [TfaRequiredException] without the access POST and a
@@ -172,14 +172,14 @@ open class AuthService(
         val sKey = loginChallengeKey(email, tfaCode)
         val hashedPassword = hashPassword(password, sKey, InternxtConfig.CRYPTO_KEY)
 
-                // Omit `tfa` when not provided.
+        // Omit `tfa` when not provided.
         val accessBody = buildJsonObject {
             put("email", JsonPrimitive(email))
             put("password", JsonPrimitive(hashedPassword))
             if (tfaCode != null) put("tfa", JsonPrimitive(tfaCode))
         }
         val accessText = postLoginAccess(accessBody)
-                // A decode error's message quotes the JSON, here the JWT and encrypted mnemonic: rethrow naming the shape only.
+        // A decode error's message quotes the JSON, here the JWT and encrypted mnemonic: rethrow naming the shape only.
         val loginResult =
             try {
                 json.decodeFromString<LoginAccessResponse>(accessText)
@@ -190,7 +190,7 @@ open class AuthService(
             }
 
         val rootFolderId = loginResult.rootFolderId()
-                // Before anything is stored: another user than the one the profile's state belongs to is refused.
+        // Before anything is stored: another user than the one the profile's state belongs to is refused.
         val unprovenId = requireSameUserOfSignIn(loginResult)
 
         val mnemonic = decryptMnemonic(loginResult.user.mnemonic, password)
@@ -204,7 +204,7 @@ open class AuthService(
             bridgeUserId = loginResult.user.userId ?: "",
             bucket = loginResult.user.bucket ?: "",
         )
-                // A sign-in may replace a file sealed under a key this process lacks.
+        // A sign-in may replace a file sealed under a key this process lacks.
         credentialStore.saveReplacingSealed(creds)
         credentials = creds
         // The login answer's user.uuid is the proven id: it replaces an id start-up took from the token's claim.
@@ -231,7 +231,7 @@ open class AuthService(
             ?: user.rootFolderIdNum?.toString()
             ?: throw AuthenticationException("No root folder ID in login response")
 
-        /** Test seam. Throws [BadCredentialsException] on a 401 or 403. */
+    /** Test seam. Throws [BadCredentialsException] on a 401 or 403. */
     protected open suspend fun postLoginChallenge(email: String): String {
         val body = buildJsonObject {
             put("email", JsonPrimitive(email))
@@ -250,7 +250,7 @@ open class AuthService(
         return response.bodyAsText()
     }
 
-        /** Test seam. A 401 is [TfaInvalidException] when the body carried `tfa`, else [BadCredentialsException]. */
+    /** Test seam. A 401 is [TfaInvalidException] when the body carried `tfa`, else [BadCredentialsException]. */
     protected open suspend fun postLoginAccess(
         body: JsonObject,
     ): String {
@@ -261,7 +261,7 @@ open class AuthService(
         }
         if (!response.status.isSuccess()) {
             val bodyText = ErrorBodyExcerpt.of(response.bodyAsText())
-                        // Internxt answers 401 for a wrong password and for a wrong TFA code alike.
+            // Internxt answers 401 for a wrong password and for a wrong TFA code alike.
             val carriedTfa = body.containsKey("tfa")
             if (response.status == HttpStatusCode.Unauthorized) {
                 if (carriedTfa) throw TfaInvalidException("Invalid 2FA code: $bodyText")
@@ -272,7 +272,7 @@ open class AuthService(
         return response.bodyAsText()
     }
 
-        /**
+    /**
      * Why stored credentials cannot be used. A non-interactive [console] is named as why no sign-in can prompt.
      */
     fun signInRequired(console: SignInConsole?): AuthRequiredException {
@@ -287,7 +287,7 @@ open class AuthService(
         )
     }
 
-        /**
+    /**
      * Loads the stored session; a missing or expired one is signed in through [console], or refused with
      * [signInRequired] without one.
      */
@@ -297,7 +297,7 @@ open class AuthService(
         authenticateInteractive(console ?: throw signInRequired(console = null))
     }
 
-        /**
+    /**
      * Interactive email, password and 2FA sign-in. Without an interactive terminal it throws [AuthRequiredException]
      * at once (a daemon start would otherwise wait at the prompt for ever).
      */
@@ -308,12 +308,12 @@ open class AuthService(
 
         val passwordChars = console.password("Password: ")
         if (passwordChars.isEmpty()) throw AuthenticationException("No password provided")
-                // passwordChars stays populated across the 2FA prompts; the outer finally zeroes it on every exit.
+        // passwordChars stays populated across the 2FA prompts; the outer finally zeroes it on every exit.
         try {
             try {
                 return authenticate(email, passwordChars, tfaCode = null)
             } catch (_: TfaRequiredException) {
-                                // 2FA is required: prompt, up to 3 times.
+                // 2FA is required: prompt, up to 3 times.
             }
 
             var attempts = 0
@@ -333,7 +333,7 @@ open class AuthService(
         }
     }
 
-        /**
+    /**
      * The stored credentials, the JWT refreshed first when it has expired or is within the margin of expiry
      * ([effectiveRefreshMarginMs]).
      *
@@ -363,16 +363,16 @@ open class AuthService(
                     LogPath.atDebug(e.message),
                 )
             }
-                        // Signed out while the refresh was tried: the old credentials are not used any more.
+            // Signed out while the refresh was tried: the old credentials are not used any more.
             signedIn()
         }
     }
 
     private fun signedIn(): InternxtCredentials = credentials ?: throw AuthenticationException("Not authenticated")
 
-        // A fixed 24 h margin would make every token of a shorter lifetime count as near expiry, a refresh per call (the
-        // latch coalesces concurrent callers, not sequential ones). So the margin is min(24 h, (exp - iat) / 4); without
-        // those claims it stays 24 h.
+    // A fixed 24 h margin would make every token of a shorter lifetime count as near expiry, a refresh per call (the
+    // latch coalesces concurrent callers, not sequential ones). So the margin is min(24 h, (exp - iat) / 4); without
+    // those claims it stays 24 h.
     private fun effectiveRefreshMarginMs(): Long {
         val jwt = credentials?.jwt ?: return JWT_REFRESH_MARGIN_MS
         val body = JwtExtractor.decodeBody(jwt) ?: return JWT_REFRESH_MARGIN_MS
@@ -382,7 +382,7 @@ open class AuthService(
         return minOf(JWT_REFRESH_MARGIN_MS, lifetimeMs / 4)
     }
 
-        /**
+    /**
      * The user uuid for a profile signed in before ids were kept, read from the stored JWT without a network call.
      * Null when the token has none. An id from the claim is UNPROVEN ([UnprovenAccountId]) until a sign-in replaces it.
      */
@@ -396,12 +396,12 @@ open class AuthService(
         return claim
     }
 
-        // Called before a sign-in stores anything. Returns the stored id when it is unproven, else null.
-        //  - proven id: compared with the login answer's `user.uuid` ([AccountOwner]);
-        //  - unproven id: compared with the NEW token's claim (the same source on both sides, so a claim that is not the
-        //    user uuid can never refuse the owner): different is [AccountChangedException], no claim
-        //    [AccountUnverifiedException];
-        //  - a claim that disagrees with user.uuid never refuses a sign-in.
+    // Called before a sign-in stores anything. Returns the stored id when it is unproven, else null.
+    //  - proven id: compared with the login answer's `user.uuid` ([AccountOwner]);
+    //  - unproven id: compared with the NEW token's claim (the same source on both sides, so a claim that is not the
+    //    user uuid can never refuse the owner): different is [AccountChangedException], no claim
+    //    [AccountUnverifiedException];
+    //  - a claim that disagrees with user.uuid never refuses a sign-in.
     private fun requireSameUserOfSignIn(login: LoginAccessResponse): String? {
         val claim = uuidClaim(login.newToken)
         val answered = login.user.uuid?.trim()?.takeIf { it.isNotEmpty() }
@@ -420,7 +420,7 @@ open class AuthService(
         return unproven
     }
 
-        /** The ONE source of the id at start-up: `payload.uuid`, else `uuid`, null when the JWT has neither. */
+    /** The ONE source of the id at start-up: `payload.uuid`, else `uuid`, null when the JWT has neither. */
     internal fun uuidClaim(jwt: String): String? {
         val body = JwtExtractor.decodeBody(jwt) ?: return null
         val claim = (body["payload"] as? kotlinx.serialization.json.JsonObject)?.get("uuid") ?: body["uuid"]
@@ -431,7 +431,7 @@ open class AuthService(
             ?.takeIf { it.isNotEmpty() }
     }
 
-        /** Network seam for tests. Call [refreshToken], never this: that is the serialisation boundary. */
+    /** Network seam for tests. Call [refreshToken], never this: that is the serialisation boundary. */
     protected open suspend fun fetchRefreshedJwt(currentJwt: String): String {
         val response =
             httpClient.get("${config.apiBaseUrl}/users/refresh") {
@@ -449,8 +449,8 @@ open class AuthService(
                 "Token refresh failed (HTTP $status)" +
                     (retryHint?.let { ", $it" } ?: "") +
                     ": " + ErrorBodyExcerpt.of(body, REFRESH_ERROR_BODY_CHARS)
-                        // 408/429/5xx say nothing about the token (seen: a Cloudflare 502 with retry_after 60); callers treat
-                        // AuthenticationException as fatal and a watch daemon would stop. 401/403 and other 4xx are a rejected token.
+            // 408/429/5xx say nothing about the token (seen: a Cloudflare 502 with retry_after 60); callers treat
+            // AuthenticationException as fatal and a watch daemon would stop. 401/403 and other 4xx are a rejected token.
             if (HttpRetryBudget.isTransientHttpStatus(status)) {
                 throw TransientNetworkException(detail, requestId = requestId)
             }
@@ -459,7 +459,7 @@ open class AuthService(
         return json.decodeFromString<TokenRefreshResponse>(response.bodyAsText()).newToken
     }
 
-        /**
+    /**
      * Refreshes the stored JWT, serialised by [RefreshableTokenLatch]. A caller whose [rejectedJwt] (else the jwt at
      * entry) already differs from the stored one takes the stored value instead of rotating a second time.
      */
@@ -471,7 +471,7 @@ open class AuthService(
                 if (current.jwt != stale) current else null
             },
             body = {
-                                // Read before the credentials: a sign-out after this point keeps the refreshed JWT from being stored.
+                // Read before the credentials: a sign-out after this point keeps the refreshed JWT from being stored.
                 val generation = refreshLatch.generation()
                 val current = credentials ?: throw AuthenticationException("Not authenticated")
                 val newJwt = fetchRefreshedJwt(current.jwt)
@@ -493,7 +493,7 @@ open class AuthService(
         credentialStore.delete()
     }
 
-        // The store writes atomically and, where the protector seals, migrates legacy plaintext only after sealing worked.
+    // The store writes atomically and, where the protector seals, migrates legacy plaintext only after sealing worked.
     private val credentialStore: CredentialStore<InternxtCredentials> =
         CredentialStore(
             dir = config.tokenPath,

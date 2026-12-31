@@ -10,7 +10,7 @@ import java.util.HexFormat
 internal object ShardHashWire {
     private const val SHA256_HEX_LENGTH = 64
 
-        /**
+    /**
      * From the ciphertext's SHA-256 as 64 hex. Anything else (an already converted 40-hex value) is returned as is.
      */
     fun forFinish(ciphertextSha256Hex: String): String {

@@ -14,7 +14,7 @@ internal class BackupTrees(
     private val folderMap: Map<String, InternxtFolder>,
     private val rootUuid: String,
 ) {
-        /** The device folder itself included; null for any other item. */
+    /** The device folder itself included; null for any other item. */
     fun deviceOf(item: CloudItem): String? =
         when {
             devices.isEmpty() -> null
@@ -22,6 +22,6 @@ internal class BackupTrees(
             else -> treeTopOf(item.parentId, folderMap, rootUuid, devices)
         }
 
-        /** Marks the items of a device's tree as [CloudItem.backup]. */
+    /** Marks the items of a device's tree as [CloudItem.backup]. */
     fun mark(items: List<CloudItem>): List<CloudItem> = items.map { if (deviceOf(it) != null) it.copy(backup = true) else it }
 }

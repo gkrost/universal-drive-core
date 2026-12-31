@@ -16,10 +16,10 @@ internal class TrashChains(
     private val memo = HashMap<String, Boolean>()
     private val above = LinkedHashMap<String, InternxtFolder>()
 
-        /** The non-live folders some asked item hangs below. */
+    /** The non-live folders some asked item hangs below. */
     val trashedFolders: Collection<InternxtFolder> get() = above.values
 
-        /** False for a folder this map does not hold. */
+    /** False for a folder this map does not hold. */
     fun contains(folderUuid: String?): Boolean {
         val chain = ArrayList<String>()
         val seen = HashSet<String>()
@@ -37,7 +37,7 @@ internal class TrashChains(
             chain.add(uuid)
             uuid = folder.parentUuid
         }
-                // Top down: in the trash when not live or the one above is.
+        // Top down: in the trash when not live or the one above is.
         for (member in chain.asReversed()) {
             val folder = folderMap.getValue(member)
             if (!folder.isLive()) {

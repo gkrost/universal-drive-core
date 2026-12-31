@@ -80,7 +80,7 @@ internal fun goneAncestorOf(
     gone: Set<String>,
 ): String? {
     var uuid = parentUuid
-        // A cycle is damage; it is not walked twice.
+    // A cycle is damage; it is not walked twice.
     val seen = HashSet<String>()
     while (uuid != null && uuid != rootUuid && seen.add(uuid)) {
         if (uuid in unfetchable) return uuid.takeIf { it in gone }

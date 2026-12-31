@@ -11,7 +11,7 @@ data class InternxtFolder(
     val name: String? = null,
     val plainName: String? = null,
     val type: String? = null,
-        // Null is the top of a tree (the server's rule), sent explicitly with a null parentUuid. parentUuid builds the path.
+    // Null is the top of a tree (the server's rule), sent explicitly with a null parentUuid. parentUuid builds the path.
     val parentId: Long? = null,
     val parentUuid: String? = null,
     val bucket: String? = null,
@@ -25,7 +25,7 @@ data class InternxtFolder(
     val removed: Boolean = false,
     val deleted: Boolean = false,
 ) {
-        // Parsed eagerly, for the hot delta() loop.
+    // Parsed eagerly, for the hot delta() loop.
     @Transient
     val creationInstant: Instant? = tryParseInternxtInstant(creationTime)
 
@@ -44,7 +44,7 @@ data class BackupDevice(
     val deleted: Boolean = false,
     val hasBackups: Boolean? = null,
 ) {
-        // As the desktop app: live, not removed or deleted, with something backed up. An absent field does not hide it.
+    // As the desktop app: live, not removed or deleted, with something backed up. An absent field does not hide it.
     val shown: Boolean get() = !removed && !deleted && (status == null || status == "EXISTS") && hasBackups != false
 }
 

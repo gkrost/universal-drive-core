@@ -24,12 +24,12 @@ internal data class SharedItemWire(
     val uuid: String,
     val plainName: String? = null,
     val sharedWithMe: Boolean,
-        // A folder may carry no status and say deleted/removed instead.
+    // A folder may carry no status and say deleted/removed instead.
     val status: String? = null,
     val deleted: Boolean = false,
     val removed: Boolean = false,
 ) {
-        /** The routes list live items only; anything else is dropped. */
+    /** The routes list live items only; anything else is dropped. */
     val isLive: Boolean get() = !deleted && !removed && (status == null || status == "EXISTS")
 }
 
@@ -42,7 +42,7 @@ internal data class SharedRef(
 
 /** What [org.krost.unidrive.internxt.InternxtApiService.listSharedByMe] answers. */
 internal sealed interface SharedByMe {
-        /**
+    /**
      * [refs]: folders first, then files, once each. [truncated] and [foldersCut]: more than [SharedRefCollector.cap]
      * exist. The text form names counts only: names stay out of logs.
      */
@@ -54,7 +54,7 @@ internal sealed interface SharedByMe {
         override fun toString(): String = "Listed(refs=${refs.size}, truncated=$truncated, foldersCut=$foldersCut)"
     }
 
-        /** No such route (404 or 405 on the first page): not a failure. */
+    /** No such route (404 or 405 on the first page): not a failure. */
     data object Unsupported : SharedByMe
 }
 
@@ -70,14 +70,14 @@ internal class SharedRefCollector(
     private var files = 0
     private var folders = 0
 
-        /** True once [cap] folders are kept: the folders route is not read further. */
+    /** True once [cap] folders are kept: the folders route is not read further. */
     var foldersFull: Boolean = false
         private set
 
     var truncated: Boolean = false
         private set
 
-        /** Returns how many items no earlier page had served, foreign and dropped ones included. */
+    /** Returns how many items no earlier page had served, foreign and dropped ones included. */
     fun offer(
         items: List<SharedItemWire>,
         isFolder: Boolean,

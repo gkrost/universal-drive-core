@@ -10,7 +10,7 @@ import org.slf4j.LoggerFactory
  * once. Size check and add run under one lock.
  */
 internal class LaggedReapReports {
-        // The poll's own reporting, so the provider's logger.
+    // The poll's own reporting, so the provider's logger.
     private val log = LoggerFactory.getLogger(InternxtProvider::class.java)
 
     private val reported = HashSet<String>()
@@ -19,7 +19,7 @@ internal class LaggedReapReports {
     @Volatile
     internal var cap: Int = MAX_REPORTS
 
-        /**
+    /**
      * Marks every row of one parent that [heldLive] does not hold as reaped in [gone] and reports it. The folder view is
      * read once before the loop, so a mass trash stays linear.
      */
@@ -33,7 +33,7 @@ internal class LaggedReapReports {
         val fileRows = content.files.associateBy { it.uuid }
         val childRows = content.children.associateBy { it.uuid }
         for (uuid in uuids) {
-                        // Held only as a tombstone is as gone as not held.
+            // Held only as a tombstone is as gone as not held.
             if (uuid in heldLive) continue
             gone += uuid
             val file = fileRows[uuid]
@@ -79,7 +79,7 @@ internal class LaggedReapReports {
     }
 
     companion object {
-                // The bound the shard hash reports keep.
+        // The bound the shard hash reports keep.
         private const val MAX_REPORTS = 4096
     }
 }

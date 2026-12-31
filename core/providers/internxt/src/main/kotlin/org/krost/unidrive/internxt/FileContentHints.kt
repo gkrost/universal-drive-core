@@ -29,14 +29,14 @@ internal class FileContentHints(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > capacity
         }
 
-        /** Records one Drive answer. */
+    /** Records one Drive answer. */
     fun record(file: InternxtFile) {
         val updatedAt = tryParseInternxtInstant(file.updatedAt)
         val hint = file.downloadHint()
         synchronized(entries) {
             val known = entries[file.uuid]
             if (known?.updatedAt != null && updatedAt != null && updatedAt.isBefore(known.updatedAt)) return
-                        // A fence is lifted by a newer version only: the same version names the same dead object.
+            // A fence is lifted by a newer version only: the same version names the same dead object.
             val fencedAt = known?.updatedAt?.takeIf { known.file == null }
             if (fencedAt != null && updatedAt != null && !updatedAt.isAfter(fencedAt)) return
             entries[file.uuid] = Entry(hint, updatedAt)
@@ -45,7 +45,7 @@ internal class FileContentHints(
 
     fun recordAll(files: Iterable<InternxtFile>) = files.forEach(::record)
 
-        /**
+    /**
      * Seeds the hint state.db kept over a restart. Only an id no answer of this run described gets one, as this run's
      * answers are never older than the row.
      */
@@ -59,7 +59,7 @@ internal class FileContentHints(
             size = storedObject.size.toString(),
             bucket = storedObject.bucket,
             encryptVersion = storedObject.encoding,
-                        // The time string as sent: the parsed Instant would flip the version token's form.
+            // The time string as sent: the parsed Instant would flip the version token's form.
             modificationTime = storedObject.modifiedRaw,
             updatedAt = storedObject.updatedAt?.toString(),
         )
@@ -69,10 +69,10 @@ internal class FileContentHints(
         }
     }
 
-        /** The stored object last named for [uuid], or null. */
+    /** The stored object last named for [uuid], or null. */
     fun get(uuid: String): InternxtFile? = synchronized(entries) { entries[uuid]?.file }
 
-        /** It led to a missing object; a fence stays so an older answer cannot bring it back. */
+    /** It led to a missing object; a fence stays so an older answer cannot bring it back. */
     fun forget(uuid: String) {
         synchronized(entries) {
             val known = entries[uuid] ?: return

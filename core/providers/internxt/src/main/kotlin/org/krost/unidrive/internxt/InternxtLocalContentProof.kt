@@ -37,11 +37,11 @@ internal class InternxtLocalContentProof(
         val bucket = meta.bucket
         val fileId = meta.fileId
         if (bucket.isNullOrBlank() || fileId.isNullOrBlank()) {
-                        // An empty file has no stored object, so the sizes decide; one that declares bytes and has none is broken.
+            // An empty file has no stored object, so the sizes decide; one that declares bytes and has none is broken.
             if (declared != 0L) return null
             return ContentProof(same = localSize == 0L, method = METHOD_EMPTY)
         }
-                // Declared size 0 WITH a file id is the older "size unknown" shape.
+        // Declared size 0 WITH a file id is the older "size unknown" shape.
         if (declared > 0L && localSize != declared) return ContentProof(same = false, method = METHOD_SIZE)
         if ((meta.encryptVersion ?: SUPPORTED_ENCRYPT_VERSION) != SUPPORTED_ENCRYPT_VERSION) return null
 
@@ -54,7 +54,7 @@ internal class InternxtLocalContentProof(
                 return null
             }
         if (index.size < IV_BYTES) return null
-                // One hash per shard; a part's hash says nothing about a multi-shard whole.
+        // One hash per shard; a part's hash says nothing about a multi-shard whole.
         val shard = info.shards.singleOrNull() ?: return null
         val expectation = ShardHashExpectation.parse(shard.hash) as? ShardHashExpectation.Checkable ?: return null
 
@@ -72,7 +72,7 @@ internal class InternxtLocalContentProof(
         private const val IV_BYTES = 16
         private const val CHUNK_BYTES = 256 * 1024
 
-                /** Streamed in chunks and cancellable between them. */
+        /** Streamed in chunks and cancellable between them. */
         internal suspend fun ciphertextSha256(
             local: Path,
             fileKey: ByteArray,
