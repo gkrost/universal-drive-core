@@ -132,28 +132,28 @@ class XdgLocaleDirAliases private constructor(
             val mapping = HashMap<String, String>()
 
             // For each cloud folder in an alias group, every OTHER name of the group is a local alias of it.
-            for (remoteName in remoteTopLevelNames) {
+            for (remoteName in remoteTopLevelNames.sorted()) {
                 val group = nameToGroup[remoteName.lowercase()] ?: continue
-                // The table's spelling of the remote name, which may differ from the remote's in case.
-                val canonical = group.firstOrNull { it.equals(remoteName, ignoreCase = true) }
-                    ?: continue
+                // The target is the cloud's own spelling. A sibling spelled exactly as in the table takes precedence.
+                val tableName = group.first { it.equals(remoteName, ignoreCase = true) }
+                if (remoteName != tableName && tableName in remoteTopLevelNames) continue
                 for (alias in group) {
-                    if (alias.equals(canonical, ignoreCase = true)) continue
+                    if (alias.equals(remoteName, ignoreCase = true)) continue
                     // Another cloud folder with the alias name is a distinct folder, not an alias.
                     if (alias in remoteTopLevelNames) continue
-                    mapping[alias] = canonical
+                    mapping[alias] = remoteName
                 }
             }
 
             // user-dirs.dirs names not mapped yet. A locale name absent from the table finds its group by the XDG key
-            // (XDG_PICTURES_DIR -> "pictures"), then maps to the cloud name of that group.
+            // (XDG_PICTURES_DIR -> "pictures", XDG_PUBLICSHARE_DIR -> "public"), then maps to the cloud name of that group.
             for ((xdgKey, localName) in userDirsOverrides) {
                 if (localName in mapping) continue          // already covered
                 if (localName in remoteTopLevelNames) continue // IS the canonical
                 val group: Set<String> = nameToGroup[localName.lowercase()]
                     ?: run {
                         if (!xdgKey.startsWith("XDG_") || !xdgKey.endsWith("_DIR")) return@run null
-                        val keyHint = xdgKey.removePrefix("XDG_").removeSuffix("_DIR").lowercase()
+                        val keyHint = xdgKey.removePrefix("XDG_").removeSuffix("_DIR").lowercase().replace("publicshare", "public")
                         aliasGroups.firstOrNull { g -> g.any { it.lowercase() == keyHint } }
                     }
                     ?: continue
