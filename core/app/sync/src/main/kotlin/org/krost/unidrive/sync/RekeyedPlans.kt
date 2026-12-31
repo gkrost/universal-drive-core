@@ -23,6 +23,7 @@ internal fun dropPlansOfRekeyed(
     val holders = now.entries.associate { (key, item) -> local(key) to item.id }
     val left = before.keys.mapTo(HashSet(), ::local).apply { removeAll(holders.keys) }
     left.forEach(buffer::forgetPlansAt)
+    for ((key, item) in now) if (item.deleted && before[key]?.deleted == false) buffer.forgetPlansAt(local(key))
     val dropped = plans.filter { action -> action.path in left || landedOrConflictingId(action)?.let { id -> holders[action.path].let { it != null && it != id } } == true }
     plans.removeAll(dropped.toSet())
     // Such a download ended before the twin's folder was known to be one: its copy lies in the other folder, where the right file may still have to go.
