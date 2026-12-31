@@ -202,7 +202,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 - `quota` — show storage quota
 - `share` — generate a shareable link for a file or folder
 - `trash` — trash emulation (`list`, `restore`, `purge`); with `--remote` the provider's own trash: `list`, `restore`
-  by id or path, `purge --all` empties it (nothing is deleted when the trash changed while it asked, or differs from `--expected-count`/`--expected-bytes`) and `purge --id`/`--path` deletes chosen items for good (`--json` for
+  by id or path, `purge --all` empties it (it lists the trash again after the confirmation and refuses when the number of items or the reported file bytes differ from before, or from `--expected-count`/`--expected-bytes`; a replacement that keeps both totals is not noticed) and `purge --id`/`--path` deletes chosen items for good (`--json` for
   front-ends). The CLI asks the provider directly; a front-end uses the daemon's `trash.list`, `trash.empty` and `trash.purge`
 - `versions` — local version snapshots (`list`, `restore`, `purge`); with `--remote`, `list` and `restore` use the versions the provider keeps of a file (OneDrive, Internxt), and `prune` moves older ones to the provider's trash (Internxt; a dry run unless `--apply`)
 - `relocate` — migrate data between cloud providers (`--from`, `--to`, `--delete-source`; the delete pass removes only what the migration transferred, by id, and is refused after any failed or size-only-skipped file). A declined delete confirmation is not a failure: nothing is deleted and the command exits 0 (#1377)
