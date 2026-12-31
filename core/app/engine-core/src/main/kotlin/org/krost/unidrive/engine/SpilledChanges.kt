@@ -208,6 +208,7 @@ internal class SpilledChanges private constructor(
                 c.createStatement().use { stmt ->
                     stmt.execute("PRAGMA journal_mode=OFF")
                     stmt.execute("PRAGMA synchronous=OFF")
+                    stmt.execute("PRAGMA locking_mode=EXCLUSIVE")
                     stmt.executeUpdate("CREATE TABLE changes (seq INTEGER PRIMARY KEY, k BLOB NOT NULL UNIQUE, item BLOB NOT NULL)")
                 }
                 // The listing of the drive is the current user's only, like state.db.
