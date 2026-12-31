@@ -9,9 +9,8 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * One logical transfer being recorded: obtained from [TransferHistory.begin] when the operation is
- * queued, [started] when a transfer permit is acquired, [finish]ed exactly once. Every call hands a
- * snapshot to the history's writer queue and returns; none of them touches the disk or throws.
+ * One logical transfer being recorded: from [TransferHistory.begin] when queued, [started] when a permit is acquired,
+ * [finish]ed exactly once. Every call hands a snapshot to the writer queue; none touches the disk or throws.
  */
 class TransferHandle internal constructor(
     private val history: TransferHistory,
@@ -42,7 +41,7 @@ class TransferHandle internal constructor(
 
     /**
      * One attempt failed and another follows; the row keeps the count and the last error. [nextTryAtMs] (wall clock) is
-     * when the next attempt starts after the backoff: the row says so until [backoffEnded] or [finish].
+     * when the next one starts, shown until [backoffEnded] or [finish].
      */
     @Synchronized
     fun attemptFailed(
@@ -70,9 +69,9 @@ class TransferHandle internal constructor(
     }
 
     /**
-     * The logical transfer ended. A success or a failure counts the final attempt; a skip made none,
-     * and neither did an end where [attempted] is false (refused before any request, cancelled while queued).
-     * [errorClass] and [message] replace the last failed attempt's when given.
+     * The logical transfer ended. A success or failure counts the final attempt; a skip made none, and neither did an
+     * end with [attempted] false (refused before any request, cancelled while queued). [errorClass] and [message] replace
+     * the last failed attempt's when given.
      */
     @Synchronized
     fun finish(
@@ -93,14 +92,11 @@ class TransferHandle internal constructor(
     }
 
     /**
-     * The transfer ended because the provider refused it for a [reason] that held before (gkrost/unidrive-cli#134): the
-     * same refusal of the same path, offered again and answered again without a request. When the last transfer of this
-     * path that ended so had the same [reason], the path keeps one row for it: when this transfer never started, no row is added and that
-     * row's finish instant moves to now (when the refusal was last seen, and where it sorts in `history.list`); when it was started,
-     * its own row ends as the failure and the earlier one is removed.
-     * A first refusal, a different reason, or one after any other end of the path is written like [finish] writes a
-     * failed transfer. The memory of the last refusal per path is the history's own and is gone with the process; the
-     * first refusal after a start is written again, and its repeats fold into that row.
+     * The transfer ended because the provider refused it for a [reason] that held before. When the last transfer of the
+     * path ended with the same [reason], the path keeps one row: if this one never started, the earlier row's finish
+     * instant moves to now (where it sorts in `history.list`); if it started, its own row ends as the failure and the
+     * earlier one is removed. Otherwise it is written as [finish] writes a failure. The memory of refusals is gone with
+     * the process.
      */
     @Synchronized
     fun finishRefused(
@@ -165,22 +161,19 @@ class TransferHandle internal constructor(
 }
 
 /**
- * The transfer history of one profile: logical transfers in its own `history.db`, written by one
- * background thread behind a bounded queue.
+ * The transfer history of one profile: logical transfers in its own `history.db`, written by one background thread
+ * behind a bounded queue.
  *
- * - **The hot path never waits for the disk.** [begin], the handle calls and [emit] only offer a row
- *   to the queue. A full queue drops the row and counts it.
- * - **A transfer is never failed or blocked by its history.** A write error (disk full, locked or
- *   damaged file) drops the rows of that batch, counts them, and the writer carries on with the next
- *   batch. [stats] says how many were lost and [HistoryStats.incomplete] is set; the database also
- *   records `incomplete_since` once a write succeeds again.
- * - **A crash is not a success.** A row is written when the transfer starts; one that is still
- *   running when the file is opened again becomes `interrupted`.
- * - **Retention** (age and size, see [HistoryConfig]) runs on the writer thread at start, every
+ * - **The hot path never waits for the disk.** [begin], the handle calls and [emit] only offer a row to the queue; a
+ *   full queue drops the row and counts it.
+ * - **A transfer is never failed or blocked by its history.** A write error drops that batch's rows, counts them and
+ *   sets [HistoryStats.incomplete]; the database records `incomplete_since` once a write succeeds again.
+ * - **A crash is not a success.** A row is written when the transfer starts; one still running when the file is opened
+ *   again becomes `interrupted`.
+ * - **Retention** (age and size, [HistoryConfig]) runs on the writer thread at start, every
  *   [HistoryConfig.pruneIntervalMs] and every [HistoryConfig.pruneEveryRows] rows.
  *
- * It implements [AuditSink] so it can stand where the mount engine already reports mutations; a row
- * that arrives that way carries no timing (null, not 0).
+ * As an [AuditSink] it stands where the mount engine reports mutations; such a row carries no timing (null, not 0).
  */
 @Suppress("TooManyFunctions") // the history's producer, reader, listener and lifecycle operations
 class TransferHistory private constructor(
@@ -273,14 +266,14 @@ class TransferHistory private constructor(
     internal fun enqueue(row: TransferRow) = writer.offer(row)
     internal fun replace(row: TransferRow, previousId: String) = writer.replace(row, previousId)
 
-    // gkrost/unidrive-cli#134: the last refusal of each path, so that the same refusal offered again is one row.
+    // The last refusal of each path, so that the same refusal offered again is one row.
     internal val refusals = RefusalMemory()
 
     private var metrics: RequestMetricsRecorder? = null
 
     /**
-     * The request-attempt recorder on this history's file, started on first use and closed with the history. It
-     * shares the history's byte budget ([HistoryConfig.maxBytes]) and gives way to it first.
+     * The request-attempt recorder on this history's file, started on first use and closed with the history. It shares
+     * the history's byte budget ([HistoryConfig.maxBytes]) and gives way to it first.
      */
     @Synchronized
     fun requestMetrics(metricsConfig: RequestMetricsConfig = RequestMetricsConfig()): RequestMetricsRecorder =
@@ -300,19 +293,16 @@ class TransferHistory private constructor(
         get() = writer.tail.seq
 
     /**
-     * The recorded outcome of a `history.retry` request id, or null when none is on file (also when what is
-     * on file is not a record this build wrote). Read on the history's own reader connection by the verb's
-     * idempotency check; the write side is [recordRetryOutcome].
+     * The recorded outcome of a `history.retry` request id, or null when none is on file or it is not a record this
+     * build wrote. The write side is [recordRetryOutcome].
      */
     fun retryOutcome(requestId: String): RetryOutcomeRecord? = openReader().use { it.retryOutcome(requestId) }
 
     /**
-     * Records the outcome of a `history.retry` request durably, on the writer thread, before the caller
-     * replies (§4.8: a lost reply must not produce a second transfer). [RetryOutcomeWrite.Recorded] means
-     * this call wrote it; [RetryOutcomeWrite.Existing] means the request id was already answered — the
-     * caller replays the decoded record instead of acting again; [RetryOutcomeWrite.NotRecorded] means
-     * nothing is on file and the caller must not report an accepted retry. The mapping is pruned with the
-     * history's retention.
+     * Records the outcome of a `history.retry` request durably, on the writer thread, before the caller replies, so a
+     * lost reply cannot produce a second transfer. [RetryOutcomeWrite.Recorded]: written by this call;
+     * [RetryOutcomeWrite.Existing]: already answered, the caller replays that record; [RetryOutcomeWrite.NotRecorded]:
+     * nothing on file, the caller must not report an accepted retry. Pruned with the history's retention.
      */
     fun recordRetryOutcome(
         requestId: String,
@@ -321,9 +311,8 @@ class TransferHistory private constructor(
     ): RetryOutcomeWrite = writer.recordOutcome(RetryOutcomeRecord.keyOf(requestId), record.encode(), timeoutMs)
 
     /**
-     * [listener] is called for every row snapshot committed to the file from now on, with the snapshot's number
-     * (rising, in commit order). It runs on the writer thread: it hands the row on and returns, it never blocks.
-     * Snapshots the history dropped (a full queue, a failed write) are not announced: the tail says what the file holds.
+     * [listener] is called for every row snapshot committed from now on, with its rising number, on the writer thread:
+     * it hands the row on and never blocks. Dropped snapshots are not announced.
      */
     fun addTailListener(listener: (seq: Long, row: TransferRow) -> Unit) = writer.tail.add(listener)
 
@@ -363,10 +352,9 @@ class TransferHistory private constructor(
 
     companion object {
         /**
-         * Opens (creating it owner-only if needed) the history file [dbPath] of [profile] and starts the
-         * writer. Rows an earlier process left running become `interrupted` before this returns.
-         * Throws [IOException] or [SQLException] when the file cannot be restricted or opened; the
-         * caller runs without a history then: it is never a reason to stop a sync.
+         * Opens (creating it owner-only) the history file [dbPath] of [profile] and starts the writer; rows an earlier
+         * process left running become `interrupted` before this returns. Throws [IOException] or [SQLException] when the
+         * file cannot be restricted or opened: the caller then runs without a history, never stops a sync.
          */
         fun open(
             profile: String,

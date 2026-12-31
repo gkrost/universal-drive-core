@@ -5,16 +5,10 @@ import java.time.Instant
 
 data class SyncEntry(
     val path: String,
-    // archive#115: canonical REMOTE path for a row whose local [path] is an XDG
-    // locale alias (e.g. path=/Bilder/x.jpg, remotePath=/Pictures/x.jpg).
-    // When null the remote path EQUALS [path] — the universal, non-aliased
-    // case, so a null here is byte-identical to pre-archive#115 behaviour. The
-    // effective remote path of any row is therefore `remotePath ?: path`.
-    // [path] always stays the REAL local sync_root-relative path so
-    // LocalScanner (which keys/scans by the on-disk name) keeps finding the
-    // row; the reconciler's remote-delta match uses the effective remote
-    // path so an uploaded-to-canonical row is found by its canonical delta
-    // key without re-uploading or planning a spurious local move.
+    // The canonical REMOTE path of a row whose local [path] is an XDG locale alias (/Bilder/x.jpg for /Pictures/x.jpg),
+    // or whose item the drive holds under another name. Null = it equals [path], so the effective remote path is
+    // `remotePath ?: path`. [path] stays the real local name, which LocalScanner keys by; remote deltas are matched by
+    // the effective remote path.
     val remotePath: String? = null,
     val remoteId: String?,
     val remoteHash: String?,
@@ -26,79 +20,54 @@ data class SyncEntry(
     val isPinned: Boolean,
     val isHydrated: Boolean,
     val lastSynced: Instant,
-    // Parent's provider UUID. Internxt populates from folderUuid/parentUuid so
-    // alive children of a folder are reachable via the (parent_uuid, status)
-    // composite index. Null = drive root, OR provider doesn't track parent
-    // identity (OneDrive in v1), OR row is a pending-upload placeholder whose
-    // cloud parent isn't known yet.
+    // Parent's provider UUID. The gather does not write it. Null = drive root, unknown, or a pending upload.
     val parentUuid: String? = null,
     val status: EntryStatus = EntryStatus.EXISTS,
-    // Permanent-failure quarantine flag. True when a download against this
-    // row's remote_id returned a stable 404 ("object is gone, retry won't
-    // recover it"). The recovery loops in Reconciler skip quarantined rows
-    // so the engine doesn't burn cycles retrying the same dead identifier;
-    // the next delta event that re-reports the same remote_id clears the
-    // flag (handled in updateRemoteEntries).
+    // True after a download of this row's remote_id returned a stable 404. The Reconciler's recovery loops skip the row;
+    // a delta that re-reports a changed item clears the flag (updateRemoteEntries).
     val downloadQuarantined: Boolean = false,
-    // Timestamp of the last permanent failure that set [downloadQuarantined].
-    // Recorded for operator audit; not currently used as input to any
-    // policy decision.
+    // When the last failed download (quarantine) or upload was recorded. A set value delays or blocks some retries.
     val lastErrorAt: Instant? = null,
-    // archive#396: SHA-256 (lowercase hex) of the local file's bytes as the engine last wrote
-    // (download) or sent (upload) them. Recorded only for providers with no remote content
-    // hash (hashAlgorithm() == null), where it is the only way LocalScanner can tell a
-    // touched-but-unchanged file (mtime bumped by a shell handler, indexer, antivirus...)
-    // from a real edit. Null = unknown, which keeps the plain mtime+size behaviour.
+    // SHA-256 (lowercase hex) of the local bytes as the engine last wrote or sent them, only for providers without a
+    // remote content hash, where it tells a touched file (mtime bumped by an indexer, antivirus...) from a real edit.
+    // Null = unknown: mtime and size decide.
     val localHash: String? = null,
-    // archive#449: which file the local baseline (localMtime, localSize, localHash) describes. Written by the
-    // mount (MountEngine); the mirror engine never sets it.
-    // true  = the hydration cache copy: the bytes were written or downloaded into the cache.
-    // false = not the cache copy: the mount's cache sweep found a cache copy that is not the baseline
-    //         (MountEngine.evictCacheCopy), or a legacy hybrid row whose baseline was the sync-root file.
-    // null  = unknown: rows written before the column, and every row the mirror engine writes. The
-    //         mount's cache sweep treats the cache copy as the baseline only while its mtime and size
+    // Which file the local baseline (localMtime, localSize, localHash) describes; written by the mount only.
+    // true  = the hydration cache copy.
+    // false = not the cache copy: the cache sweep found a copy that is not the baseline (MountEngine.evictCacheCopy), or
+    //         a legacy hybrid row whose baseline was the sync-root file.
+    // null  = unknown (every mirror row): the sweep treats the cache copy as the baseline only while its mtime and size
     //         match the row (MountEngine.cacheDisposition).
-    // Only meaningful while [isHydrated]; the database stores null for a row without local bytes.
-    // The mirror's Reconciler does not read it (archive#680): in a mirror profile a missing sync-root file is
-    // a local delete whatever this column holds.
+    // Only meaningful while [isHydrated]; stored as null otherwise. The mirror's Reconciler does not read it: there a
+    // missing sync-root file is a local delete whatever this holds.
     val cacheBacked: Boolean? = null,
-    // archive#1070/#1069: set while the mount's cache copy of this cloud-backed file holds an edit the cloud has not seen:
-    // the cloud version token the edit started from (the row's [writeToken] then; "" when it had none). The row's
-    // own token moves with every poll, so only this says which version the bytes derive from. Written when the
-    // copy is first made dirty (open_write_begin, open_write); the start-up replay sends the edit with this token,
-    // and a read, dehydrate or reap treats the cache copy as the copy of record while it is set. Cleared by the
-    // upload that lands and by a download that replaces the copy. Null = no unsynced edit is known (every row the
-    // mirror engine writes); the mount's older mtime/size baseline test still catches an edit of a hydrated row.
+    // Set while the mount's cache copy of this cloud file holds an edit the cloud has not seen: the version token the
+    // edit started from ([writeToken] then, "" without one). The row's token moves with polls, so only this says which
+    // version the bytes derive from. The start-up replay sends the edit with it, and while set, reads, dehydrate and
+    // reap treat the cache copy as the copy of record. Cleared by the upload that lands or a download that replaces the
+    // copy. Null = none known; the mtime/size baseline test still catches an edit of a hydrated row.
     val editBase: String? = null,
-    // The provider's write token of the version the row records ([org.krost.unidrive.CloudItem.version]; OneDrive:
-    // the Graph eTag), kept apart from [remoteHash], which stays the content hash for change detection. Written by
-    // a delivery and by an upload that lands. Null = the provider has none (its remoteHash is the token: Internxt),
-    // or none is known yet (every row from before the column, until its item is delivered or uploaded again).
+    // The provider's write token of the recorded version ([org.krost.unidrive.CloudItem.version]; OneDrive: the Graph
+    // eTag), apart from [remoteHash], the content hash. Written by a delivery and a landed upload. Null = the provider
+    // has none (then remoteHash is the token: Internxt) or none is known yet.
     val remoteVersion: String? = null,
-    // gkrost/unidrive-cli#164: the provider's name for the bytes of the version the row records
-    // ([org.krost.unidrive.CloudItem.contentId]; Internxt: the stored object and the size), for a provider whose [remoteHash] is no
-    // content hash. Written with [remoteHash] wherever the row takes an item's version. Null = the provider names none, or none is
-    // known yet (every row from before the column, until its item is delivered, read or uploaded again).
+    // The provider's name for the bytes of the recorded version ([org.krost.unidrive.CloudItem.contentId]; Internxt: the
+    // stored object and size), where [remoteHash] is no content hash. Written with [remoteHash]. Null = none named or
+    // not yet known.
     val remoteContentId: String? = null,
-    // gkrost/unidrive-cli#414: the stored object of the version the row records ([org.krost.unidrive.CloudItem.storedObject];
-    // Internxt: the bridge fileId, bucket, encryptVersion and the two timestamps), so a download of the row seeds the
-    // provider's in-memory hint from it after a daemon restart instead of paying the metadata call again. Written wherever
-    // the row takes an item's version. Null = none known (every row from before the columns, until its item is delivered
-    // or uploaded again). Read through [downloadHint], which an alive row only answers.
+    // The stored object of the recorded version ([org.krost.unidrive.CloudItem.storedObject]), so a download after a
+    // daemon restart seeds the provider's hint instead of repeating the metadata call. Written wherever the row takes an
+    // item's version. Read it through [downloadHint].
     val storedObject: StoredObject? = null,
-    // gkrost/unidrive-cli#849: who last changed the row — `remote` (a delivery: a delta item or an enumeration) or
-    // `local` (an upload the engine itself sent) — and with [changedAtMs] (epoch ms) when the engine saw that change.
-    // Written only by the writer that IS the change; every other writer carries both along through its copy(), so a
-    // row's stamp is the last real change's, not the last housekeeping write's. Null = unknown, which is every row
-    // from before the columns and every row whose change predates them: `hydration.list` sends neither field then,
-    // never a wrong one.
+    // Who last changed the row, `remote` (a delivery) or `local` (an upload the engine sent), and when the engine saw it
+    // ([changedAtMs], epoch ms). Only the writer that IS the change sets it; the others carry it through copy(). Null =
+    // unknown, and `hydration.list` then sends neither field.
     val changedBy: String? = null,
     val changedAtMs: Long? = null,
-    // gkrost/unidrive-cli#1018 item 16: the SHA-256 of the plaintext this machine sent in an upload, with the key of the remote
-    // version that upload produced. Kept apart from [localHash], which a download overwrites and a row without local bytes
-    // drops: this one only an upload that sent bytes writes ([org.krost.unidrive.engine.Transfers.withSentHash]), it stays
-    // while the row is not hydrated, and a download of that version is refused when its plaintext differs. Null = no upload of
-    // this machine is known for the row (every row from before the column).
+    // The SHA-256 of the plaintext this machine uploaded, with the key of the remote version that upload produced. Unlike
+    // [localHash] a download does not overwrite it and it stays while the row is not hydrated: only an upload that sent
+    // bytes writes it ([org.krost.unidrive.engine.Transfers.withSentHash]), and a download of that version whose
+    // plaintext differs is refused.
     val uploadDigest: UploadDigest? = null,
 ) {
     /** The key of the remote version this row records ([UploadDigest.keyOf]). A computed property, like [writeToken]. */
@@ -113,25 +82,21 @@ data class SyncEntry(
         copy(uploadDigest = before?.uploadDigest?.takeIf { it.versionKey == remoteVersionKey })
 
     /**
-     * The stored object a download of this row may be seeded with ([org.krost.unidrive.CloudProvider.seedStoredObject]):
-     * [storedObject], but only while the row is alive. A trashed or deleted row leaves a fence — its columns stay, but
-     * nothing seeds a download from them, and the download's metadata call decides as before. A computed property, like
-     * [isPendingUpload].
+     * [storedObject] for seeding a download ([org.krost.unidrive.CloudProvider.seedStoredObject]), only while the row is
+     * alive: a tombstone keeps its columns but seeds nothing.
      */
     val downloadHint: StoredObject?
         get() = storedObject?.takeIf { status == EntryStatus.EXISTS && !isFolder }
 
-    /** The row as the engine's own change, seen now (gkrost/unidrive-cli#849): [changedBy] `local`. */
+    /** The row as the engine's own change, seen now: [changedBy] `local`. */
     fun stampedLocal(): SyncEntry = copy(changedBy = "local", changedAtMs = Instant.now().toEpochMilli())
 
-    /** The row as a change the cloud told the engine of, seen now (gkrost/unidrive-cli#849): [changedBy] `remote`. */
+    /** The row as a change the cloud reported, seen now: [changedBy] `remote`. */
     fun stampedRemote(): SyncEntry = copy(changedBy = "remote", changedAtMs = Instant.now().toEpochMilli())
 
     /**
-     * This row as a download wrote it: stamped `remote` (gkrost/unidrive-cli#849) when it records another version than
-     * [before] did — another item, size, hash or token, the cloud having moved on since the row was listed — and as it
-     * is otherwise: a download of the version the row already recorded changes nothing, and a hash or token the row
-     * did not know yet (null before) is learned, not changed.
+     * This row as a download wrote it: stamped `remote` when it records another version (item, size, hash or token) than
+     * [before], else unchanged. A hash or token the row did not know before is learned, not changed.
      */
     fun stampedRemoteIfVersionMovedFrom(before: SyncEntry): SyncEntry = if (recordsOtherVersionThan(before)) stampedRemote() else this
 
@@ -185,20 +150,11 @@ data class SyncEntry(
             else -> base
         }
 
-    // UD-901 / archive#136: the pending-upload predicate, assembled in ONE place. A pending
-    // upload is a file whose only copy is the local bytes and which has never
-    // reached the cloud. Consumers used to re-assemble the predicate from halves
-    // (`remoteId == null` here, `isHydrated` there), and rows in the gap — a sparse
-    // partial-download row (remoteId == null, isHydrated == false) has no real bytes
-    // to upload — were counted or re-uploaded by whichever half the consumer checked.
-    // Where the local bytes are follows from the profile's mode (archive#560): a mirror
-    // profile's pending rows are LocalScanner's (bytes in the sync root, uploaded by
-    // the next sync), a mount profile's are the mount's (bytes in the hydration cache,
-    // replayed by the daemon). A legacy profile converted to a mount can still hold
-    // scanner rows whose bytes were quarantined; the replay skips a row without a cache
-    // copy (HydrationImpl.replayable).
-    // Deliberately a computed property: derived from two stored columns, so it takes
-    // no part in equals/copy.
+    // The pending-upload predicate, in ONE place: a file whose only copy is the local bytes and which never reached the
+    // cloud. Testing one half is wrong (a sparse partial-download row has no remote id and no bytes to upload). A mirror
+    // profile's pending rows have their bytes in the sync root, a mount's in the hydration cache; a converted legacy
+    // profile can hold scanner rows whose bytes were quarantined, which the replay skips (HydrationImpl.replayable).
+    // Computed, so it takes no part in equals/copy.
     val isPendingUpload: Boolean
         get() = remoteId == null && isHydrated
 }

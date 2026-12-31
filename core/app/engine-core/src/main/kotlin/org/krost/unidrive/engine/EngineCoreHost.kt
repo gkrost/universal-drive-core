@@ -21,36 +21,27 @@ import org.slf4j.LoggerFactory
 import java.nio.file.Path
 
 /**
- * The shared core of one profile, as the daemon's mount front-end runs on it (#265 E2): the remote-operation
- * [guard], the [gather], the [enumeration], the hydration-cache layout and the mount's ignore rules — what
- * [SyncEngine][org.krost.unidrive.sync.SyncEngine] used to build itself. Implements [MountHost] and
- * [EnumerationEntryPoint], so the daemon hangs the mount and the verbs' refresh off it without the mirror
- * engine. [SyncEngine][org.krost.unidrive.sync.SyncEngine] builds one of these and delegates its shared
- * members to it; its `init`'s two mirror-only lines (the placeholder guard, the kept-aside hook) stay there.
+ * The shared core of one profile: the remote-operation [guard], the [gather], the [enumeration], the hydration-cache
+ * layout and the mount's ignore rules. Implements [MountHost] and [EnumerationEntryPoint], so the daemon hangs the mount
+ * and the verbs' refresh off it without the mirror engine; [SyncEngine][org.krost.unidrive.sync.SyncEngine] builds one
+ * and delegates its shared members to it.
  *
- * What this host takes injected: the namespaces ([trashNamespace], [backupsNamespace], [viewNamespaces]),
- * the [enumerationTracker], the view invalidation sink and the upload-in-flight predicate — the caller that
- * wraps the provider in a read-only decorator hands the same instances in here, so the two ask one namespace.
- * Its `init` refreshes the trash and backups namespaces from state.db, so the profile's trash and backups
- * roots are known from the rows an earlier pass wrote, with no pass run.
+ * A caller that wraps the provider in a read-only decorator passes the same namespace instances in here, so both ask one
+ * namespace. `init` refreshes the trash and backups namespaces from state.db, so their roots are known with no pass run.
  *
- * The exclude patterns' glob matcher and the accept-or-drop rule for a configured pattern stay in the mirror
- * module (the matcher's compiled-pattern cache is shared with the planner); they are injected. The mirror's
- * own ignore rules are injected as [guardIgnore], so a mirror profile's guard asks them and delegates the
- * built-in defaults to them, exactly as the engine did. The [gather]'s two questions to the local root
- * (`localTopAliases`, `localFolderExists`) answer "no aliases, no local folders" by default; the mirror engine and a
- * mount daemon (`mountCoreHost`, #265 E4) both pass the real answers.
+ * The exclude patterns' glob matcher and accept-or-drop rule are injected from the mirror module (the matcher's cache is
+ * shared with the planner), as are the mirror's ignore rules ([guardIgnore]). The gather's two local-root questions
+ * (`localTopAliases`, `localFolderExists`) answer "none" by default.
  */
 @Suppress("LongParameterList") // the host is the profile's whole shared-core config, one seam per parameter
 class EngineCoreHost(
     val provider: CloudProvider,
     val db: StateDatabase,
-    // The per-run --sync-path entries (the rescan's pending-row filter) and the profile's standing scope
-    // (config sync_path). The same two lists the guard takes.
+    // The per-run --sync-path entries (the rescan's pending-row filter) and the standing scope (config sync_path), as the
+    // guard takes them.
     private val syncPaths: List<String> = emptyList(),
     private val standingScope: List<String> = emptyList(),
-    // The profile's configured exclude_patterns, before the defaults are unioned in and the caller's
-    // accept-or-drop rule is applied ([acceptExcludePatterns]). Empty default for a bare host.
+    // The configured exclude_patterns, before the defaults are unioned in and [acceptExcludePatterns] applied.
     private val excludePatterns: List<String> = emptyList(),
     // Verify a hydration download against the remote hash.
     private val verifyIntegrity: Boolean = false,
@@ -62,14 +53,12 @@ class EngineCoreHost(
     private val maxConcurrentLargeDownloadsOverride: Int? = null,
     // The remote enumeration's bulk-disappearance corroboration guard (profile key `bulk_reap_guard`).
     private val bulkReapGuard: Boolean = true,
-    // UD-223: on a first sync, adopt the remote's current cursor without listing (the gather's and so the
-    // enumeration's first pass too).
+    // On a first sync, adopt the remote's current cursor without listing.
     private val fastBootstrap: Boolean = false,
-    // archive#660: the ignore rules of the mount's uploads, read from the hydration cache. Null = off.
+    // The ignore rules of the mount's uploads, read from the hydration cache. Null = off.
     private val mountIgnore: IgnoreSettings? = null,
-    // The caller's ignore rules where the host builds none of its own: the mirror engine's rules over its
-    // sync root (#265 review: on a mirror profile the guard asks them and the built-in defaults are theirs,
-    // exactly as main built the guard). Null for a bare mount host.
+    // The caller's ignore rules where the host builds none of its own: the mirror engine's over its sync root, which then
+    // also own the built-in defaults. Null for a bare mount host.
     private val guardIgnore: UploadIgnoreCheck? = null,
     // Root directory of the hydration cache; null = resolve via XDG_CACHE_HOME (or ~/.cache).
     private val cacheRoot: Path? = null,
@@ -78,8 +67,7 @@ class EngineCoreHost(
     // The profile's local root, where a profile converted from a mirror keeps the bytes of rows its scanner
     // wrote; the mirror engine passes its sync root, a mount daemon the profile's root or null.
     private val localRoot: Path? = null,
-    // archive#309: whether the profile's local file system folds case; the caller that has a sync root asks
-    // it (NameKey.localFoldsCase), a bare host runs the platform's answer.
+    // Whether the local file system folds case (NameKey.localFoldsCase with a sync root, else the platform's answer).
     private val localFoldsCase: Boolean = NameKey.platformFoldsCase,
     // The namespaces the caller holds (same instances as the read-only provider decorator's).
     val trashNamespace: TrashNamespace = TrashNamespace(),
@@ -90,54 +78,49 @@ class EngineCoreHost(
     // Called once after the gather mutates state.db (full=false) and once after a scope transition (full=true);
     // the mount front-end's rescan reports through the same sink (RemoteGather.invalidateView).
     private val viewInvalidationSink: (changedPaths: Set<String>, full: Boolean, moved: List<RemoteGather.RemoteMerge.Move>) -> Unit = { _, _, _ -> },
-    // archive#301: whether a background hydration upload of the path is queued or in flight. Late-bound in
-    // the CLI; the same lambda guards the enumeration's reap and the wiring hands it on.
+    // Whether a hydration upload of the path is queued or in flight; guards the enumeration's reap and the wiring.
     private val uploadInFlight: (path: String) -> Boolean = { false },
-    // UD-113: the audit log of mutations as an [AuditSink], or null when none is configured.
+    // The audit log of mutations, or null when none is configured.
     private val auditLog: AuditSink? = null,
-    // The gather's and the wiring's progress hooks (the mirror engine forwards to its reporter; a bare
-    // host drops what nobody listens to).
+    // The progress hooks of the gather and the wiring; a bare host drops them.
     private val onTransferProgress: (path: String, transferred: Long, total: Long) -> Unit = { _, _, _ -> },
     private val onScanProgress: (count: Int) -> Unit = {},
     private val onWarning: (message: String) -> Unit = {},
     private val onSkippedOp: (label: String, path: String, reason: String, dryRun: Boolean) -> Unit = { _, _, _, _ -> },
-    // archive#115: canonical top-level remote name -> the locale-aliased local folder; the mirror supplies
-    // it from its sync root and XDG user dirs. No aliases means identity paths.
+    // Canonical top-level remote name -> the locale-aliased local folder. No aliases means identity paths.
     private val localTopAliases: (remoteChanges: Map<String, CloudItem>) -> Map<String, String> = { emptyMap() },
-    // #22: whether the local sync root holds a folder at a remote path; the mirror supplies it. None means
-    // no scope root is created.
+    // Whether the local sync root holds a folder at a remote path. None means no scope root is created.
     private val localFolderExists: (remotePath: String) -> Boolean = { false },
-    // The glob matcher of the exclude patterns (it stays in the mirror module, whose planner shares the
-    // matcher's cache) and the accept-or-drop rule for a configured pattern ([ExcludePatterns.accepted] on
-    // the mirror engine, with its warnings); the guard asks the matcher per row.
+    // The glob matcher of the exclude patterns and the accept-or-drop rule for a configured pattern
+    // ([ExcludePatterns.accepted], with its warnings); the guard asks the matcher per row.
     private val matchesGlob: (path: String, pattern: String) -> Boolean,
     private val acceptExcludePatterns: (patterns: List<String>) -> List<String>,
-    // The host's logger; the mirror engine passes its own so the moved log lines keep their logger name.
+    // The host's logger; the mirror engine passes its own so log lines keep their logger name.
     val log: Logger = LoggerFactory.getLogger(EngineCoreHost::class.java),
 ) : MountHost,
     EnumerationEntryPoint {
     init {
-        // The trash and backups namespaces exist as rows in state.db from an earlier pass: their roots are known from the start.
+        // Their roots are known from the rows of an earlier pass.
         trashNamespace.refresh(db)
         backupsNamespace.refresh(db)
     }
 
     /**
-     * archive#660: the ignore rules of the mount's uploads, or null when [mountIgnore] is off. The rule files are read
-     * from the hydration cache. One the cloud holds (a file row with a remote id) that the cache does not is downloaded
-     * on purpose, capped at [IgnoreSettings.maxRuleFileBytes], into the ignore-rule-files root. A larger one, one
-     * whose size is not positive, or one whose download fails or is not the cloud's copy, holds its folder back.
+     * The ignore rules of the mount's uploads, or null when [mountIgnore] is off. Rule files are read from the hydration
+     * cache; one the cloud holds that the cache does not is downloaded into the ignore-rule-files root, capped at
+     * [IgnoreSettings.maxRuleFileBytes]. A larger one, one without a positive size, or one whose download fails or is
+     * not the cloud's copy holds its folder back.
      */
     val uploadIgnore: UploadIgnore? =
         mountIgnore?.let { settings ->
-            // gkrost/unidrive-cli#1167: the rule files' rows are read once per scan, not once per folder and name at each probe.
+            // The rule files' rows are read once per scan, not at each probe.
             val ruleRows = RuleFileRows.of(db)
             UploadIgnore(
                 CacheIgnoreSource(
                     HydrationCacheLayout.hydrationCacheRoot(cacheRoot ?: HydrationCacheLayout.defaultHydrationCacheRoot(), cacheKey),
                     rows = ruleRows,
                     inCloud = ruleRows::inCloud,
-                    // gkrost/unidrive-cli#775: a never-uploaded row that says its bytes are here; its rule file is kept outside the cache.
+                    // A never-uploaded row that says its bytes are here: its rule file is kept outside the cache.
                     lost = ruleRows::lost,
                     kept = LocalRuleFiles.under(ignoreRuleFilesRoot(), db, settings.maxRuleFileBytes),
                     fetched =
@@ -145,7 +128,7 @@ class EngineCoreHost(
                             dir = ignoreRuleFilesRoot(),
                             lookup = ::cloudRuleFile,
                             download = { id, remotePath, destination -> provider.downloadById(id, remotePath, destination) },
-                            // gkrost/unidrive-cli#778: no download while paused, and each takes a permit (the guard is built below).
+                            // No download while paused, and each takes a permit (the guard is built below).
                             transfers = { guard.ruleFileTransfers },
                             maxBytes = settings.maxRuleFileBytes,
                             // The row's hash uses the provider's algorithm. A provider with none, or a hash this
@@ -157,7 +140,7 @@ class EngineCoreHost(
             )
         }
 
-    // archive#660: the cloud's copy of the rule file [path], from its row; null when the cloud holds no such file.
+    // The cloud's copy of the rule file [path], from its row; null when the cloud holds no such file.
     private fun cloudRuleFile(path: String): CloudRuleFile? {
         val row = db.getEntry(path) ?: return null
         val id = row.remoteId ?: return null
@@ -171,8 +154,8 @@ class EngineCoreHost(
         )
     }
 
-    // Same resolution as the mount's remotePathOf: the row's remote path, else the nearest ancestor whose remote
-    // path differs from its path plus the local remainder, else the path itself.
+    // As the mount's remotePathOf: the row's remote path, else the nearest ancestor whose remote path differs plus the
+    // local remainder, else the path.
     private fun remotePathOf(
         path: String,
         row: org.krost.unidrive.sync.model.SyncEntry,
@@ -186,33 +169,31 @@ class EngineCoreHost(
     private fun ignoreRuleFilesRoot(): Path =
         HydrationCacheLayout.ignoreRuleFilesRoot(cacheRoot ?: HydrationCacheLayout.defaultHydrationCacheRoot(), cacheKey)
 
-    // #218: the effective exclude patterns — the built-in defaults union the configured ones, accepted or
-    // dropped by the caller's rule ([ExcludePatterns.accepted] on the mirror engine: one implementation,
-    // one warn stream).
+    // The effective exclude patterns: the built-in defaults plus the configured ones, accepted or dropped by the caller's
+    // rule (one implementation, one warn stream).
     private val effectiveExcludePatterns: List<String> =
         acceptExcludePatterns((org.krost.unidrive.sync.DefaultExcludePatterns.PATTERNS + excludePatterns).distinct())
 
-    // The rules the guard asks: the host's own (the mount's, over the hydration cache), else the caller's
-    // (the mirror's, over its sync root). The guard's exclude branch delegates the built-in defaults to
-    // them, exactly as main combined both into one uploadIgnore.
+    // The rules the guard asks: the host's own (the mount's), else the caller's (the mirror's). Its exclude branch leaves
+    // the built-in defaults to them.
     private val effectiveIgnore: UploadIgnoreCheck? = uploadIgnore ?: guardIgnore
 
-    // The provider's audited limits, looked up by TYPE ([providerId]); null for a host that names none (a test, or a
-    // caller that leaves providerId blank), which then runs at the conservative 4.
+    // The provider's audited limits, looked up by TYPE ([providerId]); null for a host that names none, which then runs
+    // at the conservative 4.
     private val providerMetadata = org.krost.unidrive.ProviderRegistry.getMetadata(providerId)
 
     private val effectiveTransferBudget: Int = effectiveTransferBudget(maxConcurrentTransfersOverride, providerMetadata)
 
     /**
-     * archive#560 U2: scope, excludes and the transfer budget live here, shared by the sync pass and the mount
-     * front-end (one daemon-wide semaphore, whatever path the transfers come from).
+     * Scope, excludes and the transfer budget, shared by the sync pass and the mount front-end: one daemon-wide
+     * semaphore.
      */
     val guard: RemoteOperationGuard =
         RemoteOperationGuard(
             standingScope = standingScope,
             syncPaths = syncPaths,
-            // archive#660: with the ignore rules on, the built-in defaults are theirs (overridable, `!.git`); the
-            // profile's own exclude_patterns stay plain patterns, exactly as before.
+            // With the ignore rules on, the built-in defaults are theirs (overridable, `!.git`); the profile's own
+            // exclude_patterns stay plain patterns.
             excludePatterns =
                 if (effectiveIgnore == null) {
                     effectiveExcludePatterns
@@ -220,11 +201,10 @@ class EngineCoreHost(
                     effectiveExcludePatterns.filterNot { it in org.krost.unidrive.sync.DefaultExcludePatterns.PATTERNS }
                 },
             maxConcurrentTransfers = effectiveTransferBudget,
-            // gkrost/unidrive-cli#392: the small-file width of the hydration downloads' budget (the guard's downloadBudget).
+            // The small-file width of the hydration downloads' budget (the guard's downloadBudget).
             maxConcurrentSmallDownloads = providerMetadata?.maxConcurrentSmallDownloads ?: 4,
-            // gkrost/unidrive-cli#392: the large-file width of the same budget; uploads keep maxConcurrentTransfers.
-            // #1323 row 2: the profile's large-file width narrowed to the provider's audited cap (a profile
-            // may lower it, never widen it past the audit), else the audited cap.
+            // The large-file width of that budget (uploads keep maxConcurrentTransfers): a profile may narrow the
+            // provider's audited cap, never widen it.
             maxConcurrentLargeDownloads =
                 minOf(
                     maxConcurrentLargeDownloadsOverride?.coerceAtLeast(1) ?: Int.MAX_VALUE,
@@ -238,14 +218,13 @@ class EngineCoreHost(
             views = viewNamespaces,
         )
 
-    // archive#309: the profile's case policy: names that differ only in case are one name where the provider or the
-    // local file system folds case. The gather folds its keys by it; the mirror engine reads it for its planner.
+    // Names that differ only in case are one name where the provider or the local file system folds case. The gather
+    // folds its keys by it; the mirror engine reads it for its planner.
     val caseFolds: Boolean = NameKey.foldsCase(provider.caseSensitivity, localFoldsCase)
 
     /**
-     * archive#560 U2b: the remote gather — delta paging, the scan staging and the cursor, the collision rule,
-     * the absence sweep, the tracked-scope transition and the commit into sync_entries. The mount's enumeration
-     * runs on the same gather; the mirror engine passes its progress hooks and its two local callbacks.
+     * The remote gather (delta paging, scan staging, cursor, collision rule, absence sweep, scope transition, commit
+     * into sync_entries), which the mount's enumeration and the mirror engine share.
      */
     val gather: RemoteGather =
         RemoteGather(
@@ -315,9 +294,8 @@ class EngineCoreHost(
         )
 
     /**
-     * archive#560 U3: what the mount front-end (`MountEngine`, :app:hydration) runs on: this host's guard, gather
-     * and enumeration (shared, not copied), its cache layout, its audit log, progress hooks, logger and the
-     * late-bound [uploadInFlight]. Built once per host; `frontEnd` keeps the one mount front-end.
+     * What the mount front-end (`MountEngine`, :app:hydration) runs on: this host's guard, gather and enumeration
+     * (shared, not copied), cache layout, audit log, progress hooks, logger and [uploadInFlight]. Built once per host.
      */
     override val mountWiring: MountWiring by lazy {
         MountWiring(

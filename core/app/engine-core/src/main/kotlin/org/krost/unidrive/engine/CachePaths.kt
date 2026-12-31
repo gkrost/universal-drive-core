@@ -12,9 +12,9 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The containment rules of a profile's hydration cache folder (`<cacheRoot>/unidrive/hydration/<cacheKey>`): every
- * cache file the engine resolves for a logical path lies inside it. One place for the host that lays the cache out
- * (`SyncEngine.resolveCachePath`) and the passes over rows (the enumeration's reap, the cache budget).
+ * The containment rules of a profile's hydration cache folder (`<cacheRoot>/unidrive/hydration/<cacheKey>`): every cache
+ * file the engine resolves for a logical path lies inside it. One place for the host that lays the cache out and the
+ * passes over rows.
  */
 object CachePaths {
     // Paths already warned about by [forRow]: a pass that runs every poll interval logs each one once.
@@ -23,11 +23,10 @@ object CachePaths {
     private const val LOG_MAX_CHARS = 200
 
     /**
-     * The cache file of [logicalPath] below [cacheDir], normalised. Throws [SecurityException] when the result is
-     * not [cacheDir] itself or inside it: a `..` segment that climbs out, or (on Windows) a segment the platform
-     * reads as a drive, a share or a parent folder, or a link whose target lies outside the cache. A path with a link
-     * on its way is resolved through real paths; without one the spelling decides ([plainlyInside]). A segment the
-     * platform cannot name at all throws [InvalidPathException].
+     * The cache file of [logicalPath] below [cacheDir], normalised. Throws [SecurityException] when the result is not
+     * [cacheDir] or inside it: a `..` segment that climbs out, (on Windows) a segment read as a drive, share or parent
+     * folder, or a link whose target lies outside. A path with a link on its way is resolved through real paths; without
+     * one the spelling decides ([plainlyInside]). A segment the platform cannot name throws [InvalidPathException].
      */
     fun resolveInside(
         cacheDir: Path,
@@ -39,10 +38,10 @@ object CachePaths {
     }
 
     /**
-     * Whether [candidate] (a cache path a client hands back) names a file strictly inside [cacheDir]. A spelling
-     * that does not lead into the folder on normalised absolute paths does not count, however the tree resolves —
-     * the same first check [resolveInside] makes. A link that leads out of the folder does not count, another spelling
-     * of a file inside does (letter case on Windows, a redundant `.`). When [cacheDir] does not exist yet, the spelling decides.
+     * Whether [candidate] (a cache path a client hands back) names a file strictly inside [cacheDir]. A spelling that
+     * does not lead into the folder on normalised absolute paths does not count, however the tree resolves (the first
+     * check of [resolveInside]). Neither does a link that leads out; another spelling of a file inside does (letter case
+     * on Windows, a redundant `.`). When [cacheDir] does not exist yet, the spelling decides.
      */
     fun isInside(
         cacheDir: Path,
@@ -75,29 +74,21 @@ object CachePaths {
     }
 
     /**
-     * The containment answers of one pass over the cache folder: the rules and the results of [isInside] and
-     * [resolveInside], asked per row and remembered, instead of re-walked per candidate path.
+     * The containment answers of one pass over the cache folder ([isInside], [resolveInside]), remembered. Asked from
+     * scratch, each row repeats the walk up to its deepest existing prefix (on Windows an internal exception per absent
+     * component) and the probes of every ancestor the rows share, which took minutes on a large drive. Here the folder's
+     * real path is taken once, and every probed path is kept, present (with its real path) or absent.
      *
-     * [isInside] answers every question from scratch: it walks a candidate up to its deepest existing prefix, and
-     * on Windows every absent component it steps over is an internally thrown exception (a pair with the JDK's
-     * translation of it). A pass over rows repeats that walk for every row, and repeats the probes of every
-     * ancestor the rows share — the replay (archive#729) walked 137,534 rows that way for 341,451 recorded exceptions and
-     * 13–17 minutes per start. This object remembers instead: the folder's real path is taken once, and every path
-     * the pass probes is kept, present (through the real path it resolved to) or absent, so a second row below an
-     * ancestor already probed costs a lookup. Absent answers are kept for the same reason: the row whose cache
-     * copy is gone is the common case the walk used to pay for.
-     *
-     * The answers are those of the moment the pass probed a path, and of the folder's state at that moment. A pass
-     * must not outlive the tree it examines (the replay walks the cache once, before the daemon serves writes), so
-     * a path created or relinked while the pass runs is still answered as the pass found it.
+     * The answers are those of the moment a path was probed, so a pass must not outlive the tree it examines: a path
+     * created or relinked while it runs is still answered as first found.
      */
     class Pass(
         cacheDir: Path,
     ) {
         private val root: Path = cacheDir.toAbsolutePath().normalize()
 
-        // The folder's own state, resolved the first time a caller's containment is actually evaluated: its real
-        // path, or (when the folder is absent) the answer that the spelling decides.
+        // The folder's own state, resolved at the first containment question: its real path, or that it is absent and
+        // the spelling decides.
         private var folderProbed = false
         private var realFolder: Path? = null
         private var folderMissing = false
@@ -110,10 +101,7 @@ object CachePaths {
         internal var realPathCalls = 0
             private set
 
-        /**
-         * The cache file of [logicalPath] below the folder, normalised; the rules and the [SecurityException] of
-         * [CachePaths.resolveInside], answered through this pass.
-         */
+        /** [CachePaths.resolveInside] through this pass: the cache file of [logicalPath], with its rules and exception. */
         fun resolveInside(logicalPath: String): Path {
             val resolved = root.resolve(logicalPath.trimStart('/')).normalize()
             val inside =
@@ -137,13 +125,12 @@ object CachePaths {
                     return false
                 }
             val normalised = path.normalize()
-            // Before any filesystem access, as [CachePaths.resolveInside] does: a spelling that does not lead into
-            // the folder does not count, however the tree resolves, so a miss costs a comparison.
+            // Before any filesystem access, as [CachePaths.resolveInside]: a spelling that does not lead into the folder
+            // does not count, however the tree resolves.
             if (normalised == root || !normalised.startsWith(root)) return false
             val realFolder = folderReal() ?: return folderMissing // absent folder: the spelling decides
-            // The deepest part of [path] that exists (the file itself when it does), through its real path, and the
-            // names below it as given. Probing is what this pass spares its callers: a path it has already looked
-            // at is answered from [present] or [absent], without touching the filesystem again.
+            // The deepest existing part of [path] through its real path, and the names below it as given; probes are
+            // remembered in [present] and [absent].
             val below = ArrayList<Path>()
             var real: Path
             var current: Path = path
@@ -164,16 +151,13 @@ object CachePaths {
         }
 
         /**
-         * The size of the regular file the cache holds for [logicalPath], with the containment of [resolveInside] and
-         * the size of `Files.size(resolveInside(path))`, at the price of one real-path walk per FOLDER the pass sees
-         * instead of one per file (gkrost/unidrive-cli#585: the real-path walk of a file, ~8 ms on a Windows box, was
-         * 80 % of a list of 2500 pending rows; the stat itself is ~0.25 ms). The folder above the file is resolved
-         * and checked once and remembered; the file itself is read as the entry it is, links not followed.
+         * The size of the regular file the cache holds for [logicalPath]: `Files.size(resolveInside(path))` with one
+         * real-path walk per FOLDER the pass sees instead of one per file (the walk of a file costs ~8 ms on Windows).
+         * The folder above is resolved and checked once; the file itself is read as the entry it is, links not followed.
          *
-         * The names that are not that plain case take the full walk, whose answers and exceptions they keep: a name
-         * with a `:` (a stream on Windows), a folder above that is absent or cannot be resolved, and an entry that is
-         * a link or anything but a regular file. Throws what [resolveInside] and `Files.size` throw; the caller that
-         * reads a size best effort (a stat failure falls back to the row's size) catches them all.
+         * The cases that are not that plain take the full walk and keep its answers and exceptions: a name with a `:` (a
+         * stream on Windows), an absent or unresolvable folder above, and an entry that is a link or no regular file.
+         * Throws what [resolveInside] and `Files.size` throw.
          */
         fun sizeOf(logicalPath: String): Long {
             val absolute = absoluteInside(logicalPath)
@@ -190,12 +174,10 @@ object CachePaths {
         }
 
         /**
-         * Whether the cache holds a file for [logicalPath]: `Files.exists(resolveInside(path))`, with the containment
-         * and the [SecurityException] of [resolveInside], at the price of one attribute read per file. The folder
-         * above is resolved and checked once per pass ([sizeOf] does the same), and the entry itself is read as the
-         * entry it is, links not followed, with no exception for the absent case (`readAttributesIfExists` answers
-         * null). The odd cases (a name with a `:`, a folder above that is absent or unresolvable, an entry that is a
-         * link or neither file nor folder) take the full walk, whose answers they keep.
+         * Whether the cache holds a file for [logicalPath]: `Files.exists(resolveInside(path))`, with its containment and
+         * [SecurityException], at one attribute read per file (the folder above is resolved and checked once, as in
+         * [sizeOf]; links not followed; no exception for the absent case). The odd cases (a `:` in the name, an absent or
+         * unresolvable folder above, a link or an entry that is neither file nor folder) take the full walk.
          */
         fun exists(logicalPath: String): Boolean {
             val absolute = absoluteInside(logicalPath)
@@ -228,7 +210,8 @@ object CachePaths {
             return absolute
         }
 
-        // An absent folder holds no file ([resolveInside] lets the spelling decide, and `Files.size` then finds nothing); an unreadable one cannot be checked.
+        // An absent folder holds no file (the spelling decides, and `Files.size` then finds nothing); an unreadable one
+        // cannot be checked.
         private fun folderUnavailable(logicalPath: String): Exception =
             if (folderMissing) NoSuchFileException(root.toString()) else refused(logicalPath)
 
@@ -239,9 +222,8 @@ object CachePaths {
         private enum class Probe { EXISTS, ABSENT, UNRESOLVED }
 
         /**
-         * What the pass finds at [path], remembered so a second caller does not touch the filesystem again:
-         * [Probe.EXISTS] (the real path is in [present]), [Probe.ABSENT], or [Probe.UNRESOLVED] for a path that is
-         * there but cannot be resolved — what the walk gives up on, as [CachePaths.isInside] does.
+         * What the pass finds at [path], remembered: [Probe.EXISTS] (the real path is in [present]), [Probe.ABSENT], or
+         * [Probe.UNRESOLVED] for a path that is there but cannot be resolved, where the walk gives up.
          */
         private fun probe(path: Path): Probe {
             present[path]?.let { return Probe.EXISTS }
@@ -288,9 +270,9 @@ object CachePaths {
     }
 
     /**
-     * For passes over rows: the cache file of [path] through [resolve], or null when the path does not resolve
-     * inside the cache ([SecurityException]) or names nothing the platform can hold ([InvalidPathException]). Such
-     * a row has no cache copy to read, keep or evict; the pass skips its cache side. Logged at WARN once per path.
+     * For passes over rows: the cache file of [path] through [resolve], or null when the path does not resolve inside the
+     * cache ([SecurityException]) or names nothing the platform can hold ([InvalidPathException]). The pass then skips
+     * the row's cache side. Logged at WARN once per path.
      */
     fun forRow(
         path: String,
