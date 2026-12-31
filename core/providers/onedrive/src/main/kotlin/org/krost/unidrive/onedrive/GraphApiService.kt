@@ -62,25 +62,23 @@ class GraphApiService(
     private val downloadUrls: DownloadUrlCache = DownloadUrlCache(System::currentTimeMillis),
     // Tests hand in the clock behind delta_last_seen; production uses the wall clock.
     deltaSeenNow: () -> java.time.Instant = java.time.Instant::now,
-    // #1415 R2: tests hand in the slow-stream re-dial on their own clock and history; production builds it from the profile.
+    // Tests hand in the slow-stream re-dial on their own clock and history.
     slowStreams: org.krost.unidrive.http.SlowStreams? = null,
-    // [rejectedToken] names the token the refused request carried on a forced refresh (#215), so the
-    // token manager can take a stored token that already differs from it as fresh instead of rotating again.
+    // [rejectedToken] is the token the refused request carried on a forced refresh: a stored token that already differs is
+    // taken as fresh instead of rotating again.
     private val tokenProvider: suspend (forceRefresh: Boolean, rejectedToken: String?) -> String,
 ) : AutoCloseable {
     internal val driveBase: String get() = "$baseUrl${config.drivePath}"
 
-    // gkrost/unidrive-cli#417: the download URLs the listings carried, so a download need not ask Graph for them again.
-
     private val log = LoggerFactory.getLogger(GraphApiService::class.java)
 
-    // The seam the daemon attaches its request-attempt recorder to; no sink, no metrics (see attachRequestMetrics).
+    // The seam the daemon attaches its request-attempt recorder to; no sink, no metrics.
     private val requestMetrics = RequestMetricsTap()
 
-    // The attempts open now, for daemon.status's `requests` object (gkrost/unidrive-cli#1214); the client counts into it.
+    // The attempts open now, for daemon.status's `requests` object; the client counts into it.
     private val requestInFlight = org.krost.unidrive.http.RequestInFlight()
 
-    // archive#644: the token path's leaf is the profile name, so the request log lines carry the account.
+    // The token path's leaf is the profile name, so the request log lines carry the account.
     private val httpClient =
         httpClient ?: graphHttpClient(requestMetrics, config.userAgent, engine, profile = config.tokenPath.fileName.toString(), inFlight = requestInFlight)
 
@@ -89,10 +87,9 @@ class GraphApiService(
     }
 
     /**
-     * The service's own account of its requests, for daemon.status's `requests` object (gkrost/unidrive-cli#1214): calls in
-     * flight per endpoint class with the oldest's age, and the free and reserved slots of the throttle budget (graph).
-     * Reads state only. The budget paces its calls without a permit (see [HttpRetryBudget.withPermit]), so the free slots
-     * move only when a throttle storm has halved the bound.
+     * For daemon.status's `requests` object: calls in flight per endpoint class and the throttle budget's free and reserved
+     * slots. The budget paces its calls without a permit ([HttpRetryBudget.withPermit]), so the free slots move only when a
+     * throttle storm has halved the bound.
      */
     fun requestStatus(): org.krost.unidrive.http.RequestStatusSnapshot =
         org.krost.unidrive.http.RequestStatusSnapshot(
@@ -104,7 +101,7 @@ class GraphApiService(
 
     internal val json = org.krost.unidrive.UnidriveJson
 
-    // #1415 R2: the profile's recent download rates and the floor a download stream is re-dialled under (off unless the profile asks).
+    // The profile's recent download rates and the floor a stream is re-dialled under.
     internal val slowStreams = slowStreams ?: org.krost.unidrive.http.SlowStreams(config.slowStreamRedial)
 
     // Tests watch the gauge of each download body (its destination and gauge) to pace a fake line by what the reader took.
@@ -113,7 +110,6 @@ class GraphApiService(
     internal val uploadReservations = UploadReservationStore(config.tokenPath)
     internal val serverClock = GraphServerClock()
 
-    // gkrost/unidrive-cli#1082: read once, written when the stamp (to the hour) moves; a poll no longer rewrites it every minute.
     private val deltaSeen = DeltaSeenClock(config.tokenPath.resolve("delta_last_seen"), deltaSeenNow)
     private val cursorAgeWarned = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -157,9 +153,8 @@ class GraphApiService(
         )
     }
 
-    // A drive answer without a quota object, or with total, used and remaining all zero, says nothing about the storage:
-    // the quota is unknown, and answering zeros would report an empty, full drive as exact. The call fails instead, so
-    // a caller keeps the values it last knew.
+    // A drive answer without quota, or with all zeros, says nothing: zeros would report an empty drive as exact, so the call
+    // fails and the caller keeps what it last knew.
     suspend fun getQuota(): org.krost.unidrive.QuotaInfo {
         val drive = getDrive()
         val quota = drive.quota?.takeUnless { it.isEmpty }
@@ -185,16 +180,14 @@ class GraphApiService(
         return json.decodeFromString<DriveItem>(body)
     }
 
-    // The URL of the item [id]: in the caller's own drive, or, for a shared-with-me item (see [SharedItemId]),
-    // in the drive that holds it.
+    // A shared-with-me item is addressed in the drive that holds it (see [SharedItemId]).
     internal fun itemUrl(id: String): String {
         val shared = SharedItemId.parse(id) ?: return "$driveBase/items/$id"
         return "$baseUrl/drives/${shared.driveId.encodeURLPathPart()}/items/${shared.itemId.encodeURLPathPart()}"
     }
 
-
-    // --- #417: download URLs. A children listing carries them, a delta page does not (measured), so the URLs of the files a
-    // delta named are read ahead 20 per `POST /$batch` from the first download of a folder, off the downloads' critical path.
+    // --- download URLs: a delta page carries none (measured), so those of the files it named are read ahead 20 per
+    // `POST /$batch`, off the downloads' critical path. ---
 
     private val prefetchScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private val prefetchInFlight = java.util.concurrent.atomic.AtomicInteger()
@@ -203,12 +196,11 @@ class GraphApiService(
     private val urlBatches = java.util.concurrent.atomic.AtomicLong()
     private val urlClaimedDirect = java.util.concurrent.atomic.AtomicLong()
 
-    // The read-ahead claims a batch is flying for, by id: a download whose id is claimed takes the batch's answer instead of
-    // reading Graph again (the claim took the id out of the pending set, so a plain miss could not see the fetch coming).
+    // Claimed ids by the batch in flight for them: a claim left the pending set, so a plain miss could not see the fetch coming.
     private val inFlightBatch =
         java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<DownloadUrlCache.HeldEntry?>>()
 
-    /** What itemForDownload brought: the item to read by, and the cache entry it was held as (a download puts that back). */
+    /** The item to read by, and the cache entry it was held as (a download puts that back). */
     private data class DownloadItem(val item: DriveItem, val held: DownloadUrlCache.HeldEntry?)
 
     private suspend fun itemForDownload(id: String): DownloadItem {
@@ -216,18 +208,14 @@ class GraphApiService(
         val held = downloadUrls.fresh(id)
         val parent = held?.item?.parentReference?.id ?: downloadUrls.pendingParent(id)
         if (held != null) urlHits.incrementAndGet() else urlMisses.incrementAndGet()
-        // Demand-driven read-ahead: a lone open reserves nothing. The second download of a folder within DEMAND_WINDOW_MS is
-        // the evidence of a pin (its workers start together), and starts the read-ahead of the whole folder up to the budget;
-        // later downloads top it up when enough of it is used for a full batch.
+        // A lone open reserves nothing: the second download of a folder within DEMAND_WINDOW_MS is the evidence of a pin.
         if (parent != null && folderDemand(parent)) startPrefetch(parent, id)
         if (held == null) downloadUrls.markRead(id)
         if (held != null) return DownloadItem(held.item, held)
-        // #946: a batch already reading this id is not waited for (it answered 3-5x slower than a direct read, and the wait
-        // often ended in a direct read anyway). Its claim is retired BEFORE the direct read: the stamp moves on, so the
-        // batch's late answer for this id is stale, and the read publishes against the stamp taken here.
+        // A batch already reading this id is not waited for (it answered 3-5x slower than a direct read). Its claim is retired
+        // BEFORE the direct read, so its late answer is stale.
         val superseded = if (inFlightBatch.containsKey(id)) downloadUrls.supersede(id).also { urlClaimedDirect.incrementAndGet() } else null
-        // The stamp was captured before the read: an observation that lands while it flies makes this one stale. The entry
-        // rides back as `held`, so the download holds it out while it runs and puts it back when it succeeds.
+        // The stamp is captured before the read: an observation that lands meanwhile makes this one stale.
         val expected = superseded ?: downloadUrls.revision(id)
         val fresh = fetchItem(id)
         val published = downloadUrls.put(listOf(fresh), mapOf(id to expected))
@@ -237,7 +225,6 @@ class GraphApiService(
     // Tests wait for the read-ahead to settle between downloads.
     internal fun prefetchIdle(): Boolean = prefetchInFlight.get() == 0
 
-    // The second download of a folder inside the window, or any later one: the read-ahead is earned by observed demand.
     private val recentFolderReads =
         object : LinkedHashMap<String, Long>(16, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > DEMAND_FOLDERS_MAX
@@ -249,8 +236,8 @@ class GraphApiService(
         return previous != null && (now - previous) / 1_000_000 < DEMAND_WINDOW_MS
     }
 
-    // Batch POSTs in flight, a limit of its own beside the URL budget: partial batches of many small folders must not
-    // outnumber what the read-ahead is worth beside the foreground fallback reads on the shared client.
+    // A limit beside the URL budget: partial batches of many small folders must not crowd out foreground reads on the
+    // shared client.
     private val batchSlots = java.util.concurrent.Semaphore(PREFETCH_AHEAD_MAX / PREFETCH_BATCH)
 
     private fun startPrefetch(
@@ -274,8 +261,7 @@ class GraphApiService(
         val answers = claims.associate { it.id to kotlinx.coroutines.CompletableDeferred<DownloadUrlCache.HeldEntry?>() }
         claims.forEach { inFlightBatch[it.id] = answers.getValue(it.id) }
         prefetchScope.launch {
-            // The put settles every claim's reservation (published ones turn into unused entries, the rest give the room
-            // back); a batch that never answered one releases them all here.
+            // put settles every claim's reservation; a batch that never answered releases them here.
             var answered = false
             val started = System.nanoTime()
             try {
@@ -292,7 +278,7 @@ class GraphApiService(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The ids stay out of the pending set: their downloads read Graph one by one, as without the prefetch.
+                // The ids stay out of the pending set: their downloads read Graph one by one.
                 log.debug("download URL prefetch of {} items failed: {}", claims.size, e.javaClass.simpleName)
             } finally {
                 answers.values.forEach { it.complete(null) }
@@ -304,9 +290,8 @@ class GraphApiService(
         }
     }
 
-    // One `POST /$batch` of GET /items/{id}; an answer that is not a 200 with an item is left out (its download reads it
-    // alone), and a throttled one brakes the shared budget for its Retry-After: Graph can answer the batch envelope 200
-    // while individual requests inside it are throttled, and the transport sees only the envelope.
+    // Graph can answer a batch 200 while single requests inside are throttled, which the transport cannot see: they brake the
+    // shared budget here. Items without a 200 are left out; their downloads read them alone.
     private suspend fun fetchBatch(ids: List<String>): List<DriveItem> {
         val body =
             buildJsonObject {
@@ -355,8 +340,7 @@ class GraphApiService(
         return items
     }
 
-    // The Retry-After of a throttled batch subresponse: its own header, else the seconds named in its body; null when it
-    // names none (the caller's fallback applies).
+    // The subresponse's own header, else the seconds its body names; null when it names none.
     private fun subrequestRetryAfterMs(response: JsonObject): Long? {
         val header =
             (response["headers"] as? JsonObject)
@@ -380,8 +364,7 @@ class GraphApiService(
 
     suspend fun getItemById(id: String): DriveItem = fetchItem(id)
 
-    // The metadata GET itself. It never feeds the download-URL cache: an item read for a write or a re-resolve may be
-    // newer or older than a listing, and only listings are remembered.
+    // Never feeds the download-URL cache: an item read for a write may be newer or older than a listing.
     private suspend fun fetchItem(id: String): DriveItem {
         val response = authenticatedRequest(itemUrl(id))
         val body = response.bodyAsText()
@@ -402,9 +385,8 @@ class GraphApiService(
         var nextUrl: String? = firstUrl
         var pageIndex = 0
         while (nextUrl != null) {
-            // A link already fetched would page for ever (#82 F): the listing fails as an incomplete one, which the
-            // engine retries, and a page cap keeps even fresh links from going on for ever.
-            // Counts every fetch, page one included: at most MAX_PAGES requests (S3 and Dropbox count continuations only).
+            // A repeated link would page for ever: the listing fails as incomplete (the engine retries). The cap counts every
+            // fetch, page one included.
             pages.follow(nextUrl)
             val response = authenticatedRequest(nextUrl)
             val body = response.bodyAsText()
@@ -421,11 +403,11 @@ class GraphApiService(
     suspend fun getDelta(
         link: String? = null,
         fromLatest: Boolean = false,
-        // A preview must not reset the delta-cursor age clock that recordDeltaSeen maintains.
+        // A preview must not reset the delta-cursor age clock.
         readOnly: Boolean = false,
     ): DeltaResult {
         val url = link ?: if (fromLatest) "$driveBase/root/delta?token=latest" else deltaFullEnumerationUrl(driveBase)
-        // Never a part of the link: its query string is the cursor, and the URL redaction does not know it (#1087).
+        // Never log the link: its query string is the cursor, which the URL redaction does not know.
         log.debug("Delta pass: {}", if (link != null) "(resume from the stored cursor)" else if (fromLatest) "(token=latest bootstrap)" else "(initial)")
         if (link != null) checkDeltaCursorAge()
 
@@ -435,7 +417,7 @@ class GraphApiService(
             try {
                 val response = authenticatedRequest(url)
                 val body = response.bodyAsText()
-                // The envelope must decode (else the page is retried and fails); the items are read one by one.
+                // The envelope must decode (else the page is retried); items are read one by one.
                 val parsed = json.decodeFromString<DeltaPageEnvelope>(body)
                 val decoded = decodeDeltaItems(parsed.value)
                 downloadUrls.remember(decoded.items)
@@ -470,9 +452,8 @@ class GraphApiService(
         }
     }
 
-    // One delta item that does not decode is skipped instead of failing the whole page (Graph has sent such shapes). It
-    // is never silent: its id goes to the caller, which holds the item's tracked row; an item without a readable id is
-    // counted. The log names the id and the decoder's error type only: the error message quotes the JSON, names included.
+    // An item that does not decode is skipped instead of failing the page (Graph has sent such shapes), never silently: its
+    // tracked row is held, or the item counted. No error message in the log: it quotes the JSON, names included.
     private fun decodeDeltaItems(elements: List<JsonElement>): DecodedDeltaItems {
         val items = ArrayList<DriveItem>(elements.size)
         val skippedIds = LinkedHashSet<String>()
@@ -496,9 +477,8 @@ class GraphApiService(
         destPath: Path,
     ): Long = downloadFileResumable(itemId, destPath).bytes
 
-    // An item OneDrive flagged as malicious is never fetched: the refusal is permanent (the row is quarantined, not retried)
-    // and says the cloud refuses the content, not that the file is gone. Graph marks such an item with the `malware`
-    // facet; a content request for one may also answer 403 with the error code `malwareDetected` (that shape is unverified).
+    // A flagged item is never fetched: the row is quarantined, not retried, as refused content rather than a gone file. Graph
+    // marks it with the `malware` facet; a content request may also answer 403 `malwareDetected` (that shape is unverified).
     private fun refuseIfMalware(
         item: DriveItem,
         itemId: String,
@@ -506,8 +486,7 @@ class GraphApiService(
         if (item.malware != null) throw malwareRefusal(itemId)
     }
 
-    // A package (a OneNote notebook) is not a file: its content endpoint does not serve the notebook. The listings leave
-    // it out; a row tracked before that, asked for by id, is refused here as permanent, before any content request.
+    // A package's content endpoint does not serve the notebook. Listings leave it out; an already tracked row is refused here.
     private fun refuseIfPackage(
         item: DriveItem,
         itemId: String,
@@ -530,8 +509,7 @@ class GraphApiService(
         cause = cause,
     )
 
-    // archive#329: a 401/403 on the pre-authenticated URL is re-resolved once; this is what the second one means. Returns when
-    // the first one still is to be re-resolved, throws otherwise.
+    // The second 401/403 on a pre-authenticated URL: returns while a re-resolve is still to be tried, throws otherwise.
     private fun refuseExpiredUrl(
         outcome: DownloadOutcome.ExpiredUrl,
         itemId: String,
@@ -539,8 +517,7 @@ class GraphApiService(
     ) {
         if (outcome.statusCode == HttpStatusCode.Forbidden.value && isMalwareDetected(outcome.body)) throw malwareRefusal(itemId)
         if (!alreadyReresolved) return
-        // Only a 401 is an authentication failure. A 403 that persists on a fresh URL is an access refusal (before
-        // archive#329 it surfaced as the generic download failure): keep that, so it cannot latch the stale-auth UX (archive#157).
+        // Only a 401 is an authentication failure; a 403 on a fresh URL is an access refusal and must not latch stale auth.
         throw if (outcome.statusCode == HttpStatusCode.Forbidden.value) {
             GraphApiException("Download failed: ${HttpStatusCode.Forbidden} - ${outcome.body}", outcome.statusCode)
         } else {
@@ -548,8 +525,7 @@ class GraphApiService(
         }
     }
 
-    // A fresh read of the item for a download whose URL went stale (archive#329) or served an HTML page, published to the URL
-    // cache unless something observed the id anew meanwhile.
+    // A fresh item for a stale or HTML-serving URL, published to the URL cache unless the id was observed anew meanwhile.
     private suspend fun reresolvedItem(itemId: String): DriveItem {
         val expected = downloadUrls.revision(itemId)
         val fresh = fetchItem(itemId).also { refuseIfMalware(it, itemId) }
@@ -557,23 +533,19 @@ class GraphApiService(
         return fresh
     }
 
-    /** What a download brought: the bytes written, and the item metadata those bytes were read by. */
+    /** The bytes written, and the item metadata they were read by. */
     data class DownloadedFile(val bytes: Long, val item: DriveItem)
 
-    /**
-     * [downloadFile] that also answers the item it read: the metadata whose download URL served the bytes (the re-resolved one
-     * when the first URL went stale), so a caller can name the version that came down rather than the one it listed.
-     */
+    /** [downloadFile] that also answers the item whose URL served the bytes, so the caller names the version that came down. */
     suspend fun downloadFileReading(
         itemId: String,
         destPath: Path,
     ): DownloadedFile {
-        // A fresh URL held for the item spares the metadata GET (#417): the item carries the malware and package facets and
-        // the hashes the receipt names, so the refusals run on it exactly as on a live read.
+        // A held URL spares the metadata GET; the refusals and hashes work on the held item as on a live read.
         val source = itemForDownload(itemId)
         var item = source.item.also { refuseIfMalware(it, itemId) }.also { refuseIfPackage(it, itemId) }
-        // Held out of the cache while this download runs, put back when it succeeds: a download that fails (a stale URL, a
-        // changed file) leaves no entry for the retry to trust, which then reads Graph.
+        // Held out of the cache while this download runs and put back on success: a failed download leaves nothing for the
+        // retry to trust.
         downloadUrls.forget(itemId)
         var downloadedBytes = 0L
         var url = item.downloadUrl ?: "${itemUrl(itemId)}/content"
@@ -582,20 +554,15 @@ class GraphApiService(
         var throttleAttempts = 0
         var totalThrottleWaitMs = 0L
         var authRefreshed = false
-        // A CDN edge that serves an HTML throttle page (HTTP 200,
-        // Content-Type: text/html) instead of bytes can't be recovered by
-        // re-GETting the same stale URL. Re-resolve the download URL once.
+        // An edge serving an HTML throttle page (HTTP 200) cannot be got past on the same URL.
         var htmlReresolved = false
-        // archive#329: the pre-authenticated @microsoft.graph.downloadUrl carries a tempauth
-        // token that expires (~1 h). A 401/403 on that URL says nothing about account
-        // auth: re-resolve the item once for a fresh URL before treating it as an
-        // authentication failure. Bounded to a single re-resolve (no loop).
+        // The downloadUrl's tempauth token expires (~1 h): a 401/403 on it says nothing about account auth, so the item is
+        // re-resolved once first.
         var authUrlReresolved = false
-        // #845: a refused Range is not repeated; the next attempt asks for the whole object, and a second refusal ends the call.
+        // A refused Range is not repeated: the next attempt asks for the whole object.
         var rangeRefusals = 0
-        val slowRedial = OneDriveSlowRedial(slowStreams, destPath, itemId, onSlowStreamGauge) // #1415 R2: bounded re-dials of a slow stream
-        // The token a 401 refused, until the replay that answers it takes it (#215): a forced refresh is for that
-        // replay alone, so a throttle of the replayed request does not make the next attempt rotate again.
+        val slowRedial = OneDriveSlowRedial(slowStreams, destPath, itemId, onSlowStreamGauge) // bounded re-dials of a slow stream
+        // The token a 401 refused, for the forced refresh of that replay alone: a throttled replay must not rotate again.
         var sentToken: String? = null
         var rejectedToken: String? = null
         while (true) {
@@ -610,8 +577,7 @@ class GraphApiService(
                     httpClient.prepareGet(url) {
                         if (bearer != null) bearerAuth(bearer)
                         if (resumeFrom > 0L) header(HttpHeaders.Range, "bytes=$resumeFrom-")
-                        // Ktor counts the request timeout to the end of `execute`, so the flat 10 minute cap cut every long transfer:
-                        // sized from the declared size like an upload (the larger of that floor and the minimum-throughput time).
+                        // Ktor's request timeout runs to the end of `execute`, so it is sized from the file like an upload's.
                         timeout { requestTimeoutMillis = UploadTimeoutPolicy.computeRequestTimeoutMs(item.size) }
                     }
                 val outcome: DownloadOutcome =
@@ -655,9 +621,7 @@ class GraphApiService(
 
                 when (outcome) {
                     DownloadOutcome.Done -> {
-                        // The borrowed entry goes back as it was borrowed — same observation, original fetch time, and only
-                        // if nothing observed the id anew while this download ran (that download must not restore an older
-                        // version over it). A re-resolved item is already published by its arm below.
+                        // Put back only if nothing observed the id anew while this download ran.
                         source.held?.let { downloadUrls.putBack(it) }
                         return DownloadedFile(downloadedBytes, item)
                     }
@@ -669,8 +633,7 @@ class GraphApiService(
                         continue
                     }
                     is DownloadOutcome.ExpiredUrl -> {
-                        // archive#329: a 401/403 on a pre-authenticated URL can mean its tempauth token expired.
-                        // Re-resolve once before surfacing a refusal from the fresh URL.
+                        // Re-resolve once before surfacing a refusal.
                         refuseExpiredUrl(outcome, itemId, authUrlReresolved)
                         authUrlReresolved = true
                         log.warn(
@@ -707,7 +670,7 @@ class GraphApiService(
                 slowRedial.redialled(e, item) // what arrived is in the partial and recorded: the next request asks for the rest
                 continue
             } catch (e: GraphApiException) {
-                // HTTP-status failures (403/404/etc) aren't short-read flakes; don't retry.
+                // HTTP-status failures aren't short-read flakes.
                 if (e.statusCode == HttpStatusCode.Forbidden.value && isMalwareDetected(e.message)) {
                     throw malwareRefusal(itemId, e)
                 }
@@ -715,8 +678,7 @@ class GraphApiService(
             } catch (e: kotlinx.coroutines.CancellationException) {
                  throw e
             } catch (e: Exception) {
-                // An HTML error page can persist on the same CDN URL.
-                // Resolve a fresh URL once. Subsequent HTML failures use the bounded flake retry below.
+                // An HTML page can persist on one CDN URL: resolve a fresh one once, then the bounded flake retry.
                 if (isHtmlBodyFailure(e) && !htmlReresolved) {
                     htmlReresolved = true
                     LogPath.warn(
@@ -786,12 +748,8 @@ class GraphApiService(
         val encoded = encodePath(remotePath.removePrefix("/"))
         val uploadTimeoutMs = UploadTimeoutPolicy.computeRequestTimeoutMs(size)
 
-        // conflictBehavior pins the simple-PUT and upload-session paths to the same overwrite
-        // policy so it doesn't shift based on file size crossing the 4-MiB threshold. The
-        // caller chooses: "replace" for an UPDATE of a file we own (a re-upload of a touched
-        // file must not 409), "fail" for a CREATE so a pre-existing remote at the path is never
-        // blind-overwritten (UD-366 data-loss), with the create-collision keep-both handled by
-        // OneDriveProvider.upload.
+        // "replace" for an update, "fail" for a create so an existing remote is never overwritten; the same on both upload
+        // paths, so the policy does not shift with the file size.
         val contentUrl =
             if (itemId != null) {
                 "${itemUrl(itemId)}/content"
@@ -805,11 +763,7 @@ class GraphApiService(
                     socketTimeoutMillis = uploadTimeoutMs
                 }
                 contentType(ContentType.Application.OctetStream)
-                // archive#291: If-Match makes the content PUT conditional on the caller's view of the item
-                // being current. A concurrent edit between the engine's plan and this PUT flips the
-                // server-side eTag and Graph returns 412 Precondition Failed instead of silently
-                // overwriting the other editor's change. Caller passes null to opt out (a NEW file,
-                // or a call site without an eTag in hand). Mirrors the upload-session If-Match guard.
+                // If-Match: a concurrent edit since the plan is a 412 instead of a silent overwrite. Null: a new file.
                 if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
                 setRequestBody()
             }
@@ -818,14 +772,12 @@ class GraphApiService(
 
         val body = response.bodyAsText()
         val item = json.decodeFromString<DriveItem>(body)
-        // The content changed: any held download URL for this id serves the old bytes from now on (#417).
+        // Any held download URL for this id serves the old bytes from now on.
         downloadUrls.invalidate(itemId ?: item.id)
-        // A content-PUT cannot carry the fileSystemInfo facet inline; round-tripping
-        // local mtime/ctime requires a follow-up PATCH on the just-created item.
+        // A content PUT cannot carry fileSystemInfo: the times take a follow-up PATCH.
         return if (fileSystemInfo != null) patchFileSystemInfo(itemId ?: item.id, fileSystemInfo) else item
     }
 
-    // #968: also the time set after an upload (OneDriveSetTimes.kt), guarded by the recorded eTag.
     internal suspend fun patchFileSystemInfo(
         itemId: String,
         info: FileSystemInfo,
@@ -851,9 +803,7 @@ class GraphApiService(
     suspend fun deleteItem(itemId: String, ifMatchETag: String? = null) {
         val response =
             sendThrottled(itemUrl(itemId), HttpMethod.Delete) {
-                // archive#291: If-Match guards the delete against a concurrent edit between plan and apply.
-                // A non-null eTag makes Graph return 412 Precondition Failed if the item moved on,
-                // rather than destroying a version the engine never saw. Null = legacy unconditional.
+                // A 412 instead of destroying a version the engine never saw.
                 if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
             }
 
@@ -862,9 +812,8 @@ class GraphApiService(
     }
 
     /**
-     * archive#1178: permanently delete the item, bypassing the recycle bin (`POST .../items/{id}/permanentDelete`).
-     * Only `rm --permanent` reaches this. 404 is already-gone (idempotent), like [deleteItem]; every other
-     * non-success is an error (a SharePoint library can answer 501 for what its settings do not allow).
+     * Permanent delete, bypassing the recycle bin (`rm --permanent` only). 404 is already gone; a SharePoint library can
+     * answer 501 for what its settings do not allow.
      */
     suspend fun permanentDeleteItem(itemId: String) {
         val response = sendThrottled("${itemUrl(itemId)}/permanentDelete", HttpMethod.Post)
@@ -901,8 +850,7 @@ class GraphApiService(
         return json.decodeFromString<DriveItem>(response.bodyAsText())
     }
 
-    // A shared item can be renamed where it is. A new folder would be one of the caller's own drive, and an item
-    // cannot be moved from another user's drive into it with a PATCH.
+    // An item of another user's drive cannot be PATCHed into a folder of the caller's own drive.
     private fun requireRenameOnly(
         itemId: String,
         changesFolder: Boolean,
@@ -920,7 +868,6 @@ class GraphApiService(
         oldPath: String? = null,
         ifMatchETag: String? = null,
     ): DriveItem {
-        // UD-753: per-operation log moved to SyncEngine.applyMoveRemote.
         val cleanPath = newPath.removePrefix("/")
         val newName = cleanPath.substringAfterLast("/")
         val newParentPath = cleanPath.substringBeforeLast("/", "")
@@ -947,11 +894,7 @@ class GraphApiService(
         val response =
             sendThrottled(itemUrl(itemId), HttpMethod.Patch) {
                 contentType(ContentType.Application.Json)
-                // If-Match makes the PATCH conditional on the caller's view of the item being
-                // current. A concurrent edit between getItemByPath and moveItem flips the
-                // server-side eTag and the PATCH surfaces 412 Precondition Failed instead of
-                // silently overwriting the other editor's change. Caller passes null to opt
-                // out (legacy call sites without an eTag in hand).
+                // If-Match: a concurrent edit is a 412 instead of a silent overwrite.
                 if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
                 setBody(body.toString())
             }
@@ -973,11 +916,8 @@ class GraphApiService(
         val fileSize = source.length
         log.debug("Upload (chunked): {} ({} bytes, conflictBehavior={})", remotePath, fileSize, conflictBehavior)
 
-        // Two attempts: the probe-then-PUT race window means a session reported alive at
-        // resolveUploadSession can be gone by the first chunk. A second attempt with a
-        // freshly-minted session closes that race transparently to the caller.
-        // #748 finding 11: only the session's own 404/410 (UploadSessionGoneException) is retried. A 404 from the create
-        // or a path lookup (a parent folder that no longer exists) is the real error and surfaces at once.
+        // A session alive at resolveUploadSession can be gone by the first chunk, so it is retried once with a fresh one. Only
+        // the session's own 404/410: a 404 from the create or a path lookup (parent gone) surfaces at once.
         var lastSessionGone: GraphApiException? = null
         repeat(2) { attempt ->
             try {
@@ -996,8 +936,7 @@ class GraphApiService(
                 }
             }
         }
-        // Both attempts surfaced session-gone — propagate the last one so the caller sees
-        // a definitive failure rather than a silent loop.
+        // Session gone both times.
         throw lastSessionGone ?: GraphApiException("Upload retry loop exited without result")
     }
 
@@ -1022,8 +961,7 @@ class GraphApiService(
             while (offset < fileSize) {
                 val currentChunkSize = minOf(chunkSize, fileSize - offset).toInt()
                 val endByte = offset + currentChunkSize - 1
-                // The chunk is streamed from the file for each try, never held on the heap: the bytes are on disk
-                // already, and a retry that resumes inside the chunk just starts its range later.
+                // Streamed from the file on each try, never held on the heap.
                 val chunkResult = uploadChunkWithRetry(uploadUrl, source, offset, endByte, fileSize)
                 if (chunkResult is ChunkUploadResult.Committed) {
                     offset = chunkResult.nextOffset
@@ -1051,13 +989,11 @@ class GraphApiService(
                 onProgress?.invoke(offset, fileSize)
             }
         } catch (e: UploadSessionGoneException) {
-            // The server reported the session gone: its record goes, there is nothing to cancel.
+            // Gone: nothing to cancel.
             sessionStore.delete(remotePath)
             throw e
         } catch (e: GraphApiException) {
-            // Terminal 4xx responses cannot be resumed. Keep the session for 408/429
-            // and server errors so a later attempt can continue from its committed offset.
-            // A terminal answer (a 409 on the final chunk among them) leaves a live session behind: it is cancelled.
+            // 408/429/5xx keep the session so a later attempt resumes; a terminal answer leaves a live session, cancelled here.
             if (e.statusCode in 400..499 && e.statusCode != 408 && e.statusCode != 429) {
                 discardSession(remotePath, uploadUrl)
                 if (conflictBehavior == "fail" && itemId == null) dropOwnEmptyItem(remotePath)
@@ -1065,13 +1001,11 @@ class GraphApiService(
             throw e
         }
 
-        // #748 finding 2: every byte is with the session (the final chunk's answer was lost and the probe says it is in,
-        // or the stored session expects nothing more) but no item came back. The item at the target is the upload's only
-        // when it holds these bytes: a sibling at the path (one a `rename` avoided, the file a `fail` met) is not.
+        // Every byte is with the session but no item came back. The item at the target is this upload's only when it holds
+        // these bytes, not a sibling a `rename` avoided or the file a `fail` met.
         val uploadedItem = result ?: committedAfterLostAnswer(source, target, fileSize)
         if (uploadedItem == null) {
-            // The session never committed (a failed commit, a conflict at the end): resuming it would end the same way on
-            // every attempt. It is discarded; the session-gone retry creates a fresh one.
+            // The session never committed, so resuming it would end the same way every time.
             discardSession(remotePath, uploadUrl)
             throw UploadSessionGoneException(
                 "OneDrive upload session for $remotePath holds every byte but returned no item and none at the target " +
@@ -1079,19 +1013,16 @@ class GraphApiService(
                 410,
             )
         }
-        // Graph removes a completed session itself: only the record goes.
+        // Graph removes a completed session itself.
         sessionStore.delete(remotePath)
         uploadReservations.release(remotePath)
         downloadUrls.invalidate(itemId ?: uploadedItem.id)
         return uploadedItem
     }
 
-    // A try of the final chunk ended without its answer and the session is now gone. Graph removes a session once its
-    // upload is complete, so a lost answer to the last PUT looks like an expired session (the probe answers 404, or tells
-    // no range and the resent chunk gets 404). The item is looked up: when it holds these bytes (same size and
-    // quickXorHash as the local file) the upload is done and the item is returned, so the upload is not started again
-    // from byte 0 and a replace does not meet its own write as a 412. Null when that cannot be told; the session-gone
-    // failure stands then.
+    // Graph removes a session once its upload completes, so a lost answer to the last PUT looks like an expired session. When
+    // the item holds these bytes (size and quickXorHash) the upload is done: not restarted from 0, and a replace does not meet
+    // its own write as a 412. Null when that cannot be told.
     private suspend fun committedAfterLostAnswer(
         source: org.krost.unidrive.UploadSource,
         target: UploadTarget,
@@ -1143,7 +1074,7 @@ class GraphApiService(
         val remotePath = target.remotePath
         val localMtimeMillis = source.modifiedMillis
         val resumable =
-            sessionStore.getSession(remotePath)?.takeIf { source.resumeKey != null } // GHSA-2gr6: no resume key, no resume
+            sessionStore.getSession(remotePath)?.takeIf { source.resumeKey != null } // no resume key, no resume
                 ?.let { usableStoredSession(remotePath, it, fileSize, localMtimeMillis, conflictBehavior, ifMatchETag) }
         if (resumable != null) {
             resumeStoredSession(remotePath, resumable)?.let { return it }
@@ -1160,10 +1091,7 @@ class GraphApiService(
         conflictBehavior: String,
         ifMatchETag: String?,
     ): UploadSessionStore.StoredSession? {
-        // Bind the session to the local file's identity: resuming a session whose committed
-        // offset points into different local bytes would assemble OLD[0..offset) + NEW[offset..)
-        // on the remote — silent corruption. Any size/mtime mismatch (or a legacy entry that
-        // getSession dropped) discards the stale session and forces a fresh one.
+        // Resuming on different local bytes would assemble OLD[0..offset) + NEW[offset..) on the remote: silent corruption.
         if (stored.localSize != fileSize || stored.localMtimeMillis != localMtimeMillis) {
             LogPath.info(
                 log,
@@ -1176,12 +1104,9 @@ class GraphApiService(
             discardSession(remotePath, stored.uploadUrl)
             return null
         }
-        // If-Match guard: a stored session that could overwrite more than this upload allows must not be reused.
-        // Resuming such a session would skip the createUploadSession If-Match check entirely,
-        // silently overwriting a concurrent remote edit that the caller is trying to detect.
-        // It is not discarded either: it holds the progress of these same bytes. A create asks for `fail` first and,
-        // when the name is taken, goes on as a guarded replace or a keep-both; the replay of that create takes the same
-        // way and must find the session of the second step (archive#1175). A fresh session created now replaces it.
+        // Resuming a session that could overwrite more than this upload allows would skip its If-Match check. It is not
+        // discarded either: a create that found the name taken goes on as a guarded replace or keep-both, and its replay must
+        // find that second step's session.
         if (!mayResume(stored, conflictBehavior, ifMatchETag)) {
             LogPath.info(
                 log,
@@ -1208,11 +1133,8 @@ class GraphApiService(
         return stored
     }
 
-    // Probes a stored session for the offset the server holds. Graph extends the session's lifetime on activity, so the
-    // stored expiry is an upper-bound hint, not authoritative. Only an answer that says the session is gone or unusable
-    // discards it (null: a fresh one is created). A probe that breaks off or meets a 5xx/408/429 is retried on the chunk
-    // back-off; when that is spent the failure is thrown and the session stays stored, so a dropping uplink does not
-    // lose the progress once per attempt (archive#1175).
+    // The stored expiry is only a hint: Graph extends a session on activity. Only "gone or unusable" discards it; a transient
+    // probe failure is retried and then thrown with the session kept, so a dropping uplink does not lose the progress.
     private suspend fun resumeStoredSession(
         remotePath: String,
         stored: UploadSessionStore.StoredSession,
@@ -1226,13 +1148,11 @@ class GraphApiService(
                     return null
                 }
             }
-        // Refresh local hint from the server-reported expiry; an inactive session
-        // shrinks toward its original expiry, an active one stretches up to 14 d.
+        // Refresh the hint from the server: an active session stretches, up to 14 d.
         parsedSession.expirationDateTime
             ?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
             ?.let { sessionStore.put(remotePath, stored.copy(expiresAt = it.toString())) }
-        // #748 finding 2: a live session that names no range expects no more bytes. Starting at 0 would send the whole
-        // file into 416s; the end of the file sends nothing and lets the upload check the item instead.
+        // A live session that names no range expects no more bytes: from 0 the whole file would be sent into 416s.
         val committedOffset = parsedSession.nextExpectedRanges.nextExpectedStart() ?: stored.localSize
         LogPath.info(
             log,
@@ -1243,8 +1163,7 @@ class GraphApiService(
         return stored.uploadUrl to committedOffset
     }
 
-    // Asks the stored session for its state, on the chunk back-off while the answer is transient. Throws the last
-    // transient failure (the IOException, or a GraphApiException with the status) when the tries are spent.
+    // Throws the last transient failure when the tries are spent.
     private suspend fun probeStoredSession(
         remotePath: String,
         uploadUrl: String,
@@ -1264,12 +1183,11 @@ class GraphApiService(
                 }
             }
         }
-        // Unreachable: the last try returns or throws
+        // Unreachable: the last try returns or throws.
         throw GraphApiException("Upload session status probe for $remotePath ended without an answer")
     }
 
-    // One status probe: Alive or Unusable (the server's answer is final), or a TransientProbe with the wait before the
-    // next try (the probe broke off, or the server answered 408, 429 or 5xx).
+    // TransientProbe: the probe broke off, or the server answered 408, 429 or 5xx.
     private suspend fun probeStoredSessionOnce(
         uploadUrl: String,
         delayMs: Long,
@@ -1293,7 +1211,7 @@ class GraphApiService(
                     ?: SessionProbe.Unusable("unreadable status answer")
             }
             status == 429 -> {
-                // #220: the probe waits the same bounded value it records, as the reads do.
+                // Waits the same bounded value it records.
                 val waitMs = boundedThrottleWaitMs(parseRetryAfterHeader(response.headers["Retry-After"], responseDateHeader = response.headers["Date"]), delayMs)
                 throttleBudget.recordThrottle(waitMs)
                 TransientProbe(GraphApiException("Upload session status probe was rate limited: ${response.status}", status), waitMs)
@@ -1302,8 +1220,7 @@ class GraphApiService(
                 if (status == 503) throttleBudget.recordThrottle(delayMs)
                 TransientProbe(GraphApiException("Upload session status probe failed: ${response.status}", status), delayMs)
             }
-            // 404 (the documented answer for a session that no longer exists), 410, and any other 4xx: the session
-            // cannot be used again, the same rule the chunk loop applies to a terminal 4xx.
+            // 404 (documented for a gone session), 410 and any other 4xx: unusable, the chunk loop's rule.
             else -> SessionProbe.Unusable("status $status", gone = status == 404 || status == 410)
         }
     }
@@ -1344,7 +1261,7 @@ class GraphApiService(
                     .now()
                     .plusSeconds(86_400) // fallback: 24 h
 
-        // The store keeps one session per path: the one this replaces would be lost to the store, so it is cancelled.
+        // The store keeps one session per path, so the replaced one is cancelled.
         sessionStore.getSession(remotePath)?.uploadUrl?.takeIf { it != url }?.let { cancelUploadSession(remotePath, it) }
         sessionStore.put(remotePath, url, expiresAt, fileSize, localMtimeMillis, ifMatchETag, conflictBehavior)
         if (conflictBehavior == "fail" && itemId == null && own == null) recordReservedItem(remotePath, serverTimeOf(sessionResponse.headers[HttpHeaders.Date]))
@@ -1353,11 +1270,9 @@ class GraphApiService(
     }
 
     /**
-     * Upload one chunk, retrying it on a transient failure: a 408 or 5xx, a 429, a 416 (the server already holds part
-     * of the range), or a PUT that broke off with an IOException (a dropped connection, a timeout, the watchdog's cut of
-     * a server that never answers). Before a retry (but a 429's) the session is queried for the offset the server
-     * holds, so bytes it accepted are not sent again. When the retries are spent the last failure is thrown; the stored
-     * session stays for the next attempt (archive#1175: one dropped connection used to cost the whole attempt).
+     * Retries one chunk on 408, 5xx, 429, 416 (the server already holds part of the range) or a broken PUT. Before a retry
+     * (except after 429) the session is asked for the committed offset, so accepted bytes are not sent again. When the
+     * retries are spent the last failure is thrown and the stored session stays.
      */
     private suspend fun uploadChunkWithRetry(
         uploadUrl: String,
@@ -1367,14 +1282,13 @@ class GraphApiService(
         fileSize: Long,
     ): ChunkUploadResult {
         var currentOffset = offset
-        // Set once a try ended without the chunk's answer (it broke off, or met a status after which the session is
-        // probed): the server may hold the chunk although nothing said so.
+        // Set once a try ended without the chunk's answer: the server may hold the chunk anyway.
         var answerLost = false
 
         for ((attempt, delayMs) in CHUNK_RETRY_DELAYS_MS.withIndex()) {
             val lastTry = attempt == CHUNK_RETRY_DELAYS_MS.lastIndex
-            // Chunks are the bulk of the write traffic: they take a slot like every other request, so an
-            // open throttle circuit holds them back too.
+            // Chunks take a slot too, so an open throttle circuit holds them back.
+
             throttleBudget.awaitSlot()
             val response =
                 try {
@@ -1440,9 +1354,8 @@ class GraphApiService(
         throw failure
     }
 
-    // One chunk PUT under the write-progress watchdog: a server that takes the body and never answers (archive#1175: one PUT
-    // hung for more than 28 minutes with no error) is cut after the response wait, a link that stops moving after the
-    // idle window. The engine's own timeouts become the outer net behind both.
+    // One chunk PUT under the write-progress watchdog: a server can take the body and never answer (one PUT hung for more
+    // than 28 minutes with no error). The engine's own timeouts are the outer net.
     private suspend fun putChunk(
         uploadUrl: String,
         source: org.krost.unidrive.UploadSource,
@@ -1472,8 +1385,7 @@ class GraphApiService(
         }
     }
 
-    // How to go on after the server answered a chunk PUT with [response] (not 2xx): the wait before the next try and
-    // whether the session is probed first. Throws when the answer is final or the retries are spent.
+    // For a non-2xx answer to a chunk PUT. Throws when the answer is final or the retries are spent.
     private suspend fun chunkRetryAfterAnswer(
         response: HttpResponse,
         currentOffset: Long,
@@ -1483,40 +1395,34 @@ class GraphApiService(
         val status = response.status.value
         val failure =
             when {
-                // Session expired or gone — surface as a 404/410 so uploadLargeFile's two-attempt
-                // wrapper recognises it and retries with a fresh session.
+                // uploadLargeFileFrom retries this type with a fresh session.
                 status == 404 || status == 410 ->
                     UploadSessionGoneException(
                         "OneDrive upload session is gone (status $status) at offset $currentOffset; " +
                             "the server cleaned it up between probe and PUT — a fresh session will be created on retry",
                         status,
                     )
-                // Rate limit — retry with backoff
                 status == 429 -> {
-                    // #220: the chunk waits the same bounded value it records, as the reads do (it used to wait the
-                    // raw hint, up to an hour).
+                    // The same bounded value is waited and recorded.
                     val waitMs = boundedThrottleWaitMs(parseRetryAfterHeader(response.headers["Retry-After"], responseDateHeader = response.headers["Date"]), delayMs)
                     throttleBudget.recordThrottle(waitMs)
                     if (!lastTry) return ChunkRetry(waitMs, probe = false)
                     GraphApiException("Rate limited (429) at offset $currentOffset after ${CHUNK_RETRY_DELAYS_MS.size} retries: ${response.status}", status)
                 }
-                // #16: the drive is full; a retry meets the same answer, and the stored session can resume once space is freed.
+                // The drive is full; the stored session can resume once space is freed.
                 status == INSUFFICIENT_STORAGE -> remoteSpaceRefused("Chunk upload at offset $currentOffset", truncateErrorBody(response.bodyAsText()), extractRequestId(response))
-                // Transient server error (5xx, 408), or a range the server already holds part of (416: a resend after
-                // a broken PUT whose probe told nothing) — query status and retry
+                // 5xx, 408, or 416 (a resend after a broken PUT whose probe told nothing).
                 status == 408 || status == 416 || status >= 500 -> {
                     if (status == 503) throttleBudget.recordThrottle(delayMs) // 503 is a throttle signal, as on reads
                     if (!lastTry) return ChunkRetry(delayMs, probe = true)
                     GraphApiException("Chunk upload failed after ${CHUNK_RETRY_DELAYS_MS.size} retries at offset $currentOffset: ${response.status}", status)
                 }
-                // Permanent client error — don't retry
                 else -> GraphApiException("Chunk upload failed at offset $currentOffset: ${response.status} - ${response.bodyAsText()}", status)
             }
         throw failure
     }
 
-    // The offset the session expects next, or null when the probe told nothing (it broke off, or the server erred); a
-    // session the server reports gone throws.
+    // Null when the probe told nothing; a session the server reports gone throws.
     private suspend fun probeCommittedOffset(
         uploadUrl: String,
         currentOffset: Long,
@@ -1542,15 +1448,13 @@ class GraphApiService(
         return runCatching { json.decodeFromString<UploadSession>(body) }.getOrNull()?.nextExpectedRanges.nextExpectedStart()
     }
 
-    // #1385: the upload of [remotePath] is given up for good: its stored session, if any, is cancelled. The record stays until the
-    // server acknowledged the cancel, so a failed cancel is thrown and asked again; it is never lost while the session lives.
+    // For an upload given up for good. The record stays until the server acknowledged the cancel, so a failed one is asked again.
     internal suspend fun discardStoredSession(remotePath: String) {
         val stored = sessionStore.getSession(remotePath) ?: return
         if (!cancelUploadSession(remotePath, stored.uploadUrl)) throw GraphApiException("the upload session of $remotePath was not cancelled")
         sessionStore.delete(remotePath)
     }
 
-    // A session that is given up: its record goes, and it is cancelled on the server.
     private suspend fun discardSession(
         remotePath: String,
         uploadUrl: String,
@@ -1559,11 +1463,9 @@ class GraphApiService(
         cancelUploadSession(remotePath, uploadUrl)
     }
 
-    // #69: an upload session that is given up is cancelled (DELETE on its upload URL), so the server does not keep it, and
-    // whatever it holds, until it expires. The upload URL is pre-authenticated: Graph wants no Authorization header on
-    // it, so the request bypasses sendThrottled. Best effort: a failed cancel is logged once and never fails the upload;
-    // the session then expires on the server as before. A 404 means it is gone already. True when the server answered for good
-    // (a success, a 404, or another 4xx that asking again cannot change); false when it may be asked again.
+    // Cancelled so the server does not keep the session and its bytes until it expires. The upload URL is pre-authenticated
+    // and Graph wants no Authorization header on it, so this bypasses sendThrottled. A failure never fails the upload.
+    // True when the server answered for good (success, 404 or another terminal 4xx).
     private suspend fun cancelUploadSession(
         remotePath: String,
         uploadUrl: String,
@@ -1607,28 +1509,20 @@ class GraphApiService(
         )
 
     /**
-     * archive#293: the one path every Graph request that does not stream goes through, reads and writes alike.
+     * The one path for every non-streaming Graph request: a slot from the shared [throttleBudget] per attempt (so a throttle
+     * storm brakes writes too), one forced token refresh on 401, bounded retries on 429/503 (the Graph row of the matrix in
+     * [HttpRetryBudget]).
      *
-     * Before each attempt it takes a slot from [throttleBudget] (the shared circuit breaker and token
-     * bucket), so a throttle storm brakes writes as well as reads. A 401 is retried once with a forced
-     * token refresh. A 429 or 503 is retried with the server's Retry-After (or exponential backoff) up
-     * to [MAX_THROTTLE_ATTEMPTS] times within [MAX_TOTAL_THROTTLE_WAIT_MS], and every throttle is
-     * recorded on the budget. This is the Graph row of the canonical matrix in [HttpRetryBudget].
-     *
-     * [configure] builds the request afresh for every attempt, so a body is sent again intact. The final
-     * response is returned as it is, whatever its status: a caller that needs a particular error for a
-     * status (a delete that treats 404 as done, a create that reads 409) keeps its own mapping; the
-     * rest use [requireSuccess]. Only 401, 429 and 503 are retried: the answers Graph gives instead of
-     * acting on a request. A 409, 412 or 5xx other than 503 can mean the write took effect, so it
-     * reaches the caller and is never repeated here.
+     * [configure] builds the request afresh for every attempt. The final response is returned whatever its status. Only 401,
+     * 429 and 503 are retried: the answers Graph gives instead of acting. A 409, 412 or other 5xx can mean the write took
+     * effect, so it is never repeated here.
      */
     internal suspend fun sendThrottled(
         endpoint: String,
         method: HttpMethod,
         configure: suspend HttpRequestBuilder.() -> Unit = {},
     ): HttpResponse {
-        // Paging and delta links come from response bodies (and are kept as the persisted cursor): the bearer token goes
-        // only to the Graph origin, never to whatever host (or scheme) such a link names.
+        // Paging and delta links come from response bodies: the bearer token goes only to the Graph origin.
         if (!isGraphUrl(endpoint)) {
             throw ProviderException("Refusing to send the OneDrive token to a URL that is not on the Graph origin")
         }
@@ -1670,21 +1564,18 @@ class GraphApiService(
         }
     }
 
-    // [what] names the operation in the message of a write ("Upload failed: ..."); without it the message is "API error: ...".
-    // Either way the Graph request id rides on the exception and the error body is cut.
+    // [what] names a write in the message ("Upload failed: ...").
     internal suspend fun requireSuccess(
         response: HttpResponse,
         what: String? = null,
     ): HttpResponse {
         if (response.status == HttpStatusCode.Unauthorized) {
-            // UD-203: capture request-id so the failing call is correlatable in Graph's logs.
             throw AuthenticationException(
                 "Authentication failed (401): ${truncateErrorBody(response.bodyAsText())}",
                 requestId = extractRequestId(response),
             )
         }
         if (!response.status.isSuccess()) {
-            // UD-203: capture request-id for support-ticket correlation. #16: a 507 is the typed space refusal.
             throw if (response.status.value == INSUFFICIENT_STORAGE) {
                 remoteSpaceRefused(what ?: "Request", truncateErrorBody(response.bodyAsText()), extractRequestId(response))
             } else {
@@ -1698,14 +1589,7 @@ class GraphApiService(
         return response
     }
 
-    /**
-     * Recognise the exception [assertNotHtml] raises when a CDN edge
-     * serves an HTML throttle/captive-portal page (HTTP 200, text/html) in
-     * place of the file bytes. Matched on the dedicated exception type so the
-     * download path can re-resolve the download URL rather than re-GETting the
-     * same dead URL through the generic flake-retry; the message is not parsed
-     * for the classification, since it can carry server HTML.
-     */
+    // Matched by type, never by message, which can carry server HTML.
     private fun isHtmlBodyFailure(e: Throwable): Boolean = e is HtmlInsteadOfContentException
 
     private fun shouldBackoff(
@@ -1724,16 +1608,16 @@ class GraphApiService(
         attempts: Int,
         totalWaitMs: Long,
     ): Long {
-        // Prefer the server's Retry-After if present (delta-seconds or an HTTP date), else 2s, 4s, 8s, 16s.
+        // The server's Retry-After, else exponential backoff,
         val retryAfterMs =
             boundedThrottleWaitMs(parseRetryAfterHeader(response.headers["Retry-After"], responseDateHeader = response.headers["Date"]), DEFAULT_BACKOFF_START_MS * (1L shl attempts))
-        // Never block a request longer than the remaining throttle budget of its sequence.
+        // capped at what is left of the sequence's budget.
         val remainingBudget = MAX_TOTAL_THROTTLE_WAIT_MS - totalWaitMs
         return minOf(retryAfterMs, remainingBudget)
     }
 
-    // #220: every throttle wait (reads, downloads, chunk PUTs, session probes) is the server's hint, else [fallbackMs],
-    // kept between one floor and one cap: a Retry-After of 0 is not resent at once, one of an hour waits five minutes.
+    // Every throttle wait is the server's hint, else [fallbackMs], within one floor and one cap: a Retry-After of 0 is not
+    // resent at once, one of an hour waits five minutes.
     private fun boundedThrottleWaitMs(
         hintMs: Long?,
         fallbackMs: Long,
@@ -1744,11 +1628,10 @@ class GraphApiService(
 
         data object RetryAuth : DownloadOutcome()
 
-        // #845: the answer to a Range request was not usable (a 206 for another range); ask again without Range.
+        // A 206 for another range; ask again without Range.
         data object RangeRefused : DownloadOutcome()
 
-        // archive#329: the pre-authenticated downloadUrl's tempauth token expired (401/403 on
-        // an authNeeded == false request). Carries the status for the failure surface.
+        // The downloadUrl's tempauth token expired (401/403 without our bearer).
         data class ExpiredUrl(
             val statusCode: Int,
             val body: String,
@@ -1763,34 +1646,30 @@ class GraphApiService(
     companion object {
         private const val MAX_THROTTLE_ATTEMPTS = 5
         private const val MAX_SINGLE_BACKOFF_MS = 300_000L // 5 min per individual retry
-        private const val MIN_SINGLE_BACKOFF_MS = 1_000L // a Retry-After of 0 still waits a second (#220)
+        private const val MIN_SINGLE_BACKOFF_MS = 1_000L // a Retry-After of 0 still waits a second
         private const val MAX_TOTAL_THROTTLE_WAIT_MS = 900_000L // 15 min budget per request
         private const val DEFAULT_BACKOFF_START_MS = 2_000L
         private const val MAX_FLAKE_ATTEMPTS = 3
 
-        // A 10,000-page listing is ten million children (999 a page): far above any folder this holds a link into (#82 F).
+        // Ten million children at 999 a page: far above any folder.
         private const val MAX_PAGES = 10_000
 
-        // #417: read-ahead in batches of 20, at most three batches' worth (60 URLs) ahead of the downloads.
+        // At most 60 URLs read ahead of the downloads.
         private const val PREFETCH_BATCH = 20
         private const val PREFETCH_AHEAD_MAX = 60
 
-        // Two downloads in one folder this close are a pin, not an open; the demand bookkeeping keeps this many folders.
+        // Two downloads in one folder this close are a pin, not an open.
         private const val DEMAND_WINDOW_MS = 2_000L
         private const val DEMAND_FOLDERS_MAX = 256
 
-        // How long a download waits for the batch that claimed its id before it reads the item itself: about the p90 of a
-        // single GET /items/{id} (260 ms median, 400 to 700 ms p90 measured), far under a batch of 20 (1.7 to 2.4 s).
-
-        // The waits before the retries of one chunk (archive#1175: a dropped connection is retried as a chunk, not as an attempt).
+        // A dropped connection is retried as a chunk, not as a whole attempt.
         private val CHUNK_RETRY_DELAYS_MS = listOf(2_000L, 4_000L, 8_000L)
 
-        // The floor rate of the outer net behind the chunk watchdog: far below any usable link, as for the Internxt shards.
+        // Far below any usable link.
         private const val CHUNK_OUTER_MIN_THROUGHPUT_BYTES_PER_SECOND = 10L * 1024
 
-        // Microsoft doesn't publish a hard TTL for the delta soft-delete marker, but
-        // operational experience on personal tenants is ~30 days; business tenants can
-        // be shorter. Treat this as "warn floor", not a guarantee.
+        // Microsoft publishes no TTL for delta delete markers; about 30 days is seen on personal tenants, business ones may be
+        // shorter. A warning floor, not a guarantee.
         internal const val DELTA_SAFE_WINDOW_DAYS = 30L
     }
 
@@ -1900,9 +1779,8 @@ class GraphApiService(
     }
 
     /**
-     * The socket.io endpoint of the drive's change notifications (`GET /me/drive/root/subscriptions/socketIo`). The
-     * reply's `notificationUrl` carries a token in its query: it is a credential, so neither it nor the reply body is
-     * ever logged here (a failure throws with the status and Graph's error body, which does not carry it).
+     * The socket.io endpoint of the drive's change notifications. Its `notificationUrl` carries a token, so neither it nor the
+     * reply body is ever logged.
      */
     internal suspend fun getSocketIoEndpoint(): SocketIoEndpoint {
         val response = authenticatedRequest("$driveBase/root/subscriptions/socketIo")
@@ -1935,7 +1813,7 @@ data class DeltaResult(
     val items: List<DriveItem>,
     val nextLink: String?,
     val deltaLink: String?,
-    // The items of the page that did not decode and were left out: by id, and those without a readable id.
+    // Items that did not decode: by id, and the count of those without a readable one.
     val skippedIds: Set<String> = emptySet(),
     val skippedWithoutId: Int = 0,
 )
@@ -1960,10 +1838,8 @@ open class GraphApiException(
     requestId: String? = null,
 ) : ProviderException(message, requestId = requestId, httpStatus = statusCode.takeIf { it > 0 })
 
-/**
- * The `createLink` body. [expiryHours] of 0 or less leaves `expirationDateTime` out: a link without expiry, which is
- * what an account that may not set one (OneDrive personal without a premium plan) can still create.
- */
+/** The `createLink` body. [expiryHours] <= 0 gives no expiry, which OneDrive personal without a premium plan can still create. */
+
 internal fun sharingLinkBody(
     type: String,
     scope: String,
