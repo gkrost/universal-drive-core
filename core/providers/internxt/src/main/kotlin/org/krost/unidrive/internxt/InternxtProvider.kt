@@ -385,10 +385,8 @@ class InternxtProvider(
         val seed: ByteArray,
     )
 
-        /**
-     * The BIP39 seed, derived once per mnemonic. Every caller gets a copy and every access is under [seedLock], so a
-     * transfer can neither read zeroed key material nor corrupt the cache after a credentials change or close.
-     */
+        // The BIP39 seed, derived once per mnemonic. Every caller gets a copy and every access is under [seedLock], so a
+        // transfer can neither read zeroed key material nor corrupt the cache after a credentials change or close.
     private fun seedFor(mnemonic: String): ByteArray =
         synchronized(seedLock) {
             val current = cachedSeed
@@ -1744,8 +1742,8 @@ class InternxtProvider(
                 } ?: startFreshSession()
 
                         // Parts upload in parallel up to the concurrency cap (the semaphore), each with its own retry ladder and
-                        // watchdog window; completed parts are persisted as they land. They have a budget of their own, so their
-                        // throttle memory is not shared with the other bridge calls and starts fresh with each pass.
+                        // watchdog window; completed parts are persisted as they land. They are spaced by a budget of their own, fresh
+                        // with each pass; a part's 429/503 also reaches the bridge budget.
                         // TooGenericExceptionCaught: a part's failure is recorded and rethrown after the drain (a cancellation at
                         // once). ThrowsCount: the failures of the ladder are throws.
             @Suppress("TooGenericExceptionCaught", "ThrowsCount")
@@ -2089,13 +2087,11 @@ class InternxtProvider(
         return finalItem
     }
 
-        /**
-     * The parent resolution of an upload. A folder trashed in the cloud while rows below it still exist (trash lag) is
-     * proven absent: the listing succeeded without the segment, so a retry would fail for ever. Surfaced as the
-     * permanent [ParentGoneException] (`parent_gone` on the hydration events): no retry ladder, and the bytes stay in
-     * the cache until the next edit or the tombstone cleans the subtree. A listing that FAILED (5xx, timeout) is not
-     * absence and stays retryable.
-     */
+        // The parent resolution of an upload. A folder trashed in the cloud while rows below it still exist (trash lag) is
+        // proven absent: the listing succeeded without the segment, so a retry would fail for ever. Surfaced as the
+        // permanent [ParentGoneException] (`parent_gone` on the hydration events): no retry ladder, and the bytes stay in
+        // the cache until the next edit or the tombstone cleans the subtree. A listing that FAILED (5xx, timeout) is not
+        // absence and stays retryable.
     private suspend fun resolveUploadParent(parentPath: String, remotePath: String): String =
         try {
             try {
@@ -2114,11 +2110,9 @@ class InternxtProvider(
             )
         }
 
-        /**
-     * [resolveFolder] for that second look: nothing from [folderCache] (the first walk may have followed a stale
-     * ancestor), child folders from the paged listing, which ends only on its last page, after [parentRelistDelayMs].
-     * Only a folder missing from such a listing is absent; a failed listing keeps its retryable type.
-     */
+        // [resolveFolder] for that second look: nothing from [folderCache] (the first walk may have followed a stale
+        // ancestor), child folders from the paged listing, which ends only on its last page, after [parentRelistDelayMs].
+        // Only a folder missing from such a listing is absent; a failed listing keeps its retryable type.
     private suspend fun resolveFolderAfresh(path: String): String {
         kotlinx.coroutines.delay(parentRelistDelayMs)
         val segments = pathSegments(path)
@@ -2960,11 +2954,9 @@ class InternxtProvider(
             ),
         )
 
-        /**
-     * The instant a cursor is taken at, by the server's clock: a client clock more than [REWIND_CURSOR_SECONDS] ahead
-     * would hide every change since the gather. From the `Date` header, fetched by [InternxtApiService.checkSession] if
-     * none was seen; only without that the client clock.
-     */
+        // The instant a cursor is taken at, by the server's clock: a client clock more than [REWIND_CURSOR_SECONDS] ahead
+        // would hide every change since the gather. From the `Date` header, fetched by [InternxtApiService.checkSession] if
+        // none was seen; only without that the client clock.
     private suspend fun serverNow(): Instant {
         api.serverNowOrNull()?.let { return it }
         try {
@@ -4442,10 +4434,8 @@ class InternxtProvider(
     private suspend fun InternxtFolder.toCloudItem(parentPath: String): CloudItem =
         folderToCloudItem(this, parentPath, mnemonicOrNull()).also { listedParents.remember(uuid, parentUuid, true) }
 
-        /**
-     * For the legacy-name decryption fallback (`decryptName` needs `<mnemonic>-<parentUuid>`); null without
-     * credentials, and the converters then keep their fallback.
-     */
+        // For the legacy-name decryption fallback (`decryptName` needs `<mnemonic>-<parentUuid>`); null without
+        // credentials, and the converters then keep their fallback.
     private suspend fun mnemonicOrNull(): String? =
         try {
             authService.getValidCredentials().mnemonic

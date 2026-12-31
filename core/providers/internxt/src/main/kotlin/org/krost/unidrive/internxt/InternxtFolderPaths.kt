@@ -12,22 +12,11 @@ import org.krost.unidrive.internxt.model.InternxtFile
 import org.krost.unidrive.internxt.model.InternxtFolder
 import java.util.concurrent.atomic.AtomicInteger
 
-// The folder-path resolution of a listing or delta pass: a folder uuid to its absolute path through the folders the pass
-// knows, the ancestors it has to fetch or can take from state.db, and the folders that stop a path. Moved out of
-// [InternxtProvider]'s companion unchanged (gkrost/unidrive-cli#534: the size ratchet).
+// The folder-path resolution of a listing or delta pass: a folder uuid to its absolute path.
 
-// Resolves the absolute path of a folder uuid by walking ancestors
-// through [folderMap]. Returns the empty string for [rootUuid]
-// (parentPath sentinel) and `null` when any non-root ancestor is
-// absent from [folderMap].
-//
-// A null return signals that the caller cannot safely construct a
-// full path for an item under this uuid — typically because the
-// /folders delta page returned a changed leaf without its
-// unchanged ancestors. Callers must drop the item and signal
-// `complete = false` upstream rather than silently rooting it at
-// `/` (the prior silent-empty fallback produced ~84k duplicate
-// `remote_id` rows in user state.db).
+// The path of a folder by walking [folderMap]: "" for [rootUuid], null when an ancestor is missing (a delta page can
+// return a changed leaf without its unchanged ancestors). The caller must drop the item and report `complete=false`:
+// rooting it at `/` produced about 84k duplicate `remote_id` rows.
 internal fun buildFolderPath(
     uuid: String,
     folderMap: Map<String, InternxtFolder>,
@@ -44,32 +33,11 @@ internal fun buildFolderPath(
     return "$parentPath/$name"
 }
 
-// Self-healing variant of [buildFolderPath]: when an ancestor uuid is
-// absent from [folderMap] (typical when the /folders delta page returned
-// a changed leaf without its unchanged ancestors), fetch that folder's
-// metadata via [fetchFolder] and walk up, inserting each fetched
-// ancestor into [folderMap] before resolving the path. Without this an
-// unchanged remote keeps reproducing the same ancestor-uuid drop on
-// every pass — the gather never reaches `complete=true`, so the engine
-// suppresses deletes indefinitely.
-//
-// Memoisation, bounded to one fetch per missing uuid per pass:
-//  - a successful fetch is written into [folderMap], so any later item
-//    under the same ancestor finds it already present (no re-fetch);
-//  - an unfetchable uuid (404 / gone / unavailable → [fetchFolder] returns
-//    null) is recorded in [unfetchable], so a known-gone ancestor is
-//    never re-requested.
-// Both maps are shared across the whole delta() pass; at ~196k-file
-// scale this caps the re-fetch at the number of distinct missing
-// ancestors, not the number of orphaned leaves.
-//
-// Before any request, a folder is looked up in [ancestors]: the trashed folders the listing saw and did
-// not return as items. A row found there is spliced into [folderMap] like a fetched one, so it is read once.
-//
-// Returns null exactly as [buildFolderPath] does when an ancestor
-// cannot be resolved — the caller drops the item and counts it: below a
-// folder that is gone for good it is unreachable ([goneAncestorOf]),
-// otherwise `complete=false` stands for the pass.
+// [buildFolderPath] that fetches a missing ancestor and puts it into [folderMap]; else an unchanged remote repeats the
+// same drop on every pass, the gather never completes and the engine suppresses deletes for ever. A folder is first
+// looked up in [ancestors] (trashed folders the listing saw). One fetch per uuid per pass: a failed one is kept in
+// [unfetchable]. Null as [buildFolderPath]: below a gone folder the item is unreachable ([goneAncestorOf]), else the
+// pass stays incomplete.
 internal suspend fun buildFolderPathFetching(
     uuid: String,
     folderMap: MutableMap<String, InternxtFolder>,
@@ -101,11 +69,8 @@ internal suspend fun buildFolderPathFetching(
     return "$parentPath/$name"
 }
 
-// The folder that is gone for good and that stopped the path of an item whose parent is [parentUuid]: walking up from
-// the parent, the first folder the pass could not resolve ([unfetchable]) decides. It is returned when it is one of
-// [gone] (the server answered 404 / 410 for it); null when it was unavailable for another reason, which may be
-// over by the next pass, or when nothing on the way is unresolved. An item dropped below a gone folder is
-// unreachable; any other drop keeps the pass incomplete.
+// The first unresolved folder above an item decides: returned when it is [gone] (404/410), so the item is
+// unreachable; null when it may be over by the next pass, or nothing is unresolved.
 internal fun goneAncestorOf(
     parentUuid: String?,
     folderMap: Map<String, InternxtFolder>,
@@ -115,7 +80,7 @@ internal fun goneAncestorOf(
     gone: Set<String>,
 ): String? {
     var uuid = parentUuid
-    // A parent chain that comes back to itself is damage; it is not walked twice.
+        // A cycle is damage; it is not walked twice.
     val seen = HashSet<String>()
     while (uuid != null && uuid != rootUuid && seen.add(uuid)) {
         if (uuid in unfetchable) return uuid.takeIf { it in gone }
@@ -125,8 +90,7 @@ internal fun goneAncestorOf(
     return null
 }
 
-// The top of a tree of its own ([tops]) that an item whose parent is [parentUuid] hangs below, walking up through
-// [folderMap]; null when the walk reaches the drive root or a folder it does not know.
+// The top of a tree of its own ([tops]) above [parentUuid]; null at the drive root or an unknown folder.
 internal fun treeTopOf(
     parentUuid: String?,
     folderMap: Map<String, InternxtFolder>,
@@ -142,25 +106,18 @@ internal fun treeTopOf(
     return null
 }
 
-// The folder a path runs through, from what the listing already holds: the folders it returned, then the
-// ancestor-only rows (spliced into [folderMap] on the way). Null when only a request can tell.
+// From what the listing holds: its folders, then the ancestor-only rows. Null when only a request can tell.
 private fun knownFolder(
     uuid: String,
     folderMap: MutableMap<String, InternxtFolder>,
     ancestors: Map<String, InternxtFolder>,
 ): InternxtFolder? = folderMap[uuid] ?: ancestors[uuid]?.also { folderMap[uuid] = it }
 
-// The folders above the delivered items that state.db tracks, as rows for the pass to use in place of a request.
-// [files] and [folders] are the items the pass delivered, each with its parent folder; [folderMap] and [ancestors]
-// hold what the pass already knows for certain, and they win over a row. A row is taken only along an edge that
-// state.db itself confirms: the item is tracked under that very parent. An item the engine has not seen, or has
-// seen under another folder (it was moved), says nothing about the row of its new parent, and that folder is
-// asked for, as is a delivered folder's parent that differs from the tracked one. The same goes for each step up:
-// from a folder the pass delivered it is made only where the tracked parent is the delivered one. A folder that
-// is asked for stays out of the result even when another edge confirmed it, so what the remote says of it
-// (moved, gone) is never overruled by a row. A row that is not a folder, or that the engine cannot vouch for
-// (ScanContext.trackedRow answers null), ends the climb: that folder is asked for. Trashed folders are also
-// asked for: a purged folder can leave re-delivered children behind with no new child to challenge its row.
+// The folders above the delivered items that state.db tracks, as rows used in place of a request. What the pass knows
+// ([folderMap], [ancestors]) wins. A row is taken only along an edge state.db confirms (the item is tracked under that
+// very parent); an unconfirmed or moved edge means the folder is asked for, and stays out of the result even if another
+// edge confirmed it, so a row never overrules the remote. A non-folder or untracked row ends the climb. Trashed folders
+// are asked for too: a purged folder can leave re-delivered children with no new child to challenge its row.
 internal fun trackedAncestorRows(
     files: Collection<InternxtFile>,
     folders: Collection<InternxtFolder>,
@@ -201,7 +158,7 @@ internal fun trackedAncestorRows(
     return found
 }
 
-/** How [resolveAncestors] found the folders that the listing did not return: [fromRows] of the ancestor-only rows, [fetched] by request, [unfetchable] not at all. */
+/** Folders the listing did not return: from ancestor-only rows, by request, or not at all. */
 internal class AncestorResolution(
     val fromRows: Int,
     val fetched: Int,
@@ -210,16 +167,9 @@ internal class AncestorResolution(
     val needed: Int get() = fromRows + fetched + unfetchable
 }
 
-// Finds, before any path is built, every folder that a path of the gathered items runs through and that the
-// listing did not return, and puts it into [folderMap]. [parents] are the parent folders of the items. A chain
-// is climbed from each of them up to the root or to a folder already visited, so each folder is looked at once.
-// A folder that the ancestor-only rows [ancestors] hold is read from there. The others are asked for through
-// [fetchFolder], with at most [PER_FOLDER_REQUESTS_IN_FLIGHT] requests in flight: they used to be asked for one after the other,
-// each when the first item below it was met, which on a large drive was 949 requests in a row.
-//
-// A folder that is fetched may hang below another that is missing: the next round asks for those, and the
-// total reported to [onProgress] (done, total) grows by them. An unfetchable folder is recorded in
-// [unfetchable], and the items below it are dropped by the path building as before.
+// Puts every folder on a path of the items, which the listing did not return, into [folderMap] before any path is built,
+// at most [PER_FOLDER_REQUESTS_IN_FLIGHT] requests at once (one at a time was 949 requests in a row on a large drive).
+// A fetched folder may hang below another missing one, so rounds repeat and the total grows.
 internal suspend fun resolveAncestors(
     parents: Sequence<String?>,
     folderMap: MutableMap<String, InternxtFolder>,

@@ -5,15 +5,12 @@ import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
- * The report lines of the check against a lagging trash (#1353): a row the sync stream reports live that its folder
- * no longer holds live is delivered as deleted, and that decision used to be silent. One line per reaped row names
- * the stream's answer and the folder view's, and the way the row comes back. Once per row and run, the way the shard
- * hash reports are (archive#940): a poll's rewind window re-delivers a row until the index catches up, so later
- * reports of the same row go to DEBUG. The set of rows reported is bounded, and reaching the bound is said once, so
- * the rows after it are not silently missing from the reports. Size check and add run under one lock.
+ * One report line per row the sync stream reports live that its folder no longer holds live, delivered as deleted.
+ * Once per row and run, later ones at DEBUG (the rewind window re-delivers it); bounded, and reaching the bound is said
+ * once. Size check and add run under one lock.
  */
 internal class LaggedReapReports {
-    // The lines are the poll's own reporting; they carry the provider's logger.
+        // The poll's own reporting, so the provider's logger.
     private val log = LoggerFactory.getLogger(InternxtProvider::class.java)
 
     private val reported = HashSet<String>()
@@ -22,11 +19,9 @@ internal class LaggedReapReports {
     @Volatile
     internal var cap: Int = MAX_REPORTS
 
-    /**
-     * Marks every row of one parent that [heldLive] does not hold as reaped in [gone] and reports each: the folder
-     * view's answer — not held at all, or held only as the tombstone its fields name — beside the stream's live
-     * answer, with the row's [names] entry for the grep. One pass over the folder view's rows before the loop: a
-     * mass trash of one large folder must not turn the check's one-pass membership test into a scan per reaped row.
+        /**
+     * Marks every row of one parent that [heldLive] does not hold as reaped in [gone] and reports it. The folder view is
+     * read once before the loop, so a mass trash stays linear.
      */
     fun reaped(
         gone: MutableSet<String>,
@@ -38,7 +33,7 @@ internal class LaggedReapReports {
         val fileRows = content.files.associateBy { it.uuid }
         val childRows = content.children.associateBy { it.uuid }
         for (uuid in uuids) {
-            // Held only as a tombstone is as gone as not held at all: the folder view says the item left the folder.
+                        // Held only as a tombstone is as gone as not held.
             if (uuid in heldLive) continue
             gone += uuid
             val file = fileRows[uuid]
@@ -84,7 +79,7 @@ internal class LaggedReapReports {
     }
 
     companion object {
-        // Upper bound of rows remembered here, the bound the shard hash reports keep (archive#940).
+                // The bound the shard hash reports keep.
         private const val MAX_REPORTS = 4096
     }
 }

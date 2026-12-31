@@ -36,8 +36,7 @@ internal class InternxtRemoteObjectAuditor(
         val metadata =
             when (val result = lookup { getFileMeta(item.id) }) {
                 is Lookup.Found -> result.value
-                // A 404 here means the drive file was removed after the listing was taken: that is not
-                // a stored object gone missing, so it must not be reported as one.
+                                // The drive file was removed after the listing: not a stored object gone missing.
                 is Lookup.Failed ->
                     return record(
                         item,
@@ -50,9 +49,8 @@ internal class InternxtRemoteObjectAuditor(
                             },
                     )
             }
-        // The metadata size is null when the field is absent or null; reading that as 0 would report a file
-        // without any bridge reference as an empty (healthy) one. The listing carries the same field, so
-        // the two must agree, otherwise the size is unknown and so is the verdict.
+                // A null size is unknown, not 0, or a file without any bridge reference would read as empty and healthy. The
+                // listing carries the same field, so the two must agree.
         val driveSize = metadata.size?.toLongOrNull()
         if (driveSize == null || driveSize < 0L || driveSize != item.size) {
             return record(
@@ -97,8 +95,7 @@ internal class InternxtRemoteObjectAuditor(
             )
         }
 
-        // One mirror query returns at most BRIDGE_MIRROR_LIMIT shard pointers. A shard that was not asked for
-        // is not a shard that is gone, so an object with more shards than that cannot be judged.
+                // One mirror query returns at most BRIDGE_MIRROR_LIMIT pointers; a shard not asked for is not gone.
         val shardCount = bridgeInfo.shards.filter { it.url.isNotBlank() }.map { it.index }.toSet().size
         if (shardCount > InternxtApiService.BRIDGE_MIRROR_LIMIT) {
             return record(
@@ -202,11 +199,8 @@ internal class InternxtRemoteObjectAuditor(
         ) : Lookup<Nothing>
     }
 
-    /**
-     * Runs one lookup. Cancellation and a dead session end the whole audit: recording them as one object's
-     * UNVERIFIED would swallow the cancellation, and with a rejected token would walk the remaining drive at
-     * one request per 500 ms, marking every file unverified. Any other failure is that object's unknown.
-     */
+        // Cancellation and a dead session end the whole audit: a rejected token would otherwise mark the remaining drive
+        // unverified at one request per 500 ms.
     private suspend fun <T> lookup(call: suspend () -> T): Lookup<T> =
         try {
             Lookup.Found(call())

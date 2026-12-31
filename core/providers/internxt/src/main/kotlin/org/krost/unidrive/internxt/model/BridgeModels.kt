@@ -52,9 +52,8 @@ data class UploadDescriptor(
     val index: Int = 0,
     val uuid: String,
     val url: String? = null,
-    // archive#578: a multipart session answers ONE descriptor whose `urls` array holds one
-    // presigned PUT URL per part, plus the S3-style multipart upload id the finish
-    // call echoes back. `url` stays the single-part form.
+        // A multipart session answers ONE descriptor with a presigned PUT URL per part in `urls` and the upload id; `url` is
+        // the single-part form.
     val urls: List<String> = emptyList(),
     @kotlinx.serialization.SerialName("UploadId") val uploadId: String? = null,
 )
@@ -70,9 +69,8 @@ data class ShardMeta(
     val uuid: String,
 )
 
-// archive#578: the multipart finish echoes the session's upload id and the completed part
-// list (S3 conventions: 1-based part numbers, the server's ETag per part). The wire
-// keys are capitalised the way the bridge expects ("UploadId", "PartNumber", "ETag").
+// The multipart finish echoes the upload id and the parts (1-based numbers, the server's ETag), with the bridge's
+// capitalised keys.
 @Serializable
 data class MultipartPart(
     @kotlinx.serialization.SerialName("PartNumber") val partNumber: Int,

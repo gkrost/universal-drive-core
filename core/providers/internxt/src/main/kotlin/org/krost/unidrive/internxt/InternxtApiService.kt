@@ -389,11 +389,9 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
             offsetFolderStream(folderUuid, stream, uuidOf, parseOffsetPage)
         }
 
-        /**
-     * One stream of the cursor listing: pages until one names no next cursor. A server that ignores the cursor would
-     * serve the same page for ever, so a repeated first item, the sent cursor named again or more than
-     * [MAX_LISTING_PAGES] fail the stream with a 503 (the walk reports the folder as incomplete).
-     */
+        // One stream of the cursor listing: pages until one names no next cursor. A server that ignores the cursor would
+        // serve the same page for ever, so a repeated first item, the sent cursor named again or more than
+        // [MAX_LISTING_PAGES] fail the stream with a 503 (the walk reports the folder as incomplete).
     private suspend fun <T> cursorFolderStream(
         folderUuid: String,
         stream: String,
@@ -434,17 +432,15 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        /**
-     * One stream of the deprecated offset listing. The server may serve fewer items than `limit`, so a short page is no
-     * sign of the last one.
-     *
-     * An offset counts positions in a list that can change between two pages: when an earlier item is removed, the item
-     * at the page boundary is never served. So the pages overlap by one, and each must start with the previous page's
-     * last item. If one does not, the folder changed: start over, at most [MAX_OFFSET_RESTARTS] times. A page of the
-     * overlap item alone is no proof of the end; the position after it is asked once, and only an empty answer ends the
-     * stream. Everything else (a server ignoring `offset`, too many pages or restarts) fails as incomplete (503), never
-     * a prefix answered as complete.
-     */
+        // One stream of the deprecated offset listing. The server may serve fewer items than `limit`, so a short page is no
+        // sign of the last one.
+        //
+        // An offset counts positions in a list that can change between two pages: when an earlier item is removed, the item
+        // at the page boundary is never served. So the pages overlap by one, and each must start with the previous page's
+        // last item. If one does not, the folder changed: start over, at most [MAX_OFFSET_RESTARTS] times. A page of the
+        // overlap item alone is no proof of the end; the position after it is asked once, and only an empty answer ends the
+        // stream. Everything else (a server ignoring `offset`, too many pages or restarts) fails as incomplete (503), never
+        // a prefix answered as complete.
     @Suppress("ThrowsCount") // One exit per broken-listing reason, each with its own message.
     private suspend fun <T> offsetFolderStream(
         folderUuid: String,
@@ -1898,13 +1894,11 @@ class InternxtApiService @Suppress("LongParameterList") constructor(
         }
     }
 
-        /**
-     * One call against [budget]: waits for its slot, runs [call], and records a success, or a throttle on a 429 or 503.
-     * Parsing happens after this returns, so a body that does not parse still counts as a success.
-     *
-     * The budget's innermost wrapper: each retry takes a slot of its own. The streaming download, the shard and part
-     * PUTs and the enumeration GETs record their own outcomes.
-     */
+        // One call against [budget]: waits for its slot, runs [call], and records a success, or a throttle on a 429 or 503.
+        // Parsing happens after this returns, so a body that does not parse still counts as a success.
+        //
+        // The budget's innermost wrapper: each retry takes a slot of its own. The streaming download, the shard and part
+        // PUTs and the enumeration GETs record their own outcomes.
     private suspend inline fun <T> budgeted(
         budget: HttpRetryBudget,
         call: () -> T,

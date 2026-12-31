@@ -12,22 +12,14 @@ import java.nio.file.Path
 import java.security.MessageDigest
 
 /**
- * Proves, without downloading the stored object, that a local file holds the bytes of an Internxt file (archive#1219).
+ * Proves without a download that a local file holds the bytes of an Internxt file. The content is AES-256-CTR under a
+ * key from the bucket key and the file's 32-byte `index` (first 16 bytes the IV), and the network records a hash of the
+ * CIPHERTEXT (see [ShardHashExpectation]). CTR is deterministic and keeps the length, so encrypting the local file and
+ * hashing it gives the recorded hash exactly when the plaintext is the stored one.
  *
- * The content is encrypted with AES-256-CTR under a key derived from the account's bucket key and the file's own 32-byte `index`
- * (its first 16 bytes are the IV), and the network records a hash of the CIPHERTEXT as the shard's `hash`: RIPEMD-160(SHA-256(ciphertext))
- * for every object an official client stored, SHA-256(ciphertext) for the ones this engine stored before it adopted the official shape
- * (see [ShardHashExpectation]). CTR without padding is deterministic and keeps the length, so encrypting the local file with the file's key
- * and IV and hashing the result gives the recorded hash exactly when the plaintext is the stored plaintext. Both sides of the check are
- * data the engine already reads for a download: the drive metadata (bucket, file id, declared size) and the bridge info (index, shard hash).
- * What is saved is the download: a local read and AES at disk speed instead of the object over the wire.
- *
- * Answers: true (the ciphertext hash is the recorded one), false (the declared size differs, or the hash is a checkable one and differs),
- * null (no proof can be made: the object is stored in several parts or has a hash in no known shape, the index is malformed, the
- * encryption version is another one, the bridge names another object). A null never means "different"; the caller falls back to a
- * download. Nothing is written anywhere, and no hash, key or index reaches a log or a message.
- *
- * The lookups are function parameters, like [InternxtRemoteObjectAuditor], so that a test needs no network and no account.
+ * True: the hash matches. False: the declared size or a checkable hash differs. Null: no proof (several parts, unknown
+ * hash shape, malformed index, other encryption version, another object), never "different"; the caller downloads.
+ * No hash, key or index reaches a log or message.
  */
 internal class InternxtLocalContentProof(
     private val getFileMeta: suspend (String) -> InternxtFile,
@@ -45,12 +37,11 @@ internal class InternxtLocalContentProof(
         val bucket = meta.bucket
         val fileId = meta.fileId
         if (bucket.isNullOrBlank() || fileId.isNullOrBlank()) {
-            // An empty file is a drive entry of size 0 with no stored object (archive#485): there is nothing to hash, the sizes decide. A drive
-            // entry that declares bytes and has no object is broken, not a file to judge.
+                        // An empty file has no stored object, so the sizes decide; one that declares bytes and has none is broken.
             if (declared != 0L) return null
             return ContentProof(same = localSize == 0L, method = METHOD_EMPTY)
         }
-        // A declared size of 0 WITH a file id is the older "size unknown" shape (archive#485): it is no evidence of a difference.
+                // Declared size 0 WITH a file id is the older "size unknown" shape.
         if (declared > 0L && localSize != declared) return ContentProof(same = false, method = METHOD_SIZE)
         if ((meta.encryptVersion ?: SUPPORTED_ENCRYPT_VERSION) != SUPPORTED_ENCRYPT_VERSION) return null
 
@@ -63,8 +54,7 @@ internal class InternxtLocalContentProof(
                 return null
             }
         if (index.size < IV_BYTES) return null
-        // One hash is recorded per shard. A multi-shard object is not read by this client either (archive#335), and a hash of one part says
-        // nothing about the whole.
+                // One hash per shard; a part's hash says nothing about a multi-shard whole.
         val shard = info.shards.singleOrNull() ?: return null
         val expectation = ShardHashExpectation.parse(shard.hash) as? ShardHashExpectation.Checkable ?: return null
 
@@ -82,10 +72,7 @@ internal class InternxtLocalContentProof(
         private const val IV_BYTES = 16
         private const val CHUNK_BYTES = 256 * 1024
 
-        /**
-         * SHA-256 of the AES-256-CTR ciphertext of [local] under [fileKey] and [iv], streamed in chunks (a 4 GiB file needs no more memory
-         * than a small one) and cancellable between chunks.
-         */
+                /** Streamed in chunks and cancellable between them. */
         internal suspend fun ciphertextSha256(
             local: Path,
             fileKey: ByteArray,

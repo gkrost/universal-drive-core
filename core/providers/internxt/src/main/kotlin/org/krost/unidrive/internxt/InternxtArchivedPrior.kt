@@ -5,8 +5,8 @@ import kotlinx.coroutines.withContext
 import org.krost.unidrive.internxt.model.InternxtFile
 import java.nio.file.Path
 
-// #747 finding 4: a keep_overwritten replace is a rename (the archive) followed by a create. The rename is recorded in the
-// upload's tombstone so a failed create's retry knows the prior file is archived already.
+// A keep_overwritten replace is a rename (the archive) then a create; the rename is recorded in the tombstone so a
+// failed create's retry knows it happened.
 
 /** True when the tombstone of [localPath] says the file [existingRemoteId] was archived by an earlier attempt. */
 internal fun UploadTombstoneStore.archivedPriorBefore(
@@ -14,7 +14,7 @@ internal fun UploadTombstoneStore.archivedPriorBefore(
     existingRemoteId: String?,
 ): Boolean = archivedPriorBefore(localPath.toAbsolutePath().toString(), existingRemoteId)
 
-/** [archivedPriorBefore] by the tombstone's key: the absolute path string, or a stream source's one-off key (GHSA-2gr6). */
+/** By the tombstone's key: the absolute path, or a stream source's one-off key. */
 internal fun UploadTombstoneStore.archivedPriorBefore(
     localKey: String,
     existingRemoteId: String?,
@@ -34,9 +34,8 @@ internal suspend fun UploadTombstoneStore.recordArchive(
 }
 
 /**
- * The keep_overwritten archive of an empty file's replace (#747 finding 4): the write-token check and the rename are skipped
- * when an earlier attempt's marker says the rename landed; otherwise the token is checked, the rename tried and, when it
- * archived the file, a marker-only tombstone written (an empty file has no ciphertext to resume). True when the file is archived.
+ * The archive of an empty file's replace: skipped when an earlier attempt's marker says the rename landed, else token
+ * check, rename and a marker-only tombstone (nothing to resume). True when the file is archived.
  */
 @Suppress("LongParameterList")
 internal suspend fun UploadTombstoneStore.archiveForEmptyReplace(
@@ -77,9 +76,8 @@ internal suspend fun UploadTombstoneStore.archiveForEmptyReplace(
 }
 
 /**
- * The create of an empty file once its prior is archived. A create that landed on an earlier attempt (its answer lost) holds
- * the name, so the retry's create answers 409: an empty live file of the name ([find]) is that create, and is adopted;
- * anything else is a real clash and the 409 stands.
+ * The create of an empty file after the archive. A create that landed earlier (answer lost) makes the retry answer 409:
+ * an empty live file of the name is that create and is adopted; anything else is a real clash.
  */
 internal suspend fun createOrAdoptLandedEmpty(
     create: suspend () -> InternxtFile,

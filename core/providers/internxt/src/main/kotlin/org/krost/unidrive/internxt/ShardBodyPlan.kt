@@ -27,12 +27,9 @@ import java.util.HexFormat
 import javax.crypto.Cipher
 
 /**
- * What one shard download needs to turn a response body into the destination file (#845).
- *
- * [cipher] is the AES-CTR cipher at the start of the object. [resume], when given, names the object and version the bytes
- * belong to: the plaintext written so far is then kept when the transfer breaks, and a retry asks for the rest with a Range
- * request ([requestedFrom] is the offset the request carried, 0 for none). AES-CTR keeps the length, so a plaintext offset
- * is the ciphertext offset.
+ * What one shard download needs. [cipher] is the AES-CTR cipher at the start of the object. With [resume] the plaintext
+ * written so far is kept when the transfer breaks and a retry asks for the rest from [requestedFrom] (0 for none);
+ * AES-CTR keeps the length, so a plaintext offset is the ciphertext offset.
  */
 internal class ShardBodyPlan(
     val destination: Path,
@@ -46,12 +43,9 @@ internal class ShardBodyPlan(
 )
 
 /**
- * Refuses a body that was cut off. Ktor's readAvailable answers -1 for a channel the engine closed with a failure (a
- * connection reset in the middle of the body), exactly as for a clean end; the failure is only in closedCause and is
- * rethrown as what it is. A host that closes the connection cleanly (no reset) before the announced length arrived
- * leaves no closedCause either, so the shortfall against the response's own Content-Length is the same dropped
- * transfer. Both are retryable IOExceptions: neither is taken for a shorter stored object (which the caller
- * quarantines) nor, with no declared size, published truncated.
+ * Refuses a cut-off body. Ktor's readAvailable answers -1 for a channel closed with a failure as for a clean end; the
+ * failure is only in closedCause. A clean close before Content-Length leaves none, so the shortfall counts the same.
+ * Both are retryable IOExceptions, never taken for a shorter stored object (quarantined) nor published truncated.
  */
 internal fun requireBodyEnded(
     channel: ByteReadChannel,
@@ -68,15 +62,15 @@ internal fun requireBodyEnded(
     }
 }
 
-// The two digests and the byte counts of one shard download, carried from the kept prefix on through the new bytes.
+// Digests and byte counts of one download, from the kept prefix on.
 private class ShardRun(val cipher: Cipher) {
     val ciphertextDigest: MessageDigest = MessageDigest.getInstance("SHA-256")
     val plaintextDigest: MessageDigest = MessageDigest.getInstance("SHA-256")
     var ciphertextBytes = 0L
     var written = 0L
 
-    // The kept prefix is plaintext: running it through the cipher (CTR is its own inverse) gives its ciphertext back for the
-    // shard hash, and leaves the cipher at the prefix's end, whatever the offset is (a partial first block included).
+        // The kept prefix is plaintext: running it through the cipher (CTR is its own inverse) gives the ciphertext for the
+        // shard hash and leaves the cipher at the prefix's end, a partial block included.
     fun replay(prefix: ResumableStaging) {
         prefix.replayPrefix { buf, n ->
             plaintextDigest.update(buf, 0, n)
@@ -88,12 +82,9 @@ private class ShardRun(val cipher: Cipher) {
 }
 
 /**
- * Turns the successful [response] of a shard download into [ShardBodyPlan.destination]. Null: the answer to the Range
- * request cannot be used (a 206 for another range, or no partial to hold it); the prefix is dropped and the caller asks
- * again without Range.
- *
- * The size, hash and completeness checks run over the whole object (the kept prefix is re-hashed first), so a prefix
- * that is not the bytes of this version fails the shard hash like any corrupt body, and is then dropped.
+ * Turns [response] into [ShardBodyPlan.destination]. Null: the Range answer cannot be used (another range, or no
+ * partial); the prefix is dropped and the caller asks again without Range. Size, hash and completeness are checked over
+ * the whole object, so a prefix of other bytes fails the hash and is dropped.
  */
 internal suspend fun receiveShardBody(
     response: HttpResponse,
@@ -112,13 +103,9 @@ internal suspend fun receiveShardBody(
     }
 }
 
-// archive#536: the shard's Content-Length already says when the stored object is shorter
-// than the size the drive reports (a multipart upload another client truncated) —
-// refuse before reading a single byte instead of pulling 285 MiB that cannot
-// succeed. archive#940: the same for a longer one; the stream cipher keeps the length, so
-// the post-download guard would refuse it after the whole transfer too. An absent
-// header (chunked) or an unknown declared size (0) stays with that post-download
-// completeness guard, as before. A ranged answer announces the rest only: the prefix is added.
+// Content-Length already tells a stored object shorter (a truncated multipart upload of another client) or longer than
+// the drive's size: refused before reading a byte. No header or unknown size is left to the post-download guard. A
+// ranged answer announces the rest only, so the prefix is added.
 private fun refuseWrongAnnouncedLength(
     plan: ShardBodyPlan,
     announcedLength: Long?,
@@ -136,8 +123,8 @@ private fun refuseWrongAnnouncedLength(
     )
 }
 
-// The staged file: the partial when there is one, else a sibling of the destination that a failure deletes. A broken
-// transfer keeps its partial for the retry; a refusal (wrong size, wrong hash) or a body that was complete drops it.
+// The staged file is the partial if there is one. A broken transfer keeps the partial; a refusal or a complete body
+// drops it.
 @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too) the plain staging file goes, and the failure is rethrown unchanged
 private suspend fun stageShard(
     channel: ByteReadChannel,
@@ -148,7 +135,7 @@ private suspend fun stageShard(
 ): InternxtDownloadedContent {
     val destination = plan.destination
     Files.createDirectories(destination.parent)
-    // archive#529: a name near the 255-byte component limit cannot take the suffix — stage short.
+        // A name near the 255-byte limit cannot take the suffix: stage short.
     val tmpPath =
         partial?.partialPath
             ?: destination.parent.resolve(org.krost.unidrive.io.stagingSiblingName(destination.fileName.toString(), FrozenNames.STAGING_SUFFIX))
@@ -190,7 +177,7 @@ private suspend fun stageShard(
     }
 }
 
-// A partial signals its own drop (discard); the plain staging file is truncated and written again by the next attempt.
+// A partial is discarded; the plain staging file is deleted.
 private fun dropStaged(
     partial: ResumableStaging?,
     tmpPath: Path,
@@ -201,7 +188,7 @@ private fun dropStaged(
     try {
         Files.deleteIfExists(tmpPath)
     } finally {
-        if (held) StagingDrops.dropped(destination) // #1407: a streamed read may hold bytes of this attempt
+        if (held) StagingDrops.dropped(destination) // a streamed read may hold bytes of this attempt
     }
 }
 
@@ -212,8 +199,7 @@ private suspend fun copyShardBody(
     out: OutputStream,
 ) {
     val buf = ByteArray(256 * 1024)
-    // One output buffer for the whole body: the allocating update made a new array per read
-    // (about 4,000 per GiB). AES-CTR gives as many bytes as it takes; the size is asked anyway.
+        // One output buffer for the body; the allocating update made an array per read (about 4,000 per GiB).
     val plain = ByteArray(plan.cipher.getOutputSize(buf.size))
     while (!channel.isClosedForRead) {
         val n = channel.readAvailable(buf)
@@ -230,12 +216,9 @@ private suspend fun copyShardBody(
     }
 }
 
-// A stream whose length differs from the declared size (it ended short or ran long, with no Content-Length to refuse it up
-// front) is refused while it is still staged: the move would otherwise replace the previous local copy with the wrong
-// bytes. Before the hash check: a short stream cannot match the recorded hash, and its length is the truthful reason.
-// archive#295: the stream cipher is malleable, so the ciphertext is checked against the hash the network recorded before a
-// single plaintext byte is published. archive#940: the algorithm follows the recorded shape (the caller parsed it), and a
-// refusal names it: the old SHA-256-only comparison reported every official client's RIPEMD-160(SHA-256) hash as a
+// A wrong length is refused while still staged, or the move would replace the previous local copy; before the hash, as
+// the length is then the truthful reason. CTR is malleable, so the ciphertext is checked against the recorded hash
+// (algorithm by its shape) before any plaintext is published.
 // "SHA-256 mismatch".
 @Suppress("ThrowsCount") // each refusal is its own typed failure
 private fun checkWholeShard(
@@ -255,8 +238,8 @@ private fun checkWholeShard(
     }
     plan.expectedShardHash?.let { expected ->
         if (!expected.matches(run.ciphertextDigest.digest())) {
-            // A kept prefix that fails the whole-file hash is a damaged local file, not proof the remote is bad: drop it and let
-            // the retry fetch from byte 0 (a full download that fails stays a refusal).
+                        // A kept prefix that fails the hash is a damaged local file, not proof against the remote: drop it and retry
+                        // from byte 0.
             if (partial != null && resumedFrom > 0L) {
                 partial.discard()
                 throw IOException("Internxt shard ${expected.algorithm} mismatch after resuming from byte ${resumedFrom}; the kept prefix is dropped, the retry starts from zero")

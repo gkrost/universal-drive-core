@@ -3,10 +3,8 @@ package org.krost.unidrive.internxt
 import java.security.MessageDigest
 
 /**
- * The decrypted names of legacy rows (archive#314), kept so a listing pays the PBKDF2-SHA512 derivation once per row
- * and not once per row per pass. A name that does not decrypt is kept as a miss too: it fails the same way every
- * pass. Keyed by the ciphertext and its parent scope; the mnemonic enters only as a truncated SHA-256 digest, so the
- * cache holds no copy of it and two mnemonics do not share entries. Bounded: the least recently used entry goes first.
+ * Decrypted names of legacy rows, so a listing pays PBKDF2 once per row; a failure is cached too. The mnemonic enters the
+ * key only as a truncated SHA-256, so the cache holds no copy of it. Least recently used goes first.
  */
 internal class LegacyNameCache(
     private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
@@ -25,7 +23,7 @@ internal class LegacyNameCache(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Key, String?>): Boolean = size > maxEntries
         }
 
-    /** The plain name, or null when [encryptedName] does not decrypt under [mnemonic] and [parentUuid]. */
+        /** Null when [encryptedName] does not decrypt. */
     fun resolve(
         encryptedName: String,
         mnemonic: String,

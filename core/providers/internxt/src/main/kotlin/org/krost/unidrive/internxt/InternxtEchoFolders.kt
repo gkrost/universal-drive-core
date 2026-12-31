@@ -7,13 +7,10 @@ import org.krost.unidrive.internxt.model.InternxtFolder
 import org.krost.unidrive.internxt.model.tryParseInternxtInstant
 import java.text.Normalizer
 
-// gkrost/unidrive-cli#1156: a poll rewinds its cursor, and the cursor rests on the newest `updatedAt` it has seen, so the
-// newest folder (one made through the mount, say) is inside the window of every later poll and was delivered again each
-// time, with a folder-content request for the trash check. A delivered folder is such an echo when it is live, was last
-// changed no later than the cursor the engine stored (the pass that moved the cursor there already delivered it), and
-// state.db tracks it as this very folder: same name, same parent, same modification time, not in the trash. A row that differs in any of these is
-// a change (a rename or move whose `updatedAt` lies in the rewound seam) and stays. A row past the cursor is new to the
-// engine whatever it holds, so the trash check of the lagging index (#14) still sees every row once, when it first arrives.
+// A poll rewinds its cursor, which rests on the newest `updatedAt`, so the newest folder was delivered again by every
+// later poll, with a trash-check request. An echo is live, last changed no later than the stored cursor, and tracked by
+// state.db as this very folder (name, parent, modification time, not trashed); any difference is a change. A row past
+// the cursor is new, so the trash check still sees every row once.
 internal fun echoedFolders(
     folders: Collection<InternxtFolder>,
     cursor: String,
