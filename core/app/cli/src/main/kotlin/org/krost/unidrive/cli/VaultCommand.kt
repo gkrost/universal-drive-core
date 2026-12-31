@@ -314,7 +314,7 @@ internal fun decryptVault(
     warn: (String) -> Unit,
 ): String = decryptVaultReport(baseDir, passphrase, warn).message
 
-/** [decrypt]'s outcome: the line, profiles restored, profiles left, stale marker. */
+/** The outcome of `vault decrypt`: the line, profiles restored, profiles left, stale marker. */
 internal class DecryptReport(
     val message: String,
     val restoredProfiles: Int,

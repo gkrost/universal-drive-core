@@ -223,7 +223,7 @@ internal fun providerHealthJson(
         if (skipped != null) put("skipped", skipped)
     }
 
-/** Listing entries the provider leaves out (OneDrive's Personal Vault stub, packages). Null while both are zero. */
+/** Listing entries the provider leaves out (OneDrive's Personal Vault stub, packages); the caller omits it at all zeros. */
 internal fun skippedEntriesJson(
     vault: Long,
     packageEntries: Long,
@@ -297,7 +297,7 @@ internal fun CredentialHealthMonitor.Reading.toJson(nowMs: Long): JsonObject =
         put("checked_at_ms", checkedAtMs)
     }
 
-/** `folder_name` is suffixed ` (2)`, ... when a live top-level item holds [configured_name]. */
+/** `folder_name` is suffixed ` (2)`, ... when a live top-level item holds [configuredName]. */
 internal fun trashStatusJson(
     rootPath: String,
     configuredName: String,

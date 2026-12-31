@@ -251,7 +251,7 @@ class LsCommand : Callable<Int> {
         /**
          * Live listing, or null when the path does not exist. A file lists as itself. Empty non-root listings (localfs
          * gives one for a missing path), not-found errors (Internxt) and OneDrive's 422 `notSupported` for a file are
-         * confirmed with [CloudProvider.getMetadata]; a folder that refuses its children fails, never lists empty.
+         * confirmed with [CloudProvider.getMetadata]; a folder that answers the 422 fails with it, never lists empty.
          */
         @Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound/isNotAFolder, anything else is rethrown unchanged
         internal suspend fun listLive(
@@ -328,10 +328,10 @@ class LsCommand : Callable<Int> {
     }
 }
 
-/** True only for a daemon (lock-pid `modeToken`): a `sync --watch` serves the same verbs but not the mount view. */
-/** Then `ls` lists live. */
+/** Wait for the `hydration.list` reply; then `ls` lists live. */
 internal const val DAEMON_VIEW_TIMEOUT_MS = 30_000L
 
+/** True only for a daemon (lock-pid `modeToken`): a `sync --watch` binds the same socket but serves no view. */
 internal fun daemonHoldsLock(configDir: java.nio.file.Path): Boolean {
     val lockFile = configDir.resolve(".lock")
     val pidFile = lockFile.resolveSibling("${lockFile.fileName}.pid")

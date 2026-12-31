@@ -152,8 +152,7 @@ class StatusCommand : Callable<Int> {
     var json: Boolean = false
 
     override fun call(): Int {
-        // Without -p and no default_profile, resolution falls back to implicit localfs, which looks like nothing is
-        // configured: name the remedy instead. -a and --check-auth answer without a default.
+        // Without -p, a default_profile or a single profile: name the remedy. -a and --check-auth need no default.
         if (!all && !checkAuth && parent.provider == null) {
             val configFile = parent.configBaseDir().resolve("config.toml")
             val raw =
@@ -1004,7 +1003,7 @@ internal fun legacyRowStatus(
 /**
  * Profiles of `status --all`, apart from [StatusCommand] so tests can synthesise the config. Order:
  *   1. `[providers.*]` sections in file order (ktoml gives a LinkedHashMap). One whose type is not on the
- *      classpath is skipped but stays in `seen`, so step 3 does not list it.
+ *      classpath is skipped but stays in `seen`, so step 2 does not retry it.
  *   2. Directories with a `state.db` and a config section that step 1 missed, sorted.
  *   3. Orphan directories (no config section), sorted, `isOrphan = true`.
  *

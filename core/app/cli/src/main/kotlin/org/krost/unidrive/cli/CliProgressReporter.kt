@@ -48,7 +48,7 @@ class CliProgressReporter(
         } else {
             val start = scanStartTimes[phase] ?: now
             val elapsedSecs = (now - start) / 1000
-            // `<count> items · <elapsed> · ETA <eta>`; see estimateRemainingSecs for when the ETA is left out.
+            // `<count> items · <elapsed> · ETA <eta>`; see computeEtaSecs for when the ETA is left out.
             val countStr = formatCount(count)
             val elapsedStr = formatTime(elapsedSecs)
             val etaSecs =

@@ -74,7 +74,7 @@ internal object ProfileRemover {
         val vaultEntryRemoved: Boolean = false,
         /** Why the vault entry stays and how to drop it; null when there was nothing to keep. */
         val vaultWarning: String? = null,
-        /** Caches kept because they hold edits that never reached the cloud. */
+        /** [hydration, ignore rules], null where none; kept for edits that never reached the cloud, or by `--keep-data`. */
         val keptCaches: List<Path?> = emptyList(),
         val cachesRemoved: Boolean = false,
         /** The new default_profile when the removed one was the default. */

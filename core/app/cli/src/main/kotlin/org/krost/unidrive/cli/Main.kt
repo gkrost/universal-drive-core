@@ -106,13 +106,13 @@ open class Main : Runnable {
     @Volatile
     internal var vaultDataCache: Map<String, Map<String, String>>? = null
 
-    /** Clears the memoised profile and vault: anything that changes [provider] must call it, or reads stale data. */
     /** Forces or forbids non-interactive mode; null derives it from `--json`. */
     internal var nonInteractive: Boolean? = null
 
     /** Sources of the passphrase chain; tests supply a fake console. */
     internal var passphraseSourcesFactory: () -> PassphraseSources = { PassphraseSources() }
 
+    /** Clears the memoised profile and vault: anything that changes [provider] must call it, or reads stale data. */
     fun invalidateProfileCaches() {
         _profile = null
         vaultDataCache = null
@@ -159,7 +159,7 @@ open class Main : Runnable {
                 }
             }
         _profile = resolved
-        // Stamps every log line with the profile (`%X{profile}` in logback.xml).
+        // Stamps every log line with the profile (`%property{profile}` in logback.xml).
         MDC.put("profile", resolved.name)
         stampLogProperty("profile", resolved.name)
         return resolved
@@ -604,8 +604,6 @@ open class Main : Runnable {
     }
 }
 
-/** Pure renderer of the config-missing error; scripts grep the one-line form. */
-
 /** Profiles whose type (by default their name, as in [SyncConfig.resolveProfile]) matches [typeQuery]. */
 internal fun profilesOfType(
     typeQuery: String,
@@ -674,6 +672,7 @@ internal fun ntfsFileId(configFile: Path): String? {
     }
 }
 
+/** Pure renderer of the config-missing error; scripts grep the one-line form. */
 internal fun renderConfigMissingMessage(
     configFile: Path,
     verbose: Boolean = false,

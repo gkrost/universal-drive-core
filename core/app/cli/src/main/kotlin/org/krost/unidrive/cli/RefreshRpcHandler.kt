@@ -156,7 +156,7 @@ class RefreshRpcHandler(
         }
     }
 
-    // A reset also drops unreferenced tombstones; pages are rewritten at the next start.
+    // A reset also drops unreferenced tombstones, never an alive row, so the view stays; pages are rewritten at the next start.
     private suspend fun resetEnumerate(jobId: String): EnumerateResult {
         val result = engine.enumerateRemoteIntoState(true)
         // Only for a reset that ran.

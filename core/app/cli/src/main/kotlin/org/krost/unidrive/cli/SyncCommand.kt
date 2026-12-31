@@ -144,8 +144,8 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     @Option(names = ["--force-delete"], description = ["Override deletion safeguard (max_delete_percentage)"])
     var forceDelete: Boolean = false
 
-    // Off by default: deletes in a top-level cloud folder that never had a hydrated descendant here are skipped
-    // and recorded in skipped-ops.jsonl.
+    // Matters only with the profile's `top_level_guard = true` (default off), which skips deletes in a top-level cloud
+    // folder never hydrated here. They are recorded in skipped-ops.jsonl either way.
     @Option(
         names = ["--ignore-top-level-guard"],
         description = [
@@ -509,7 +509,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 auditLog = auditLog,
                 // Clears the persisted effective_scope.
                 allowFullTreeReconciliation = fullTree,
-                // Off by the profile's `top_level_guard`, or the flag.
+                // Bypassed unless the profile sets `top_level_guard = true`; the flag always bypasses.
                 ignoreTopLevelGuard = resolveIgnoreTopLevelGuard(ignoreTopLevelGuard, config, profile.name),
                 skippedOpsLogPath = parent.providerConfigDir().resolve("skipped-ops.jsonl"),
                 streamingReconciliation = effectiveStreaming,
@@ -527,7 +527,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
         // run()'s release closes what was opened, in the order of SyncShutdown.
         try {
             // No MDCContext() here: it cloned the MDC map on every dispatch (most of all allocation in a JFR profile).
-            // Worker log lines therefore lack the profile and scan tags.
+            // Worker log lines therefore lack the scan tag.
             runBlocking(org.krost.unidrive.http.Priority.Foreground) {
                 // What the shutdown hook cancels and waits for; the IPC accept loop is a child too.
                 shutdown.attach(coroutineContext.job)

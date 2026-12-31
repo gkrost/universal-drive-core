@@ -423,7 +423,7 @@ private fun providerToSignOut(
 internal fun sendAuthLogout(
     endpoint: IpcEndpoint,
     force: Boolean,
-    // Long enough for the daemon's revocation round trip.
+    // Long enough for the daemon's revocation round trip: giving up early reads as unanswered although it went through.
     timeoutMs: Long = 30_000,
 ): JsonObject? =
     sendDaemonRequest(

@@ -115,7 +115,7 @@ class RelocateCommand : Runnable {
         val fromProviderObj = parent.createProviderFor(fromProfile, fromConfigDir)
         val toProviderObj = parent.createProviderFor(toProfile, toConfigDir)
 
-        // Every runBlocking here carries MDCContext(), else the workers' log lines lose build, profile and scan.
+        // Every runBlocking here carries MDCContext(), else the workers' log lines lose the scan tag.
         runBlocking(MDCContext() + Priority.Foreground) { fromProviderObj.authenticateOrSignIn() }
         runBlocking(MDCContext() + Priority.Foreground) { toProviderObj.authenticateOrSignIn() }
 

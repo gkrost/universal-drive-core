@@ -249,8 +249,8 @@ class DoctorCommand : Runnable {
     }
 
     /**
-     * Check 2: warns when the cursors are over 7 days old or `pending_cursor_complete` is false: a stale cursor
-     * means changes are under-reported until the next full scan.
+     * Check 2: warns when `last_full_scan` is unset or over 7 days old, or `pending_cursor_complete` is false: then
+     * changes are under-reported until the next full scan.
      */
     internal fun checkCursorFreshness(
         db: StateDatabase,
