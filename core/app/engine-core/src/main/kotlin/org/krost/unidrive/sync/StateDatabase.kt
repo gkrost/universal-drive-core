@@ -33,24 +33,17 @@ import java.util.UUID
  *   query the `alive_entries` view; tombstones are reachable only via
  *   [recovery]. This is the compiler-enforced split — there is no method
  *   on `StateDatabase` that returns a non-EXISTS row.
- * - Neither tombstone says whether the bytes are recoverable: TRASHED is
- *   written when a remote delta reports the deletion, DELETED when the
- *   engine itself deletes or reaps the row, and the provider may have
- *   routed either to its own trash (archive#151). Recovery asking "can this be
- *   restored?" must consult the provider's trash; the status only says
- *   which side noticed.
+  * - A tombstone says only which side noticed (TRASHED: a remote delta reported
+  *   the deletion; DELETED: the engine deleted or reaped the row), not whether
+  *   the bytes are recoverable: ask the provider's trash for that.
  *
- * Upgrade story: [schemaVersion] starts at the constant [SCHEMA_VERSION].
- * A pre-redesign DB (sync_state present without `schema_version`) drops
- * `sync_entries` and recreates with the new shape; the next scan repopulates.
+  * Upgrade: a DB with `sync_state` but no `schema_version` drops `sync_entries`
+  * and recreates it; the next scan repopulates. See [bootstrapSchema].
  */
 class StateDatabase(
     private val dbPath: Path,
-    // UD-738: when true, open an in-memory SQLite DB instead of a file-backed
-    // one. Used by `--reset --dry-run` to plan against a clean slate without
-    // touching the on-disk state.db. dbPath is retained for callers that
-    // still want to know "where the real one lives" but is not used for the
-    // connection URL.
+    // An in-memory database: `--reset --dry-run` plans against a clean slate. [dbPath] then only says where the real
+    // one lives.
     internal val inMemory: Boolean = false,
     // A throwaway on-disk copy made by [snapshotOf]; close() deletes it.
     private val disposableFile: Path? = null,
@@ -75,9 +68,8 @@ class StateDatabase(
     internal val conn: Connection
         get() = _conn ?: error("StateDatabase not initialized — call initialize() first")
 
-    // The thread that opened the manual batch ([beginBatch]) holding the connection's one SQLite
-    // transaction, or null when no manual batch is open. SQLite has no per-thread transactions, so every
-    // other thread's write would silently join it (archive#300); [beginWrite] uses this to tell them apart.
+    // The thread that owns the open manual batch ([beginBatch]), or null. SQLite has no per-thread transactions, so
+    // another thread's write would silently join it; [beginWrite] uses this to tell them apart.
     // Both fields are guarded by the instance monitor; [read] also reads [batchOwner] without it, to ask whether the
     // calling thread owns the batch, which only that thread can make true.
     @Volatile internal var batchOwner: Thread? = null
@@ -87,18 +79,15 @@ class StateDatabase(
     // for its owner, which reopens a transaction on its next write).
     private var batchSuspended: Boolean = false
 
-    // The number of alive rows (what [getEntryCount] answers), kept in step with every write that changes it, so that
-    // asking is a read of this field and not a scan of the table: the scan was two per enumeration pass, 128 ms each on a
-    // 388,000-row table, held under the monitor (archive#983). Guarded by the monitor, like the connection. [ALIVE_COUNT_UNKNOWN]
-    // until counted: the next [getEntryCount] counts once. Every write that changes the number of alive rows says by
-    // how much ([countAlive]); a write that cannot say sets the number back to unknown ([forgetAliveCount]).
+    // The number of alive rows ([getEntryCount]), kept in step so that asking does not scan the table under the monitor.
+    // Guarded by the monitor. Every write that changes it says by how much ([countAlive]); a write that cannot say
+    // sets it back to [ALIVE_COUNT_UNKNOWN] ([forgetAliveCount]), and the next [getEntryCount] counts once.
     internal var aliveCount: Int = ALIVE_COUNT_UNKNOWN
-    internal val deadRows = DeadRowCount() // the DELETED rows, kept the same way (gkrost/universal-drive-core#1503)
+    internal val deadRows = DeadRowCount() // the DELETED rows, kept the same way
     internal val committedRows = CommittedRows({ readers != null }) { openReader() } // both counts as last committed, for status
 
-    // The file's `data_version` when [aliveCount] was counted: SQLite changes it whenever ANOTHER connection (the CLI,
-    // a second process, another StateDatabase on the file) commits to the file, never for this connection's own commits.
-    // A different value means the number may be stale: it is counted again.
+    // The file's `data_version` when [aliveCount] was counted: SQLite changes it only when ANOTHER connection commits
+    // to the file. A different value means the number may be stale and is counted again.
     internal var aliveCountVersion: Long = 0
 
     // [aliveCount] when the transaction of the open manual batch began (or was reopened after a foreign write closed
@@ -112,15 +101,13 @@ class StateDatabase(
     internal var tableCounts: Int = 0
         private set
 
-    // Test seam (archive#149): fired after a top-level [batch] has COMMITTED, before control
-    // returns to the caller. Lets the sync tests observe filesystem side effects that
-    // must happen outside the transaction (the reap's cache eviction). Public, not internal,
-    // since archive#560 U2: the class lives in :app:engine-core and the tests that use the seam
-    // drive SyncEngine in :app:sync. Production code never sets it.
+    // Test seam: fired after a top-level [batch] has COMMITTED, before control returns to the caller, so tests can see
+    // that filesystem side effects (the reap's cache eviction) happen outside the transaction. Public, not internal,
+    // because the tests that use it are in :app:sync. Production code never sets it.
     var batchCommitHook: (() -> Unit)? = null
 
-    // Test seam (gkrost/unidrive-cli#439): how many times [commitBatch] has ended a transaction with a real commit,
-    // so a test can count the commits of a pass that commits by time. Public for the same reason as [batchCommitHook].
+    // Test seam: how many times [commitBatch] has ended a transaction with a real commit. Public for the same reason
+    // as [batchCommitHook].
     @Volatile
     var manualBatchCommits: Long = 0
         private set
@@ -147,7 +134,7 @@ class StateDatabase(
     // Per method: how long its calls waited for the instance monitor and how long they held it (see [locked]).
     internal val holds = MonitorHolds()
 
-    // gkrost/unidrive-cli#1085: the client handles of unfinished uploads, kept in memory and written in batches.
+    // The client handles of unfinished uploads, kept in memory and written in batches.
     internal val uploadHandleBook = UploadHandleBook(this)
 
     // The prepared statements of the hot calls, by SQL text. Guarded by the monitor, like the connection they belong to.
@@ -172,11 +159,8 @@ class StateDatabase(
         }
 
     /**
-     * Runs [body] with the instance monitor held: what `@Synchronized` did for each public method, plus the measure of
-     * the hold. The time from the first line to the acquisition is the wait, from the acquisition to the release the
-     * hold; both go to [holds] after the monitor is given back, so the measure never lengthens a hold. A call made while
-     * this thread holds the monitor already (a method used from within a [batch]) is part of the outer call's hold and
-     * is not measured on its own.
+     * Runs [body] with the instance monitor held and records wait and hold times in [holds], after the monitor is given
+     * back. A call made while this thread already holds the monitor is part of the outer call's hold.
      */
     private inline fun <T> locked(
         method: String,
@@ -253,15 +237,14 @@ class StateDatabase(
         try {
             openAndBootstrap()
         } catch (e: SQLException) {
-            // A damaged file is its own failure (#581): neither an older schema nor a locked file.
+            // A damaged file is its own failure: neither an older schema nor a locked file.
             if (!inMemory && StateDbCorruptException.isCorruption(e)) throw StateDbCorruptException(dbPath, e)
             throw e
         }
     }
 
     private fun openAndBootstrap() {
-        // The writable open pauses between its tries (up to 1.7 s, see [openWritable]); it runs before the monitor is
-        // taken, so a thread that calls into this database meanwhile waits for nothing but its own turn (#531).
+        // The writable open pauses between its tries (see [openWritable]), so it runs before the monitor is taken.
         var fresh: Connection? = null
         if (!readOnly) {
             if (!inMemory) Files.createDirectories(dbPath.parent)
@@ -290,7 +273,7 @@ class StateDatabase(
                     recountAlive(dataVersion()); deadEntryCount() // and the tombstones, so a publish after a write counts nothing
                     readers = readerPoolFor()
                 } catch (e: Throwable) {
-                    // A refused open (archive#323) must not leak the connection it opened.
+                    // A refused open must not leak the connection it opened.
                     runCatching { _conn?.close() }
                     _conn = null
                     throw e
@@ -302,10 +285,9 @@ class StateDatabase(
         }
     }
 
-    // The writable connection with its settings. The first statements after a process died with the file open in WAL
-    // mode fail on Windows until the dead process's mapping of the -shm file is gone (SQLITE_IOERR_TRUNCATE; seen with a
-    // halted test writer: an open some 10 ms later failed as well, one 200 ms later did not), so a few tries a little
-    // apart before the failure is the caller's.
+    // The writable connection with its settings. On Windows the first statements after a process died with the file open
+    // in WAL mode fail (SQLITE_IOERR_TRUNCATE) until the dead process's mapping of the -shm file is gone (seen: an open
+    // some 10 ms later failed as well, one 200 ms later did not), so it tries a few times before failing.
     private fun openWritable(): Connection {
         var failure: SQLException? = null
         for (pause in OPEN_RETRY_PAUSES_MS) {
@@ -324,11 +306,10 @@ class StateDatabase(
     }
 
     /**
-     * WAL: a reader in another connection (a CLI command reading the whole table) no longer fails this connection's
-     * commits with SQLITE_BUSY, and a small commit costs a fifth of one with a rollback journal (archive#951). `synchronous=FULL`
-     * keeps every commit durable across a power loss, as the rollback journal did: a pending-upload row is the only
-     * record of an edit the cloud has not seen. The mode is persistent (an older build keeps running in it). A throwaway
-     * copy stays in its journal mode. [SqliteConnections] applies this, tolerating a refused switch.
+     * WAL: a reader in another connection (a CLI command reading the whole table) does not fail this connection's
+     * commits with SQLITE_BUSY. `synchronous=FULL` keeps every commit durable across a power loss: a pending-upload row
+     * is the only record of an edit the cloud has not seen. A throwaway copy stays in its journal mode.
+     * [SqliteConnections] applies this, tolerating a refused switch.
      */
     private fun connectionSettings() =
         SqliteConnections.Settings(
@@ -406,7 +387,7 @@ class StateDatabase(
             check(recorded <= SCHEMA_VERSION) {
                 "state.db was written by a newer Universal Drive (schema $recorded, this build supports $SCHEMA_VERSION)."
             }
-            StateDbSchemaCheck.admit(dbPath, recorded, c, connector) // never migrated from here (#845)
+            StateDbSchemaCheck.admit(dbPath, recorded, c, connector) // never migrated from here
         } catch (e: Throwable) {
             runCatching { c.close() }
             throw e
@@ -417,7 +398,7 @@ class StateDatabase(
 
     fun close() {
         locked("close") {
-            uploadHandleBook.flush() // gkrost/unidrive-cli#1085: a stop leaves every handle record on file
+            uploadHandleBook.flush() // a stop leaves every handle record on file
             // The readers first: the writer is then the last connection, and its checkpoint can empty the WAL.
             closeReaders()
             statements.clear()
@@ -425,13 +406,11 @@ class StateDatabase(
             _conn?.takeIf { !it.isClosed }?.let { c ->
                 // Moves the WAL into the file and empties it (waits a second at most for another connection's reader), so a copy of state.db is complete.
                 if (!readOnly && !isDisposable && StateDbSchemaCheck.changedSince(c, openedSchemaCookie)) {
-                    // #384 (measured in docs/dev/findings/state-db-optimize-page-size.md): the default `PRAGMA optimize`
-                    // records the planner statistics before the checkpoint, so the next start reads them from the file —
-                    // never a plain ANALYZE or an optimize mask, which analyse fully. Since SQLite 3.54 the bundled driver
-                    // writes sqlite_stat4 even for the default form (3.53 wrote only sqlite_stat1), and with sqlite_stat4
-                    // present every bound lookup recompiles (the findings measured 37 -> 173 us and a 3-8x slower merge),
-                    // so the table is dropped again and only its sqlite_stat1 rows stay. A failure is logged and ignored —
-                    // the statistics come from a later close.
+                    // Plain `PRAGMA optimize` records planner statistics before the checkpoint; never a plain ANALYZE or
+                    // an optimize mask, which analyse fully. The bundled SQLite (3.54) writes sqlite_stat4 even so, and
+                    // with it every bound lookup recompiles (37 -> 173 us, a 3-8x slower merge:
+                    // docs/dev/findings/state-db-optimize-page-size.md), so that table is dropped again. A failure is
+                    // ignored: the statistics come from a later close.
                     runCatching {
                         c.createStatement().use { stmt ->
                             stmt.execute("PRAGMA optimize")
@@ -460,15 +439,11 @@ class StateDatabase(
     }
 
     /**
-     * Rewrites the file once when more than a quarter of its pages are free (`VACUUM`): the staged listing of a large
-     * drive used to leave a third of a 434 MB file free, with the live rows scattered over the rest (archive#951 measured 17.6 s
-     * and 266 MB for that file). Once per file: the time is recorded under [COMPACTED_KEY], and a file that has it is
-     * never rewritten again. Skipped while a manual batch is open, and when the folder has less free space than twice
-     * the logical database (`page_count * page_size`, plus the current `-wal` if it is there): the rewrite and the WAL
-     * it writes. The main file stays smaller than that until a checkpoint. A failed rewrite (another connection
-     * reading) leaves the file as it was and the next start asks again. For the daemon's start, before it serves: the
-     * rewrite holds the file alone.
-     * Returns whether the file was rewritten.
+     * Rewrites the file once (`VACUUM`) when more than a quarter of its pages are free; [COMPACTED_KEY] records the
+     * time and a file that has it is never rewritten again. Skipped while a manual batch is open, and when the folder
+     * has less free space than twice the logical database (`page_count * page_size` plus the `-wal`). A failed rewrite
+     * (another connection reading) leaves the file as it was and the next start asks again. For the daemon's start,
+     * before it serves: the rewrite holds the file alone. Returns whether the file was rewritten.
      */
     fun compactOnce(usableSpace: (Path) -> Long = { Files.getFileStore(it).usableSpace }): Boolean =
         locked("compactOnce") {
@@ -491,18 +466,18 @@ class StateDatabase(
             StateRewrite.rewrite(this, conn, { statements.clear() }, usableSpace, whenText)
         }
 
-    // Without planner statistics (none before the first clean close) SQLite answers a question about few rows by reading every alive
-    // one (#1710), so the query names its index. Not on a read-only open: the file can be older than the index.
+    // Without planner statistics (none before the first clean close) SQLite answers a question about few rows by reading
+    // every alive one, so the query names its index. Not on a read-only open: the file can be older than the index.
     private fun sparseIndex(name: String): String = if (readOnly) "" else "INDEXED BY $name"
 
-    /** Runs [body] on the writer connection inside one transaction, with the monitor held (the purge of tombstones, see TombstonePurge.kt). */
+    /** Runs [body] on the writer connection inside one transaction, with the monitor held. */
     internal fun <T> withWriter(
         method: String,
         body: (Connection) -> T,
     ): T = locked(method) { batch { body(conn) } }
 
-    // gkrost/unidrive-cli#1085, [UploadHandleBook.flush]: [withWriter], returning null when the database is not open (nothing
-    // run), true when the transaction was the call's own (committed), false when [body] joined one of this thread's ([batch], [beginBatch]).
+    // [withWriter] for [UploadHandleBook.flush]: null when the database is not open (nothing run), true when the
+    // transaction was the call's own (committed), false when [body] joined one of this thread's ([batch], [beginBatch]).
     internal fun writeUploadHandles(body: (Connection) -> Unit): Boolean? =
         locked("flushUploadHandles") {
             if (_conn?.isClosed != false) return@locked null
@@ -513,13 +488,12 @@ class StateDatabase(
     private var snapshotShutdownHook: Thread? = null
 
     fun resetAll() {
-        scanStaging.warmUp() // outside the monitor: the first open of the staging file can pause (#531)
+        scanStaging.warmUp() // outside the monitor: the first open of the staging file can pause
         locked("resetAll") {
-            // sync_state also holds the schema stamp. Wiping it without restamping makes the
-            // next open read this file as a pre-redesign database and drop sync_entries (archive#411),
-            // so the restamp shares the transaction with the deletes. The staged scan goes first, in its own file: a
-            // scan that finds no checkpoint starts again, while a checkpoint left over the reset would resume a listing
-            // the reset has discarded.
+            // sync_state also holds the schema stamp: without a restamp in the same transaction the next open reads this
+            // file as a pre-redesign database and drops sync_entries. The staged scan goes first, in its own file: a scan
+            // that finds no checkpoint starts again, while a checkpoint left over the reset would resume a discarded
+            // listing.
             scanStaging.clearAll(reclaim = false)
             batch {
                 conn.createStatement().use { stmt ->
@@ -529,7 +503,7 @@ class StateDatabase(
                 stampSchemaVersion()
                 aliveCount = 0; deadRows.set(0)
             }
-        }.also { scanStaging.reclaimSpace() } // outside the monitor: the staging's rewrite syncs to disk (#531, #865)
+        }.also { scanStaging.reclaimSpace() } // outside the monitor: the staging's rewrite syncs to disk
     }
 
     /**
@@ -548,7 +522,7 @@ class StateDatabase(
      * Returns the number of rows kept.
      */
     fun resetKeepingPending(alsoKeep: (SyncEntry) -> Boolean = { false }): Int {
-        scanStaging.warmUp() // outside the monitor: the first open of the staging file can pause (#531)
+        scanStaging.warmUp() // outside the monitor: the first open of the staging file can pause
         return locked("resetKeepingPending") {
             scanStaging.clearAll(reclaim = false)
             batch {
@@ -589,7 +563,7 @@ class StateDatabase(
                         stmt.executeUpdate("DROP TABLE reset_keep")
                     }
                 }
-                // sync_state holds the schema stamp too: restamp in the same transaction (see resetAll, archive#411).
+                // sync_state holds the schema stamp too: restamp in the same transaction (see resetAll).
                 conn.createStatement().use { stmt -> stmt.executeUpdate("DELETE FROM sync_state") }
                 stampSchemaVersion()
                 // Every row left is one of the alive rows [keep] names, each by its primary key.
@@ -600,42 +574,33 @@ class StateDatabase(
     }
 
     /**
-     * Three bootstrap cases (acceptance criterion: upgrade path):
-     * 1. `sync_state` missing entirely → fresh install. Create everything
-     *    from the new schema and stamp `schema_version`.
-     * 2. `sync_state` present, no `schema_version` row → pre-redesign DB.
-     *    DROP TABLE sync_entries and recreate with the new shape; the next
-     *    scan repopulates. `sync_state` and `pin_rules` are preserved.
-     * 3. `sync_state` present with `schema_version=SCHEMA_VERSION` → nothing
-     *    to do beyond ensuring objects exist (CREATE IF NOT EXISTS is safe).
-     *    An older stamp (2) gets the columns it lacks from [createTables] and is
-     *    stamped [SCHEMA_VERSION]; a newer one is refused before any write.
+     * 1. no `sync_state`: a fresh install; create everything and stamp `schema_version`.
+     * 2. `sync_state` without `schema_version`: a pre-redesign DB; drop `sync_entries` and recreate it (the next scan
+     *    repopulates; `sync_state` and `pin_rules` are kept).
+     * 3. a stamp: a newer one is refused before any write; an older one gets the columns it lacks and is migrated or
+     *    stamped [SCHEMA_VERSION].
      */
     @Synchronized
     private fun bootstrapSchema() {
         val syncStateExists = tableExists("sync_state")
         val recordedVersion = if (syncStateExists) readSchemaVersion() else null
         if (syncStateExists && recordedVersion == null) {
-            // Case 2: pre-redesign DB. Drop sync_entries; the new schema
-            // below recreates it. Drop any old indexes the previous shape
-            // owned so SQLite's auto-recreation on CREATE TABLE doesn't
-            // collide with stale objects.
+            // Drop sync_entries; createTables recreates it with the current shape.
             conn.createStatement().use { stmt ->
                 stmt.executeUpdate("DROP TABLE IF EXISTS sync_entries")
             }
         }
         recordedVersion?.let {
-            // archive#323: an older jar must never stamp the version downward — the
-            // next upgrade would believe nothing changed and skip migrations. Refuse
-            // before any write (mirrors the read-only and snapshot guards).
+            // Never stamp the version downward: the next upgrade would believe nothing changed and skip migrations.
+            // Refuse before any write (mirrors the read-only and snapshot guards).
             check(it <= SCHEMA_VERSION) {
                 "state.db was written by a newer Universal Drive (schema $it, this build supports $SCHEMA_VERSION); " +
                     "upgrade Universal Drive or use a different state db."
             }
         }
         createTables()
-        // Schema 5 (#845), one transaction that stamps itself; a new file has the column from createTables. One more probe, like
-        // the twenty createTables makes: files whose stamp is current but lack a column (the additive-column fixtures) still migrate.
+        // Schema 5 is one transaction that stamps itself; a new file has the column from createTables. It probes the
+        // column, so a file whose stamp is current but lacks it migrates too.
         val migrated = recordedVersion != null && PendingUploadMigration.needed(conn)
         if (migrated) PendingUploadMigration.run(conn, ::stampSchemaVersion)
         dropMainFileStaging()
@@ -644,10 +609,8 @@ class StateDatabase(
         if (!migrated && recordedVersion != SCHEMA_VERSION) stampSchemaVersion()
     }
 
-    // The staged scan used to live in this file (a `scan_staging` table, the checkpoint in the `scan_state` keys of
-    // [SCAN_CHECKPOINT_KEYS]); it has a file of its own now ([scanStaging]). Both go, in one transaction; a scan that was
-    // in flight starts again, its staged rows are not carried over. Idempotent: on a migrated or new file there is
-    // nothing to drop.
+    // A `scan_staging` table and the [SCAN_CHECKPOINT_KEYS] in `sync_state` are from the older layout; the staged scan
+    // lives in [scanStaging] now. Both go in one transaction and a scan in flight starts again. Idempotent.
     private fun dropMainFileStaging() {
         val hadTable = tableExists("scan_staging")
         // Most opens find neither: then nothing is written (a commit per open would cost every CLI command a disk flush).
@@ -722,23 +685,20 @@ class StateDatabase(
                 )
             """,
             )
-            // Partial unique index on path — only alive rows compete. Trashing
-            // /foo and re-creating a different file at the same path is now
-            // INSERT-clean.
+            // Partial unique index on path: only alive rows compete.
             stmt.executeUpdate(
                 """
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_sync_entries_path_alive
                     ON sync_entries(path) WHERE status='EXISTS'
             """,
             )
-            // gkrost/unidrive-cli#845: the pending rows, by path. A schema 4 file gets the column and this index from
+            // The pending rows, by path. A schema 4 file gets the column and this index from
             // PendingUploadMigration; until then it has no column, so no index here.
             if (columnExists("sync_entries", "pending_upload")) {
                 stmt.executeUpdate("CREATE INDEX IF NOT EXISTS idx_sync_entries_pending_upload ON sync_entries(path) WHERE status='EXISTS' AND pending_upload=1")
             }
-            // No query asks for the children of a parent_uuid (listings go by path, see listDirectChildren), and the
-            // column is NULL on the alive rows of a large drive: the (parent_uuid, status) index cost every upsert a
-            // write and 7 MB on a 372,000-row file for nothing (archive#951). An older file loses it at its next open.
+            // No query asks for the children of a parent_uuid (listings go by path, see listDirectChildren), so the
+            // (parent_uuid, status) index only cost writes and space; an older file loses it at its next open.
             stmt.executeUpdate("DROP INDEX IF EXISTS idx_sync_entries_parent_alive")
             stmt.executeUpdate(
                 """
@@ -746,8 +706,7 @@ class StateDatabase(
                     ON sync_entries(path COLLATE NOCASE) WHERE status='EXISTS'
             """,
             )
-            // The alive_entries VIEW is the only surface the sync loop reads
-            // from. Recovery flows hit sync_entries directly.
+            // The sync loop reads only the alive_entries view. Recovery flows read sync_entries directly.
             stmt.executeUpdate(
                 """
                 CREATE VIEW IF NOT EXISTS alive_entries AS
@@ -763,11 +722,8 @@ class StateDatabase(
             """,
             )
             createSideTables(stmt)
-            // Permanent-failure quarantine columns on `sync_entries`: an additive
-            // column with no schema_version bump because the columns carry safe
-            // defaults (0 / NULL) so any pre-quarantine row reads as
-            // "not quarantined", which is the correct initial state. The
-            // CREATE TABLE above already includes them for fresh installs.
+            // Download-quarantine columns. Like the other additive columns below: no schema_version bump, because the
+            // default (0 / NULL) is the right reading for a row that predates them.
             if (!columnExists("sync_entries", "download_quarantined")) {
                 stmt.executeUpdate(
                     "ALTER TABLE sync_entries ADD COLUMN download_quarantined INTEGER NOT NULL DEFAULT 0",
@@ -778,101 +734,79 @@ class StateDatabase(
                     "ALTER TABLE sync_entries ADD COLUMN last_error_at TEXT",
                 )
             }
-            // archive#115: canonical REMOTE path for XDG locale-aliased rows. Mirrors
-            // the additive-column pattern above — no schema_version bump
-            // because the column carries a safe default (NULL = remote path
-            // equals `path`), so any pre-archive#115 row reads as non-aliased, which
-            // is the correct, byte-identical-to-today initial state. Existing
-            // deployed state.db files open unchanged: the ADD COLUMN runs once
-            // when the column is missing, every existing row's remote_path is
-            // NULL, and the effective-remote-path = `remote_path ?: path`
-            // semantic collapses to today's `path`-only behaviour. The CREATE
-            // TABLE above already includes it for fresh installs.
+            // The canonical remote path of an XDG locale-aliased row; NULL = the remote path equals `path`.
             if (!columnExists("sync_entries", "remote_path")) {
                 stmt.executeUpdate(
                     "ALTER TABLE sync_entries ADD COLUMN remote_path TEXT",
                 )
             }
-            // archive#396: SHA-256 of the local bytes the engine last wrote or sent, for
-            // providers with no remote content hash. Same additive-column pattern —
-            // no schema_version bump, NULL = "unknown" so every pre-archive#396 row keeps
-            // today's mtime+size behaviour until the engine next transfers the file.
-            // The CREATE TABLE above already includes it for fresh installs.
+            // SHA-256 of the local bytes the engine last wrote or sent, for providers with no remote content hash.
+            // NULL = unknown: mtime and size decide until the engine next transfers the file.
             if (!columnExists("sync_entries", "local_hash")) {
                 stmt.executeUpdate(
                     "ALTER TABLE sync_entries ADD COLUMN local_hash TEXT",
                 )
             }
-            // archive#449: where the row's local baseline lives (see SyncEntry.cacheBacked). NULL = unknown, 1 = the
-            // hydration cache copy, 0 = not the cache copy. Same additive pattern, no schema_version bump.
-            // The CREATE TABLE above includes it for fresh installs.
+            // Where the row's local baseline lives (SyncEntry.cacheBacked): NULL = unknown, 1 = the hydration cache
+            // copy, 0 = not the cache copy.
             if (!columnExists("sync_entries", "cache_backed")) {
                 stmt.executeUpdate(
                     "ALTER TABLE sync_entries ADD COLUMN cache_backed INTEGER",
                 )
             }
-            // archive#493: the provider refused the upload of this row's content as a request (PermanentUploadFailureException).
-            // Hydration stores the content stamp, retry deadline and reason. Same additive pattern, no schema_version bump:
-            // NULL = not refused, which is every older row. Any upsert of the row clears it, a successful upload included.
+            // The provider refused the upload of this row's content as a request; hydration stores the content stamp,
+            // retry deadline and reason. NULL = not refused. Any upsert of the row clears it.
             if (!columnExists("sync_entries", "upload_refused")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN upload_refused TEXT")
             }
             // The drive refuses this entry by its NAME (it compares the name as equal to a sibling's), as
-            // `<reason>|<sibling name or empty>`: see [markNameBlocked]. Same additive pattern, no schema_version bump:
-            // NULL = not blocked, which is every older row. Any upsert of the row (INSERT OR REPLACE) clears it, a
-            // successful upload or a folder created at last included.
+            // `<reason>|<sibling name or empty>`: see [markNameBlocked]. NULL = not blocked. Any upsert of the row
+            // (INSERT OR REPLACE) clears it.
             if (!columnExists("sync_entries", "name_block")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN name_block TEXT")
             }
-            // archive#1070/#1069: the cloud version an unsynced edit in the mount's cache copy started from (see
-            // SyncEntry.editBase). Same additive pattern, no schema_version bump: NULL = no unsynced edit is known,
-            // which is every older row. Unlike the two columns above it is carried by SyncEntry, so a merge's
+            // The cloud version an unsynced edit in the mount's cache copy started from (SyncEntry.editBase); NULL = no
+            // unsynced edit is known. Unlike upload_refused and name_block it is carried by SyncEntry, so a merge's
             // copy() keeps it and only the upload that lands (or a download that replaces the copy) clears it.
             if (!columnExists("sync_entries", "edit_base")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN edit_base TEXT")
             }
-            // The provider's write token of the recorded version, apart from the content hash (see
-            // SyncEntry.remoteVersion). Same additive pattern, no schema_version bump, no backfill: NULL = none known,
-            // which is every older row until its item is delivered or uploaded again; the token is then remote_hash.
+            // The provider's write token of the recorded version, apart from the content hash
+            // (SyncEntry.remoteVersion). NULL = none known, and the token is then remote_hash.
             if (!columnExists("sync_entries", "remote_version")) {
                 stmt.executeUpdate(
                     "ALTER TABLE sync_entries ADD COLUMN remote_version TEXT",
                 )
             }
             // A remote reap also marks a row DELETED. Only a delete initiated through the mount may hide a
-            // provider listing that still reports the item. Old rows have no such provenance.
+            // provider listing that still reports the item.
             if (!columnExists("sync_entries", "mount_deleted_at")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN mount_deleted_at TEXT")
             }
-            // gkrost/unidrive-cli#164: the provider's name for the bytes of the recorded version, where remote_hash is no content
-            // hash (see SyncEntry.remoteContentId). Same additive pattern, no schema_version bump, nothing filled here: NULL = none
-            // known, which is every older row until its item is delivered, read or uploaded again, or a mount fills it once from a
-            // listing of its folder (gkrost/unidrive-cli#202, foldersWithoutContentIds); remote_hash decides alone meanwhile.
+            // The provider's name for the bytes of the recorded version, where remote_hash is no content hash
+            // (SyncEntry.remoteContentId). NULL = none known (remote_hash then decides alone) until the item is delivered,
+            // read or uploaded again, or a mount fills it from a listing of its folder (foldersWithoutContentIds).
             if (!columnExists("sync_entries", "remote_content_id")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN remote_content_id TEXT")
             }
-            // gkrost/unidrive-cli#585: durable proof that no upload of this never-uploaded row was ever submitted (see
-            // [markNeverSubmitted]). Same additive pattern, no schema_version bump, and no backfill: NULL = unknown, which is
-            // every older row, every row an upsert wrote and every row an older build's upsert reset. Unknown is the safe
-            // reading (the cloud is asked), so a reset costs a round trip and nothing else.
+            // Durable proof that no upload of this never-uploaded row was ever submitted (see [markNeverSubmitted]).
+            // NULL = unknown, which includes every row an upsert wrote or an older build reset. Unknown is the safe
+            // reading: the cloud is asked, at the cost of a round trip.
             if (!columnExists("sync_entries", "never_submitted")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN never_submitted INTEGER")
             }
             // A remote delete, rename, or new folder the delta will not deliver again, still not applied locally.
-            // NULL = nothing pending. Same additive pattern, no schema_version bump: every older row reads as nothing pending.
+            // NULL = nothing pending.
             if (!columnExists("sync_entries", "pending_local")) {
                 stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN pending_local TEXT")
             }
-            // gkrost/unidrive-cli#849: who last changed the row and when the engine saw it (SyncEntry.changedBy); #1018 item 16: what its upload sent
-            // (SyncEntry.uploadDigest). Additive, no schema_version bump, no backfill: NULL = unknown, every older row; an older build's upsert resets them to it.
+            // Who last changed the row and when the engine saw it (SyncEntry.changedBy), and what its upload sent
+            // (SyncEntry.uploadDigest). NULL = unknown; an older build's upsert resets them to it.
             for (col in listOf("changed_by TEXT", "changed_at_ms INTEGER", "upload_digest TEXT")) if (!columnExists("sync_entries", col.substringBefore(' '))) stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN $col")
-            // gkrost/unidrive-cli#414: the download hint the row carries (SyncEntry.storedObject): the stored object of
-            // the version the row records, so a download after a daemon restart seeds the provider's in-memory hint from
-            // the row and skips the metadata call it would otherwise pay per file. Unlike the additive columns above,
-            // these bump SCHEMA_VERSION (now 4, the #269/#337 rule): a build that does not know them resets them on every
-            // INSERT OR REPLACE, and the row's downloads would pay the call again without anything saying so. The six
-            // columns move as one tuple: they are written in lockstep with the version the row takes, and a tuple missing
-            // its fileId (the pre-#414 default) reads as none known.
+            // The download hint of the recorded version (SyncEntry.storedObject), so a download after a restart skips
+            // the metadata call per file. These columns bumped SCHEMA_VERSION (to 4), unlike the additive ones above: a
+            // build that does not know them would reset them on every INSERT OR REPLACE and pay the call again without
+            // saying so. The columns move as one tuple with the row's version; a tuple without its fileId reads as none.
             for (hint in HINT_COLUMNS) {
                 if (!columnExists("sync_entries", hint)) {
                     stmt.executeUpdate("ALTER TABLE sync_entries ADD COLUMN $hint")
@@ -882,9 +816,8 @@ class StateDatabase(
                 "CREATE INDEX IF NOT EXISTS idx_sync_entries_mount_deleted_at ON sync_entries(mount_deleted_at) " +
                     "WHERE mount_deleted_at IS NOT NULL",
             )
-            // The rows that carry a remote path of their own (the server name of an entry the drive refused under its
-            // local name) and the rows blocked by name are few, and every mount operation asks for the nearest ancestor
-            // of its path among them. Partial indexes keep that question proportional to those rows, not to the table.
+            // Rows with a remote path of their own and rows blocked by name are few, and every mount operation asks for
+            // the nearest ancestor of its path among them: partial indexes keep that proportional to those rows.
             stmt.executeUpdate(
                 """
                 CREATE INDEX IF NOT EXISTS idx_sync_entries_remote_path_set
@@ -903,18 +836,15 @@ class StateDatabase(
                     ON sync_entries(path) WHERE status='EXISTS' AND pending_local IS NOT NULL
             """,
             )
-            stmt.executeUpdate(RefusedUploadsSql.CREATE_INDEX) // the few refused rows, for ParentBackOffers (#1162)
-            stmt.executeUpdate(DELETED_ROWS_INDEX) // the tombstones by date, for the purge's selection (#607)
+            stmt.executeUpdate(RefusedUploadsSql.CREATE_INDEX) // the few refused rows, for ParentBackOffers
+            stmt.executeUpdate(DELETED_ROWS_INDEX) // the tombstones by date, for the purge's selection
             // Every item a gather brings is looked up by its effective remote path (getEntryByRemotePath), as two seeks
-            // ([BY_REMOTE_PATH]): the few rows with a remote path of their own by idx_sync_entries_remote_path_set, the
-            // rest by idx_sync_entries_path_alive. The index of the expression COALESCE(remote_path, path) it replaces
-            // held the same keys as the path index while remote_path is NULL (48 MB on a 372,000-row file, written by
-            // every upsert, archive#951); an older file loses it at its next open.
+            // ([BY_REMOTE_PATH]) on idx_sync_entries_remote_path_set and idx_sync_entries_path_alive. An older file
+            // loses the COALESCE(remote_path, path) index, which duplicated the path index, at its next open.
             stmt.executeUpdate("DROP INDEX IF EXISTS idx_sync_entries_remote_path_alive")
             // The folder of each alive row (its path up to and including the last '/': rtrim strips the trailing
             // characters that are not '/'), so a listing seeks its children instead of walking every row under the
-            // folder: the root of a 372,000-row drive took 147 ms under the monitor, 0.6 ms with this index (archive#951,
-            // about 8% more work per merged row). An existing file gets it at its next open.
+            // folder while holding the monitor.
             stmt.executeUpdate(
                 """
                 CREATE INDEX IF NOT EXISTS idx_sync_entries_dir_alive
@@ -925,12 +855,8 @@ class StateDatabase(
     }
 
     /**
-     * PRAGMA-driven column-presence probe. The idempotency guard for the
-     * additive-column migrations: CREATE TABLE IF NOT
-     * EXISTS does not pick up new columns on an existing table, so the
-     * ADD COLUMN runs only when the column is missing. Matches SQLite's
-     * `IF NOT EXISTS` semantic for ALTER TABLE, which the SQLite version
-     * we ship doesn't expose natively.
+     * The idempotency guard of the additive columns: CREATE TABLE IF NOT EXISTS does not add columns to an existing
+     * table, and SQLite has no ADD COLUMN IF NOT EXISTS.
      */
     private fun columnExists(
         table: String,
@@ -991,9 +917,8 @@ class StateDatabase(
                 committed = true
                 return result
             } catch (e: Throwable) {
-                // Throwable, not Exception: the finally below turns auto-commit back on, and JDBC commits the open
-                // transaction then, so an Error (out of memory, stack overflow) escaping the block would commit what
-                // the block had written so far.
+                // Throwable, not Exception: the finally turns auto-commit back on, and JDBC commits the open
+                // transaction then, so an escaping Error would commit what the block had written so far.
                 try {
                     conn.rollbackTransaction()
                 } catch (rollbackFailure: java.sql.SQLException) {
@@ -1011,14 +936,11 @@ class StateDatabase(
     /**
      * Begin a manual transaction (for suspend callers that can't use the [batch] lambda).
      *
-     * The batch belongs to the calling thread: a write from any other thread (an IPC hydration verb while
-     * the engine is in Pass 1) never joins it. That write first commits the transaction as it stands,
-     * runs and commits on its own, and the batch continues in a new transaction on its owner's next
-     * write (archive#300). A SQLite connection has one transaction, so a rollback therefore discards only what
-     * the owner wrote since the last such interruption; with no other writer a batch is atomic as before.
-     * Only the owner's calls belong to the batch, so a coroutine that begins it must keep writing on the
-     * same thread (`runBlocking` does); on a different thread its writes commit one by one. Opening a
-     * second batch from another thread while one is open fails: there is only one transaction to own.
+     * The batch belongs to the calling thread: a write from any other thread never joins it. That write first commits
+     * the transaction as it stands, runs and commits on its own, and the batch continues in a new transaction on its
+     * owner's next write. SQLite has one transaction per connection, so a rollback discards only what the owner wrote
+     * since the last such interruption. Only the owner's calls belong to the batch, so a coroutine that begins it must
+     * keep writing on the same thread (`runBlocking` does). Opening a second batch from another thread fails.
      */
     fun beginBatch() {
         locked("beginBatch") {
@@ -1071,9 +993,9 @@ class StateDatabase(
     }
 
     /**
-     * Called first by every method that writes, with the monitor held. If another thread's manual batch
-     * has the connection's transaction open, closes it so this write is not part of it; if this thread
-     * owns a batch whose transaction was closed that way, reopens it. A no-op when no batch is open.
+      * Called first by every method that writes, with the monitor held. If another thread's manual batch
+      * has the connection's transaction open, closes it so this write is not part of it; if this thread
+      * owns a batch whose transaction was closed that way, reopens it. A no-op when no batch is open.
      */
     internal fun beginWrite() {
         committedRows.written = true; val owner = batchOwner ?: return
@@ -1091,37 +1013,26 @@ class StateDatabase(
     }
 
     /**
-     * Upsert by remote_id (the primary key). Rows with a real cloud UUID
-     * survive the path partial-unique index trivially. Rows with
-     * `remoteId=null` (pending-upload placeholders from LocalScanner) get
-     * a stable `local:<uuid4>` synthetic so the PK is satisfied; later, when
-     * the real upload completes and the same path is upserted with a real
-     * `remoteId`, the partial unique on path triggers INSERT OR REPLACE to
-     * swap the synthetic out cleanly.
+     * Upsert by remote_id (the primary key). A row with `remoteId=null` (a pending upload) gets a `local:<uuid4>`
+     * synthetic key; when the same path is later upserted with a real `remoteId`, the synthetic row is deleted.
      *
-     * An upsert rewrites the row, so it also clears the marks the columns outside [SyncEntry] hold ([markUploadRefused],
-     * [markNameBlocked]): a successful upload, a created folder, a new name each settle them. [keepMarks] is for a writer
-     * that only brings the cloud's view of the same item (the remote merge): the marks of the row it replaces, at the same
-     * path, stay.
+     * An upsert rewrites the row, so it clears the marks held outside [SyncEntry] ([markUploadRefused],
+     * [markNameBlocked]): a successful upload, a created folder or a new name settles them. [keepMarks] is for a writer
+     * that only brings the cloud's view of the same item (the remote merge): the marks of the row it replaces, at the
+     * same path, stay.
      */
     fun upsertEntry(
         rawEntry: SyncEntry,
         keepMarks: Boolean = false,
     ) {
-        // #744 finding 5: the eviction and the insert are one transaction (a batch is re-entrant).
+        // The eviction and the insert are one transaction (a batch is re-entrant).
         locked("upsertEntry") { batch {
             val entry = storedForm(rawEntry, keepMarks)
-            // Path-collision resolution: if a different alive row already holds
-            // this path, the partial unique index `WHERE status='EXISTS'` would
-            // block our INSERT. SQLite's INSERT OR REPLACE deletes the
-            // conflicting row by PK only, not by other unique constraints, so
-            // we explicitly delete the colliding-path alive row first.
-            //
-            // archive#401: capture what the delete evicts. Removing a pending-upload
-            // synthetic (`local:`) is the normal upload-completion swap; removing
-            // a row whose id is a REAL cloud uuid means a tracked remote item is
-            // being silently re-keyed (e.g. an incremental delta carrying only the
-            // other of two same-named items) — WARN so the row flip is visible.
+            // INSERT OR REPLACE would drop a different alive row at this path without a trace (the partial unique index
+            // is a REPLACE conflict too), so it is deleted explicitly first: the alive count stays right and the
+            // eviction is logged. Evicting a `local:` row is the normal upload completion; evicting a real cloud id
+            // means a tracked remote item is silently re-keyed (a delta carrying only the other of two same-named
+            // items), so it warns.
             val storedId = entry.remoteId ?: storedRemoteIdFor(entry)
             val evictedIds = linkedMapOf<String, Boolean>() // id -> was a pending row
             // The same lookup also says whether the row this one replaces (the same remote id) is alive: the alive
@@ -1170,18 +1081,16 @@ class StateDatabase(
                 stmt.setString(14, entry.status.name)
                 stmt.setInt(15, if (entry.downloadQuarantined) 1 else 0)
                 stmt.setString(16, entry.lastErrorAt?.toString())
-                // archive#396: a row without real local bytes (placeholder, freed) has nothing a hash could
-                // describe. Dropping it here means every dehydrate path clears it and a later
-                // re-hydrate can never inherit a hash of bytes that are gone.
+                // A row without local bytes (placeholder, freed) has nothing a hash could describe: a later re-hydrate
+                // must never inherit a hash of bytes that are gone.
                 stmt.setString(17, if (entry.isHydrated) entry.localHash else null)
-                // archive#449: like the hash, where the baseline lives only means something while there are local bytes.
+                // Likewise, where the baseline lives only means something while there are local bytes.
                 val backed = if (entry.isHydrated) entry.cacheBacked else null
                 if (backed == null) stmt.setNull(18, java.sql.Types.INTEGER) else stmt.setInt(18, if (backed) 1 else 0)
                 stmt.setString(19, entry.editBase)
                 stmt.setString(20, entry.remoteVersion)
                 stmt.setString(21, entry.remoteContentId)
-                // gkrost/unidrive-cli#414: the download hint moves with the version, written by every upsert (an older
-                // build would reset it — that is what the schema bump protects).
+                // The download hint moves with the version, written by every upsert.
                 entry.storedObject.let { hint ->
                     if (hint == null) {
                         stmt.setString(22, null)
@@ -1199,7 +1108,7 @@ class StateDatabase(
                         stmt.setString(27, hint.updatedAt?.toString())
                     }
                 }
-                stmt.bindChangeStamp(entry) // gkrost/unidrive-cli#849: parameters 28 and 29, carried by every writer's copy()
+                stmt.bindChangeStamp(entry) // parameters 28 and 29, carried by every writer's copy()
                 // pending_local is carried by every upsert and cleared only when the action lands or the row is
                 // trashed. A touch or a same-path merge must not forget a remote change the next delta will not send.
                 // The sub-select misses a path change, so that row stays unmarked until the failure path writes it.
@@ -1214,7 +1123,7 @@ class StateDatabase(
                 }
                 // The row never reached the cloud: the column says so, whatever the synthetic key looks like.
                 stmt.setInt(if (keepMarks) 36 else 32, if (entry.remoteId == null) 1 else 0)
-                stmt.setString(if (keepMarks) 37 else 33, entry.uploadDigest?.encoded()) // #1018 item 16: kept without local bytes, unlike local_hash
+                stmt.setString(if (keepMarks) 37 else 33, entry.uploadDigest?.encoded()) // kept without local bytes, unlike local_hash
                 stmt.executeUpdate()
             }
             // INSERT OR REPLACE swapped the row of this remote id (nothing, a tombstone or an alive row) for the new one.
@@ -1223,10 +1132,8 @@ class StateDatabase(
     }
 
     /**
-     * For a pending-upload row whose Kotlin `remoteId` is null, reuse any
-     * existing synthetic ID already pinned to this alive path so the row
-     * count stays at one and the PK doesn't churn. Otherwise mint a fresh
-     * `local:<uuid4>` synthetic.
+     * For a pending-upload row without a `remoteId`: the synthetic id already at this alive path, so the row count stays
+     * at one and the key does not churn, else a fresh `local:<uuid4>`.
      */
     private fun pickSyntheticIdForPath(pathRaw: String): String {
         val path = PathNormalizer.nfc(pathRaw)
@@ -1244,10 +1151,9 @@ class StateDatabase(
 
     /**
      * The upserts [upsertEntry] refuses, each with its line in the log:
-     * - gkrost/unidrive-cli#845: a cloud id equal to a pending row's minted key would replace that row (path, marks,
-     *   cache bytes).
-     * - gkrost/unidrive-cli#1000: a pending copy that would evict a cloud row carrying the same local bytes was read
-     *   before that row's upload completed. Writing it would make the file never-uploaded again and drop the cloud id.
+     * - a cloud id equal to a pending row's minted key would replace that row (path, marks, cache bytes);
+     * - a pending copy that would evict a cloud row carrying the same local bytes was read before that row's upload
+     *   completed: writing it would make the file never-uploaded again and drop the cloud id.
      */
     private fun upsertRefused(
         entry: SyncEntry,
@@ -1265,9 +1171,9 @@ class StateDatabase(
     }
 
     /**
-     * gkrost/unidrive-cli#1000: whether the alive cloud row at [entry]'s path (one that is no pending upload) keeps the
-     * same local stamp as the pending [entry]. A row is queued as pending only when its stamp differs from the row's, so
-     * an equal stamp means the entry is a copy of the row read before its upload completed, not new bytes.
+     * Whether the alive cloud row at [entry]'s path keeps the same local stamp as the pending [entry]. A row is queued
+     * as pending only when its stamp differs from the row's, so an equal stamp means the entry is a copy read before
+     * the upload completed, not new bytes.
      */
     private fun completedRowHoldsTheBytes(entry: SyncEntry): Boolean {
         val mtime = entry.localMtime ?: return false
@@ -1289,8 +1195,7 @@ class StateDatabase(
 
     fun getEntry(path: String): SyncEntry? =
         read("getEntry") { c ->
-            // archive#171: rows are stored NFC; normalize the query so an NFD-origin path
-            // (e.g. from a co-daemon FUSE op) still matches.
+            // Rows are stored NFC; normalize the query so an NFD-origin path (a co-daemon FUSE op) still matches.
             c.cached(GET_ENTRY_SQL) { stmt ->
                 stmt.setString(1, PathNormalizer.nfc(path))
                 stmt.executeQuery().use { rs -> if (rs.next()) rs.toSyncEntry() else null }
@@ -1298,11 +1203,9 @@ class StateDatabase(
         }
 
     /**
-     * archive#728: [getEntry] for many paths in one query — one `alive_entries` statement instead of one per
-     * path, so a caller that classifies a whole batch holds the instance monitor once, not once per
-     * row. Paths are matched NFC like [getEntry]; the returned map is keyed by the caller's spelling,
-     * and a path without an alive row is simply absent. The caller keeps the batch bounded (the
-     * eviction pass asks about one LRU slice at a time); it is asked in chunks of one cached statement ([queryInChunks]).
+     * [getEntry] for many paths, so a caller classifying a batch holds the monitor once, not once per row. Paths are
+     * matched NFC; the returned map is keyed by the caller's spelling, without the paths that have no alive row. The
+     * caller keeps the batch bounded; it is asked in chunks of one cached statement ([queryInChunks]).
      */
     fun getEntriesByPaths(paths: Collection<String>): Map<String, SyncEntry> =
         read("getEntriesByPaths") { c ->
@@ -1319,7 +1222,7 @@ class StateDatabase(
             found
         }
 
-    /** #841 (#742-8): [getEntryByRemoteId] for many ids, keyed by id (absent: no alive row); one bounded read per 512 ids. */
+    /** [getEntryByRemoteId] for many ids, keyed by id (absent: no alive row); one bounded read per 512 ids. */
     fun getEntriesByRemoteIds(remoteIds: Collection<String>): Map<String, SyncEntry> {
         val found = HashMap<String, SyncEntry>(remoteIds.size * 2)
         for (part in remoteIds.chunked(IN_LOOKUP_CHUNK * 4)) {
@@ -1339,12 +1242,8 @@ class StateDatabase(
         }
 
     /**
-     * archive#115: lookup by EFFECTIVE remote path (`remote_path` when set, else
-     * `path`). A locale-aliased row keyed at the real-local `path`
-     * (e.g. /Bilder/x.jpg) carries its canonical remote path
-     * (/Pictures/x.jpg) in `remote_path`; a delta reported at the canonical
-     * key finds it here. Non-aliased rows have `remote_path` NULL, so this
-     * collapses to a plain `path` match — identical to [getEntry].
+     * Lookup by effective remote path (`remote_path` when set, else `path`): a locale-aliased row keyed at the local
+     * path (/Bilder/x.jpg) is found by a delta at the canonical one (/Pictures/x.jpg).
      */
     fun getEntryByRemotePath(remotePathRaw: String): SyncEntry? =
         read("getEntryByRemotePath") { c ->
@@ -1356,9 +1255,8 @@ class StateDatabase(
             } ?: spelledApartAt(remotePath)
         }
 
-    // archive#491: the row at [nfcPath] whose remote path is the provider's own spelling of that very path (see
-    // [keptRemotePath]): its effective remote path is that spelling, so the lookup above, by the NFC form, misses it.
-    // Only a name with a non-ASCII character can be spelled apart; ASCII-only paths never take the second lookup.
+    // The row at [nfcPath] whose remote path is the provider's own spelling of that very path (see [keptRemotePath]), so
+    // the lookup above, by the NFC form, misses it. ASCII-only paths cannot be spelled apart.
     private fun spelledApartAt(nfcPath: String): SyncEntry? {
         if (nfcPath.all { it < '\u0080' }) return null
         val row = getEntry(nfcPath) ?: return null
@@ -1366,12 +1264,9 @@ class StateDatabase(
         return row.takeIf { remote != nfcPath && PathNormalizer.nfc(remote) == nfcPath }
     }
 
-    // archive#171: store paths in NFC so the reconciler's NFC keys and direct lookups
-    // (incl. the co-daemon's possibly-NFD getEntry) match the stored rows.
-    // remote_path is normalized on write too, so getEntryByRemotePath — which
-    // canonicalizes its query — still matches an aliased row whose cloud path
-    // arrived in NFD instead of treating the next delta as a new remote item.
-    // archive#491: except the provider's own spelling on a row of a normalisation collision ([keptRemotePath], [keptSpelling]).
+    // Paths are stored in NFC, so the reconciler's NFC keys and direct lookups (the co-daemon's getEntry may be NFD)
+    // match; remote_path too, or a cloud path that arrived in NFD would read as a new remote item at the next delta.
+    // Except the provider's own spelling on a row of a normalisation collision ([keptRemotePath], [keptSpelling]).
     private fun storedForm(
         rawEntry: SyncEntry,
         keepMarks: Boolean,
@@ -1388,12 +1283,10 @@ class StateDatabase(
     }
 
     /**
-     * archive#491: the remote path a row is stored with. In NFC (archive#171) unless [remotePathRaw] is the provider's own spelling
-     * of a name that differs from its NFC form only, on a row of a collision: the twin under its decorated name (the
-     * spelling's NFC form decorates to [nfcPath]) or the item that holds the NFC name ([nfcPath] is the spelling's NFC
-     * form). Such a row has a twin at the NFC key, so a drive that addresses its items by path (localfs, S3) reaches
-     * this item only under its own spelling. Every other remote path, a server name or a locale alias, is stored in NFC
-     * as before.
+     * The remote path a row is stored with: in NFC, unless [remotePathRaw] is the provider's own spelling of a name that
+     * differs from its NFC form only, on a row of a collision (the twin under its decorated name, or the item that holds
+     * the NFC name). Such a row has a twin at the NFC key, so a drive that addresses items by path (localfs, S3) reaches
+     * this item only under its own spelling.
      */
     private fun keptRemotePath(
         nfcPath: String,
@@ -1406,9 +1299,9 @@ class StateDatabase(
     }
 
     /**
-     * archive#491: a writer that brings the NFC key of a row's item (a download, an upload, a placeholder: they know the item
-     * by its key) keeps the provider's spelling the row holds in remote_path; only the remote merge, which sees the
-     * spelling, sets or clears it. [remotePath] is what the writer brings, null for "the path itself".
+     * A writer that brings only the NFC key of a row's item (a download, an upload, a placeholder) keeps the provider's
+     * spelling the row holds in remote_path; only the remote merge, which sees the spelling, sets or clears it.
+     * [remotePath] is what the writer brings, null for "the path itself".
      */
     private fun keptSpelling(
         nfcPath: String,
@@ -1432,13 +1325,10 @@ class StateDatabase(
         }
 
     /**
-     * The number of alive rows. Kept in memory, in step with every write ([aliveCount]): the engine asks twice per
-     * enumeration pass and each ask was a scan of the whole table under the monitor (128 ms on average on 388,000 rows,
-     * 22 s in 88 minutes, archive#983). Counted again only when the number is unknown (a read-only handle's first ask, after a
-     * write that cannot say how many rows it changed) or when another connection has committed to the file since the
-     * last count (`PRAGMA data_version`, a lookup of one number): a CLI command that writes while the daemon runs, or a
-     * second process, cannot leave this number stale. The number is the writer's, an open batch's rows included, so it
-     * is asked under the monitor and not on a reader: the ask is a read of a field.
+     * The number of alive rows. Kept in memory ([aliveCount]) because a scan holds the monitor on a large drive.
+     * Counted again only when it is unknown or another connection has committed since the last count
+     * (`PRAGMA data_version`), so a CLI write beside the daemon cannot leave it stale. It includes an open batch's
+     * rows, so it is asked under the monitor and not on a reader.
      */
     fun getEntryCount(): Int =
         locked("getEntryCount") {
@@ -1458,7 +1348,7 @@ class StateDatabase(
             }
         }
 
-    // The one scan. [version] is read BEFORE it: a commit by another connection between the two shows up as a different
+    // [version] is read BEFORE the scan: a commit by another connection between the two shows up as a different
     // version at the next ask and is counted again, never missed.
     private fun recountAlive(version: Long) {
         tableCounts++
@@ -1488,13 +1378,9 @@ class StateDatabase(
     }
 
     /**
-     * Count of alive entries whose content has actually been downloaded
-     * locally (`is_hydrated = 1`). Used by the empty-local sanity guard
-     * to distinguish "user wiped a populated drive" (lots of hydrated
-     * entries missing — refuse to propagate as deletes) from "previous
-     * sync got far enough to write metadata but never finished
-     * downloads" (no hydrated entries — let UD-225 recovery re-download
-     * everything).
+     * Alive entries that are downloaded (`is_hydrated = 1`). The empty-local guard uses it to tell a wiped populated
+     * drive (refuse to propagate the deletes) from a sync that wrote metadata but never finished downloading
+     * (re-download).
      */
     fun getHydratedEntryCount(): Int =
         read("getHydratedEntryCount") { c ->
@@ -1520,10 +1406,9 @@ class StateDatabase(
     }
 
     /**
-     * gkrost/unidrive-cli#455: the four numbers `status` shows, from one aggregate query instead of every row as an object (the 700 GiB
-     * Internxt drive has millions): the files not hydrated ([StatusAggregates.sparseFiles]), the sum of the files' remote sizes, and the
-     * local bytes of hydrated files split into pending upload (a row with the synthetic `local:` id) and in sync. Same rules as
-     * counting over [getAllEntries]: folders count in none of them, a missing local size counts 0.
+     * The four numbers `status` shows, from one aggregate query instead of every row as an object: the files not
+     * hydrated, the sum of the files' remote sizes, and the local bytes of hydrated files split into pending upload
+     * (`pending_upload`) and in sync. Folders count in none of them, a missing local size counts 0.
      */
     fun statusAggregates(): StatusAggregates =
         read("statusAggregates") { c ->
@@ -1544,7 +1429,7 @@ class StateDatabase(
             }
         }
 
-    // #841 (#749-8): [read] for the report queries of FileTotals.kt.
+    // [read] for the report queries of FileTotals.kt.
     internal fun <T> readForReport(method: String, body: (CachingConnection) -> T): T = read(method, body)
 
     fun getAllEntries(): List<SyncEntry> =
@@ -1558,13 +1443,11 @@ class StateDatabase(
         }
 
     /**
-     * archive#1027: [visit] for every alive row, in steps of [chunkRows] rows. [getAllEntries] reads the whole table under the
-     * monitor and builds one object per row (2 s and 372,794 objects on the `internxt-3` profile, once per full
-     * listing). Here each step is one short read in the order of the table, the monitor is free between the steps, and a
-     * row becomes a [SyncEntry] only when [AliveRow.entry] is asked for it. A row written while the scan runs may be
-     * seen or not, and a row replaced meanwhile (it moves to the end of the table) twice: the callers are sweeps that
-     * judge each row on its own. [visit] runs inside the read of its step (see [read]: on a reader, or under the monitor
-     * on the writer), so it must be quick; a read it makes runs on the same connection.
+     * [visit] for every alive row, in steps of [chunkRows] rows, for sweeps that must not hold the monitor over the
+     * whole table ([getAllEntries] does). Each step is one short read in rowid order, and a row becomes a [SyncEntry]
+     * only when [AliveRow.entry] is asked for it. A row written while the scan runs may be seen or not, and a row
+     * replaced meanwhile (it moves to the end of the table) twice: callers judge each row on its own. [visit] runs
+     * inside the step's read (see [read]), so it must be quick; a read it makes runs on the same connection.
      */
     fun scanAliveRows(
         chunkRows: Int = ALIVE_SCAN_CHUNK_ROWS,
@@ -1608,11 +1491,8 @@ class StateDatabase(
     }
 
     /**
-     * UD-264: cheap "has anything under this top-level ever been hydrated
-     * locally?" probe for the top-level-never-hydrated delete guard. The
-     * top-level is passed as e.g. `/Documents`; we test against descendants
-     * under `/Documents/`. Returns true on the first hit (`LIMIT 1`) — the
-     * intent is "is this subtree known to the user", not a count.
+     * Whether anything under this top-level (e.g. `/Documents`) has ever been local, for the top-level-never-hydrated
+     * delete guard.
      */
     fun hasHydratedDescendant(topLevelRaw: String): Boolean =
         read("hasHydratedDescendant") { c ->
@@ -1632,19 +1512,15 @@ class StateDatabase(
         }
 
     /**
-     * UD-265: count tracked entries under a given top-level cloud path
-     * (e.g. `/Documents`). Used by the per-subtree deletion safeguard to
-     * compute the denominator when evaluating "delete N% of this subtree".
-     * Counts the top-level row itself plus all descendants — matches what
-     * the deletion plan operates on.
+     * The alive entries at and under a top-level path, the top-level row included: the denominator of the
+     * per-subtree delete safeguard.
      */
     fun countEntriesUnderTopLevel(topLevelRaw: String): Int =
         read("countEntriesUnderTopLevel") { c ->
             val topLevel = PathNormalizer.nfc(topLevelRaw)
             c
                 .prepareStatement(
-                    // Two counts, each a seek: `path = ? OR <range>` read every alive row (143 ms on 372,000 rows, 6 ms as
-                    // two counts, archive#951).
+                    // Two counts, each a seek: `path = ? OR <range>` reads every alive row.
                     "SELECT (SELECT COUNT(*) FROM alive_entries WHERE path = ?) + " +
                         "(SELECT COUNT(*) FROM alive_entries WHERE ${underPrefix("$topLevel/")})",
                 ).use { stmt ->
@@ -1657,10 +1533,9 @@ class StateDatabase(
         }
 
     /**
-     * Direct children (one level only) of [parentPathRaw] from the alive view; `""` is the root. By path, not by
-     * parent_uuid: callers address by path, and a folder can lack its row. One page of them: [directChildrenPage].
-     * One seek of `idx_sync_entries_dir_alive`: [DIRECT_CHILDREN_BY_PATH] binds the parent, with its trailing
-     * slash, to the folder expression. The comparison is BINARY, so names that differ only in case stay apart.
+     * Direct children of [parentPathRaw] from the alive view; `""` is the root. By path, not parent_uuid: callers
+     * address by path, and a folder can lack its row. One seek of `idx_sync_entries_dir_alive`. The comparison is
+     * BINARY, so names that differ only in case stay apart. One page of them: [directChildrenPage].
      */
     fun listDirectChildren(parentPathRaw: String): List<SyncEntry> =
         read("listDirectChildren") { c ->
@@ -1677,11 +1552,8 @@ class StateDatabase(
         }
 
     /**
-     * Whether any direct child of [parentPathRaw] from the alive view carries the id of a remote item, not the
-     * `local:` synthetic of a row that awaits its upload: the same question
-     * `listDirectChildren(parentPath).any { it.remoteId != null }` answers, without materialising the children.
-     * Stops at the first hit (`LIMIT 1`). Like [listDirectChildren], path-based, NFC-normalised, one seek of
-     * `idx_sync_entries_dir_alive`.
+     * Whether any direct child of [parentPathRaw] is a cloud item, not a row that awaits its upload, without
+     * materialising the children.
      */
     fun hasCloudChild(parentPathRaw: String): Boolean =
         read("hasCloudChild") { c ->
@@ -1698,10 +1570,9 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#202: the folders that hold an alive file row with a remote id and no content id (`remote_content_id`
-     * NULL: a row written before the column, or one whose item named no bytes), at most [limit] of them, in BINARY order,
-     * each after [after]. A folder is given as `PARENT_DIR_OF_PATH` gives it, with its trailing '/' (the root: `/`); null
-     * [after] starts at the first. Rows awaiting their first upload have no remote id and are not counted.
+     * The folders that hold an alive file row with a remote id and no content id, at most [limit], in BINARY order, each
+     * after [after] (null starts at the first). A folder is given as `PARENT_DIR_OF_PATH` gives it, with its trailing
+     * '/' (the root: `/`). Rows awaiting their first upload are not counted.
      */
     fun foldersWithoutContentIds(
         after: String?,
@@ -1720,11 +1591,10 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#202: records [contentId] as the name of the bytes of [expected]'s row, only if the row is still
-     * exactly the version [expected] read: the same remote id at the same path, alive, a file, the same hash, version and
-     * size (for a row with neither hash nor version, the same modified time too), no content id yet and no unsynced edit
-     * noted. Nothing else of the row changes (hydration, the baseline, the pin, the marks). False when the row moved on in
-     * between (a delivery, a download, an edit): the caller then leaves the row to whatever changed it.
+     * Records [contentId] as the name of the bytes of [expected]'s row, only if the row is still exactly the version
+     * [expected] read: same remote id and path, alive, a file, same hash, version and size (with neither hash nor
+     * version, the modified time too), no content id yet and no unsynced edit. Nothing else changes. False when the row
+     * moved on in between: the caller leaves it to whatever changed it.
      */
     fun fillContentId(
         expected: SyncEntry,
@@ -1751,11 +1621,8 @@ class StateDatabase(
         }
 
     /**
-     * The exclusive upper bound of the paths under [prefix], which must end with '/': the trailing '/' advanced
-     * to '0', the next byte in BINARY collation. `path >= prefix AND path < prefixUpperBound(prefix)` is exactly
-     * "path starts with prefix" (every string in the range shares the prefix; anything without it sorts at or
-     * above the bound), and unlike `substr(path, 1, length(?)) = ?` it can seek `idx_sync_entries_path_alive`
-     * instead of scanning every alive row (archive#727, archive#489).
+     * The exclusive upper bound of the paths under [prefix], which must end with '/': that '/' advanced to '0', the next
+     * byte in BINARY collation. Unlike `substr(path, 1, length(?)) = ?`, the range can seek the alive path index.
      */
     private fun prefixUpperBound(prefix: String): String = prefix.dropLast(1) + "0"
 
@@ -1771,9 +1638,8 @@ class StateDatabase(
         }
 
     /**
-     * Whether any alive row lies below [prefixRaw] (which ends with '/'), at any depth: [listDirectChildren] sees
-     * only the rows exactly one level down, so a folder whose intermediate folder row is missing
-     * (`/dir/sub/file.txt` without `/dir/sub`) looks empty to it. Stops at the first hit (`LIMIT 1`).
+     * Whether any alive row lies below [prefixRaw] (ending with '/'), at any depth: [listDirectChildren] sees a folder
+     * whose intermediate folder row is missing as empty.
      */
     fun hasEntriesBelow(prefixRaw: String): Boolean =
         read("hasEntriesBelow") { c ->
@@ -1785,8 +1651,8 @@ class StateDatabase(
         }
 
     /**
-     * Whether the alive row at [pathRaw] or one below it carries the id of a remote item, not the `local:` synthetic of a
-     * row that awaits its upload: the remote had something there when the engine last looked. Stops at the first hit.
+     * Whether the alive row at [pathRaw] or one below it is a cloud item, not a row that awaits its upload: the remote
+     * had something there when the engine last looked.
      */
     fun hasRemoteRowAtOrBelow(pathRaw: String): Boolean {
         if (getEntry(pathRaw)?.remoteId != null) return true
@@ -1803,15 +1669,9 @@ class StateDatabase(
     }
 
     /**
-     * Insert a folder row representing a freshly-created cloud folder.
-     * No-op (idempotent) if a row at [path] already exists. Defaults:
-     * is_folder = true, is_hydrated = false, local_mtime / local_size = null,
-     * remote_size = 0, last_synced = Instant.now(), status = EXISTS.
-     *
-     * The [mtime] argument is the provider-reported creation time
-     * (CloudItem.modified) stored in the remote_modified column. The caller says who the
-     * change came from ([changedBy], stamped now; gkrost/unidrive-cli#849): the mount's own mkdir (`local`) or a
-     * cloud item the drive adopted (`remote`); null leaves the row unstamped.
+     * Insert a folder row for a freshly created cloud folder; a no-op if a row at [path] exists. [mtime] is the
+     * provider-reported creation time, stored in remote_modified. [changedBy] says who made the change (`local` for the
+     * mount's mkdir, `remote` for an adopted cloud item); null leaves the row unstamped.
      */
     fun insertFolder(
         path: String,
@@ -1845,14 +1705,9 @@ class StateDatabase(
     }
 
     /**
-     * Mark the row at [path] as deleted: status = DELETED. The row itself is
-     * NOT removed (preserves deletion-history invariant). No-op if the row
-     * does not exist. Works for both files and folders.
-     *
-     * DELETED is the engine-side tombstone (mount rm, reconciler delete,
-     * enumeration reap). It does not mean the bytes are unrecoverable: a
-     * delete the provider routed to its trash is still DELETED here (archive#151).
-     * TRASHED is reserved for the delta-reported cloud cascade.
+     * Tombstone the row at [path] as DELETED (kept, not removed); a no-op without a row. DELETED is the engine-side
+     * tombstone (mount rm, reconciler delete, enumeration reap) and does not mean the bytes are unrecoverable: the
+     * provider may have trashed them. TRASHED is reserved for the delta-reported cloud cascade.
      */
     fun markDeleted(path: String, mountDelete: Boolean = false) {
         locked("markDeleted") {
@@ -1860,7 +1715,7 @@ class StateDatabase(
             // A row that never reached the cloud has nothing to tombstone (see deleteEntry): it goes, with its marks.
             if (existing.remoteId == null) return deleteEntry(path)
             val deletedAt = java.time.Instant.now()
-            // #744 finding 5: the tombstone and its mount_deleted_at stamp land together or not at all.
+            // The tombstone and its mount_deleted_at stamp land together or not at all.
             batch {
                 upsertEntry(existing.copy(status = EntryStatus.DELETED, lastSynced = deletedAt))
                 if (mountDelete) {
@@ -1878,11 +1733,9 @@ class StateDatabase(
     }
 
     /**
-     * Client-side review: deletes, in chunks that each commit, every alive row whose EFFECTIVE remote path
-     * (`remote_path`, else `path`) lies outside [trackScope] (a scope root or below one) and is not one of
-     * [ancestorPaths] (the scope roots' ancestor folders, which stay). The scope-narrowing of [ScopeTransition] used
-     * to load the whole table and issue one DELETE per row inside one transaction (372k rows on a large profile).
-     * Matching is case-sensitive. Returns the rows deleted.
+     * Deletes, in chunks that each commit, every alive row whose effective remote path (`remote_path`, else `path`) lies
+     * outside [trackScope] and is not one of [ancestorPaths] (the scope roots' ancestor folders, which stay). Matching
+     * is case-sensitive. Returns the rows deleted.
      */
     fun deleteOutOfScope(
         trackScope: List<String>,
@@ -1907,7 +1760,7 @@ class StateDatabase(
         }
         keep.append(")")
         var total = 0
-        var cursor = 0L // #744 finding 9: each chunk resumes after the last row the previous one looked at
+        var cursor = 0L // each chunk resumes after the last row the previous one looked at
         while (true) {
             val (deleted, last) =
                 locked("deleteOutOfScope") {
@@ -1928,13 +1781,12 @@ class StateDatabase(
     }
 
     /**
-     * Client-side review: flips every alive row of [paths] to `DELETED` (`last_synced` = now, as [markDeleted]), in chunks of
-     * [chunkSize] rows, each its own commit unless a manual batch is open: a large reap never holds the monitor (and every
-     * writer behind it) for one unbounded transaction (archive#147). The caller looks rows up and checks files BEFORE this.
-     * With [expectedRows], a flip also requires the same remote identity and hydration state, no edit base and no pending local
-     * action, so a write begun after the caller's check is not tombstoned. Returns only paths actually flipped.
-     * gkrost/unidrive-cli#782, on purpose: an expected row without a remote id (never uploaded; its stored `local:` synthetic
-     * never meets `remote_id IS NULL`) is never flipped, as a cloud tombstone at its path is not about a file the cloud never had.
+     * Flips every alive row of [paths] to `DELETED` (as [markDeleted]), [chunkSize] rows per commit unless a manual batch
+     * is open, so a large reap never holds the monitor for one unbounded transaction. The caller looks rows up and
+     * checks files BEFORE this. With [expectedRows], a flip also requires the same remote identity and hydration state,
+     * no edit base and no pending local action, so a write begun after the caller's check is not tombstoned. An expected
+     * row without a remote id is never flipped, on purpose: a cloud tombstone at its path is not about a file the cloud
+     * never had. Returns only the paths flipped.
      */
     fun markDeletedChunked(
         paths: Collection<String>,
@@ -1974,25 +1826,19 @@ class StateDatabase(
     }
 
     /**
-     * archive#87: tombstone every alive row BELOW [folderPathRaw] in one statement, and return how many. A
-     * folder deleted from the mount (hydration.rmdir) or by the reconciler used to tombstone only the
-     * folder's own row — a subtree of ~133k rows stayed EXISTS, survived into the next fresh mount and
-     * was planned for re-download. The UPDATE touches only rows still EXISTS: rows the delta already
-     * flipped to TRASHED ([setStatusTrashed]) keep their status, so the two paths agree and neither
-     * undoes the other. Descendants keep their remote ids, so a later tombstone report for them is a
-     * no-op exactly as for the folder's own row. One UPDATE, not one call per row: state.db carries
-     * hundreds of thousands of rows and this runs inside the delete's write.
+     * Tombstone every alive row BELOW [folderPathRaw] in one statement (a folder's own row alone would leave its subtree
+     * to be downloaded again) and return how many. Only rows still EXISTS are touched: rows the delta already flipped to
+     * TRASHED ([setStatusTrashed]) keep their status. Descendants keep their remote ids, so a later tombstone report for
+     * them is a no-op.
      */
     fun markDescendantsDeleted(folderPathRaw: String, mountDelete: Boolean = false, keep: Collection<String> = emptyList()): Int =
         locked("markDescendantsDeleted") {
             beginWrite()
             val folder = PathNormalizer.nfc(folderPathRaw)
             val prefix = if (folder.endsWith("/")) folder else "$folder/"
-            // A range, not substr(path, 1, prefix.length): SQLite's substr counts code points, Kotlin's
-            // length counts UTF-16 units, so a folder name with a character outside the BMP (an emoji)
-            // matched nothing. Under BINARY collation every path that starts with "<folder>/" sorts in
-            // ["<folder>/", "<folder>0") — '0' is the character after '/' — and the range can use the
-            // alive-path index.
+            // A range, not substr(path, 1, prefix.length): SQLite's substr counts code points and Kotlin's length UTF-16
+            // units, so a folder name with a character outside the BMP (an emoji) would match nothing. Under BINARY
+            // collation every path under "<folder>/" sorts in ["<folder>/", "<folder>0"), and the range uses the index.
             val upperBound = prefixUpperBound(prefix)
             // [keep] paths are left as they are (the mount keeps rows of unsent edits below a deleted folder).
             val kept = keepPathsJson(keep.map { PathNormalizer.nfc(it) })
@@ -2037,12 +1883,9 @@ class StateDatabase(
         }
 
     /**
-     * Hard-delete an alive row (no tombstone). Use this only for transitions
-     * that DO NOT correspond to a cloud-side delete: move-source cleanup
-     * (the item moved, didn't disappear) and pending-upload-row cleanup
-     * (the row never reached the cloud, so there's nothing to tombstone).
-     *
-     * For cloud deletes, call [setStatusTrashed] instead.
+     * Hard-delete an alive row, no tombstone. Only for transitions that are no cloud-side delete: move-source cleanup
+     * (the item moved) and pending-upload cleanup (the row never reached the cloud). A delete is tombstoned with
+     * [markDeleted], or [setStatusTrashed] when the delta reports it.
      */
     fun deleteEntry(pathRaw: String) {
         locked("deleteEntry") {
@@ -2056,13 +1899,8 @@ class StateDatabase(
     }
 
     /**
-     * Idempotent flip from EXISTS to TRASHED, keyed by `remote_id`. Returns
-     * true if exactly one row was flipped; false if no alive row carried that
-     * id (already trashed, already deleted, or the daemon never tracked it).
-     *
-     * The `WHERE status='EXISTS'` clause makes concurrent flippers safe — the
-     * second writer sees zero rows updated and moves on without re-emitting
-     * any cascading work.
+     * Flip from EXISTS to TRASHED by `remote_id`; true if exactly one row flipped. `WHERE status='EXISTS'` makes
+     * concurrent flippers safe: the second sees zero rows and re-emits no cascading work.
      */
     fun setStatusTrashed(remoteId: String): Boolean =
         locked("setStatusTrashed") {
@@ -2139,13 +1977,9 @@ class StateDatabase(
         }
 
     /**
-     * Mark a row as permanently-failed for download, keyed by `remote_id`.
-     * Triggered when `applyDownload` catches a stable 404 (object is gone,
-     * retry won't recover it — see [PermanentDownloadFailureException]).
-     * The reconciler skips quarantined rows in its UD-225 recovery loop;
-     * the flag clears automatically when a delta event re-reports the same
-     * remote_id via [clearDownloadQuarantine]. Returns true if exactly one
-     * row was flipped.
+     * Mark a row as permanently failed for download (a stable 404, see [PermanentDownloadFailureException]). The
+     * reconciler's recovery loop skips quarantined rows; [clearDownloadQuarantine] clears it when a delta re-reports
+     * the remote_id. True if exactly one row flipped.
      */
     fun setDownloadQuarantine(
         remoteId: String,
@@ -2165,14 +1999,9 @@ class StateDatabase(
         }
 
     /**
-     * Record that a write-back upload failed for the alive row at [path],
-     * keyed by path (the never-uploaded row's `remote_id` is a `local:`
-     * synthetic, so path is the stable key). Stamps `last_error_at` WITHOUT
-     * touching `download_quarantined` — this is an upload condition, and the
-     * reconciler's download-skip on quarantined rows must NOT fire here.
-     * The companion to [countWriteUploadFailed] / [writeUploadFailedPaths],
-     * which `unidrive doctor` reads to surface "written locally but not
-     * uploaded to cloud." Returns true if exactly one row was stamped.
+     * Stamps `last_error_at` on the alive row at [pathRaw] after a failed write-back upload, by path (a never-uploaded
+     * row's `remote_id` is a `local:` synthetic). Does NOT touch `download_quarantined`: the reconciler's download skip
+     * must not fire for an upload condition. `doctor` reads it ([countWriteUploadFailed]). True if one row was stamped.
      */
     fun markUploadFailed(
         pathRaw: String,
@@ -2192,16 +2021,15 @@ class StateDatabase(
         }
 
     /**
-     * archive#493: records that the provider refused the upload of this row's current content as a request. [stamp] is
-     * `<cache mtime ms>|<cache size>|<retry-at epoch ms>|<reason>`; legacy stamps without a deadline are eligible once
-     * after upgrade. Replay and same-content submissions skip it only until the retry deadline. A row upsert clears it,
-     * except the remote merge's ([upsertEntry] `keepMarks`).
+     * Records that the provider refused the upload of this row's current content as a request. [stamp] is
+     * `<cache mtime ms>|<cache size>|<retry-at epoch ms>|<reason>`; a stamp without a deadline is eligible once. Replay
+     * and same-content submissions skip the row until the deadline. A row upsert clears it, except the remote merge's
+     * ([upsertEntry] `keepMarks`).
      *
-     * The stamp's mtime and size become the row's local baseline, so that the refused bytes are not seen as a change at
-     * every scan. Not for a row the cloud holds when [keepCloudBaseline] is set: the mount's baseline is the cloud's
-     * version in the cache, and moving it onto the refused edit would make the edit look like that version (evictable,
-     * never replayed as a dirty overwrite). A row that never reached the cloud takes the stamp in both cases: its
-     * baseline is the watermark the recovery scanner compares the cache with.
+     * The stamp's mtime and size become the row's local baseline, so the refused bytes are not seen as a change at every
+     * scan. Not for a cloud row when [keepCloudBaseline] is set: the mount's baseline is the cloud version in the cache,
+     * and moving it onto the refused edit would make the edit look like that version (evictable, never replayed). A row
+     * that never reached the cloud takes the stamp either way: the recovery scanner compares the cache with it.
      */
     fun markUploadRefused(
         pathRaw: String,
@@ -2228,10 +2056,9 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#134: forgets the refusal [markUploadRefused] recorded for the alive row at [pathRaw], so that the next
-     * upload of its bytes asks the provider again. A client's own retry does it. The row's local baseline, which the refusal
-     * stamp moved, stays. Returns true when a refusal was there; with [ifStamp] only when it is still that one (#1162: an offer made
-     * for a refusal that another has replaced since leaves the newer one).
+     * Forgets the refusal of the alive row at [pathRaw], so the next upload of its bytes asks the provider again (a
+     * client's own retry). The baseline the refusal stamp moved stays. With [ifStamp], only while it is still that
+     * refusal, so a newer one stays. True when one was cleared.
      */
     fun clearUploadRefusal(pathRaw: String, ifStamp: String? = null): Boolean =
         locked("clearUploadRefusal") {
@@ -2246,11 +2073,9 @@ class StateDatabase(
         }
 
     /**
-     * archive#1070/#1069: notes that the cache copy of the alive cloud-backed file row at [pathRaw] holds an edit the cloud
-     * has not seen, started from the cloud version [base] (the row's remote token, "" when it has none; see
-     * [SyncEntry.editBase]). Only the first edit sets it: a row that already carries a base keeps it until an upload
-     * lands or a download replaces the copy, whatever the row's token became in between. Returns true when this call
-     * set it.
+     * Notes that the cache copy of the alive cloud file row at [pathRaw] holds an edit the cloud has not seen, started
+     * from the cloud version [base] (the row's remote token, "" without one; see [SyncEntry.editBase]). Only the first
+     * edit sets it: the base stays until an upload lands or a download replaces the copy. True when this call set it.
      */
     fun markEdited(
         pathRaw: String,
@@ -2320,8 +2145,8 @@ class StateDatabase(
         }
 
     /**
-     * Takes the name block off the alive row at [pathRaw] (gkrost/unidrive-cli#24: the client's clash that caused it is over), and the
-     * `last_error_at` stamp [markNameBlocked] put with it, so the row's upload is not held back as a failed one. True when there was one.
+     * Takes the name block off the alive row at [pathRaw] (the clash is over), with the `last_error_at` stamp
+     * [markNameBlocked] put, so the upload is not held back as a failed one. True when there was one.
      */
     fun clearNameBlock(pathRaw: String): Boolean =
         locked("clearNameBlock") {
@@ -2336,8 +2161,8 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#24: every first spelling a daemon run recorded (see [recordNameSpelling]). Loaded once when the
-     * hydration layer starts, so the name_clash guard of the IPC verbs answers the same after a restart as before.
+     * Every first spelling a daemon run recorded ([recordNameSpelling]), loaded when the hydration layer starts so the
+     * name_clash guard answers the same after a restart.
      */
     fun loadNameSpellings(): Map<String, String> =
         locked("loadNameSpellings") {
@@ -2351,9 +2176,9 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#24: drops the spellings of names that have no alive row any more. A name that left by other means than the
-     * hydration verbs (deleted in the cloud, reaped by a sync) is not forgotten by them, and a persisted record would refuse its
-     * other spelling for ever. Returns how many records went.
+     * Drops the spellings of names without an alive row. A name that left by other means than the hydration verbs
+     * (deleted in the cloud, reaped by a sync) is not forgotten by them, and its record would refuse the other spelling
+     * for ever. Returns how many records went.
      */
     fun pruneNameSpellings(): Int =
         locked("pruneNameSpellings") {
@@ -2365,8 +2190,8 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#24: the spelling [rawPath] of the name whose NFC form is [nfcPath], as a client named it first.
-     * INSERT OR IGNORE: the first spelling wins, exactly as the in-memory guard's putIfAbsent.
+     * Records [rawPath] as the spelling a client first used for the name whose NFC form is [nfcPath]. INSERT OR IGNORE:
+     * the first spelling wins, as the in-memory guard's putIfAbsent.
      */
     fun recordNameSpelling(
         nfcPath: String,
@@ -2383,8 +2208,8 @@ class StateDatabase(
     }
 
     /**
-     * gkrost/unidrive-cli#24: the name at [nfcPath] and everything below it is gone (or has moved away): its spellings
-     * are free again. The range `>= nfc || '/' and < nfc || '0'` is the subtree ('0' is '/' + 1), no LIKE wildcards.
+     * The name at [nfcPath] and everything below it is gone or moved away: its spellings are free again. The range
+     * `>= nfc || '/' and < nfc || '0'` is the subtree ('0' is '/' + 1), without LIKE wildcards.
      */
     fun forgetNameSpellings(nfcPath: String) {
         locked("forgetNameSpellings") {
@@ -2402,17 +2227,16 @@ class StateDatabase(
     }
 
     /**
-     * gkrost/unidrive-cli#437: the upload of [pathRaw] runs for the client handle [handleId]. Kept until the handle's upload
-     * ends ([forgetUploadHandle]); a daemon that stops or dies before that leaves it, and the replay at the next start reports
-     * the upload's events under it. A newer submission for the path replaces the record. Kept in memory and written in
-     * batches, off the writer monitor (gkrost/unidrive-cli#1085, [UploadHandleBook]: what a crash costs).
+     * The upload of [pathRaw] runs for the client handle [handleId]. Kept until the upload ends ([forgetUploadHandle]),
+     * so a daemon that dies before that leaves it and the replay at the next start reports the upload's events under it.
+     * A newer submission for the path replaces the record. Written in batches ([UploadHandleBook]: what a crash costs).
      */
     fun recordUploadHandle(
         pathRaw: String,
         handleId: String,
     ) = uploadHandleBook.record(PathNormalizer.nfc(pathRaw), handleId)
 
-    /** gkrost/unidrive-cli#437: the client handle the unfinished upload of [pathRaw] ran for ([recordUploadHandle]), or null. */
+    /** The client handle the unfinished upload of [pathRaw] ran for ([recordUploadHandle]), or null. */
     fun uploadHandleOf(pathRaw: String): String? =
         locked("uploadHandleOf") {
             uploadHandleBook.flush()
@@ -2422,7 +2246,7 @@ class StateDatabase(
             }
         }
 
-    /** gkrost/unidrive-cli#437: every recorded client handle of an unfinished upload, by path. */
+    /** Every recorded client handle of an unfinished upload, by path. */
     fun uploadHandles(): Map<String, String> =
         locked("uploadHandles") {
             uploadHandleBook.flush()
@@ -2432,19 +2256,16 @@ class StateDatabase(
         }
 
     /**
-     * gkrost/unidrive-cli#437: the upload of [handleId] for [pathRaw] has ended (landed, failed for good or cancelled by its
-     * client): its record goes. Scoped by path as well: two connections can hold the same handle id for different paths, and a
-     * record a newer submission wrote under another id stays. Queued like [recordUploadHandle].
+     * The upload of [handleId] for [pathRaw] has ended (landed, failed for good or cancelled): its record goes. Scoped by
+     * path too: two connections can hold the same handle id for different paths, and a record a newer submission wrote
+     * under another id stays. Queued like [recordUploadHandle].
      */
     fun forgetUploadHandle(
         pathRaw: String,
         handleId: String,
     ) = uploadHandleBook.forget(PathNormalizer.nfc(pathRaw), handleId)
 
-    /**
-     * gkrost/unidrive-cli#437: drops the records of paths that have no alive row any more (deleted or renamed away while no
-     * daemon ran): nothing is left to replay under them. Returns how many records went.
-     */
+    /** Drops the records of paths without an alive row: nothing is left to replay under them. Returns how many. */
     fun pruneUploadHandles(): Int =
         locked("pruneUploadHandles") {
             uploadHandleBook.flush()
@@ -2459,7 +2280,7 @@ class StateDatabase(
     fun nameBlock(pathRaw: String): NameBlock? =
         read("nameBlock") { c ->
             val path = PathNormalizer.nfc(pathRaw)
-            // Client-side review: asked per item on the gather's hot path (RemoteGather): the statement is cached.
+            // Asked per item on the gather's hot path (RemoteGather): the statement is cached.
             c.cached(NAME_BLOCK_SQL) { stmt ->
                 stmt.setString(1, path)
                 stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1)?.let { parseNameBlock(it) } else null }
@@ -2480,8 +2301,8 @@ class StateDatabase(
         }
 
     /**
-     * Every alive row as (its path, the remote path the provider knows it by, its name block or null), for the sweep that brings the
-     * strict-name blocks in line with the provider's answer at start. The remote path is the row's own path unless an alias moved it.
+     * Every alive row as (path, the remote path the provider knows it by, name block or null), for the sweep at start
+     * that brings the strict-name blocks in line with the provider's answer.
      */
     fun aliveNameBlockRows(): List<Triple<String, String, String?>> =
         read("aliveNameBlockRows") { c ->
@@ -2495,8 +2316,8 @@ class StateDatabase(
         }
 
     /**
-     * How many alive rows carry a name block whose reason starts with [reasonPrefix]: one counted query, for a status reply that is
-     * asked every few seconds, instead of reading every blocked row. The prefix is compared as text, not as a LIKE pattern.
+     * How many alive rows carry a name block whose reason starts with [reasonPrefix] (compared as text, not as a LIKE
+     * pattern): one counted query, for a status reply asked every few seconds.
      */
     fun countNameBlocked(reasonPrefix: String): Int =
         read("countNameBlocked") { c ->
@@ -2553,8 +2374,8 @@ class StateDatabase(
         }
 
     /**
-     * Every alive row with a remote id and a remote path of its own, as (path, remote path, remote id): the rows a
-     * duplicate remote item (archive#403) is kept under are among them, and they are few.
+     * Every alive row with a remote id and a remote path of its own, as (path, remote path, remote id). They are few, the
+     * rows that hold a duplicate remote item among them.
      */
     fun rowsWithRemotePath(): List<Triple<String, String, String>> =
         read("rowsWithRemotePath") { c ->
@@ -2640,16 +2461,14 @@ class StateDatabase(
     }
 
     /**
-     * gkrost/unidrive-cli#585: records that no upload of the never-uploaded file row at [pathRaw] has been submitted and
-     * none was ever possible while its path was kept local, so no cloud write of its bytes can have landed. The caller
-     * records it only where it knows that first-hand: the row was made while its path was excluded (create), or already
-     * carried the record and is only restamped (the keep-local branch). The record is a fact about the row's history and
-     * is read by [neverSubmitted]; a row whose history is unknown carries none and is probed when it goes.
+     * Records that no upload of the never-uploaded file row at [pathRaw] has been submitted, and none was possible while
+     * the path was kept local, so no cloud write of its bytes can have landed. The caller records it only where it knows
+     * that first-hand: the row was made while its path was excluded, or already carried the record and is only
+     * restamped. Read by [neverSubmitted]; a row without it is probed when it goes.
      *
-     * Any upsert of the row clears it (the row is then written by a path that does not vouch for the history), and
-     * [clearNeverSubmitted] ends it explicitly: every writer of the row's bytes to the cloud calls that BEFORE the first
-     * provider call, so that a crash after the cloud took the bytes and before the row learned of it leaves a row that
-     * is probed, never one that vouches for a history that has ended. Only a pending file row takes it; true when it was set.
+     * Any upsert clears it, and every writer of the row's bytes to the cloud calls [clearNeverSubmitted] BEFORE the first
+     * provider call, so a crash after the cloud took the bytes leaves a row that is probed. Only a pending file row takes
+     * it; true when it was set.
      */
     fun markNeverSubmitted(pathRaw: String): Boolean =
         locked("markNeverSubmitted") {
@@ -2665,7 +2484,7 @@ class StateDatabase(
                 }
         }
 
-    /** gkrost/unidrive-cli#585: ends the record of [markNeverSubmitted], before a first byte of the row is sent to the cloud. True when one was there. */
+    /** Ends the record of [markNeverSubmitted], before a first byte of the row is sent to the cloud. True when one was there. */
     fun clearNeverSubmitted(pathRaw: String): Boolean =
         locked("clearNeverSubmitted") {
             beginWrite()
@@ -2678,7 +2497,7 @@ class StateDatabase(
                 }
         }
 
-    /** gkrost/unidrive-cli#585: whether the alive row at [pathRaw] carries the record of [markNeverSubmitted]. */
+    /** Whether the alive row at [pathRaw] carries the record of [markNeverSubmitted]. */
     fun neverSubmitted(pathRaw: String): Boolean =
         read("neverSubmitted") { c ->
             val path = PathNormalizer.nfc(pathRaw)
@@ -2689,7 +2508,7 @@ class StateDatabase(
             }
         }
 
-    /** archive#493: the refusal recorded by [markUploadRefused] for this alive row, or null. */
+    /** The refusal recorded by [markUploadRefused] for this alive row, or null. */
     fun uploadRefusal(pathRaw: String): String? =
         read("uploadRefusal") { c ->
             val path = PathNormalizer.nfc(pathRaw)
@@ -2701,10 +2520,8 @@ class StateDatabase(
         }
 
     /**
-     * Count alive rows that were written locally but never made it to the
-     * cloud: a `local:` synthetic `remote_id` (never uploaded) AND a stamped
-     * `last_error_at` (an upload was attempted and failed). `unidrive doctor`
-     * surfaces this as a WARN so the operator knows N files exist only on disk.
+     * Alive rows written locally whose upload failed: still pending upload, with a `last_error_at` stamp. `doctor`
+     * warns about them: those files exist only on disk.
      */
     fun countWriteUploadFailed(): Int =
         read("countWriteUploadFailed") { c ->
@@ -2719,16 +2536,11 @@ class StateDatabase(
         }
 
     /**
-     * Paths of alive FILE rows holding local content that has never reached
-     * the cloud (`local:` synthetic remote_id, hydrated, whether or not an
-     * attempt has failed yet): the rows [SyncEntry.isPendingUpload] names.
-     * The query does not tell the two writers apart. In a mount profile the
-     * rows are the mount's (create / open_write, bytes in the hydration cache)
-     * and this is the durable pending-upload set the daemon replays at startup;
-     * rows [org.krost.unidrive.sync.LocalScanner] wrote (is_hydrated=1, bytes in
-     * the sync root) match too, which a legacy profile converted to a mount can
-     * still hold, and the replay drops them because they have no cache copy
-     * (`HydrationImpl.replayable`). Ordered by path for deterministic replay.
+     * Paths of the alive pending-upload file rows with local bytes, whether or not an attempt has failed yet: the rows
+     * [SyncEntry.isPendingUpload] names, ordered by path for a deterministic replay. In a mount profile they are the
+     * mount's (bytes in the hydration cache), the durable pending-upload set the daemon replays at startup. Rows the
+     * LocalScanner wrote (bytes in the sync root) match too, which a profile converted to a mount can still hold; the
+     * replay drops those (`HydrationImpl.replayable`).
      */
     fun pendingUploadPaths(): List<String> =
         read("pendingUploadPaths") { c ->
@@ -2740,7 +2552,7 @@ class StateDatabase(
             return out
         }
 
-    /** gkrost/unidrive-cli#951: the alive rows whose upload the provider refused `parent_gone` for the cloud folder [folder]. */
+    /** The alive rows whose upload the provider refused `parent_gone` for the cloud folder [folder]. */
     fun pathsRefusedParentGone(folder: String): List<String> =
         read("pathsRefusedParentGone") { c ->
             val suffix = "|parent_gone: $folder"
@@ -2752,8 +2564,8 @@ class StateDatabase(
         }
 
     /**
-     * One row awaiting upload, as [pendingUploadRows] reports it: when it was written ([lastSynced]), when an upload of it last
-     * failed ([lastErrorAt], null = no attempt has failed since), and its [uploadRefusal] and [nameBlock] (null = none).
+     * One row awaiting upload, as [pendingUploadRows] reports it: when it was written ([lastSynced]), when an upload of
+     * it last failed ([lastErrorAt], null = none since), and its [uploadRefusal] and [nameBlock] (null = none).
      */
     data class PendingUploadRow(
         val path: String,
@@ -2761,14 +2573,7 @@ class StateDatabase(
         val lastErrorAt: Instant?, val uploadRefusal: String? = null, val nameBlock: NameBlock? = null,
     )
 
-    /**
-     * The rows [pendingUploadPaths] names, with the two stamps the daemon's upload health (archive#658) reads: how
-     * long a row has been waiting (a `local:` row is written once, so `last_synced` is when its content
-     * first existed only on this machine) and whether an attempt failed. Unordered; the caller aggregates.
-     */
-    /**
-     * One row awaiting upload with what archive#753's recovery needs: the local size (a zero size with no cache content is the stranded shape) and the two stamps.
-     */
+    /** One row awaiting upload, for the recovery command: a zero local size with no cache content is the stranded shape. */
     data class PendingRowDetail(
         val path: String,
         val localSize: Long?,
@@ -2776,7 +2581,7 @@ class StateDatabase(
         val lastErrorAt: Instant?,
     )
 
-    /** [pendingUploadRows] with the remote id and the local size, for the recovery command. */
+    /** [pendingUploadRows] with the local size, for the recovery command. */
     fun pendingRowDetails(): List<PendingRowDetail> =
         read("pendingRowDetails") { c ->
             val out = mutableListOf<PendingRowDetail>()
@@ -2796,15 +2601,13 @@ class StateDatabase(
         }
 
     /**
-     * Deletes the pending row at [path] — only while it is still a `local:` row, whatever the caller asked
-     * for (archive#753): a row with a real remote id is the cloud's truth and is never touched here. True when a
-     * row went away.
+     * Deletes the row at [path] only while it is a pending-upload row, whatever the caller asked for: a row with a real
+     * remote id is the cloud's truth and is never touched here. True when a row went away.
      */
     fun deleteLocalPendingRow(pathRaw: String): Boolean =
         locked("deleteLocalPendingRow") {
-            // The one write pair without beginWrite() (found by a client-side review): a hydration delete that joins another
-            // thread's open manual batch rolls back with it and resurrects the row (archive#300 class), and the alive
-            // count then lies. The path is normalised like every other writer's.
+            // Without beginWrite() a delete that joins another thread's open batch would roll back with it: the row
+            // would come back and the alive count would be wrong.
             beginWrite()
             conn.prepareStatement("DELETE FROM sync_entries WHERE path=? AND $PENDING_UPLOAD_ROWS").use { stmt ->
                 stmt.setString(1, PathNormalizer.nfc(pathRaw))
@@ -2815,9 +2618,9 @@ class StateDatabase(
         }
 
     /**
-     * Deletes the alive file row at [path] while it is a `local:` row that holds no bytes (`is_hydrated=0`): the row of a name a client
-     * refused before anything of it reached the engine (gkrost/unidrive-cli#24). A row with a real remote id, or one with a cache copy,
-     * is never touched here. True when a row went away.
+     * Deletes the alive file row at [path] while it is a pending-upload row without bytes (`is_hydrated=0`): the row of
+     * a name a client refused before anything of it reached the engine. A row with a real remote id or a cache copy is
+     * never touched here. True when a row went away.
      */
     fun deleteLocalEmptyRow(path: String): Boolean =
         locked("deleteLocalEmptyRow") {
@@ -2833,6 +2636,11 @@ class StateDatabase(
                 }
         }
 
+    /**
+     * The rows [pendingUploadPaths] names, with what the daemon's upload health reads: how long a row has waited (a
+     * pending row is written once, so `last_synced` is when its content first existed only here) and whether an attempt
+     * failed. Unordered; the caller aggregates.
+     */
     fun pendingUploadRows(): List<PendingUploadRow> =
         read("pendingUploadRows") { c ->
             val out = mutableListOf<PendingUploadRow>()
@@ -2851,12 +2659,8 @@ class StateDatabase(
         }
 
     /**
-     * Clear the permanent-failure quarantine flag on a row. Called when a
-     * fresh delta event reports the same `remote_id` as alive — that's the
-     * cloud telling us "the object is back" (or "it was never gone, the
-     * 404 was a transient cluster-level fault"), so we drop the
-     * quarantine and let the next reconcile re-emit the download.
-     * Idempotent — a no-op on rows that aren't quarantined.
+     * Clear the quarantine flag when a delta reports the same `remote_id` alive (the object is back, or the 404 was
+     * transient), so the next reconcile plans the download again. A no-op on rows that are not quarantined.
      */
     fun clearDownloadQuarantine(remoteId: String): Boolean =
         locked("clearDownloadQuarantine") {
@@ -2872,18 +2676,15 @@ class StateDatabase(
         }
 
     /**
-     * Flip a TRASHED row back to EXISTS. Triggered when a scan reports a
-     * previously-trashed `remote_id` is alive again on the cloud — the
-     * reconciler then treats it as an arrival. Idempotent.
+     * Flip a TRASHED row back to EXISTS, when a scan reports the `remote_id` alive again; the reconciler then treats it
+     * as an arrival.
      *
-     * Not over another alive row: a file created at the path since it was trashed holds the partial unique index, and the
-     * flip would fail with a constraint violation that every pass repeats. False then, like for no such row; the item the
-     * cloud reports is merged at its path as any delivery is.
+     * Not over another alive row: a file created at the path meanwhile holds the unique index, and the flip would fail
+     * with a constraint violation that every pass repeats. False then, and the cloud item is merged as any delivery is.
      *
-     * #448: [unhydrate] also clears `is_hydrated` in the same statement, for a restored file whose local copy is gone.
-     * The refill download is only planned; when it does not run in this pass (refresh, safeguard, interrupt), a
-     * hydrated row with no file would read as a local delete next pass and send the restored file back to the trash.
-     * Unhydrated, the row is re-planned as a download by the unhydrated-row recovery.
+     * [unhydrate] also clears `is_hydrated`, for a restored file whose local copy is gone: if the planned download does
+     * not run in this pass, a hydrated row without a file would read as a local delete next pass and trash the file
+     * again. Unhydrated, it is re-planned as a download.
      */
     fun setStatusExists(
         remoteId: String,
@@ -2905,40 +2706,30 @@ class StateDatabase(
         }
 
     /**
-     * Moves the alive rows at and below [oldPrefixRaw] to [newPrefixRaw], after removing every alive row at and below
-     * the destination (UD-901c: when LocalScanner had already written pending rows at the destination because the user
-     * moved a folder locally, the move collided with the path's partial unique index).
+     * Moves the alive rows at and below [oldPrefixRaw] to [newPrefixRaw], after removing every alive row at and below the
+     * destination (which may hold rows LocalScanner already wrote for a folder the user moved, and would violate the
+     * unique index).
      *
-     * A folder rename through the mount rewrote every row of the subtree in one locked transaction: 134,877 rows held
-     * the monitor for 15 s on a copy of the 372,588-row `internxt-3` table (10.5 s seen live, archive#989), and every
-     * `daemon.status`, listing and enumeration merge waited. The same statements on the index range of the path, in one
-     * transaction, took 11-19 s: the time is the rewrite of the row and of the three indexes on the path, not the
-     * search. So the work goes in steps of [RENAME_CHUNK_ROWS] rows, one transaction each, with the monitor free between
-     * them ([renameChunkGap]), the way [completeScan] and the merge are chunked (135 holds of 0.1-0.4 s on that copy, the
-     * whole rename 23 s instead of 15 s: a commit per step):
+     * A large subtree in one transaction holds the monitor for seconds (rewriting the rows and three path indexes), so
+     * the work goes in steps of [RENAME_CHUNK_ROWS] rows, one transaction each, with the monitor free between them
+     * ([renameChunkGap]):
      * 1. the alive rows at and below the destination are removed,
      * 2. the rows below the old prefix move,
      * 3. the row of the folder itself moves, last.
      *
-     * What a reader sees between two steps: every row lives under exactly one path at every moment (a row moves in a
-     * single UPDATE), never under both and never under none, and the number of alive rows only changes in step 1. A
-     * subtree of up to about a thousand rows is one transaction, exactly as before. A bigger one is visible half-moved
-     * while the steps run: a listing of the old folder shows the rows that have not moved yet, a listing of the new path
-     * those that have, and the parent lists the folder under its old name until step 3 (the new folder has no row before
-     * it). A writer that puts a row of its own at a path one of the next rows is going to, in the gap between two steps
-     * (a provider whose remote ids are its paths lists the moved folder under new ids while the old rows are still
-     * here), loses it to the moved row, as the rows that were at the destination before the rename do. Any other
-     * failure in step 2 leaves what moved so far at the new prefix; the next full listing, which finds rows by remote
-     * id, puts the rest where the cloud has them.
+     * Between two steps every row lives under exactly one path, and the number of alive rows changes only in step 1. A
+     * bigger subtree is visible half-moved: a listing shows each row under the folder it is in at that moment, and the
+     * parent lists the folder under its old name until step 3. A writer that puts its own row at a destination path in a
+     * gap (a provider whose remote ids are its paths lists the moved folder under new ids) loses it to the moved row. Any
+     * other failure in step 2 leaves what moved at the new prefix; the next full listing, which finds rows by remote id,
+     * puts the rest right.
      *
-     * Called inside a [batch], the steps are part of the caller's transaction and the monitor is held throughout: one
-     * transaction, as before. Inside a manual batch they are part of the caller's transaction as long as no other thread
-     * writes in the gaps; such a write commits the transaction as it stands, half-moved subtree included (archive#300, see
-     * [beginBatch]), as it does between any two calls of the batch. Prefixes inside one another (a folder moved into
-     * itself) cannot be walked in steps, the moved rows would match the old range again: they stay one step.
+     * Inside a [batch] the steps are one transaction. Inside a manual batch they stay part of it only while no other
+     * thread writes in the gaps: such a write commits it, half-moved subtree included (see [beginBatch]). Prefixes inside
+     * one another (a folder moved into itself) stay one step, as moved rows would match the old range again.
      *
-     * [skipPrefixes] are left untouched, slash-bounded, and nothing is moved onto them: a tree this pass already
-     * moved, or one another rename in the same pass has not left. Empty keeps the statements above.
+     * [skipPrefixes] are left untouched, slash-bounded, and nothing is moved onto them: a tree this pass already moved,
+     * or one another rename of the same pass has not left.
      */
     fun renamePrefix(
         oldPrefixRaw: String,
@@ -3002,8 +2793,7 @@ class StateDatabase(
 
     /**
      * One transaction of a [renamePrefix]: writes at most [budget] rows and says whether the rename is complete. A step
-     * that returns false is called again, possibly after other callers used the database; what it did stays, and the
-     * next one carries on (a destination already cleared stays cleared, rows already moved are not below the old prefix).
+     * that returns false is called again, possibly after other callers used the database; what it did stays.
      */
     private fun renameStep(
         rename: PrefixRename,
@@ -3021,7 +2811,7 @@ class StateDatabase(
             left -= removed
             rename.destinationCleared = true
         }
-        // archive#489: SQL's length(), not Kotlin's (UTF-16 units): substr counts characters.
+        // SQL's length(), not Kotlin's (UTF-16 units): substr counts characters.
         val moved = rewriteBelow(RENAME_MOVE_BELOW_SQL, listOf(rename.new, rename.old), rename.old, left)
         if (moved >= left) return false
         // A folder rename moves the folder's own row too (path swap /old -> /new); the statement above matches
@@ -3034,8 +2824,8 @@ class StateDatabase(
         return true
     }
 
-    // [PrefixRename.skips] stay where they are. A row whose new path would land in one of them stays too: deleting
-    // the row already there is how a same-delta rename used to take a tree another move still owns.
+    // [PrefixRename.skips] stay where they are. A row whose new path would land in one of them stays too, so a rename
+    // never takes a tree another move still owns by deleting the row there.
     private fun renameStepSkipping(
         rename: PrefixRename,
         budget: Int,
@@ -3251,13 +3041,12 @@ class StateDatabase(
     }
 
     /**
-     * archive#604 (mirror adopt): drop every persisted enumeration baseline — the fast-bootstrap
-     * stamp and any scan-in-progress checkpoint. Those describe the OLD coordinated state;
-     * after a conversion the first mirror sync must gather fresh, so the absence of a cloud
-     * row can never be read as a delete of a file the legacy state had not known about.
+     * Drop every persisted enumeration baseline (the fast-bootstrap stamp and any scan checkpoint), for mirror adopt:
+     * the first mirror sync must gather fresh, so the absence of a cloud row can never be read as a delete of a file the
+     * old state had not known about.
      */
     fun clearEnumerationBaseline() {
-        scanStaging.warmUp() // outside the monitor: the first open of the staging file can pause (#531)
+        scanStaging.warmUp() // outside the monitor: the first open of the staging file can pause
         locked("clearEnumerationBaseline") {
             // The checkpoint and its rows first: a crash between the two files then leaves a stamp and no checkpoint
             // (the next gather lists fresh); the other order would leave a checkpoint the stamp no longer invalidates.
@@ -3305,10 +3094,10 @@ class StateDatabase(
         }
 
     /**
-     * archive#1040 M4 (the owner's decision of 2026-10-28, roll forward): records, before the mount moves [RenameIntent.oldPath] in
-     * the cloud, that the row and its cache copy are to end at [RenameIntent.newPath]. The record stays until both are there
-     * ([clearRenameIntent]): a cache copy that could not follow at once, or a daemon that stopped between the cloud move and the
-     * row's, is finished from it later. One record per old path; a new one for the same path replaces it.
+     * Records, before the mount moves [RenameIntent.oldPath] in the cloud, that the row and its cache copy are to end at
+     * [RenameIntent.newPath]. Kept until both are there ([clearRenameIntent]): a cache copy that could not follow at
+     * once, or a daemon stopped between the cloud move and the row's, is finished from it later (roll forward). One
+     * record per old path.
      */
     fun recordRenameIntent(intent: RenameIntent) {
         locked("recordRenameIntent") {
@@ -3323,7 +3112,7 @@ class StateDatabase(
         }
     }
 
-    /** archive#1040 M4: the renames [recordRenameIntent] recorded and nothing has cleared yet. */
+    /** The renames [recordRenameIntent] recorded and nothing has cleared yet. */
     fun renameIntents(): List<RenameIntent> =
         read("renameIntents") { c ->
             c.createStatement().use { stmt ->
@@ -3336,7 +3125,7 @@ class StateDatabase(
             }
         }
 
-    /** archive#1040 M4: the rename of [oldPath] owes nothing any more (or never moved anything). */
+    /** The rename of [oldPath] owes nothing any more (or never moved anything). */
     fun clearRenameIntent(oldPath: String) {
         locked("clearRenameIntent") {
             beginWrite()
@@ -3348,10 +3137,10 @@ class StateDatabase(
     }
 
     /**
-     * gkrost/unidrive-cli#311: records, before the mount parks [ReplaceIntent.destPath] at [ReplaceIntent.parkingPath], that a
-     * replace-rename of [ReplaceIntent.sourcePath] over it is under way. The record stays until the replace is finished (the parked
-     * file deleted) or undone (the parked file back at its name) ([clearReplaceIntent]); a daemon stopped in between does either
-     * at its next start. One record per parking path.
+     * Records, before the mount parks [ReplaceIntent.destPath] at [ReplaceIntent.parkingPath], that a replace-rename of
+     * [ReplaceIntent.sourcePath] over it is under way. Kept until the replace is finished (parked file deleted) or undone
+     * (parked file back at its name, [clearReplaceIntent]); a daemon stopped in between does either at its next start.
+     * One record per parking path.
      */
     fun recordReplaceIntent(intent: ReplaceIntent) {
         locked("recordReplaceIntent") {
@@ -3369,7 +3158,7 @@ class StateDatabase(
         }
     }
 
-    /** gkrost/unidrive-cli#311: the replaces [recordReplaceIntent] recorded and nothing has cleared yet. */
+    /** The replaces [recordReplaceIntent] recorded and nothing has cleared yet. */
     fun replaceIntents(): List<ReplaceIntent> =
         read("replaceIntents") { c ->
             c.createStatement().use { stmt ->
@@ -3389,7 +3178,7 @@ class StateDatabase(
             }
         }
 
-    /** gkrost/unidrive-cli#311: the replace that parked a file at [parkingPath] is finished or undone. */
+    /** The replace that parked a file at [parkingPath] is finished or undone. */
     fun clearReplaceIntent(parkingPath: String) {
         locked("clearReplaceIntent") {
             beginWrite()
@@ -3401,27 +3190,12 @@ class StateDatabase(
     }
 
     /**
-     * Resumable-scan staging slice + checkpoint primitives.
-     *
-     * The scan model: the engine generates a scan id, writes pages to the
-     * staging as they arrive, and clears both the staging slice and the
-     * checkpoint when the reconciler has consumed the full inventory. A daemon
-     * crash mid-scan leaves both in place; the next launch resumes from the
-     * stored marker rather than re-fetching every page from offset 0.
-     *
-     * Storage layout:
-     * - Staged rows and the checkpoint live in their own file ([ScanStaging]),
-     *   so a page commits with its marker and none of it holds this database's
-     *   monitor or leaves free pages in this file.
-     * - The rows hold raw cloud identity (uuid, parent_uuid, name, etc.)
-     *   so the provider can rebuild its folder graph on resume and
-     *   re-resolve paths — Internxt's `delta()` only knows the full path
-     *   of a file once every folder page has arrived, so per-page staging
-     *   must store the raw uuid graph, not the partially-resolved path.
-     * - The view + path partial-unique on `sync_entries` are untouched —
-     *   staging is fully orthogonal to the live alive set.
-     * - The checkpoint keys are the `scan_in_progress_*` keys of
-     *   [getSyncState], answered from the staging file.
+     * Starts a resumable scan: pages are staged as they arrive, and the staging slice and checkpoint are cleared once the
+     * reconciler has consumed the full inventory, so a daemon that crashes mid-scan resumes from the stored marker. Both
+     * live in their own file ([ScanStaging]), so a page commits with its marker without holding this database's monitor.
+     * Staged rows hold raw cloud identity (uuid, parent uuid, name), not paths: Internxt's `delta()` knows a file's full
+     * path only once every folder page has arrived. The `scan_in_progress_*` keys of [getSyncState] are answered from the
+     * staging file.
      */
     fun beginScan(initialMarker: String?): String {
         val scanId = UUID.randomUUID().toString()
@@ -3430,35 +3204,21 @@ class StateDatabase(
     }
 
     /**
-     * Returns the active scan checkpoint when one exists and made progress within
-     * [staleThreshold]: the horizon is measured from the instant of the last page
-     * the scan persisted (each page refreshes it, see [ScanStaging.persistPage]),
-     * not from its start — a full walk of a large account can run longer than any
-     * threshold while paging steadily, and measured from the start every restart
-     * past the threshold would discard a living scan's progress and page from item
-     * 0 again. A checkpoint no page has advanced yet, and one an older jar wrote
-     * without the stamp, falls back to its start. A stale checkpoint is cleared
-     * in-place (staging slice deleted + checkpoint cleared) so the caller can
-     * treat a null return as "start from scratch".
+     * The active scan checkpoint, if its last persisted page is within [staleThreshold] (measured from the last page, not
+     * the start: a full walk of a large account can outlast any threshold while paging steadily). Before the first page,
+     * and for a checkpoint without the stamp, the start counts.
      *
-     * Also invalidates the checkpoint when `last_full_scan` was set AFTER
-     * the scan started. That marker is stamped by `promotePendingCursor`
-     * on completion AND by the UD-223 fast-bootstrap path; either event
-     * means the cursor advanced underneath us, so the persisted offsets
-     * index into a different result set than the next gather will return.
-     * Without this self-heal, a state.db left over from an older jar
-     * (whose fast-bootstrap didn't clear the checkpoint) silently pages
-     * past items modified in the seam. The check matters more now that the
-     * two live in different files: the cursor and its stamp commit in this
-     * one, the checkpoint in the staging file, so a crash between the stamp
-     * and the clear of the checkpoint leaves exactly this pair.
+     * Also stale when `last_full_scan` was set after the scan started: the cursor advanced underneath it, so the
+     * persisted offsets index into a different result set and the next pages would skip items. The cursor commits in this
+     * file and the checkpoint in the staging file, so a crash between the two leaves exactly this pair.
+     *
+     * A stale checkpoint and its staged rows are cleared, and null means "start from scratch".
      */
     fun getActiveScan(staleThreshold: Duration): ActiveScan? {
         val checkpoint = scanStaging.checkpoint()
         val scanId = checkpoint[SCAN_IN_PROGRESS_ID] ?: return null
         val startedAt = checkpoint[SCAN_IN_PROGRESS_STARTED_AT]?.let { runCatching { Instant.parse(it) }.getOrNull() }
-        // The horizon of the staleness verdict: the last page this scan persisted, which every page refreshes;
-        // before the first page (and for a checkpoint an older jar wrote without the stamp) it is the start.
+        // Staleness is measured from the last persisted page; without one, from the start.
         val lastProgressAt =
             checkpoint[SCAN_IN_PROGRESS_LAST_PROGRESS_AT]?.let { runCatching { Instant.parse(it) }.getOrNull() }
                 ?: startedAt
@@ -3476,17 +3236,9 @@ class StateDatabase(
     }
 
     /**
-     * Persist one page of scan items atomically: stage the rows + advance the
-     * checkpoint marker in a single transaction of the staging file; a crash
-     * leaves neither half-applied. Items are upserted (so a re-issued page
-     * after a transient error does not duplicate rows).
-     *
-     * The staged-row content is the *cloud identity* of each item — uuid,
-     * parent uuid, plainname, isFolder, size, modified, hash — extracted
-     * from [CloudItem]. Path is intentionally NOT stored: per-page-built
-     * paths are partially resolved (folders that arrive in later pages
-     * leave child files unanchored) and the provider re-resolves
-     * everything from the rebuilt folder graph on resume.
+     * Stage one page and advance the checkpoint marker in one transaction of the staging file. Items are upserted, so a
+     * re-issued page does not duplicate rows. Only cloud identity is stored, never the path: a path built per page is
+     * partial (folders may arrive later), so the provider re-resolves paths from the folder graph on resume.
      */
     fun persistScanPage(
         scanId: String,
@@ -3497,28 +3249,15 @@ class StateDatabase(
     }
 
     /**
-     * Rehydrate the staged rows of an in-progress scan back into CloudItem
-     * shape so the provider can feed them into its delta merge alongside the
-     * freshly-fetched pages. Returns rows in stable id order so resumes are
-     * deterministic. The returned items carry only the cloud-identity fields
-     * (name, parentId, isFolder, size, modified, hash); the `path` field is
-     * set to `"/" + plainName` as a placeholder — the provider re-resolves
-     * the real path using the rebuilt folder graph before returning to the
-     * engine.
-     *
-     * Returns BOTH STAGED (reconciled=0) and RECONCILED (reconciled=1) rows
-     * — the provider needs the full folder graph on resume regardless of
-     * reconciliation state. Use [loadStagedItemsByReconciled] when a caller
-     * needs the slice that still must be reconciled vs. the slice already
-     * dispatched.
+     * The staged rows of a scan as CloudItems, in stable id order, for the provider to merge with the fresh pages. Only
+     * the cloud-identity fields are set; `path` is a placeholder `"/" + plainName` that the provider re-resolves. Returns
+     * reconciled rows too (the provider needs the whole folder graph); see [loadStagedItemsByReconciled] for one slice.
      */
     fun loadStagedItems(scanId: String): List<CloudItem> = scanStaging.load(scanId, reconciled = null)
 
     /**
-     * One page of the staged rows of [scanId], as [loadStagedItems] returns them but at most [limit] at a time: the rows
-     * whose id sorts after [afterId] (null: from the first), in id order. A provider that stages every page of a long
-     * listing reads its rows back through this, a page at a time, instead of holding the listing (see
-     * [org.krost.unidrive.ScanContext.stagedPage]).
+     * [loadStagedItems] a page at a time: at most [limit] rows whose id sorts after [afterId] (null: from the first), for
+     * a provider that does not hold a long listing (see [org.krost.unidrive.ScanContext.stagedPage]).
      */
     fun loadStagedPage(
         scanId: String,
@@ -3527,16 +3266,9 @@ class StateDatabase(
     ): List<CloudItem> = scanStaging.loadPage(scanId, afterId, limit)
 
     /**
-     * Streaming-reconciliation per-row state machine. Returns only the
-     * STAGED rows (reconciled=0) — the slice the post-restart reconciler
-     * must re-process. RECONCILED rows (reconciled=1) were already
-     * dispatched as safe-now actions and upserted into sync_entries by the
-     * previous daemon, so re-reconciling them would either be a no-op
-     * (UNCHANGED+UNCHANGED skip) or, worse, double-fire a download/upload.
-     *
-     * Ordering matches [loadStagedItems] so resumes are deterministic and
-     * crash-resilient: the provider sees the same per-id sequence in both
-     * "load all" and "load STAGED only" modes.
+     * [loadStagedItems] for one slice only, in the same order. After a restart the reconciler re-processes the STAGED rows
+     * (`reconciled = false`); the RECONCILED ones were already dispatched and upserted, and reconciling them again could
+     * fire a download or upload twice.
      */
     fun loadStagedItemsByReconciled(
         scanId: String,
@@ -3544,16 +3276,8 @@ class StateDatabase(
     ): List<CloudItem> = scanStaging.load(scanId, reconciled)
 
     /**
-     * Flip a set of staged rows from STAGED (reconciled=0) to RECONCILED
-     * (reconciled=1). Called by the streaming reconciler after a page's
-     * safe-now actions have been dispatched, so a daemon restart resuming
-     * the scan will skip them in the per-page reconciler slice. Idempotent —
-     * re-marking an already-RECONCILED row is a no-op (the UPDATE just
-     * rewrites the same value).
-     *
-     * Single batched UPDATE rather than a per-row loop — the per-page set
-     * is bounded by the provider's page size (Internxt 50, OneDrive 200)
-     * so a single statement-with-IN-list is the simplest correct shape.
+     * Flip staged rows to RECONCILED after a page's safe-now actions were dispatched, so a resumed scan skips them.
+     * Idempotent.
      */
     fun markStagedReconciled(
         scanId: String,
@@ -3563,18 +3287,15 @@ class StateDatabase(
     }
 
     /**
-     * Clear a completed scan's checkpoint and staged rows. Idempotent — calling
-     * with an unknown scan id is a no-op. The live `sync_entries` rows written
-     * via [upsertEntry] by the engine remain in place; only the per-scan
-     * staging slice is removed (see [ScanStaging.clear]).
+     * Clear a completed scan's checkpoint and staged rows (see [ScanStaging.clear]); the `sync_entries` rows written by
+     * the engine stay. A no-op for an unknown scan id.
      */
     fun completeScan(scanId: String) {
         scanStaging.clear(scanId, SCAN_CLEAR_CHUNK_ROWS) { scanClearChunkGap() }
     }
 
-    // archive#490: a path prefix is matched exactly, by code points. SQLite's LIKE folds ASCII case (so `/docs/%` also
-    // matched every row under `/Docs/`: a case-only folder rename deleted the folder's whole subtree). Binds the two
-    // parameters of [underPrefix] for the same [prefix].
+    // A path prefix is matched exactly, by code points: SQLite's LIKE folds ASCII case, so `/docs/%` also matches rows
+    // under `/Docs/` (a case-only folder rename would delete the subtree). Binds the two parameters of [underPrefix].
     private fun java.sql.PreparedStatement.bindPrefix(
         index: Int,
         prefix: String,
@@ -3584,10 +3305,9 @@ class StateDatabase(
     }
 
     /**
-     * `path` starts with [prefix]: the range `path >= prefix AND path < end` (see [prefixRangeEnd]), a seek of
-     * `idx_sync_entries_path_alive`, where `substr(path, 1, length(?)) = ?` read every alive row (a 134,876-row subtree:
-     * 1,007 ms as substr, 687 ms as range; archive#951). [UNDER_PREFIX] is left for a prefix whose last character has no
-     * successor; the engine's prefixes end with '/'. Two parameters, bound by [bindPrefix].
+     * `path` starts with [prefix], as a range that seeks `idx_sync_entries_path_alive` (`substr(path, 1, length(?)) = ?`
+     * reads every alive row). [UNDER_PREFIX] is left for a prefix whose last character has no successor. Two parameters,
+     * bound by [bindPrefix].
      */
     private fun underPrefix(prefix: String): String = if (prefixRangeEnd(prefix) == null) UNDER_PREFIX else PATH_IN_RANGE
 
@@ -3603,8 +3323,8 @@ class StateDatabase(
         return prefix.dropLast(1) + (last + 1)
     }
 
-    // gkrost/unidrive-cli#849: who last changed the row and when (SyncEntry.changedBy) rides on the row, so a writer that carries
-    // it along through copy() keeps the stamp and only the writer that IS the change sets a new one. NULL both = unknown.
+    // Who last changed the row and when rides on the row, so a writer that carries it through copy() keeps the stamp and
+    // only the writer that IS the change sets a new one. NULL both = unknown.
     private fun java.sql.PreparedStatement.bindChangeStamp(entry: SyncEntry) {
         setString(28, entry.changedBy)
         entry.changedAtMs?.let { setLong(29, it) } ?: setNull(29, java.sql.Types.BIGINT)
@@ -3640,9 +3360,8 @@ class StateDatabase(
             changedBy = getString("changed_by"),
             changedAtMs = getLong("changed_at_ms").let { if (wasNull()) null else it },
             uploadDigest = org.krost.unidrive.sync.model.UploadDigest.decode(getString("upload_digest")),
-            // gkrost/unidrive-cli#414: the hint tuple reads as one stored object; a tuple without its fileId (the
-            // pre-#414 shape) reads as none known. hint_size is nullable, so read it before testing it, and read it
-            // as the 64-bit number it is written as (a 32-bit read flips a 2 GiB object's size negative).
+            // The hint columns read as one stored object; a tuple without its fileId reads as none known. hint_size is
+            // read as the 64-bit number it is written as (a 32-bit read turns a 2 GiB object's size negative).
             storedObject =
                 getString("hint_file_id")?.let { fileId ->
                     getLong("hint_size").let { size ->
@@ -3660,19 +3379,14 @@ class StateDatabase(
     }
 
     /**
-     * Recovery namespace — the only path to TRASHED / DELETED rows from
-     * outside this class. The split is enforced at the type level: nothing
-     * on [StateDatabase] returns a non-EXISTS row, so the "did we leak a
-     * tombstone into the sync loop?" question is answered by a single
-     * grep-free Kotlin check: is the call site `db.something(...)` (alive
-     * only) or `db.recovery.something(...)` (any status)?
+     * The only path to TRASHED / DELETED rows from outside this class: nothing on [StateDatabase] itself returns a
+     * non-EXISTS row, so a call through `db.recovery` marks every place that sees tombstones.
      *
-     * Its reads go through [read] like every other read, never through a monitor of this object's own: on the writer
-     * connection they hold the database's monitor ([locked]), so they never run on it while another thread is inside a
-     * batch or closing it; on a reader they need neither.
+     * Its reads go through [read] like every other read, never through a monitor of this object's own, so they never run
+     * on the writer connection while another thread is inside a batch or closing it.
      */
     inner class Recovery {
-        /** All TRASHED rows. The recovery scenario in the spec is one SELECT here + one batched PATCH. */
+        /** All TRASHED rows. */
         fun trashedEntries(): List<SyncEntry> =
             read("trashedEntries") { c ->
                 c.createStatement().use { stmt ->
@@ -3732,16 +3446,16 @@ class StateDatabase(
 
         private const val SNAPSHOT_DIR_PREFIX = org.krost.unidrive.FrozenNames.DRYRUN_SNAPSHOT_DIR_PREFIX
 
-        /** Rows one transaction removes when the staged rows of a scan cannot be dropped as a whole table (see [ScanStaging.clear]). */
+        /** Rows one transaction removes when the staged rows of a scan cannot be dropped as a table (see [ScanStaging.clear]). */
         internal const val SCAN_CLEAR_CHUNK_ROWS = 5_000
 
         /**
-         * Rows one transaction of a [renamePrefix] clears or moves: 1,000 is the size archive#951 measured as the knee of hold
-         * time against commits for the merge (a commit costs more than the rows of a smaller step).
+         * Rows one transaction of a [renamePrefix] clears or moves: the measured knee of hold time against commits (a
+         * commit costs more than the rows of a smaller step).
          */
         internal const val RENAME_CHUNK_ROWS = 1_000
 
-        /** Rows one chunk of [markDeletedChunked] flips: the merge's knee size (archive#147, archive#951). */
+        /** Rows one chunk of [markDeletedChunked] flips: the merge's knee size. */
         internal const val DELETE_CHUNK_ROWS = 1_000
 
         /** How many rows one step of [scanAliveRows] reads under the monitor. */
@@ -3765,16 +3479,14 @@ class StateDatabase(
         private const val SQLITE_RESULT_MASK = 0xFF
         private const val SQLITE_CONSTRAINT = 19
 
-        // The alive file rows awaiting upload: the `pending_upload` column (gkrost/unidrive-cli#845), not a key like `local:`.
+        // The alive file rows awaiting upload with local bytes: by the `pending_upload` column, not a key like `local:`.
+        // A query that must not walk the table names idx_sync_entries_pending_upload ([sparseIndex]).
         internal const val PENDING_UPLOAD_ROWS = "status='EXISTS' AND pending_upload=1 AND is_folder=0 AND is_hydrated<>0"
 
         /**
-         * The rows blocked by name, ordered by path. `ORDER BY path` alone lets SQLite walk the whole path index to
-         * get the order for free, before it has any statistics of the table: on a drive of 372,000 rows each call
-         * read every row under the monitor (about 0.3 s, asked every few seconds by the upload snapshot, with the
-         * status request queued behind it). The unary plus is no change of order (the column has the default
-         * collation) but it ends the use of that index, so the partial index of the few blocked rows answers and
-         * only they are sorted.
+         * The rows blocked by name, ordered by path. `ORDER BY path` alone lets SQLite walk the whole path index to get
+         * the order (before it has statistics), reading every row under the monitor on each call. The unary plus keeps
+         * the order but ends the use of that index, so the partial index of the few blocked rows answers.
          */
         internal const val BLOCKED_ROWS_SQL =
             "SELECT path, is_folder, name_block FROM alive_entries WHERE name_block IS NOT NULL ORDER BY +path"
@@ -3785,7 +3497,7 @@ class StateDatabase(
         /** Most prepared statements kept (see [StatementCache]); the hot calls use about eight texts. */
         private const val STATEMENT_CACHE_LIMIT = 32
 
-        /** Most read-only connections beside the writer (archive#951 Q5: 4 x 8 MiB of page cache beside the writer's 64 MiB). */
+        /** Most read-only connections beside the writer (4 x 8 MiB of page cache beside the writer's 64 MiB). */
         internal const val READER_CONNECTIONS = 4
 
         /** Page cache of a reader connection, in KiB. */
@@ -3836,8 +3548,8 @@ class StateDatabase(
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " +
                 "(SELECT pending_local FROM sync_entries WHERE remote_id=? AND path=? AND status='EXISTS'), ?, ?)"
 
-        // The same, with the refusal stamp and the name block of the row it replaces carried over (see upsertEntry).
-        // pending_local is carried here too: a same-path merge must not drop a remote change the next delta will not send.
+        // The same, with the refusal stamp, the name block and pending_local of the row it replaces carried over: a
+        // same-path merge must not drop them.
         private const val UPSERT_ENTRY_KEEPING_MARKS_SQL =
             "INSERT OR REPLACE INTO sync_entries " +
                 "(remote_id, parent_uuid, path, remote_path, remote_hash, remote_size, remote_modified, " +
@@ -3849,7 +3561,7 @@ class StateDatabase(
                 "(SELECT upload_refused FROM sync_entries WHERE remote_id=? AND path=? AND status='EXISTS'), " +
                 "(SELECT name_block FROM sync_entries WHERE remote_id=? AND path=? AND status='EXISTS'), ?, ?)"
 
-        /** The download hint's columns (gkrost/unidrive-cli#414), moved as one tuple wherever the row is written. */
+        /** The download hint's columns, moved as one tuple wherever the row is written. */
         private val HINT_COLUMNS =
             listOf("hint_file_id", "hint_bucket", "hint_encrypt_version", "hint_size", "hint_modified", "hint_updated_at")
 
@@ -3861,22 +3573,23 @@ class StateDatabase(
 
         /**
          * The folder part of `path`, up to and including its last '/' (`/a/b.txt` -> `/a/`, `/x` -> `/`): rtrim strips
-         * the trailing characters that occur in the path without its slashes, which is every character after the last
-         * '/' and never the '/' itself. SQLite counts characters, not bytes, so names outside the BMP work too (archive#489).
-         * The expression of `idx_sync_entries_dir_alive`; SQLite uses the index only for exactly this text.
+         * the trailing characters that occur in the path without its slashes, never the '/' itself. SQLite counts
+         * characters, so names outside the BMP work. The expression of `idx_sync_entries_dir_alive`; SQLite uses the
+         * index only for exactly this text.
          */
         private const val PARENT_DIR_OF_PATH = "rtrim(path, replace(path, '/', ''))"
 
-        /** The direct children of a path: one parameter, the folder with its trailing '/' (the root: `/`). */
         private const val REMOTE_ANCESTOR_SQL =
             "SELECT path, remote_path FROM alive_entries WHERE remote_path IS NOT NULL AND is_folder=1 AND remote_path <> path " +
                 "AND length(path) < length(?) AND substr(?, 1, length(path) + 1) = path || '/' " +
                 "ORDER BY length(path) DESC LIMIT 1"
+
+        /** The direct children of a path: one parameter, the folder with its trailing '/' (the root: `/`). */
         internal const val DIRECT_CHILDREN_BY_PATH = "SELECT * FROM alive_entries WHERE $PARENT_DIR_OF_PATH = ?"
 
         /**
-         * gkrost/unidrive-cli#202, [foldersWithoutContentIds]: the folder expression and the alive predicate are those of
-         * `idx_sync_entries_dir_alive`, so the folders come in index order from the bound on, one seek per page.
+         * [foldersWithoutContentIds]: the folder expression and alive predicate are those of
+         * `idx_sync_entries_dir_alive`, so the folders come in index order from the bound, one seek per page.
          */
         private const val FOLDERS_WITHOUT_CONTENT_IDS =
             "SELECT DISTINCT $PARENT_DIR_OF_PATH AS dir FROM sync_entries " +
@@ -3884,11 +3597,9 @@ class StateDatabase(
                 "AND remote_id IS NOT NULL AND pending_upload=0 ORDER BY dir LIMIT ?"
 
         /**
-         * The lookup by effective remote path (`COALESCE(remote_path, path) = ?`) as two seeks, both parameters the remote
-         * path: the rows with a remote path of their own (`idx_sync_entries_remote_path_set`) and the rows without one at
-         * that path (`idx_sync_entries_path_alive`). Two rows match one remote path only for duplicate remote items
-         * (archive#403): the twin's row keeps the canonical path in `remote_path` under a longer, decorated local path, so
-         * the shortest path is the row that holds the name.
+         * The lookup by effective remote path (`COALESCE(remote_path, path) = ?`) as two seeks, both parameters the
+         * remote path. Two rows match only for duplicate remote items: the twin's row keeps the canonical path in
+         * `remote_path` under a longer, decorated local path, so the shortest path is the row that holds the name.
          */
         internal const val BY_REMOTE_PATH =
             "SELECT * FROM (" +
@@ -3915,7 +3626,7 @@ class StateDatabase(
         ): StateDatabase {
             Files.createDirectories(tempRoot)
             sweepStaleSnapshots(tempRoot, staleAfter)
-            // archive#1054 S4: the copy lists every path, so the folder is owner-only (on Windows it would inherit the temp folder's ACL).
+            // The copy lists every path, so the folder is owner-only (on Windows it would inherit the temp folder's ACL).
             val dir = org.krost.unidrive.io.createOwnerOnlyTempDirectory(tempRoot, SNAPSHOT_DIR_PREFIX)
             val copy = dir.resolve("state.db")
             try {
@@ -3968,10 +3679,9 @@ class StateDatabase(
         }
 
         /**
-         * Copies the database at [source] into the new file [target], the way [snapshotOf] does: `VACUUM INTO` through a
-         * read-only connection, so it is a consistent copy while another connection (the daemon) holds writes, and one
-         * file that holds what the WAL held (no sidecars). The copy is neither opened nor migrated. `sync --reset` and
-         * `refresh --reset` keep the state they clear this way (#100).
+         * Copies the database at [source] into the new file [target] with `VACUUM INTO` through a read-only connection:
+         * consistent while another connection (the daemon) holds writes, and one file without sidecars. The copy is not
+         * opened or migrated. `sync --reset` and `refresh --reset` keep the state they clear this way.
          */
         fun copyInto(
             source: Path,
@@ -3990,7 +3700,7 @@ class StateDatabase(
                     st.executeQuery().use { rs -> if (rs.next()) rs.getString(1).toIntOrNull() else null }
                 }
             } catch (e: java.sql.SQLException) {
-                // A damaged file is not "no schema version" (#581): that would read as an older unidrive.
+                // A damaged file is not "no schema version": that would read as an older unidrive.
                 if (StateDbCorruptException.isCorruption(e)) throw e
                 null // no sync_state table yet: an empty or brand-new file
             }
@@ -4012,23 +3722,14 @@ class StateDatabase(
             }
         }
 
-        // Bumped to 2 by the redesign: 1 == pre-redesign (path-PK, no
-        // tombstones), 2 == remote_id-PK with status + parent_uuid + alive view.
-        // The resumable-scan slice lives in a file of its own (see ScanStaging);
-        // the table it had in this file is dropped at open, which needs no
-        // version bump either.
-        // 3 (gkrost/unidrive-cli#269): the eleven columns of sync_entries added at 2 (download_quarantined through
-        // remote_content_id, see createTables). A build that knows 2 opened a file with them and each of its INSERT OR
-        // REPLACE writes put back only the columns it knew, so an unsynced edit's edit_base, the remote_content_id, a
-        // name_block or an upload_refused went back to NULL. Such a build refuses a file stamped 3 at open (the guard in
-        // bootstrapSchema); a file at 2 gets the columns it lacks and is stamped 3, its rows kept. A column that an older
-        // build's upsert would reset bumps this number; a table of its own (rename_intents and the like) does not.
-        // 4 (gkrost/unidrive-cli#414): the download hint's six columns (hint_file_id through hint_updated_at,
-        // see createTables), by the same rule: they carry meaning — the stored object a download after a daemon restart
-        // seeds its hint from — and a build that knows 3 resets them on every upsert, so the row's download would pay the
-        // metadata call again. A build that knows 3 refuses a file stamped 4; a file at 3 gets the columns it lacks and is
-        // stamped 4, its rows kept.
-        internal const val SCHEMA_VERSION: Int = 5 // 5 (#845): pending_upload, see PendingUploadMigration
+        // 1 = path primary key, no tombstones; 2 = remote_id primary key with status, parent_uuid and the alive view.
+        // A column that an older build's upsert would reset bumps the number (an INSERT OR REPLACE writes only the
+        // columns that build knows, so it would NULL the rest); an older build then refuses the file at open (the guard
+        // in bootstrapSchema), and an older file gets the columns it lacks, its rows kept. A table of its own
+        // (rename_intents and the like) does not bump it.
+        // 3 = the columns added at 2 (download_quarantined through remote_content_id, see createTables).
+        // 4 = the download hint's six columns (hint_file_id through hint_updated_at).
+        internal const val SCHEMA_VERSION: Int = 5 // 5: pending_upload, see PendingUploadMigration
         internal const val SCHEMA_VERSION_KEY: String = "schema_version"
 
         // The keys of the resumable-scan checkpoint, read and written through
@@ -4038,7 +3739,7 @@ class StateDatabase(
         const val SCAN_IN_PROGRESS_MARKER: String = "scan_in_progress_marker"
         const val SCAN_IN_PROGRESS_STARTED_AT: String = "scan_in_progress_started_at"
 
-        /** The instant of the last page the scan persisted; [getActiveScan] measures its staleness from it, falling back to the start. */
+        /** The instant of the last page the scan persisted; [getActiveScan] measures staleness from it, else from the start. */
         const val SCAN_IN_PROGRESS_LAST_PROGRESS_AT: String = "scan_in_progress_last_progress_at"
         internal val SCAN_CHECKPOINT_KEYS =
             setOf(SCAN_IN_PROGRESS_ID, SCAN_IN_PROGRESS_MARKER, SCAN_IN_PROGRESS_STARTED_AT, SCAN_IN_PROGRESS_LAST_PROGRESS_AT)
@@ -4054,11 +3755,6 @@ class StateDatabase(
     }
 }
 
-/**
- * Snapshot of an in-progress remote scan: enough to decide between resume
- * and start-from-scratch on the next sync pass. [marker] is opaque to the
- * engine — the provider parsed it into its native pagination cursor.
- */
 /** The numbers of [StateDatabase.statusAggregates]. */
 data class StatusAggregates(
     val sparseFiles: Int,
@@ -4067,6 +3763,10 @@ data class StatusAggregates(
     val hydratedBytes: Long,
 )
 
+/**
+ * Snapshot of an in-progress remote scan: enough to decide between resume and start-from-scratch on the next pass.
+ * [marker] is opaque to the engine: the provider parses it into its pagination cursor.
+ */
 data class ActiveScan(
     val scanId: String,
     val marker: String?,
