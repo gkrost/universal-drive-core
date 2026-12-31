@@ -65,7 +65,7 @@ internal class PlannedMoves(
         places.values.filter { moving[it]?.deleted == false }.forEach(db::dropScannedRowAt)
         merge()
         val merged = db.getEntriesByRemoteIds(affected.keys)
-        val folders = affected.filter { (id, row) -> row.isFolder && !PlacedNamespace.isRootId(id) && merged[id].let { it != null && (it.path != row.path || id in alive) } }.entries.associate { (id, row) -> row.path to merged.getValue(id).path } +
+        val folders = newPlaces(affected, merged, alive) +
             overtaken.mapNotNull { (row, place) -> merged[row.remoteId]?.let { place to it.path } }
         follow(undelivered, folders, marks, alive)
         retire(affected, was, gone)
@@ -82,6 +82,15 @@ internal class PlannedMoves(
     }
 
     private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
+
+    // Of the folders something in them can go along with: also those the delivery shows at the path they had, or their content would follow the folder around them.
+    private fun newPlaces(
+        affected: Map<String, SyncEntry>,
+        merged: Map<String, SyncEntry>,
+        alive: Set<String>,
+    ): Map<String, String> =
+        affected.filter { (id, row) -> row.isFolder && !PlacedNamespace.isRootId(id) && merged[id].let { it != null && (it.path != row.path || id in alive) } }
+            .entries.associate { (id, row) -> row.path to merged.getValue(id).path }
 
     private fun follow(
         left: List<SyncEntry>,

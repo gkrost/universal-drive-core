@@ -56,7 +56,7 @@ private class GoneProof(
         !row.lastSynced.isBefore(listing.startedAt) ||
             gather.recentlyUploaded[row.remotePath ?: row.path]?.isAfter(listing.startedAt.minus(RemoteGather.RECENT_UPLOAD_REAP_GRACE)) == true
 
-    /** The nearest folder above [path] that the listing says anything about. */
+    // The nearest folder above [path] that the listing says anything about.
     private fun namedFolderAbove(path: String): SyncEntry? {
         val folder = parentOf(path)
         if (folder.isEmpty()) return null
