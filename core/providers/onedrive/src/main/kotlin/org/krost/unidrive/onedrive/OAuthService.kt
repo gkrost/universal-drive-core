@@ -266,7 +266,7 @@ class OAuthService(
             val body = response.bodyAsText()
 
             if (response.status.isSuccess()) {
-                val tokenResponse = json.decodeFromString<TokenResponse>(body)
+                val tokenResponse = json.decodeTokenResponse(body)
                 val token = tokenResponse.toToken()
                 if (!token.hasPlausibleAccessTokenShape()) {
                     throw AuthenticationException(
