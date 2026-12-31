@@ -25,7 +25,7 @@ import org.krost.unidrive.ipc.TrashEmptyReply
  * for good, what `trash purge --remote --all` does, served by the daemon's live provider and its unlocked credentials, so a
  * caller needs no CLI process of its own. ADMIN class and in [org.krost.unidrive.sync.IpcAuth.PRESENCE_DESTRUCTIVE_VERBS]:
  * under `require_presence = "destructive"` or `"admin"` the gate refuses it before this handler runs unless the request
- * carries a presence proof, which binds `expected_count` alone; under `"off"` it runs on the full-scope token alone.
+ * carries a presence proof, which binds both expected values when sent; under `"off"` it runs on the full-scope token alone.
  *
  * - The request may carry `expected_count` and `expected_bytes` (whole numbers >= 0): the items the caller saw and their
  *   [fileBytes]. The daemon lists first and refuses with `trash_changed` and the current values when one differs. That

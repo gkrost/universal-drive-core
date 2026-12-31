@@ -200,7 +200,7 @@ class PresenceProofs(
         val signature = proof?.string("signature")
         val key = anchor
         if (key == null || nonce == null || signature == null) return refusal(PRESENCE_REQUIRED, verb, enrolled = key != null)
-        val token = checkProof(key, nonce, signature, verb, paramsHash(body, if (verb == "trash.empty") TRASH_EMPTY_UNSIGNED else GUARDED_UNSIGNED)) ?: return null
+        val token = checkProof(key, nonce, signature, verb, paramsHash(body, GUARDED_UNSIGNED)) ?: return null
         log.warn("IPC: {} refused ({})", verb, token)
         return refusal(token, verb)
     }
@@ -326,9 +326,8 @@ class PresenceProofs(
         private const val ALGORITHM = "SHA256withRSA"
         private val TARGET = Regex("^[a-z][a-z0-9_.]{0,63}$")
 
-        // Not bound by a proof: the verb (bound by itself), the proof, and trash.empty's expected_bytes, which can only refuse.
+        // The members a proof does not bind: the verb (bound by itself) and the proof.
         private val GUARDED_UNSIGNED = setOf("verb", "presence")
-        private val TRASH_EMPTY_UNSIGNED = GUARDED_UNSIGNED + "expected_bytes"
         private val ENROLL_UNSIGNED = setOf("verb", "nonce", "signature", "anchor_signature", "passphrase")
 
         private const val PRESENCE_REQUIRED = "presence_required"

@@ -9,7 +9,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -263,21 +262,27 @@ class PresenceProofsTest {
         }
 
     @Test
-    fun trash_empty_proof_leaves_expected_bytes_unsigned_and_nothing_else() =
+    fun trash_empty_proof_does_not_cover_other_expected_bytes() =
         runTest {
             val p = proofs()
             val key = keyPair()
             enrolled(p, key)
-            val bound = JsonObject(mapOf("expected_count" to JsonPrimitive(2)))
-            val withBytes = """{"verb":"trash.empty","expected_count":2,"expected_bytes":5,"presence":${proof(p, key, "trash.empty", bound)}}"""
-            assertNull(p.gate("trash.empty", withBytes), "expected_bytes can only refuse, so the proof does not cover it")
-            val otherCount = """{"verb":"trash.empty","expected_count":3,"expected_bytes":5,"presence":${proof(p, key, "trash.empty", bound)}}"""
-            assertEquals("presence_invalid", error(p.gate("trash.empty", otherCount)))
-            val otherMember = """{"verb":"trash.empty","expected_count":2,"x":5,"presence":${proof(p, key, "trash.empty", bound)}}"""
-            assertEquals("presence_invalid", error(p.gate("trash.empty", otherMember)), "any other member stays bound")
-            val ids = JsonObject(mapOf("ids" to JsonArray(listOf(JsonPrimitive("t1")))))
-            val otherVerb = """{"verb":"trash.purge","ids":["t1"],"expected_bytes":5,"presence":${proof(p, key, "trash.purge", ids)}}"""
-            assertEquals("presence_invalid", error(p.gate("trash.purge", otherVerb)), "only trash.empty has the exception")
+            val bound = JsonObject(mapOf("expected_count" to JsonPrimitive(2), "expected_bytes" to JsonPrimitive(5)))
+            val forOther = """{"verb":"trash.empty","expected_count":2,"expected_bytes":6,"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.empty", forOther)), "a proof for another size is worthless")
+            val forBound = """{"verb":"trash.empty","expected_count":2,"expected_bytes":5,"presence":${proof(p, key, "trash.empty", bound)}}"""
+            assertNull(p.gate("trash.empty", forBound), "the proof of both values lets the empty through")
+        }
+
+    @Test
+    fun trash_empty_proof_of_the_count_alone_is_refused_when_the_request_carries_expected_bytes() =
+        runTest {
+            val p = proofs()
+            val key = keyPair()
+            enrolled(p, key)
+            val countOnly = JsonObject(mapOf("expected_count" to JsonPrimitive(2)))
+            val withBytes = """{"verb":"trash.empty","expected_count":2,"expected_bytes":5,"presence":${proof(p, key, "trash.empty", countOnly)}}"""
+            assertEquals("presence_invalid", error(p.gate("trash.empty", withBytes)))
         }
 
     // ── trash.purge (owner decision 2026-12-07): the proof binds the ids array, as the CLI's `trash purge --remote --id` signs it ──

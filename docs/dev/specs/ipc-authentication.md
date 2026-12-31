@@ -192,7 +192,7 @@ The `destructive` row is `IpcAuth.PRESENCE_DESTRUCTIVE_VERBS`: `auth.logout`, th
 `deletes.sweep_begin` (gkrost/unidrive-cli#798), whose proof binds the count and the hash of the approved item list
 (design 4a of presence-destructive-verbs-design.md; the sweep's pages and its cancel are not guarded — the begin carried
 the proof, and the cancel can only reduce deleting), `trash.empty` (design 3.2), whose proof binds `expected_count`
-when the request sends one (never `expected_bytes`), `trash.purge` (design 3.2), whose proof binds its `ids` array, and `versions.restore` (#850),
+and `expected_bytes` when the request sends them, `trash.purge` (design 3.2), whose proof binds its `ids` array, and `versions.restore` (#850),
 which makes old bytes current and whose proof binds its `path`, `version_id` and `id`. The rest of the design's
 destructive list — `profile remove`, `trash purge --remote` (the CLI's `--all` signs the same `trash.empty` target and its
 `--id` the same `trash.purge` target over the same `ids`), `relocate --delete-source`, `xtra export-key`, `vault
@@ -214,7 +214,7 @@ and shows that the protection is on.
 
 `<verb>` is the verb the proof is for. `<params_hash>` is the base64url (unpadded) SHA-256 of the canonical text of the
 request's params: the request object without the members the proof does not bind (for a guarded verb `verb` and
-`presence`, for `trash.empty` also `expected_bytes`; for `presence.enroll` see below). The canonical text has no whitespace and sorts the object members by name
+`presence`; for `presence.enroll` see below). The canonical text has no whitespace and sorts the object members by name
 (UTF-16 code units, as RFC 8785), recursively. A string is its decoded value, written with the five short escapes
 (`\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`) and `\u00xx` (lowercase hex) for the other characters below U+0020; everything
 else is as is: `/`, DEL (U+007F), U+2028 and U+2029, and every non-ASCII character are written unescaped, in UTF-8. A client whose

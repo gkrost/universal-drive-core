@@ -355,7 +355,7 @@ class TrashPurgeCommand : Callable<Int> {
             if (purgeAll) {
                 requireUnchanged(items, expectedCount ?: items.size, expectedBytes ?: fileBytes(items))
                 requireConsent("Empty the provider's whole remote trash (${items.size} item(s)) FOR GOOD? This cannot be undone.")
-                CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.empty", buildJsonObject { put("expected_count", items.size) })
+                CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.empty", emptyParams(items.size))
                 // The prompt and the proof can stay open for any time: what was trashed meanwhile was not asked about.
                 requireUnchanged(provider.listTrash().orRemoteTrashRefusal(), items.size, fileBytes(items))
                 RemotePurgeResult.Emptied(items.size, provider.emptyTrash().orRemoteTrashRefusal())
@@ -368,6 +368,12 @@ class TrashPurgeCommand : Callable<Int> {
                 val outcome = provider.purgeTrash(selected).orRemoteTrashRefusal()
                 RemotePurgeResult.Purged(outcome.purged.size, outcome.skipped.size)
             }
+        }
+
+    private fun emptyParams(count: Int): JsonObject =
+        buildJsonObject {
+            put("expected_count", count)
+            expectedBytes?.let { put("expected_bytes", it) }
         }
 
     private fun requireUnchanged(

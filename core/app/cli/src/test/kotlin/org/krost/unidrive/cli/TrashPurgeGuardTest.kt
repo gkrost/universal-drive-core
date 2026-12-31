@@ -148,14 +148,26 @@ class TrashPurgeGuardTest {
     }
 
     @Test
-    fun trash_purge_proof_binds_the_count_only_when_bytes_are_expected() {
+    fun trash_purge_proof_covers_the_expected_bytes_when_given() {
         presence.approves()
         val provider = TrashRemoteJsonTest.TrashProvider(items)
         assertEquals(0, run(provider, arrayOf("--all", "--expected-count", "3", "--expected-bytes", "3")), err.toString())
         assertEquals(1, provider.emptied)
         val message = String(presence.messages.single())
-        val hash = PresenceProofs.paramsHash(buildJsonObject { put("expected_count", 3) })
+        val hash = PresenceProofs.paramsHash(buildJsonObject { put("expected_count", 3); put("expected_bytes", 3) })
         assertEquals(String(PresenceProofs.message("work", "trash.empty", hash, message.substringAfterLast('|'))), message)
+    }
+
+    @Test
+    fun a_proof_of_other_bytes_or_of_the_count_alone_does_not_count_when_bytes_are_expected() {
+        val forged = listOf(buildJsonObject { put("expected_count", 3); put("expected_bytes", 4) }, buildJsonObject { put("expected_count", 3) })
+        for (params in forged) {
+            presence.signsInstead { it.withParamsHash(params) }
+            val provider = TrashRemoteJsonTest.TrashProvider(items)
+            assertEquals(1, run(provider, arrayOf("--all", "--expected-bytes", "3")), params.toString())
+            assertTrue("presence_invalid" in out.toString(Charsets.UTF_8), out.toString())
+            assertEquals(0, provider.emptied)
+        }
     }
 
     @Test
