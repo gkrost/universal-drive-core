@@ -193,6 +193,47 @@ class SecondTwinInDeltaTest {
         }
 
     @Test
+    fun `two files of one name in two folders of one name each arrive in their own, also when one was here before the other was listed`() =
+        everywhere {
+            val filler = listOf(other)
+            // Either id may be the smaller one, which decides who holds the name while the pages arrive.
+            for ((idA, idB) in listOf("cccccccc-1" to "dddddddd-1", "dddddddd-1" to "cccccccc-1")) {
+                val x = file(idA, "/docs/x", "of A").copy(parentId = A)
+                val x2 = file(idB, "/docs/x", "in B", 1).copy(parentId = B)
+                for ((early, late) in listOf(x to x2, x2 to x)) {
+                    for (edited in listOf(false, true)) {
+                        for (known in listOf(true, false)) {
+                            val where = "early=${early.parentId} ids=$idA,$idB edited=$edited known=$known"
+                            val editsA = edited && streaming && early === x
+                            reset()
+                            val folders = listOf(folder(A, "/docs"), folder(B, "/docs"))
+                            if (known) sync(*folders.toTypedArray(), other)
+                            onceHere("/docs/x") { if (edited && streaming) write("/docs/x", "my own") }
+                            pass(if (known) listOf(early) else folders + early, filler, filler, listOf(late))
+                            assertEquals(if (streaming) 1 else 0, seenEarly, "$where: the early file was here before the last page")
+                            for (pass in 0..1) {
+                                if (pass == 1) repeat(2) { pass() }
+                                val here = local()
+                                assertEquals("in B", here["/docs (dup-bbbbbbbb)/x"], "$where, after pass $pass: ${state()}")
+                                // An edit of the file that rightly is there goes to its item; any other changes no item.
+                                assertEquals(if (editsA && pass == 1) "my own" else "of A", contentOf(idA), "$where, after pass $pass: ${state()}")
+                                assertEquals("in B", contentOf(idB), "$where: ${state()}")
+                                assertEquals(idB, rows()["/docs (dup-bbbbbbbb)/x"], "$where, after pass $pass: ${state()}")
+                                assertEquals(idA, rows()["/docs/x"], "$where, after pass $pass: ${state()}")
+                                if (edited && streaming) {
+                                    assertEquals(1, here.values.count { it == "my own" }, "$where: the edit is here ${state()}")
+                                } else {
+                                    assertEquals("of A", here["/docs/x"], "$where, after pass $pass: ${state()}")
+                                    assertEquals(emptyList(), sent, where)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    @Test
     fun `the same below a folder that has another name here`() =
         everywhere {
             mkdir("/Bilder")
@@ -322,6 +363,25 @@ class SecondTwinInDeltaTest {
             ).syncOnce(forceDelete = true)
         }
 
+        var seenEarly = 0
+
+        /** The last page of the next delta comes only when a streamed download has written the row of [path]; then [act]. */
+        fun onceHere(
+            path: String,
+            act: () -> Unit,
+        ) {
+            seenEarly = 0
+            drive.beforeLastPage = {
+                if (streaming) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        repeat(300) { if (db.getEntry(path)?.isHydrated != true) Thread.sleep(10) }
+                    }
+                }
+                if (db.getEntry(path)?.isHydrated == true) seenEarly = 1
+                act()
+            }
+        }
+
         fun contentOf(id: String) = drive.held[id]?.hash?.removePrefix("hash-")
 
         fun write(
@@ -367,6 +427,7 @@ class SecondTwinInDeltaTest {
         private val own = mutableListOf<CloudItem>()
         private var pages = emptyList<List<CloudItem>>()
         private var passes = 0
+        var beforeLastPage: suspend () -> Unit = {}
 
         fun deliver(delivered: List<List<CloudItem>>) {
             passes++
@@ -386,6 +447,7 @@ class SecondTwinInDeltaTest {
         ): DeltaPage {
             val at = cursor?.substringAfter("page-", "")?.toIntOrNull() ?: 0
             val last = at == pages.lastIndex
+            if (last) beforeLastPage().also { beforeLastPage = {} }
             return DeltaPage(pages[at], if (last) "pass-$passes" else "page-${at + 1}", hasMore = !last, complete = true)
         }
 

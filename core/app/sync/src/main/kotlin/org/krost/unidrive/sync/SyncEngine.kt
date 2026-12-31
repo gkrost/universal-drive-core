@@ -2634,7 +2634,7 @@ open class SyncEngine(
         // A re-keyed tombstone too: scan-end counts its new key as carried, so only this meets a local change there.
         val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id }
         if (rekeyed.isNotEmpty()) {
-            dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it, stableRemoteTopLevelNames) }, buffer, executedPaths, ::dropStreamedCopy)
+            dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it, stableRemoteTopLevelNames) }, buffer, executedPaths) { path, id -> (db.getEntry(path)?.remoteId == id).also { if (it) dropStreamedCopy(path) } }
             val rekeyedActions =
                 reconciler.resolveSlice(
                     rekeyed,

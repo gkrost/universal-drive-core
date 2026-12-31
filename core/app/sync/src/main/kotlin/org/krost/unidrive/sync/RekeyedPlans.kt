@@ -12,7 +12,7 @@ internal fun dropPlansOfRekeyed(
     toLocal: (String) -> String,
     buffer: StreamingReconcileBuffer,
     executedPaths: MutableSet<String>,
-    dropCopy: (String) -> Unit,
+    takeBack: (path: String, id: String) -> Boolean,
 ) {
     val tops = HashMap<String, String>() // an alias (archive#115) maps the top folder, and asking for it reads the disk
 
@@ -23,11 +23,12 @@ internal fun dropPlansOfRekeyed(
     val holders = now.entries.associate { (key, item) -> local(key) to item.id }
     val left = before.keys.mapTo(HashSet(), ::local).apply { removeAll(holders.keys) }
     left.forEach(buffer::forgetPlansAt)
-    // Such a download ended before the twin's folder was known to be one: its copy lies in the other folder.
-    val misplaced = plans.filter { it is SyncAction.DownloadContent && it.path in left && it.path in executedPaths }.mapTo(HashSet()) { it.path }
-    plans.removeAll { action -> action.path in left || landedOrConflictingId(action)?.let { id -> holders[action.path].let { it != null && it != id } } == true }
-    executedPaths.removeAll(misplaced)
-    misplaced.forEach(dropCopy)
+    val dropped = plans.filter { action -> action.path in left || landedOrConflictingId(action)?.let { id -> holders[action.path].let { it != null && it != id } } == true }
+    plans.removeAll(dropped.toSet())
+    // Such a download ended before the twin's folder was known to be one: its copy lies in the other folder, where the right file may still have to go.
+    for (done in dropped.filterIsInstance<SyncAction.DownloadContent>()) {
+        if (done.path in executedPaths && takeBack(done.path, done.remoteItem.id)) executedPaths.remove(done.path)
+    }
 }
 
 private fun landedOrConflictingId(action: SyncAction): String? = StreamingReconcileBuffer.landedRemoteId(action) ?: (action as? SyncAction.Conflict)?.remoteItem?.id
