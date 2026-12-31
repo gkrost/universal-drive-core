@@ -8,8 +8,10 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonPrimitive
+import org.krost.unidrive.http.HttpRetryBudget
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -132,10 +134,18 @@ class OneDriveAbandonedUploadTest {
             }
     }
 
-    private fun providerFor(drive: Drive) =
-        OneDriveProvider(
-            graphApi = GraphApiService(config = OneDriveConfig(tokenPath = tokenDir), httpClient = HttpClient(drive.engine()), tokenProvider = { _, _ -> "test-token" }),
-        )
+    private fun providerFor(
+        drive: Drive,
+        budget: HttpRetryBudget = HttpRetryBudget(maxConcurrency = 8),
+    ) = OneDriveProvider(
+        graphApi =
+            GraphApiService(
+                config = OneDriveConfig(tokenPath = tokenDir),
+                throttleBudget = budget,
+                httpClient = HttpClient(drive.engine()),
+                tokenProvider = { _, _ -> "test-token" },
+            ),
+    )
 
     // The mount's upload of a new file is cancelled after its session reserved the stub: the session stays stored for a resume.
     private suspend fun cancelledUpload(drive: Drive) {
@@ -152,8 +162,11 @@ class OneDriveAbandonedUploadTest {
         drive.requests.clear()
     }
 
-    private suspend fun abandon(drive: Drive) {
-        val provider = providerFor(drive)
+    private suspend fun abandon(
+        drive: Drive,
+        budget: HttpRetryBudget = HttpRetryBudget(maxConcurrency = 8),
+    ) {
+        val provider = providerFor(drive, budget)
         try {
             provider.abandonNewUpload("/big.bin")
         } finally {
@@ -379,7 +392,9 @@ class OneDriveAbandonedUploadTest {
                 drive.cancelRemovesStub = false
                 if (failure is HttpStatusCode) drive.lookupStatus = failure else drive.lookupFailure = failure as Throwable
 
-                assertFails("a transient lookup failure is thrown ($failure)") { abandon(drive) }
+                // The throttle pauses are delays against the budget's clock: both on virtual time, so none passes for real.
+                val budget = HttpRetryBudget(maxConcurrency = 8, clock = { currentTime })
+                assertFails("a transient lookup failure is thrown ($failure)") { abandon(drive, budget) }
                 assertTrue(drive.itemDeleteIfMatch.isEmpty())
                 tearDown()
                 setUp()
