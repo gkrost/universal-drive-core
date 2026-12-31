@@ -138,7 +138,7 @@ class RemoteGatherFolderTombstoneIdTest {
 
     @Test
     fun `it leaves an item that the listing names as unreachable`() =
-        assertEquals(setOf("/D/a.txt", "/D/S"), expandWithNewFolderAtItsPath(unreachable = setOf("file-b")))
+        assertEquals(setOf("/D/a.txt"), expandWithNewFolderAtItsPath(unreachable = setOf("file-b", "folder-s")))
 
     @Test
     fun `it expands nothing when the folder is back elsewhere`() =
