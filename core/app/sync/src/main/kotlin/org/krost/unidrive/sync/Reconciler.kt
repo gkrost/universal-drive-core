@@ -526,9 +526,7 @@ class Reconciler(
         // disk" as an applied delete: the download lands afterwards and would stay.
         landedRemoteId: LandedIds = LandedIds { null },
     ): List<SyncAction> {
-        // archive#115: alias context, using the stable full-scan top-level set when
-        // provided by the streaming gather. Action paths stay real-local; the
-        // canonical remote path is carried out-of-band via remoteTarget.
+        // archive#115: action paths stay real-local, remoteTarget carries the canonical one.
         val alias = aliasContext()
         // Reverse-map this page's remote-delta keys (canonical) into the
         // real-local namespace so they pair with the alias-named local row.
@@ -668,7 +666,7 @@ class Reconciler(
         val caseCollisionKeys = entriesByCaseKey.filterValues { entries -> entries.size > 1 }.keys
         val entryByRemoteId = allDbEntries.mapNotNull { e -> e.remoteId?.let { it to e } }.toMap()
 
-        // archive#115: alias context, the stable set the pages used: action paths stay real-local, remoteTarget carries the canonical one.
+        // archive#115: action paths stay real-local, remoteTarget carries the canonical one.
         val alias = aliasContext()
         // fullLocal is real-local-keyed; the remote keys are reverse-mapped like reconcile does.
         val fullRemoteLocal =

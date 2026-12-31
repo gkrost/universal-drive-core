@@ -2510,7 +2510,6 @@ open class SyncEngine(
                             }
                         }
                         reporter.onScanProgress("remote", changes.size)
-                        // Pass the pre-fetched complete top-level set (page-order-independent).
                         val page = PageSlice(slice, ids, withdrawals.take())
                         if (deferUntilListing) deferredSlices.add(page) else pageChannel.send(page)
                     }
