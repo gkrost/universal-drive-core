@@ -38,52 +38,30 @@ data class DriveItem(
 
     val guardETag: String? get() = eTag?.takeIf { it.isNotBlank() }
 
-    /**
-     * A shortcut (or other item of a heterogeneous collection) whose facets are only on `remoteItem`: no folder, file,
-     * package or tombstone facet of its own. It is not a Personal Vault entry (#1247).
-     */
+    /** A shortcut (or other item of a heterogeneous collection) whose facets are only on `remoteItem`. */
     val isRemoteItemOnly: Boolean
         get() = remoteItem != null && folder == null && file == null && packageFacet == null && removed == null && deleted == null
 
     val isPersonalVault: Boolean
         get() {
-            // archive#287: deletion tombstones short-circuit — a hard-deleted zero-byte
-            // file arrives facet-less with size 0, the same shape as the vault
-            // stub, and dropping it means the remote delete never propagates.
+            // A hard-deleted zero-byte file arrives facet-less with size 0, the vault stub's shape: dropping a tombstone would
+            // lose the remote delete.
             if (removed != null || deleted != null) return false
-            // A package (a OneNote notebook) can be a named zero-byte entry with neither
-            // folder nor file facet — the vault shape minus its name list. Excluding it here
-            // routes it to the package handler consistently, so the counters and the log
-            // name it as a package, never as a vault (gkrost/unidrive-cli#407 review).
+            // A package can be a named zero-byte entry without a folder or file facet: it is counted as a package, not a vault.
             if (packageFacet != null) return false
-            // A shortcut carries remoteItem; the vault stub never does (#1247).
+            // A shortcut carries remoteItem; the vault stub never does.
             if (remoteItem != null) return false
             val noFacets = folder == null && file == null
             val zeroSize = size == 0L
             val nameMatches = name != null && VAULT_NAMES.any { it.equals(name, ignoreCase = true) }
-            // archive#332: the genuine vault stub always lacks facets and reports size 0.
-            // Requiring that signature even alongside a name match keeps an
-            // ordinary user item that merely shares a vault display name from
-            // being silently dropped.
+            // The vault stub has no facets and size 0. Any non-blank name passes: the name list does not narrow this.
             return noFacets && zeroSize && (nameMatches || !name.isNullOrBlank())
         }
 
     companion object {
         internal const val SIZE_ABSENT: Long = -1L
 
-        /**
-         * Locale-specific display names for OneDrive Personal Vault. Verified against the
-         * localised OneDrive clients; extend as new locales surface.
-         *
-         * - en: "Personal Vault"
-         * - de: "Persönlicher Tresor"
-         * - fr: "Coffre-fort personnel"
-         * - es: "Almacén personal"
-         * - it: "Cassaforte personale"
-         * - pt-BR: "Cofre Pessoal"
-         * - ja: "個人用 Vault"
-         * - zh-Hans: "个人保管库"
-         */
+        /** Display names of OneDrive Personal Vault in the localised OneDrive clients. */
         internal val VAULT_NAMES: Set<String> =
             setOf(
                 "Personal Vault",
@@ -174,25 +152,16 @@ data class FileSystemInfo(
 )
 
 /**
- * `@microsoft.graph.removed` facet on a delta response item. The `state`
- * field distinguishes a hard delete (`"deleted"` — item is in the recycle
- * bin and will be permanently purged after Graph's TTL) from a soft removal
- * (`"removed"` — the item is no longer accessible to this user, e.g. a
- * shared-with-me link revoked, or moved out of scope — could come back).
- * Both still mean "the local copy should go" for sync purposes, but the
- * distinction matters for diagnostics and for reasoning about whether the
- * deletion is reversible.
+ * `@microsoft.graph.removed` on a delta item: `state` `"deleted"` is a hard delete (recycle bin until Graph purges it),
+ * `"removed"` a loss of access that could come back (a revoked share, moved out of scope). Both mean the local copy goes.
  */
 @Serializable
 data class Removed(
     @SerialName("state") val state: String? = null,
 )
 
-/**
- * `deleted` facet on a delta or item response. Present whenever the item
- * itself has been deleted; `state` is typically `"deleted"`. Distinct from
- * `@microsoft.graph.removed` in that it can appear on non-delta endpoints.
- */
+/** The `deleted` facet: the item itself has been deleted. Unlike `@microsoft.graph.removed` it can appear outside delta. */
+
 @Serializable
 data class Deleted(
     @SerialName("state") val state: String? = null,

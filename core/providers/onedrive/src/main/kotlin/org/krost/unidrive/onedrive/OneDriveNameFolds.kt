@@ -8,20 +8,19 @@ import java.util.Locale
 import org.krost.unidrive.io.LogPath
 
 /**
- * Names OneDrive judges as one although a local file system keeps them apart (gkrost/unidrive-cli#950). A create of
- * such a name answers 409 `nameAlreadyExists` "Name already exists" (the answer of a true duplicate), and the
- * keep-both `rename` then lands the file as "<sibling> 1.ext": the folded name is refused instead, naming the sibling.
+ * Names OneDrive judges as one although a local file system keeps them apart. A create of such a name answers 409
+ * `nameAlreadyExists` "Name already exists", as a true duplicate does, and the keep-both `rename` would then land the file as
+ * "<sibling> 1.ext"; the folded name is refused instead, naming the sibling.
  *
- * The fold key, from the folds measured against a OneDrive Personal profile (the golden-unicode-v2 smoke of
- * 2026-11-24, the table in the issue) and Graph's documented case-insensitive names:
+ * The fold key, from folds measured against a OneDrive Personal profile (2026-11-24, gkrost/unidrive-cli#950) and Graph's
+ * case-insensitive names:
  *  - NFKC (`U+FB01` ligature fi = `fi`);
- *  - case, by full case mapping down, up and down (`Straße` = `STRASSE` = `STRAẞE`, `ς` = `Σ`, `Report` = `report`);
+ *  - full case mapping down, up and down (`Straße` = `STRASSE` = `STRAẞE`, `ς` = `Σ`);
  *  - zero-width and joiner code points U+200B..U+200D, U+2060, U+FEFF dropped;
- *  - emoji and other variation selectors U+FE00..U+FE0F and U+E0100..U+E01EF dropped (`U+2764` = `U+2764 U+FE0F`).
+ *  - variation selectors U+FE00..U+FE0F and U+E0100..U+E01EF dropped (`U+2764` = `U+2764 U+FE0F`).
  *
- * The key never decides alone: it is consulted only after the drive itself answered 409 to a create, and only to find
- * the sibling to name. A fold the key does not know (the drive's full set is not documented, see
- * [OneDriveServerNames]) keeps the keep-both copy it had.
+ * The key never decides alone: it is consulted only after the drive answered 409, to name the sibling. The drive's full set of
+ * folds is not documented ([OneDriveServerNames]).
  */
 internal object OneDriveNameFolds {
     fun key(name: String): String {
@@ -42,9 +41,8 @@ internal object OneDriveNameFolds {
     }
 
     /**
-     * The sibling [name] folds onto: a name of [siblings] that is not [name] itself (NFC, exact) and has its key; the
-     * smallest when several. Null when none does, and null when a sibling bears exactly [name]: that is a true
-     * duplicate, which keeps its own handling.
+     * The smallest sibling with the key of [name]. Null when there is none, and when a sibling bears exactly [name]: that is a
+     * true duplicate, which keeps its own handling.
      */
     fun foldedSibling(name: String, siblings: List<String>): String? {
         if (hasExact(name, siblings)) return null
@@ -56,17 +54,13 @@ internal object OneDriveNameFolds {
 private val foldLog = org.slf4j.LoggerFactory.getLogger(OneDriveNameFolds::class.java)
 
 /**
- * cli#950 (owner decision: no silent " 1" copies): the drive answered a create or a rename 409. When the folder's listing
- * ([list], by default the children of the path's parent in the caller's own drive) holds no sibling of exactly that name,
- * it is no true duplicate: the drive folded the name onto something, and the keep-both `rename` would land it as
- * "<sibling> 1.ext" with the original missing. The name is refused as `similar_name`, naming the sibling the fold key
- * matches ([OneDriveNameFolds.foldedSibling]) or none when the key does not know the fold (WARN with the name and the
- * listing's names). An exact-name sibling returns null: a true duplicate, which keeps its own handling.
+ * The drive answered a create or a rename 409. When the folder's listing ([list], by default the path's parent in the caller's
+ * own drive) holds no sibling of exactly that name, the drive folded the name onto something: it is refused as `similar_name`,
+ * naming the sibling the fold key matches, or none when the key does not know the fold. Never a silent " 1" copy. An exact-name
+ * sibling returns null.
  *
- * Two answers decide nothing and are retryable [ProviderException]s, never a block and never a keep-both copy: a listing
- * that fails, and a listing that is EMPTY (the sibling that conflicted is gone by now, or the listing lags: with no sibling at
- * all a 409 is not a fold). The upload ladder asks again and the later attempt decides; after its attempts the row ends
- * failed with that error.
+ * A listing that fails or is EMPTY (the conflicting sibling is gone, or the listing lags) decides nothing: a retryable
+ * [ProviderException], so a later attempt decides.
  */
 internal suspend fun GraphApiService.refuseFoldedName(
     path: String,

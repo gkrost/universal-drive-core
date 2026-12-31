@@ -22,11 +22,8 @@ import org.krost.unidrive.onedrive.model.*
 import java.util.concurrent.TimeUnit
 
 /**
- * The OAuth HTTP client. UD-204: HttpTimeout, so a slow-loris OAuth endpoint can't hang the auth flow indefinitely. It uses
- * the same HttpDefaults values as the other Ktor clients in the tree; the four-class metadata/upload/download/auth matrix
- * proposed in the ticket body is deferred to a follow-up that touches all providers together.
- *
- * [engine] replaces only the transport (a test's MockEngine), never the timeouts (the review of gkrost/unidrive-cli#1092).
+ * The OAuth HTTP client, with timeouts so a slow-loris endpoint cannot hang a sign-in.
+ * [engine] replaces only the transport (a test's MockEngine), never the timeouts.
  */
 internal fun oauthHttpClient(engine: HttpClientEngine? = null): HttpClient {
     val configure: HttpClientConfig<*>.() -> Unit = {
@@ -41,9 +38,7 @@ internal fun oauthHttpClient(engine: HttpClientEngine? = null): HttpClient {
 
 class OAuthService(
     private val config: OneDriveConfig,
-    // UD-014: this is a default-valued constructor arg so test code can
-    // pass a Ktor MockEngine-backed HttpClient (via OneDriveProviderFactory's
-    // newOAuthServiceForBegin hook). Production code uses the default.
+    // Tests pass a MockEngine-backed client.
     private val httpClient: HttpClient = oauthHttpClient(),
 ) : AutoCloseable {
     private val log = org.slf4j.LoggerFactory.getLogger(OAuthService::class.java)
@@ -53,10 +48,7 @@ class OAuthService(
         private const val TOKEN_FILE = "token.json"
     }
 
-    /**
-     * The scope string the authorize and device-code requests carry: the OIDC scopes around the Graph scopes the
-     * config names ([OneDriveConfig.requestedGraphScopes]).
-     */
+    /** The scope string of the authorize and device-code requests. */
     internal val scopes: String = (listOf("openid", "offline_access") + config.requestedGraphScopes()).joinToString(" ")
 
        private val credentialStore: CredentialStore<Token> =
@@ -71,8 +63,8 @@ class OAuthService(
     suspend fun loadToken(): Token? = credentialStore.load()
 
     /**
-     * [signIn] true for a sign-in: fresh credentials may replace a token.json sealed under a key this process lacks
-     * (#797). A refresh keeps the strict save, so a locked process never downgrades a sealed file.
+     * [signIn]: fresh credentials may replace a token.json sealed under a key this process lacks. A refresh keeps the strict
+     * save, so a locked process never downgrades a sealed file.
      */
     suspend fun saveToken(
         token: Token,
@@ -81,7 +73,6 @@ class OAuthService(
         if (signIn) credentialStore.saveReplacingSealed(token) else credentialStore.save(token)
     }
 
-    /** Removes the stored token, and its protected copy when [OneDriveConfig.credentialProtector] is set. */
     fun deleteToken() {
         credentialStore.delete()
     }
@@ -113,8 +104,6 @@ class OAuthService(
         code: String,
         pkceVerifier: String,
     ): Token {
-        // UD-311: route through the retry helper so a TLS handshake blip during
-        // the browser-callback code-exchange doesn't cost the user a re-auth.
         val response =
             postWithFlakeRetry("exchangeCodeForToken") {
                 Parameters
@@ -197,9 +186,8 @@ class OAuthService(
     }
 
     /**
-     * One poll of the token endpoint. [intervalSeconds] is the wait the flow is at: the server's `interval` from the
-     * device-code response, raised by every `slow_down` so far. A `slow_down` answers it plus 5 s, and the caller keeps
-     * that for every later poll (RFC 8628 section 3.5); `authorization_pending` answers it unchanged.
+     * One poll of the token endpoint. [intervalSeconds] is the wait the flow is at; a `slow_down` answers it plus 5 s, which the
+     * caller keeps for every later poll (RFC 8628 section 3.5), `authorization_pending` answers it unchanged.
      */
     suspend fun pollOnceForToken(
         deviceCode: String,
@@ -295,7 +283,7 @@ class OAuthService(
             when (error) {
                 "authorization_pending" -> delay(TimeUnit.SECONDS.toMillis(currentInterval))
                 "slow_down" -> {
-                    // The raised interval holds for every later poll, not just the next one (RFC 8628 section 3.5).
+                    // The raised interval holds for every later poll (RFC 8628 section 3.5).
                     currentInterval = slowedDown(currentInterval)
                     delay(TimeUnit.SECONDS.toMillis(currentInterval))
                 }
@@ -354,7 +342,7 @@ class OAuthService(
                     setBody(bodyProvider())
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
-                // UD-300: don't retry on cancellation; propagate cleanly.
+                // Never retry a cancellation.
                 throw e
             } catch (e: Exception) {
                 attempt++
@@ -385,12 +373,10 @@ internal const val DEFAULT_DEVICE_POLL_INTERVAL_SECONDS = 5L
 
 private const val SLOW_DOWN_STEP_SECONDS = 5L
 
-/** RFC 8628 section 3.5: on `slow_down` the client adds 5 seconds to its interval for this and all later polls. */
 internal fun slowedDown(intervalSeconds: Long): Long = intervalSeconds.coerceAtLeast(1L) + SLOW_DOWN_STEP_SECONDS
 
-// A decode error's message quotes the JSON it choked on — for a token response that is the access and
-// refresh token themselves. Rethrow with the same exception family (callers already classify it) and only
-// the shape named (issue#83 E).
+// A decode error's message quotes the JSON it choked on, for a token response the access and refresh token themselves.
+// Rethrown in the same exception family (callers classify it), naming only the shape.
 private fun Json.decodeTokenResponse(body: String): TokenResponse =
     try {
         decodeFromString<TokenResponse>(body)
@@ -400,8 +386,9 @@ private fun Json.decodeTokenResponse(body: String): TokenResponse =
         )
     }
 
-// 408 / 429 / 5xx say nothing about the refresh token: an outage or a throttle at the token endpoint must not read as
-// "expired, re-authenticate" (the daemon would stop). 400 invalid_grant, 401 and 403 are rejections.
+// 408/429/5xx say nothing about the refresh token: an outage must not read as "expired, re-authenticate" (the daemon would
+// stop). 400 invalid_grant, 401 and 403 are rejections.
+
 private suspend fun refreshRefused(response: HttpResponse): Nothing {
     if (HttpRetryBudget.isTransientHttpStatus(response.status.value)) {
         throw TransientNetworkException("Token refresh failed (HTTP ${response.status.value}); the endpoint is unavailable, not rejecting the token")

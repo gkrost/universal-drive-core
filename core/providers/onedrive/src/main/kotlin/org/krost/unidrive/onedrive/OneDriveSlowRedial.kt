@@ -12,9 +12,9 @@ import java.util.Locale
 private val log = LoggerFactory.getLogger("org.krost.unidrive.onedrive.OneDriveSlowRedial")
 
 /**
- * #1415 R2: the slow-stream re-dials of one OneDrive download into [destination]. [gauge] measures each body ([writeOneDriveBody]
- * asks for it); a body that stays under the floor ends with [SlowStreamException] after its bytes were put in the partial and
- * recorded, and the download loop calls [redialled] and asks again: the next request's `Range` starts at that recorded length.
+ * The slow-stream re-dials of one OneDrive download into [destination]. [gauge] measures each body; a body under the floor
+ * ends with [SlowStreamException] after its bytes are in the partial and recorded, and the download loop calls [redialled]
+ * and asks again, its `Range` starting at that recorded length.
  */
 internal class OneDriveSlowRedial(
     private val streams: SlowStreams,
@@ -30,7 +30,6 @@ internal class OneDriveSlowRedial(
         resumable: Boolean,
     ): StreamGauge = streams.gauge(item.size, remaining, redials, resumable).also { onGauge?.invoke(destination, it) }
 
-    /** Counts the re-dial [e] asked for and logs it (one INFO line, the path hashed). */
     fun redialled(
         e: SlowStreamException,
         item: DriveItem,

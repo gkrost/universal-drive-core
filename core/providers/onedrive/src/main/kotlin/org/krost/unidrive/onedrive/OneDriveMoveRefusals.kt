@@ -7,12 +7,9 @@ import org.krost.unidrive.onedrive.model.DriveItem
 import org.krost.unidrive.onedrive.model.DriveItemCollectionResponse
 
 /**
- * A rename onto a name the drive judges as a sibling's (cli#950): refused as similar_name naming the sibling, as a create is.
- * An exact-name sibling is a true duplicate and keeps the 409.
- *
- * The siblings are those of the folder the item lands in, in the drive that holds the item: the caller's own drive for an
- * ordinary item, and for a shared-with-me item ([shared], renamed in place) the other user's drive, below the item's own
- * parent [sharedParentId]. A shared item whose parent is unknown has no listing to ask: the 409 stays as it came.
+ * A rename onto a name the drive judges as a sibling's is refused as similar_name naming that sibling, as a create is; an
+ * exact-name sibling keeps the 409. The siblings are those of the target folder in the drive that holds the item, which for a
+ * shared-with-me item ([shared], renamed in place) is the other user's, below [sharedParentId]; without that the 409 stays.
  */
 internal suspend fun <T> GraphApiService.refusingNames(
     toPath: String,
@@ -35,7 +32,7 @@ internal suspend fun <T> GraphApiService.refusingNames(
         throw e
     }
 
-// The refusal of a "similar name" 409: the drive said so itself, so the listing only names the sibling (a listing that fails names none).
+// The drive itself said "similar name", so the listing only names the sibling: a listing that fails names none.
 private suspend fun GraphApiService.similarNameRefusal(
     path: String,
     refused: GraphApiException,
@@ -64,7 +61,7 @@ private suspend fun GraphApiService.similarNameRefusal(
     )
 }
 
-/** The children of item [itemId] in drive [driveId] (a shared-with-me folder lives in another user's drive). */
+/** The children of item [itemId] in drive [driveId], which may be another user's. */
 internal suspend fun GraphApiService.listChildrenOfItem(
     driveId: String,
     itemId: String,

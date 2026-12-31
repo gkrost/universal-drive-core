@@ -31,7 +31,6 @@ internal object GraphEndpoints {
         )
 }
 
-/** The Graph HTTP client: timeouts, the `User-Agent` [userAgent] on every request, the request id, and the attempt metrics reported through [tap]. */
 internal fun graphHttpClient(
     tap: RequestMetricsTap,
     userAgent: String,
@@ -46,8 +45,6 @@ internal fun graphHttpClient(
             requestTimeoutMillis = HttpDefaults.REQUEST_TIMEOUT_MS
         }
         install(UserAgent) { agent = userAgent }
-        // archive#644: the token path's leaf is the profile name; Graph answers request-id / client-request-id.
-        // gkrost/unidrive-cli#1214: the attempts open now are counted for daemon.status's `requests` object.
         install(RequestId) {
             metrics = tap
             this.inFlight = inFlight
@@ -76,9 +73,8 @@ internal fun graphEndpointClass(
     return GraphEndpoints.classifier.classify(method.value, host, path)
 }
 
-// Same origin (scheme, host, port) as the service's [GraphApiService.baseUrl], which is the Graph host over https; a
-// test points it at a loopback server. Split out of GraphApiService (gkrost/unidrive-cli#1214): the file sits at its
-// size-ratchet baseline and the origin check belongs beside the classifier that names the same origin.
+// Same origin (scheme, host, port) as [GraphApiService.baseUrl], which is the Graph host over https; a test points it at
+// a loopback server.
 internal fun GraphApiService.isGraphUrl(url: String): Boolean =
     try {
         val target = java.net.URI(url)
@@ -91,18 +87,8 @@ internal fun GraphApiService.isGraphUrl(url: String): Boolean =
     }
 
 /**
- * UD-203: pull the Microsoft Graph server-side request id off a response.
- *
- * Graph sets two correlation headers per response: `request-id` (the
- * server-side trace id, surfaced in Microsoft support tickets and
- * Graph's own logs) and `client-request-id` (echoed from the request if
- * the client supplied one). We prefer `request-id` when both are
- * present; fall back to `client-request-id` so a missing server header
- * still gives the user something to grep on.
- *
- * Returns null when neither header is present, e.g. for synthetic
- * responses (MockEngine, captive-portal HTML pages) or pre-flight
- * failures that never reached Graph's edge.
+ * Graph's server-side request id: the `request-id` response header (quoted by Microsoft support), else `client-request-id`.
+ * Null when neither is present (mocks, captive portals, failures before Graph's edge).
  */
 internal fun extractRequestId(response: HttpResponse): String? =
     response.headers["request-id"]

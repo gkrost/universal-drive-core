@@ -16,21 +16,13 @@ import org.krost.unidrive.UnidriveJson
 import org.krost.unidrive.onedrive.model.DriveItem
 
 /**
- * #664: put an item of the OneDrive recycle bin back where it was, `POST /me/drive/items/{id}/restore` with no body: no
- * `parentReference` and no `name`, so Graph restores to the original place and never anywhere else. Graph documents the call
- * for OneDrive Personal only; a OneDrive for Business or SharePoint drive answers [TrashRestoreOutcome.Unsupported] (the drive
- * type is read from `GET /me/drive` first, once per restore: the provider cannot know it before it has been asked, so the
- * provider declares [org.krost.unidrive.Capability.RemoteTrashRestore] for every drive and this call refuses the ones that
- * cannot). An item of another user's drive (a shared id) is refused the same way: its recycle bin is not the caller's.
+ * `POST /me/drive/items/{id}/restore` with an empty body (no `parentReference`, no `name`), so Graph restores to the original
+ * place only. Graph documents it for OneDrive Personal only: other drive types (read per restore) and shared ids, whose
+ * recycle bin is not the caller's, answer [TrashRestoreOutcome.Unsupported].
  *
- * Graph has no listing of the recycle bin, so the id is one the caller knows (the engine's own record of the delete). What
- * Graph answers, mapped:
- * - 200 and the restored item: [TrashRestoreOutcome.Restored] with the path its `parentReference` and name give;
- * - 404: the id is not in the recycle bin (never was, restored already, or emptied) - [TrashRestoreOutcome.NotInTrash];
- * - 409: a live item of that name is in the original folder - [TrashRestoreOutcome.NameTaken];
- * - an error whose Graph code says the parent is missing (`parentNotFound`, `parentItemNotFound`): [TrashRestoreOutcome.ParentGone];
- *   a message that merely mentions the parent (a 403 "access to the parent folder was denied") is not one.
- * Anything else is thrown as the provider's error, with the request id and a cut body, as every other write.
+ * Graph lists no recycle bin, so [id] is one the caller recorded. 404 means it is not in the bin (never was, restored or
+ * emptied), 409 that a live item holds the name. A gone parent is told by the error code alone: a message that merely
+ * mentions the parent (403 "access to the parent folder was denied") is not one.
  */
 internal suspend fun restoreOneDriveTrashItem(
     api: GraphApiService,
@@ -53,7 +45,7 @@ internal suspend fun restoreOneDriveTrashItem(
     }
 }
 
-// The restored item's path from the answer's parentReference and name; null when the answer does not say.
+// Null when the answer does not say.
 @Suppress("TooGenericExceptionCaught", "SwallowedException") // an unreadable answer only costs the path: the restore has landed
 private suspend fun restoredPath(response: HttpResponse): String? =
     try {
@@ -67,9 +59,8 @@ private suspend fun restoredPath(response: HttpResponse): String? =
         null
     }
 
-// Graph's error object is {"error":{"code":"...","message":"..."}}; only a code that says the parent is missing means the folder
-// the item came from is gone. A message that mentions the parent proves nothing (403 "access to the parent was denied" is a
-// provider error). Read from the body text: the shape of the error is not the contract of a documented answer.
+// The body is Graph's {"error":{"code":"...","message":"..."}}. Only the code counts: a message that mentions the parent
+// proves nothing. Read from the text, as this error shape is no documented contract.
 private fun namesMissingParent(body: String): Boolean {
     val error =
         try {
