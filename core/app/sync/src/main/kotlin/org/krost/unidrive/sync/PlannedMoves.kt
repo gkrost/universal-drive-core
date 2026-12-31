@@ -9,6 +9,11 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 
+internal class GoneProof(
+    val gone: (Collection<SyncEntry>) -> Set<String>,
+    val lost: (Collection<SyncEntry>) -> Set<String>,
+)
+
 /** #1751: the merge moves a renamed item's row and marks it with the old path. The next pass moves the file before it scans, or it would undo the rename in the cloud. */
 internal class PlannedMoves(
     private val db: StateDatabase,
@@ -38,7 +43,7 @@ internal class PlannedMoves(
         moving: Map<String, CloudItem>,
         delivered: Map<String, CloudItem>,
         plan: List<SyncAction>,
-        provenGone: (Collection<SyncEntry>) -> Set<String>,
+        proof: GoneProof?,
         merge: () -> Unit,
     ) {
         deleted.clear()
@@ -46,9 +51,9 @@ internal class PlannedMoves(
         goneWithFolder.clear()
         val before = db.getEntriesByRemoteIds(moving.values.map { it.id })
         val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
-        movedRows = renames
-        if (!renames && db.pendingLocalMarks().isEmpty()) return merge()
-        if (renames) for (action in plan) if (isDelete(action)) db.rememberDelete(action, delivered)?.let { deleted[action.path] = it }
+        movedRows = renames || db.hasFolderAt(moving.filterValues { !it.deleted && it.isFolder && it.id !in before }.keys)
+        if (!movedRows && db.pendingLocalMarks().isEmpty()) return merge()
+        if (movedRows) deleted += db.rememberDeletes(plan, delivered)
         val marked = db.pendingLocalMarks()
         val marks = marked.associate { (row, mark) -> row.remoteId to mark }
         val places = marked.mapNotNull { (row, mark) -> PendingLocal.placeOf(mark)?.let { row.path to it } }.toMap()
@@ -61,7 +66,8 @@ internal class PlannedMoves(
         val below = replaced.filter { it.isFolder }.flatMap { db.getEntriesByPrefix(it.path + "/") }
         val affected = (before.values + undelivered + replaced + below + marked.map { it.first }).filter { it.remoteId != null }.associateBy { checkNotNull(it.remoteId) }
         val was = affected.mapValues { (_, row) -> placeOf(row.path, places) }
-        val gone = provenGone(affected.values) + marked.filter { (_, mark) -> PendingLocal.isDelete(mark) }.mapNotNull { (row, _) -> row.remoteId }
+        val lost = proof?.lost(affected.values).orEmpty()
+        val gone = proof?.gone(affected.values).orEmpty() + marked.filter { (_, mark) -> PendingLocal.isDelete(mark) }.mapNotNull { (row, _) -> row.remoteId }
         places.values.filter { moving[it]?.deleted == false }.forEach(db::dropScannedRowAt)
         merge()
         val merged = db.getEntriesByRemoteIds(affected.keys)
@@ -79,9 +85,8 @@ internal class PlannedMoves(
         }
         markPlaces(now, was, marks, roots)
         if (renames) disown(replaced, affected.keys, gone)
+        oweLost(lost.intersect(gone).map(affected::getValue), plan)
     }
-
-    private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
 
     private fun newPlaces(
         affected: Map<String, SyncEntry>,
@@ -116,11 +121,27 @@ internal class PlannedMoves(
     ) {
         for (folder in replaced) {
             if (!folder.isFolder || db.getEntry(folder.path)?.remoteId !in known || db.getEntryByRemoteId(checkNotNull(folder.remoteId)) != null) continue
-            for (row in db.getEntriesByPrefix(folder.path + "/")) if (row.remoteId in gone && db.pendingLocalMarkAt(row.path)?.let(PendingLocal::isDelete) != true) {
-                goneWithFolder += checkNotNull(row.remoteId)
-                db.oweDelete(row)
-            }
+            for (row in db.getEntriesByPrefix(folder.path + "/")) if (row.remoteId in gone) oweDelete(row)
         }
+    }
+
+    // The plan knows a delete by its path. That is another item's now, and the row went along with a renamed folder. One that holds something unsent is a new folder here.
+    private fun oweLost(
+        lost: List<SyncEntry>,
+        plan: List<SyncAction>,
+    ) {
+        if (!movedRows) return
+        for (was in lost) {
+            val row = db.getEntryByRemoteId(checkNotNull(was.remoteId)) ?: continue
+            val holdsUnsent = row.isFolder && plan.any { (it is SyncAction.Upload || it is SyncAction.Conflict) && it.path.startsWith(was.path + "/") }
+            if (holdsUnsent) db.dropRowOf(row) else oweDelete(row)
+        }
+    }
+
+    private fun oweDelete(row: SyncEntry) {
+        if (db.pendingLocalMarkAt(row.path)?.let(PendingLocal::isDelete) == true) return
+        goneWithFolder += checkNotNull(row.remoteId)
+        db.oweDelete(row)
     }
 
     // #1792: only the file of an item that is proven [gone] is taken for a deleted one; a folder goes only when it is empty. A row can also go because a listing did not reach the item's new place.
@@ -178,8 +199,7 @@ internal class PlannedMoves(
         folders: Map<String, String>,
     ): String = ancestors(path).firstOrNull { it in folders }?.let { folders.getValue(it) + path.removePrefix(it) } ?: path
 
-    // Only the merge can tell the rows of a folder that is renamed without them from those of a new item that takes its name. A row
-    // without its bytes follows the folder in any case: [LocalMoves] could not tell it later.
+    // Only the merge can tell the rows of a folder that is renamed without them from those of a new item that takes its name. A row without its bytes follows the folder in any case: [LocalMoves] could not tell it later.
     private fun undeliveredBelow(
         folders: List<SyncEntry>,
         moving: Map<String, CloudItem>,
@@ -202,15 +222,22 @@ internal class PlannedMoves(
         places: Map<String, String>,
     ): String = if (places.isEmpty()) path else (sequenceOf(path) + ancestors(path)).firstOrNull { it in places }?.let { places.getValue(it) + path.removePrefix(it) } ?: path
 
-    private fun isPresent(path: String): Boolean = resolved(path)?.let { Files.exists(it, NOFOLLOW_LINKS) } == true
-
-    private fun resolved(path: String): Path? = safeResolveLocalOrNull(syncRoot, path)
+    private fun isPresent(path: String): Boolean = safeResolveLocalOrNull(syncRoot, path)?.let { Files.exists(it, NOFOLLOW_LINKS) } == true
 }
+
+private fun StateDatabase.rememberDeletes(
+    plan: List<SyncAction>,
+    delivered: Map<String, CloudItem>,
+): List<Pair<String, String>> = plan.filter(::isDelete).mapNotNull { action -> rememberDelete(action, delivered)?.let { action.path to it } }
+
+private fun isDelete(action: SyncAction): Boolean = action is SyncAction.DeleteLocal || action is SyncAction.RemoveEntry || (action is SyncAction.Conflict && action.remoteItem?.deleted == true)
 
 internal fun ancestors(path: String): Sequence<String> = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }
 
 /** As the merge drops a row whose path another item takes. A trashed one would come back as an item that is here already. */
 internal fun StateDatabase.dropRowOf(row: SyncEntry) = getEntryByRemoteId(checkNotNull(row.remoteId))?.let { deleteEntry(it.path) }
+
+private fun StateDatabase.hasFolderAt(paths: Set<String>): Boolean = paths.isNotEmpty() && getEntriesByPaths(paths).values.any { it.isFolder && it.remoteId != null }
 
 private fun StateDatabase.dropScannedRowAt(place: String) {
     if (getEntry(place)?.let { it.remoteId == null } == true) deleteEntry(place)

@@ -300,6 +300,20 @@ class RemoteEnumerationTombstoneIdTest {
         }
 
     @Test
+    fun `the rows below a deleted folder go when a new folder has its name and only the folder is told`() =
+        runTest {
+            val enumeration = enumeration()
+            provider.fullListing = false
+            provider.items = listOf(item("k", "/k"), item("d", "/d", folder = true), item("y", "/d/y"), item("s", "/d/s", folder = true), item("z", "/d/s/z"), item("m", "/d/m"))
+            assertTrue(enumeration.enumerate(reset = false).ok)
+
+            provider.items = listOf(gone("d", "/d", folder = true), item("new", "/d", folder = true), item("w", "/d/w"), item("m", "/m"))
+            enumeration.enumerate(reset = false)
+
+            assertEquals(mapOf("/k" to "k", "/d" to "new", "/d/w" to "w", "/m" to "m"), db.getAllEntries().associate { it.path to it.remoteId })
+        }
+
+    @Test
     fun `a folder tombstone of another id leaves the folder and the rows below it, in a bulk pass too`() =
         runTest {
             val enumeration = enumeration()

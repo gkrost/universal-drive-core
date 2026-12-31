@@ -74,3 +74,57 @@ private class GoneProof(
 
     private fun parentOf(path: String): String = path.substringBeforeLast('/', "")
 }
+
+/** #1794: the ids of those [rows] whose own delete is not in [delivered], because a live item has the path; [expandReplacedFolders] adds the deletes of what was in such a folder. */
+fun RemoteGather.deletedUnderTakenPath(
+    rows: Collection<SyncEntry>,
+    delivered: Map<String, CloudItem>,
+): Set<String> {
+    val listing = outsideRoot.lastListing ?: return emptySet()
+    val taken = rows.filter { row -> delivered[row.remotePath ?: row.path].let { it != null && !it.deleted && it.id != row.remoteId } }
+    if (taken.isEmpty()) return emptySet()
+    val alive = delivered.values.asSequence().filterNot { it.deleted }.mapTo(HashSet()) { it.id }
+    return taken.filter { it.remoteId !in alive && (it.remoteId in listing.deletedIds || (it.remotePath ?: it.path) in listing.deletedPaths) }.mapNotNullTo(HashSet()) { it.remoteId }
+}
+
+fun RemoteGather.expandReplacedFolders(
+    db: StateDatabase,
+    changes: MutableMap<String, CloudItem>,
+) {
+    val listing = outsideRoot.lastListing ?: return
+    val told = db.getEntriesByRemoteIds(listing.deletedIds).values + db.getEntriesByPaths(listing.deletedPaths).values
+    val lost = deletedUnderTakenPath(told.filter { it.isFolder }, changes)
+    if (lost.isEmpty()) return
+    val folders = told.filter { it.remoteId in lost }
+    addTombstonesBelow(db, changes, folders, only = provenGone(db, folders.flatMap { db.getEntriesByPrefix(it.path + "/") }, changes, complete = false))
+}
+
+internal fun addTombstonesBelow(
+    db: StateDatabase,
+    changes: MutableMap<String, CloudItem>,
+    folders: List<SyncEntry>,
+    only: Set<String>? = null,
+) {
+    if (folders.isEmpty()) return
+    val deliveredAlive = changes.values.asSequence().filterNot { it.deleted }.mapTo(HashSet()) { it.id }
+    for (folder in folders) {
+        for (row in db.getEntriesByPrefix(folder.path.trimEnd('/') + "/")) {
+            val id = row.remoteId ?: continue
+            val rowKey = DuplicateNames.keyOf(row.path, row.remotePath) ?: (row.remotePath ?: row.path)
+            if (id in deliveredAlive || only?.contains(id) == false || rowKey in changes) continue
+            changes[rowKey] =
+                CloudItem(
+                    id = id,
+                    name = rowKey.substringAfterLast('/'),
+                    path = rowKey,
+                    size = 0,
+                    isFolder = row.isFolder,
+                    modified = null,
+                    created = null,
+                    hash = null,
+                    mimeType = null,
+                    deleted = true,
+                )
+        }
+    }
+}
