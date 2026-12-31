@@ -205,6 +205,21 @@ class DuplicateTwinNamesTest {
         }
 
     @Test
+    fun `an incremental delta with only a new twin leaves the tracked file here in a streaming pass too`() =
+        runTest {
+            val streaming = SyncEngine(provider, db, syncRoot, reporter = reporter, cacheRoot = cacheRoot, cacheKey = "twin-names-test", streamingReconciliation = true)
+            provider.deltaItems = listOf(winner)
+            streaming.syncOnce()
+            provider.deltaItems = listOf(twin.copy(modified = Instant.parse("2026-01-03T00:00:00Z")))
+            streaming.syncOnce()
+
+            assertEquals(winner.id, db.getEntry("/dup.txt")?.remoteId, "the tracked item keeps the name")
+            assertEquals(7L, Files.size(syncRoot.resolve("dup.txt")), "its bytes are not replaced by the twin's")
+            assertEquals(twin.id, db.getEntry(twinPath)?.remoteId)
+            assertEquals(9L, Files.size(syncRoot.resolve(twinPath.removePrefix("/"))))
+        }
+
+    @Test
     fun `the streaming gather keeps the twin under its decorated name too`() =
         runTest {
             val streaming =
