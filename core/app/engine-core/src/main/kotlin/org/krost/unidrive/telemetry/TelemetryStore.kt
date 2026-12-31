@@ -16,14 +16,10 @@ import java.sql.ResultSet
 import java.sql.SQLException
 
 /**
- * The SQLite file behind one profile's transfer history: `history.db`, never `state.db`. The
- * schema is versioned with `PRAGMA user_version`.
- *
- * Journal mode is WAL with `synchronous = NORMAL`: the history is not a durability guarantee (a power
- * cut may lose the last few rows, and the sync state never depends on it).
- *
- * The one connection is shared by the history writer thread, the request-metrics writer thread and readers;
- * every method is synchronized, so each takes its turn between the others' batches.
+ * The SQLite file behind one profile's transfer history: `history.db`, never `state.db`. The schema is versioned with
+ * `PRAGMA user_version`. WAL with `synchronous = NORMAL`: a power cut may lose the last rows, and the sync state never
+ * depends on them. The one connection is shared by the history writer and the request-metrics writer; every method is
+ * synchronized, so each takes its turn between the others' batches.
  */
 @Suppress("TooManyFunctions") // the one connection of history.db: every table's statements go through its lock
 internal class TelemetryStore private constructor(
@@ -101,26 +97,23 @@ internal class TelemetryStore private constructor(
             st.execute("CREATE INDEX IF NOT EXISTS idx_transfers_queued ON transfers(queued_at)")
             st.execute("CREATE INDEX IF NOT EXISTS idx_transfers_running ON transfers(result) WHERE result = 'running'")
             // The order history.list pages in (newest first, ties by id): a seek and a range scan, no sort of the table.
-            // CREATE ... IF NOT EXISTS, so an existing file gets it at its next open without a schema version of its own.
+            // IF NOT EXISTS, so an existing file gets it at its next open without a schema version; likewise below.
             st.execute("CREATE INDEX IF NOT EXISTS idx_transfers_time ON transfers($SORT_TIME, operation_id)")
-            // gkrost/unidrive-cli#134: a `result` filter (failed, running) seeks its rows in time order instead of reading every newer row
-            // on the index above. Created at the next open of an existing file, like the one above, without a schema version of its own.
+            // A `result` filter (failed, running) seeks its rows in time order instead of reading every newer row.
             st.execute("CREATE INDEX IF NOT EXISTS idx_transfers_result_time ON transfers(result, $SORT_TIME, operation_id)")
-            // The orders of the non-default `history.list` sorts (§4.8): the path order seeks the path index, the
-            // same seek-and-scan the time order gets from idx_transfers_time. The size order sorts by a nulls-last
-            // expression and the result order by the fixed rank expression below, which no plain column index
-            // serves: both scan, and what they scan is bounded by the retention. Created at the next open, as above.
+            // The non-default `history.list` sorts: the path order seeks this index. The size and result orders sort by
+            // expressions no plain index serves and scan, bounded by the retention.
             st.execute("CREATE INDEX IF NOT EXISTS idx_transfers_path ON transfers(path, operation_id)")
             st.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID")
-            // Schema step 2: the request-attempt tables. A file at step 1 gains them; nothing of step 1 changes.
+            // Schema step 2: the request-attempt tables, added to a step-1 file without changing it.
             if (version < ATTEMPTS_SCHEMA_VERSION) AttemptTables.create(c)
             st.execute("PRAGMA user_version = $SCHEMA_VERSION")
         }
     }
 
     /**
-     * A file written before `max_attempts` and `next_try_at_ms` existed gets them as nullable columns, like the index above
-     * without a schema version of its own: the older build ignores columns it does not name, so a downgrade still opens the file.
+      * A file written before the added columns gets them as nullable columns, without a schema version of its own: an
+      * older build ignores columns it does not name, so a downgrade still opens the file.
      */
     private fun addMissingTransferColumns(c: Connection) {
         val have =
@@ -161,7 +154,7 @@ internal class TelemetryStore private constructor(
             }
             c.commit()
         } catch (e: Throwable) {
-            // Throwable, like [inTransaction]: the finally below would otherwise commit the half-written batch.
+            // Throwable, like [inTransaction]: the finally would otherwise commit the half-written batch.
             runCatching { c.rollback() }
             throw e
         } finally {
@@ -229,9 +222,8 @@ internal class TelemetryStore private constructor(
         }
 
     /**
-     * The durable answer of a `history.retry` request id (§4.8): records [value] under [key] when no outcome
-     * is on file yet and returns null; when one is, records nothing and returns what the file holds, so the
-     * caller replays that outcome instead of acting twice. Runs on the writer thread, inside the caller's turn.
+     * Records [value] under the retry request id [key] when no outcome is on file and returns null; else records nothing
+     * and returns what the file holds, so the caller replays it instead of acting twice. Runs on the writer thread.
      */
     @Synchronized
     fun recordRetryOutcomeIfAbsent(
@@ -310,8 +302,8 @@ internal class TelemetryStore private constructor(
     }
 
     /**
-     * The `history.retry` mappings live as long as the rows they answer for (§4.8): one recorded before
-     * [cutoffMs] goes with the retention, and so does one this build cannot read again. Returns the keys removed.
+      * The `history.retry` mappings live as long as the rows they answer for: one recorded before [cutoffMs] goes with the
+      * retention, and so does one this build cannot read. Returns the keys removed.
      */
     private fun pruneRetryOutcomes(
         c: Connection,
@@ -402,8 +394,8 @@ internal class TelemetryStore private constructor(
             c.commit()
             return result
         } catch (e: Throwable) {
-            // Throwable, not Exception: the finally below turns auto-commit back on, and JDBC commits the
-            // open transaction then, so a RuntimeException escaping here would commit what was written so far.
+            // Throwable, not Exception: the finally turns auto-commit back on, and JDBC commits the open transaction
+            // then, so an escaping Error or RuntimeException would commit what was written so far.
             runCatching { c.rollback() }
             throw e
         } finally {
@@ -411,10 +403,8 @@ internal class TelemetryStore private constructor(
         }
     }
 
-    // Deleted rows leave free pages inside the file; a VACUUM gives them back when the file is still over the budget, or
-    // when more than a quarter of its pages are free (retention that stays under the cap used to keep the file's size for
-    // ever, gkrost/unidrive-cli#863). Skipped when the disk has too little space for the rewrite ([RewriteRoom]: the folder
-    // and SQLite's temp directory, where the copy of the live pages is built).
+    // Deleted rows leave free pages inside the file; a VACUUM gives them back when the file is over the budget or more
+    // than a quarter of its pages are free. Skipped when the disk has too little space for the rewrite ([RewriteRoom]).
     private fun shrinkFile(
         c: Connection,
         maxBytes: Long,
@@ -428,8 +418,7 @@ internal class TelemetryStore private constructor(
         }
     }
 
-    // A space read that fails says nothing: the rewrite goes ahead, as it did before the check (a file over its budget
-    // must still shrink).
+    // A space read that fails says nothing: the rewrite goes ahead, as a file over its budget must still shrink.
     private fun hasRoomToRewrite(c: Connection): Boolean {
         if (rewriteRoom.check(dbPath, fileBytes(), liveBytes(c)) != false) return true
         log.info("{} cannot be rewritten: the disk has too little space", dbPath)
@@ -474,9 +463,8 @@ internal class TelemetryStore private constructor(
         fun sortTime(alias: String): String = "COALESCE($alias.finished_at, $alias.queued_at)"
 
         /**
-         * The SQL form of the `result` order's fixed rank (§4.8): the same mapping [HistoryOrder.rankOf] makes,
-         * spelled for the query. The rank is part of the v1 contract; a new result value gets a new rank only
-         * in a new capability version, and an unknown value sorts after every known one (6).
+         * The SQL form of the `result` order's fixed rank, the mapping [HistoryOrder.rankOf] makes. The rank is part of
+         * the v1 contract: a new result value gets a rank only in a new capability version; an unknown one sorts last (6).
          */
         const val RESULT_RANK_EXPR =
             "(CASE result WHEN 'failed' THEN 0 WHEN 'conflict' THEN 1 WHEN 'interrupted' THEN 2 " +
