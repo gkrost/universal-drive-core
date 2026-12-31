@@ -223,4 +223,80 @@ class SpilledChangesTest {
             assertEquals(listOf("/b", "/a"), spill.keys.toList())
         }
     }
+
+    @Test
+    fun `a pass holds its scratch file's lock from its first put on`() {
+        SpilledChanges.nextTo(db, log).use { spill ->
+            spill["/a"] = item("a", "/a")
+            spill["/b"] = item("b", "/b")
+            assertFailsWith<java.sql.SQLException> { rowsReadByAnotherConnection() }
+            assertEquals(listOf("/a", "/b"), spill.keys.toList())
+        }
+    }
+
+    @Test
+    fun `a failed pass leaves no scratch file and no lock on the next one`() {
+        assertFailsWith<IllegalStateException> {
+            SpilledChanges.nextTo(db, log).use { spill ->
+                spill["/a"] = item("a", "/a")
+                error("the listing failed")
+            }
+        }
+        assertFalse(Files.exists(spillFile))
+        SpilledChanges.nextTo(db, log).use { spill ->
+            spill["/b"] = item("b", "/b")
+            assertEquals(listOf("/b"), spill.keys.toList())
+        }
+        assertFalse(Files.exists(spillFile))
+    }
+
+    private fun rowsReadByAnotherConnection(): Int =
+        java.sql.DriverManager.getConnection("jdbc:sqlite:$spillFile").use { other ->
+            other.createStatement().use { stmt ->
+                stmt.execute("PRAGMA busy_timeout=0")
+                stmt.executeQuery("SELECT COUNT(*) FROM changes").use { rs -> rs.getInt(1) }
+            }
+        }
+
+    @Test
+    fun `empty, very long and surrogate strings read back equal`() {
+        val long = "x\uD800\uDC00é".repeat(100_000)
+        val item = item("", "/$long").copy(hash = "", mimeType = null, version = long, contentId = "\uDC00")
+        assertEquals(item, CloudItemCodec.decode(CloudItemCodec.encode(item)))
+    }
+
+    @Test
+    fun `a record in the char-by-char layout reads as it was written`() {
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { out ->
+            fun text(value: String?) {
+                out.writeInt(value?.length ?: -1)
+                value?.forEach { out.writeChar(it.code) }
+            }
+            listOf("id\uD800", "né", "/p/né").forEach(::text)
+            out.writeLong(3)
+            out.writeBoolean(false)
+            out.writeBoolean(false)
+            listOf("h-id\uD800", null).forEach(::text)
+            out.writeInt(4)
+            listOf(null, "", null, null).forEach(::text)
+            out.writeBoolean(false)
+        }
+        val expected = item("id\uD800", "/p/né").copy(version = "")
+        assertEquals(expected, CloudItemCodec.decode(bytes.toByteArray()))
+    }
+
+    @Test
+    fun `a truncated record fails wherever it was cut`() {
+        val bytes = CloudItemCodec.encode(item("a", "/a"))
+        for (length in bytes.indices) assertFailsWith<java.io.EOFException>("cut at $length") { CloudItemCodec.decode(bytes.copyOf(length)) }
+    }
+
+    @Test
+    fun `a string length beyond the record fails before anything that long is allocated`() {
+        for (length in listOf(Int.MAX_VALUE, Int.MAX_VALUE / 2 + 1, 3)) {
+            val bytes = java.nio.ByteBuffer.allocate(8).putInt(length).putInt(0).array()
+            assertFailsWith<java.io.EOFException>("length $length") { CloudItemCodec.decode(bytes) }
+        }
+    }
 }

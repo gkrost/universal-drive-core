@@ -6,6 +6,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
+import java.nio.ByteBuffer
 import java.time.Instant
 
 /**
@@ -130,8 +132,10 @@ internal object CloudItemCodec {
     private fun DataInputStream.readText(): String? {
         val length = readInt()
         if (length < 0) return null
+        if (length > available() / 2) throw EOFException()
+        val bytes = ByteArray(length * 2).also(::readFully)
         val chars = CharArray(length)
-        for (i in 0 until length) chars[i] = readChar()
+        ByteBuffer.wrap(bytes).asCharBuffer().get(chars)
         return String(chars)
     }
 
