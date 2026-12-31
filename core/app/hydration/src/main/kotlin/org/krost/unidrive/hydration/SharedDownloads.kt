@@ -106,7 +106,6 @@ internal class SharedDownloads<T>(
         callerContext: CoroutineContext,
         download: suspend () -> T,
     ): Download<T> {
-        // gkrost/unidrive-cli#438 finding 8: a parent that has ended (the daemon is stopping) refuses the download: started
         // Without this check a stopped parent would leave a root coroutine writing state.db after its close.
         check(parent?.isActive != false) { "the daemon is stopping" }
         val context = callerContext + (parent ?: EmptyCoroutineContext)

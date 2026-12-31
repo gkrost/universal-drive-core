@@ -6,8 +6,7 @@ import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.fileTotals
 
 /**
- * One read of the rows and slots; [oldestSinceMs] is the stamp [UploadHealth.oldestPendingAgeMs] is measured from. (Moved here
- * from HydrationImpl for the size ratchet, gkrost/unidrive-cli#534.)
+ * One read of the rows and slots; [oldestSinceMs] is what [UploadHealth.oldestPendingAgeMs] is measured from.
  */
 @Suppress("LongParameterList") // one value per count of the status reply; a record for them would only move the list
 internal class UploadSnapshot(
@@ -34,5 +33,5 @@ internal class UploadSnapshot(
         )
 }
 
-/** gkrost/unidrive-cli#706: the alive file rows whose bytes are not local, from one aggregate query (taken with the upload snapshot, never per status request). */
+/** Alive file rows without local bytes, one aggregate query with the upload snapshot. */
 internal fun StateDatabase.cloudOnlyFiles(): Int = fileTotals().notHydrated

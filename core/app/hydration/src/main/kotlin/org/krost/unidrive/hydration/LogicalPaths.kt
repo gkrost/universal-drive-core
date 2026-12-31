@@ -4,12 +4,9 @@ package org.krost.unidrive.hydration
 internal const val MAX_SEGMENT_UTF16_UNITS = 255
 
 /**
- * Whether [path] is a LOGICAL path a verb may take at the IPC boundary. A path is a list of names separated by '/'; a `.` or
- * `..` segment, a control character (NUL included), an empty segment other than that of a leading or trailing slash
- * ("/a//b", "//a") or a segment longer than [MAX_SEGMENT_UTF16_UNITS] (no supported file system holds a longer name) is
- * refused, with invalid_path. "", "/" and "/a/" stay accepted. DEL is a legal name character on NTFS and POSIX file systems
- * and stays accepted. A name the host's file system cannot hold is the verb's own check (mkdir, create and rename refuse it
- * in HydrationImpl).
+ * Whether [path] is a logical path a verb takes: no `.`/`..` segment, control character, inner empty segment or segment
+ * over [MAX_SEGMENT_UTF16_UNITS]. "", "/", "/a/" and DEL (legal on NTFS and POSIX) pass. Host file-system name rules
+ * are the verb's check.
  */
 internal fun isLogicalPath(path: String): Boolean {
     val segments = path.split('/')

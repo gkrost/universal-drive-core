@@ -6,13 +6,12 @@ import kotlinx.coroutines.launch
 import kotlin.coroutines.coroutineContext
 
 /**
- * gkrost/unidrive-cli#23: while [wait] runs, a `downloading` event every [intervalMs] in which a download of [path] runs, for
- * this request ([handleId] of an open_read, null for a hydrate). tryEmit: progress never holds up a read. The bytes reported
- * are the most this request has seen: a provider that retries opens its staging file anew (TRUNCATE_EXISTING), and the
- * progress of one request never goes back.
+ * While [wait] runs, a `downloading` event for this request every [intervalMs] in which a download of [path] runs.
+ * tryEmit: progress never holds up a read. The bytes are the most seen: a retrying provider restarts its staging file,
+ * and one request's progress never goes back.
  *
- * A streamed read ([StreamedRead] in the context, #1407) also runs [watchStreamedRead] beside the wait; when that ends the read
- * with [StreamRestartedException] the wait is cancelled and the exception is thrown from here.
+ * A streamed read ([StreamedRead]) also runs [watchStreamedRead] beside the wait, whose [StreamRestartedException]
+ * cancels the wait.
  */
 internal suspend fun <T> reportingDownloadProgress(
     mount: MountEngine,

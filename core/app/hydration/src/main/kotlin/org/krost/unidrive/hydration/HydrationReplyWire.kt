@@ -3,12 +3,11 @@ package org.krost.unidrive.hydration
 import org.krost.unidrive.ipc.OpenReply
 import org.krost.unidrive.ipc.ViewPageReply
 
-// The typed replies of gkrost/unidrive-cli#266 from the results of the hydration seam.
+// The typed replies from the results of the hydration seam.
 
-// `excluded` is only serialized when true — an additive wire field: a reply on the common (non-excluded) path is byte-identical
-// to the pre-field contract. `handle_id` likewise only for an id the daemon issued: a client that named its own gets the reply it
-// always got. `content_id` (gkrost/unidrive-cli#171) and `etag` (gkrost/unidrive-cli#707) only where open_read names the bytes it
-// served; also an async open_read's completed (#445 item 7).
+// Additive fields are omitted when unset, so the common reply keeps its bytes: `excluded` only when true, `handle_id`
+// only for an issued id, `content_id` and `etag` only where open_read names the bytes served (also an async read's
+// completed).
 internal fun OpenResult.Ok.toWire(issuedHandleId: String? = null): OpenReply =
     OpenReply(cachePath = cachePath.toString(), handleId = issuedHandleId, excluded = excluded, contentId = contentId, etag = etag, size = size)
 

@@ -4,9 +4,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * gkrost/unidrive-cli#445: the upload's own first `uploading` (bytes_done 0), sent when it takes its transfer slot and before any
- * byte moves. `queued` says it waits; this says the wait is over, so a client starts its settle clock here and not at hand-over.
- * Only an upload under a handle sends it (the line names the handle); it is replayed to a reconnecting subscriber ([HydrationEvent.Uploading.slotStart]), the byte-progress lines are not.
+ * The upload's first `uploading` (bytes_done 0), sent when it takes its transfer slot: the wait is over, so a client
+ * starts its settle clock here, not at hand-over. Only under a handle; unlike progress lines it is replayed
+ * ([HydrationEvent.Uploading.slotStart]).
  */
 internal suspend fun announceUploadStart(
     events: StampingEvents,

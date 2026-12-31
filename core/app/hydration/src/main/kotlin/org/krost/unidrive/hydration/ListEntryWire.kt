@@ -11,13 +11,12 @@ internal fun serialiseListEntries(
     nextCursor: String? = null,
 ): String {
     val wire = entries.map { it.toWire() }
-    // gkrost/unidrive-cli#445: complete and listed_at_ms are present only where the listing says; listed_at_ms is null while complete is false.
-    // A paged reply (ListPaging) names where the next page starts in next_cursor; absent on the last page.
+    // complete and listed_at_ms only where the listing says (listed_at_ms null while incomplete); next_cursor on a paged
+    // reply that has a next page.
     return if (complete == null) UnsaidListReply(entries = wire, nextCursor = nextCursor).encode() else ListReply(entries = wire, complete = complete, listedAtMs = listedAtMs, nextCursor = nextCursor).encode()
 }
 
-// The additive fields (content_id gkrost/unidrive-cli#171, changed_by/changed_at_ms gkrost/unidrive-cli#849, the flags and
-// view names) are left out where unset: [ListEntry] declares them with their unset value as the default.
+// Additive fields are left out where unset: [ListEntry] defaults them.
 internal fun ListResult.Entry.toWire(): ListEntry =
     ListEntry(
         path = path,

@@ -7,13 +7,10 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 
 /**
- * gkrost/unidrive-cli#630: a rename applied through the mount leaves one INFO line and one `file_event phase=rename`, with the
- * old and the new path together, so that a rename mix-up can be read from the daemon log alone. A rename is rare, so INFO.
- *
- * Only an applied rename is reported: a refusal or a no-op writes nothing here. A rename whose cloud move and row move landed
- * while its cache copy could not follow yet (the roll-forward record, archive#1040 M4) is reported too, as `cache_pending`:
- * the cloud has the new name, which is what a later reader of the log needs to know. A folder is one line, not one per row
- * below it. The temporary parking of a replaced destination is internal and not reported; only the user's rename is.
+ * An applied mount rename leaves one INFO line and one `file_event phase=rename` with both paths, so a mix-up can be
+ * read from the daemon log alone. Refusals and no-ops write nothing; a rename whose cache copy could not follow yet is
+ * reported as `cache_pending`, since the cloud has the new name. A folder is one line; the parking of a replaced
+ * destination is not reported.
  */
 internal suspend fun reportedRename(
     log: Logger,
