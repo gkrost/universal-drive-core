@@ -29,7 +29,7 @@ class HydrationStats(
     private val scope: CoroutineScope,
     private val flushIntervalMs: Long,
 ) {
-    /** Path to newest access (epoch ms) since the last flush. */
+    // Path to newest access (epoch ms) since the last flush.
     private val pending = ConcurrentHashMap<String, Long>()
 
     private val loopStarted = AtomicBoolean(false)

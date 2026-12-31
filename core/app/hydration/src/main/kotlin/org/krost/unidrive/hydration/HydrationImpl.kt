@@ -429,7 +429,7 @@ class HydrationImpl(
          */
         val DEFAULT_MKDIR_RETRY_DELAYS_MS = listOf(250L, 1_000L)
 
-        /** Provider statuses a mount folder create retries ([isTransientFolderCreateFailure]). */
+        // Provider statuses a mount folder create retries ([isTransientFolderCreateFailure]).
         private val RETRYABLE_FOLDER_CREATE_STATUSES = setOf(500, 502, 503, 504)
 
         /**
@@ -1524,11 +1524,9 @@ class HydrationImpl(
     // Keep-local names, the read-only trash and paths outside the scope.
     private fun skipsReplay(path: String): Boolean = mount.keepsLocal(path)
 
-    /**
-     * The rows awaiting upload, split by [PendingUploads.split], the one definition behind `uploads.pending`, the
-     * `auth.logout` gate and the drop of dead rows. A row is gone only while the cache folder itself exists, so a moved
-     * or wiped cache never reads as "every file is gone".
-     */
+    // The rows awaiting upload, split by [PendingUploads.split], the one definition behind `uploads.pending`, the
+    // `auth.logout` gate and the drop of dead rows. A row is gone only while the cache folder itself exists, so a moved
+    // or wiped cache never reads as "every file is gone".
     private val localCopyVerdicts = PendingUploads.LocalCopyVerdicts() // kept across snapshots: the queue is long and mostly unchanged
 
     fun pendingUploadSplit(): PendingUploads.Split {
