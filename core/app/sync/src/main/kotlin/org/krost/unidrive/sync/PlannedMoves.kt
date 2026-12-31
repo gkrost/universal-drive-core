@@ -49,10 +49,10 @@ internal class PlannedMoves(
         deleted.clear()
         left.clear()
         goneWithFolder.clear()
-        val before = db.getEntriesByRemoteIds(moving.values.map { it.id })
+        val (turned, before) = db.getEntriesByRemoteIds(moving.values.map { it.id }).let { rows -> rows.values.filter { isTurned(it, moving) }.let { it to rows - it.mapTo(HashSet()) { row -> row.remoteId } } }
         val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
         val new = moving.filterValues { !it.deleted && it.id !in before }
-        movedRows = renames || db.hasFolderReplacedOrReplacing(new)
+        movedRows = renames || turned.isNotEmpty() || db.hasFolderReplacedOrReplacing(new)
         if (!movedRows && db.pendingLocalMarks().isEmpty()) return merge()
         if (movedRows) deleted += db.rememberDeletes(plan, delivered)
         val marked = db.pendingLocalMarks()
@@ -76,6 +76,9 @@ internal class PlannedMoves(
             overtaken.mapNotNull { (row, place) -> merged[row.remoteId]?.let { place to it.path } }
         follow(undelivered, folders, marks, alive)
         retire(affected, was, gone)
+        turned.mapTo(left) { it.path }
+        turned.forEach(db::oweOtherKind)
+        replacedFiles.add(turned.map { it to it.path })
         val items = moving.values.associateBy { it.id }
         val (roots, now) = db.getEntriesByRemoteIds(affected.keys).entries.partition { PlacedNamespace.isRootId(it.key) }.let { (roots, others) -> roots.associate { was.getValue(it.key) to it.value.path } to others.associate { it.key to it.value } }
         for ((id, row) in now) {

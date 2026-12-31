@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.engine.Transfers
+import org.krost.unidrive.io.LinkedEntries
 import org.krost.unidrive.sync.model.SyncEntry
 import java.io.IOException
 import java.nio.channels.FileChannel
@@ -28,12 +29,14 @@ internal class LocalMoveDisk(
 
     /** The unchanged file of a deleted item goes as by any other delete; one that was changed since is the user's. */
     fun discardUnchanged(file: ReplacedFile) {
-        if (file.isFolder) removeEmptied(file.at) else if (isPresent(file.at) && Transfers.statBeforeUpload(resolved(file.at)) == (file.mtime to file.size)) discard(file.at)
+        if (file.isFolder) removeEmptied(file.at) else if (isPresent(file.at) && Transfers.statBeforeUpload(resolved(file.at)) == (file.mtime to file.size) && holdsBytesOf(file)) discard(file.at)
     }
+
+    private fun holdsBytesOf(file: ReplacedFile): Boolean = file.hash == null || HashVerifier.computeSha256Hex(resolved(file.at)) == file.hash
 
     private fun removeEmptied(path: String) {
         val folder = resolved(path)
-        if (isRealFolder(folder) && Files.newDirectoryStream(folder).use { !it.iterator().hasNext() }) quietly(path, path) { Files.delete(folder) }
+        if (isRealFolder(folder) && !LinkedEntries.leadsElsewhere(folder) && Files.newDirectoryStream(folder).use { !it.iterator().hasNext() }) quietly(path, path) { Files.delete(folder) }
     }
 
     /** Puts [from] at [to]: two folders are merged, and a file that is at [to] is kept beside it. */

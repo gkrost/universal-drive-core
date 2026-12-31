@@ -66,7 +66,7 @@ internal class LocalMoves(
         this.mode = mode
         problems = emptyMap()
         all = rows.open(skip)
-        gone = if (mode == Mode.ALL) rows.replaced.read() else emptyList()
+        gone = if (mode == Mode.ALL) rows.replacedFiles(skip) else emptyList()
         places.reset(all, gone)
         if (mode == Mode.ALL || mode == Mode.PARKED_ONLY) leftOut?.remember(all.filter { it.leftOut && disk.isPresent(it.at) })
         for (one in all) if (!one.fixed) locate(one)
@@ -176,7 +176,7 @@ private fun ReplacedFile.discard(
     rows: LocalMoveRows,
     disk: LocalMoveDisk,
 ) {
-    if (places.isHeld(at)) return
+    if (skipped || places.isHeld(at)) return
     try {
         val place = places.placeOf(at)
         val taken = place == null || (place == at && rows.describes(this))

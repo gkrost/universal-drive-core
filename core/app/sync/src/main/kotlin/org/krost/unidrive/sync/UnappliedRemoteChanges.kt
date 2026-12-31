@@ -25,7 +25,6 @@ internal class UnappliedRemoteChanges(
     private val log = LoggerFactory.getLogger(UnappliedRemoteChanges::class.java)
 
     // #1323 row 3: the profile's max_pending_attempts, the total attempts a change gets with its first one counted.
-    // A property, as Reconciler.foldCase, so the reconciler's constructor stays as it is.
     internal var maxPendingAttempts: Int = PendingLocal.MAX_ATTEMPTS
     internal var isUnfinished: (SyncEntry) -> Boolean = { false }
 
@@ -55,7 +54,7 @@ internal class UnappliedRemoteChanges(
             }
             when {
                 PendingLocal.placeOf(mark) == null && PendingLocal.isDelete(mark) -> replanDelete(actions, aliveById, occupied, entry, remoteTargetOf)
-                PendingLocal.base(mark) == PendingLocal.MKDIR -> replanFolder(actions, entry)
+                PendingLocal.base(mark) == PendingLocal.MKDIR -> if (aliveById[entry.remoteId]?.isFolder != false) replanFolder(actions, entry)
                 else -> PendingLocal.moveFrom(mark)?.let { replanMove(actions, aliveById, entry, it, remoteToLocal, contentChanged) }
             }
         }
