@@ -4,6 +4,7 @@ package org.krost.unidrive.ipc
 
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** `trash.empty`'s success: [result] `emptied` or `queued`, [count] the items at listing time. */
@@ -16,12 +17,13 @@ data class TrashEmptyReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `trash.empty` refused because the trash holds [count] items, not the `expected_count` sent; nothing was deleted. */
+/** `trash.empty` refused, nothing deleted: the trash holds [count] items and, when `expected_bytes` was sent, [fileBytes]. */
 @Serializable
 data class TrashChangedReply(
     @EncodeDefault val ok: Boolean = false,
     @EncodeDefault val error: String = IpcErrorTokens.TrashChanged.token,
     val count: Int,
+    @SerialName("file_bytes") val fileBytes: Long? = null,
 ) : IpcLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }

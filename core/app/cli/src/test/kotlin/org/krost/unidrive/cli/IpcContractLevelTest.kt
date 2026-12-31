@@ -76,7 +76,7 @@ class IpcContractLevelTest {
         val capabilities = replied + ProfileMode.entries.flatMap { it.capabilities }
         // Every top-level member of the `daemon.status` reply: a reply field added without a capability fails this pin too.
         val fields = statusCorpusFieldNames().map { "field:daemon.status.$it" }
-        return (verbs + capabilities.map { "capability:$it" } + fields + nameClashFields(dir)).toSet()
+        return (verbs + capabilities.map { "capability:$it" } + fields + nameClashFields(dir) + trashEmptyFields(dir)).toSet()
     }
 
     // Every member a corpus name_clash reply carries besides ok and error (gkrost/unidrive-cli#948).
@@ -87,6 +87,15 @@ class IpcContractLevelTest {
             .filter { it["error"]?.jsonPrimitive?.content == "name_clash" }
             .flatMap { it.keys - setOf("ok", "error") }
             .map { "field:hydration.name_clash.$it" }
+            .toSet()
+
+    // Every member a corpus trash.empty request carries beyond the ones of level 34 (#1808).
+    private fun trashEmptyFields(dir: java.nio.file.Path): Set<String> =
+        Files.readAllLines(dir.resolve("trash.empty.ndjson"))
+            .mapNotNull { runCatching { Json.parseToJsonElement(it).jsonObject }.getOrNull() }
+            .filter { it["verb"]?.jsonPrimitive?.content == "trash.empty" }
+            .flatMap { it.keys - setOf("verb", "expected_count", "presence") }
+            .map { "field:trash.empty.$it" }
             .toSet()
 
     private fun statusCorpusFieldNames(): Set<String> = Json.parseToJsonElement(statusCorpusReply()).jsonObject.keys
@@ -286,6 +295,9 @@ class IpcContractLevelTest {
                     setOf("verb:versions.list", "capability:versions.list", "verb:versions.restore", "capability:versions.restore"),
                 // 40 (#1445): the byte-rate cap each direction runs at, its own or the shared one.
                 setOf("field:daemon.status.download_limit_kib", "field:daemon.status.upload_limit_kib"),
+                // 41 (#1808): `trash.empty` takes `expected_bytes` and refuses a trash whose files hold another sum `trash_changed`,
+                // then with `file_bytes`; an older daemon ignores the member.
+                setOf("field:trash.empty.expected_bytes"),
             )
     }
 }

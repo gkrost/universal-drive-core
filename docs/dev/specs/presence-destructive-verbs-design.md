@@ -29,7 +29,8 @@ deletes and X-tra export-key; `relocate --delete-source` and vault re-key come l
   section 4a). The gate runs after the scope check (`IpcAuth.kt:131`), finds the proof in the request's `presence` member
   and checks the nonce entry against verb and `params_hash` (`PresenceProofs.kt:160-174`, `:245-255`). A nonce lives 60 s
   (`PresenceProofs.kt:302`) and is spent by every check (`:257`).
-- `params_hash` covers the whole request except `verb` and `presence` (`PresenceProofs.kt:313`, `:346-349`). Any member a
+- `params_hash` covers the whole request except `verb` and `presence` (`PresenceProofs.kt:313`, `:346-349`), and since #1808
+  `trash.empty`'s `expected_bytes`. Any member a
   verb adds is bound by the proof automatically; the design work is choosing members so that the bound request names
   exactly one target.
 - The signed message carries the profile name (`PresenceProofs.kt:335-341`), so a proof never crosses profiles.
@@ -147,11 +148,11 @@ config section is still there.
 
 | | |
 |---|---|
-| Request | `{"verb":"trash.empty","expected_count":N,"presence":{…}}` (`expected_count` optional) |
+| Request | `{"verb":"trash.empty","expected_count":N,"expected_bytes":B,"presence":{…}}` (`expected_count` and, from contract level 41, `expected_bytes` optional) |
 | Reply | `{"ok":true,"result":"emptied"\|"queued","count":N}`, as `trash purge --remote --all --json` (`TrashCommand.kt:512-538`) |
-| Errors | `unsupported` (no `Capability.RemoteTrash`; checked first, as `TrashListRpcHandler.kt:48`), `trash_changed` (with `count`: the listing does not hold `expected_count` items; nothing was deleted), `invalid_expected_count`, `auth_required`, `provider_error` (redacted) |
+| Errors | `unsupported` (no `Capability.RemoteTrash`; checked first, as `TrashListRpcHandler.kt:48`), `trash_changed` (with `count`: the listing does not hold `expected_count` items, or not `expected_bytes` in its files, then with `file_bytes`; nothing was deleted), `invalid_expected_count`, `invalid_expected_bytes`, `auth_required`, `provider_error` (redacted) |
 | Capability | `trash.empty`, listed only where the provider declares `Capability.RemoteTrash` |
-| `params_hash` binds | `expected_count` when sent. Without it the proof binds "empty whatever is in the trash now" |
+| `params_hash` binds | `expected_count` when sent. Without it the proof binds "empty whatever is in the trash now". `expected_bytes` is not bound (#1808): it can only add a refusal |
 
 `expected_count` ties the approval to what the user saw: the client shows N items from `trash.list`, the proof covers N,
 and the daemon lists again before it empties. It narrows the race, it does not close it (an item trashed between the

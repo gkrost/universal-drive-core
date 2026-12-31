@@ -80,6 +80,14 @@ class TrashEmptyRpcHandlerTest {
             TrashItem(id = "b", isFolder = true, name = "Old"),
         )
 
+    // 30 bytes in the files: a folder's size and an unknown one add nothing.
+    private val sized =
+        listOf(
+            TrashItem(id = "a", isFolder = false, name = "a.txt", sizeBytes = 30),
+            TrashItem(id = "b", isFolder = true, name = "Old", sizeBytes = 999),
+            TrashItem(id = "c", isFolder = false, name = "c.txt", sizeBytes = null),
+        )
+
     private var followUps = 0
 
     private fun handler(provider: CloudProvider) = TrashEmptyRpcHandler(provider, afterEmpty = { followUps++ }, io = Dispatchers.Unconfined)
@@ -131,6 +139,55 @@ class TrashEmptyRpcHandlerTest {
                 assertEquals(
                     """{"ok":false,"error":"invalid_expected_count"}""",
                     handler(provider).handle("""{"verb":"trash.empty","expected_count":$bad}"""),
+                    bad,
+                )
+            }
+            assertEquals(0, provider.listed)
+            assertEquals(0, provider.emptied)
+        }
+
+    @Test
+    fun `trash_empty_refuses_changed_bytes_at_the_same_count_before_provider_call`() =
+        runTest {
+            val provider = Provider(sized)
+            for (request in listOf(""""expected_count":3,"expected_bytes":29""", """"expected_bytes":31""", """"expected_count":2,"expected_bytes":30""")) {
+                assertEquals(
+                    """{"ok":false,"error":"trash_changed","count":3,"file_bytes":30}""",
+                    handler(provider).handle("""{"verb":"trash.empty",$request}"""),
+                    request,
+                )
+            }
+            assertEquals(0, provider.emptied, "nothing is deleted when the size moved")
+            assertEquals(0, followUps)
+        }
+
+    @Test
+    fun `the expected bytes of an unchanged trash with folders and unknown sizes empty it`() =
+        runTest {
+            val provider = Provider(sized)
+            assertEquals(
+                """{"ok":true,"result":"emptied","count":3}""",
+                handler(provider).handle("""{"verb":"trash.empty","expected_count":3,"expected_bytes":30}"""),
+            )
+            assertEquals(1, provider.emptied)
+        }
+
+    @Test
+    fun `a caller that sends no expected_bytes gets a trash_changed without file_bytes`() =
+        runTest {
+            for (request in listOf(""""expected_count":2""", """"expected_count":2,"expected_bytes":null""")) {
+                assertEquals("""{"ok":false,"error":"trash_changed","count":3}""", handler(Provider(sized)).handle("""{"verb":"trash.empty",$request}"""), request)
+            }
+        }
+
+    @Test
+    fun `a malformed expected_bytes is refused before the trash is read`() =
+        runTest {
+            val provider = Provider(sized)
+            for (bad in listOf("\"30\"", "-1", "1.5", "true", "[30]", "{}", "99999999999999999999")) {
+                assertEquals(
+                    """{"ok":false,"error":"invalid_expected_bytes"}""",
+                    handler(provider).handle("""{"verb":"trash.empty","expected_count":3,"expected_bytes":$bad}"""),
                     bad,
                 )
             }

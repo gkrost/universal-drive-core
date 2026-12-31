@@ -83,7 +83,7 @@ class TrashRemoteJsonTest {
 
     /** A provider with a trash; each failure knob throws from the step it names. */
     internal class TrashProvider(
-        val items: List<TrashItem> = emptyList(),
+        var items: List<TrashItem> = emptyList(),
         val outcome: TrashEmptyOutcome = TrashEmptyOutcome.Completed,
         val remoteTrash: Boolean = true,
     ) : CloudProvider {
@@ -92,6 +92,7 @@ class TrashRemoteJsonTest {
         override var isAuthenticated = true
         var authFailure: Exception? = null
         var listFailure: Exception? = null
+        var onList: () -> Unit = {}
         var emptied = 0
         var closed = false
 
@@ -110,6 +111,7 @@ class TrashRemoteJsonTest {
 
         override suspend fun listTrash(): org.krost.unidrive.CapabilityResult<List<TrashItem>> {
             listFailure?.let { throw it }
+            onList()
             return if (spiDefault) super.listTrash() else org.krost.unidrive.CapabilityResult.Success(items)
         }
 
@@ -358,6 +360,119 @@ class TrashRemoteJsonTest {
         val provider = TrashProvider(sample).apply { listFailure = TransientNetworkException("timeout") }
         assertEquals(1, run(provider, "purge", "--remote", "--all", "--yes", "--json"))
         assertEquals("network_error", reply().str("error"))
+    }
+
+    // ── #1808: the trash is listed again after the consent, and a changed one is left alone ──
+
+    private val late = TrashItem(id = "uuid-late", isFolder = false, name = "late.txt", sizeBytes = 7)
+
+    /** `purge --remote --all` on a console that says yes after [whileOpen] ran, as the person takes their time. */
+    private fun purgeAsked(
+        provider: TrashProvider,
+        vararg options: String,
+        whileOpen: () -> Unit,
+    ): Int {
+        val main =
+            object : Main() {
+                override fun createProvider(): CloudProvider = provider
+            }
+        val cli = CommandLine(main).also { it.executionExceptionHandler = cliExecutionExceptionHandler }
+        cli.subcommands.getValue("trash").subcommands.getValue("purge").getCommand<TrashPurgeCommand>().console = { { whileOpen(); true } }
+        return cli.execute("-c", configDir.toString(), "-p", "localtest", "trash", "purge", "--remote", "--all", *options)
+    }
+
+    /** The provider's trash becomes [later] once it was listed for the first time. */
+    private fun changesAfterTheFirstListing(later: List<TrashItem>) =
+        TrashProvider(sample).apply {
+            var listings = 0
+            onList = { if (++listings == 2) items = later }
+        }
+
+    @Test
+    fun `purge --remote --all deletes nothing when an item is trashed while the prompt is open`() {
+        val provider = TrashProvider(sample)
+        assertEquals(1, purgeAsked(provider) { provider.items = sample + late })
+        assertEquals(0, provider.emptied, "nothing was emptied")
+        assertTrue("5 item(s)" in stderr() && "nothing was purged" in stderr(), stderr())
+        assertEquals("", stdout())
+    }
+
+    @Test
+    fun `purge --remote --all deletes nothing when an item is replaced by one of another size while the prompt is open`() {
+        val provider = TrashProvider(sample)
+        assertEquals(1, purgeAsked(provider) { provider.items = sample.drop(1) + late })
+        assertEquals(0, provider.emptied, "the count is the same, the size is not")
+    }
+
+    @Test
+    fun `purge --remote --all empties a trash that did not change while the prompt was open`() {
+        val provider = TrashProvider(sample)
+        assertEquals(0, purgeAsked(provider) {}, stderr())
+        assertEquals(1, provider.emptied)
+    }
+
+    @Test
+    fun `purge --remote --all --yes --json answers trash_changed with the count and bytes the trash holds now`() {
+        val provider = changesAfterTheFirstListing(sample + late)
+        assertEquals(1, run(provider, "purge", "--remote", "--all", "--yes", "--json"))
+        val reply = reply()
+        assertEquals(setOf("ok", "error", "message", "count", "file_bytes"), reply.keys)
+        assertEquals("false", reply.str("ok"))
+        assertEquals("trash_changed", reply.str("error"))
+        assertEquals("5", reply.str("count"))
+        assertEquals("2155", reply.str("file_bytes"))
+        assertEquals(0, provider.emptied)
+    }
+
+    @Test
+    fun `purge --remote --all deletes nothing when the second listing fails`() {
+        val provider = TrashProvider(sample)
+        assertEquals(1, purgeAsked(provider) { provider.listFailure = TransientNetworkException("connection reset") })
+        assertEquals(0, provider.emptied)
+    }
+
+    @Test
+    fun `purge --remote --all with the expected values of trash list --json empties a trash with items of unknown size`() {
+        // A folder's size is not in file_bytes, so it must not count here either.
+        val provider = TrashProvider(sample + TrashItem(id = "uuid-f", isFolder = true, name = "sized", sizeBytes = 999))
+        assertEquals(0, run(provider, "list", "--remote", "--json"))
+        val listed = reply()
+        out.reset()
+        val expected = arrayOf("--expected-count", listed.str("count")!!, "--expected-bytes", listed.str("file_bytes")!!)
+        assertEquals(0, run(provider, "purge", "--remote", "--all", *expected, "--yes", "--json"), stdout())
+        assertEquals("emptied", reply().str("result"))
+        assertEquals(1, provider.emptied)
+    }
+
+    @Test
+    fun `purge --remote --all refuses an expected value the trash does not hold without asking`() {
+        for (option in listOf(arrayOf("--expected-count", "3"), arrayOf("--expected-bytes", "2147"))) {
+            val provider = TrashProvider(sample)
+            assertEquals(1, purgeAsked(provider, *option) { error("must not ask") }, option.toList().toString())
+            assertTrue("4 item(s)" in stderr(), stderr())
+            assertEquals(0, provider.emptied, option.toList().toString())
+            err.reset()
+        }
+    }
+
+    @Test
+    fun `purge --remote --all with one expected value still compares the other with its own listing`() {
+        val provider = TrashProvider(sample)
+        assertEquals(1, purgeAsked(provider, "--expected-count", "4") { provider.items = sample.drop(1) + late })
+        assertEquals(0, provider.emptied)
+    }
+
+    @Test
+    fun `purge with a misplaced or negative expected value is a usage error`() {
+        val provider = TrashProvider(sample)
+        assertEquals(2, run(provider, "purge", "--all", "--expected-count", "4"))
+        assertEquals(2, run(provider, "purge", "--remote", "--id", "uuid-a", "--expected-bytes", "100", "--yes"))
+        assertTrue("--expected-count/--expected-bytes" in stderr(), stderr())
+        err.reset()
+        assertEquals(2, run(provider, "purge", "--remote", "--all", "--expected-count", "-1", "--yes"))
+        assertEquals(2, run(provider, "purge", "--remote", "--all", "--expected-bytes", "-1", "--yes"))
+        assertTrue("must be >= 0" in stderr(), stderr())
+        assertEquals(0, provider.emptied + provider.purgeCalls.size)
     }
 
     @Test

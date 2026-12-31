@@ -1198,8 +1198,8 @@ class DaemonRuntime(
         // contract_level (gkrost/unidrive-cli#445): an integer raised by one with every additive IPC change (a new
         // verb, capability or field), so a client orders engine builds by what they answer; protocol_version moves only
         // on a breaking change and engine_version does not order dev builds. IpcContractLevelTest pins the IPC surface
-        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate; 38: #1319's quota.refresh; 39: #968's hydration.set_times and #1324's daemon.log_level and daemon.diag, shared with #1413 item 1; 40: #1445's download_limit_kib and upload_limit_kib).
-        const val IPC_CONTRACT_LEVEL: Int = 40
+        // of each level and fails on a change without a raise (8: #851; 9: #848's history verbs; 31: #266's error split; 32: #606's cache stats; 33 PROVISIONAL, #798; 34: trash.empty and trash.purge; 35: #1329's vault_locked, #1331's daemon.resume refused while locked, #1334's and #1348's invalid_reset for refresh.run and sync.enumerate; 38: #1319's quota.refresh; 39: #968's hydration.set_times and #1324's daemon.log_level and daemon.diag, shared with #1413 item 1; 40: #1445's download_limit_kib and upload_limit_kib; 41: #1808's expected_bytes of trash.empty).
+        const val IPC_CONTRACT_LEVEL: Int = 41
 
         /**
          * Whether a successful `hydration.subscribe` is followed by the one guarded enumerate: only for a

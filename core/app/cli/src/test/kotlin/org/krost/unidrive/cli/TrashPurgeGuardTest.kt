@@ -136,6 +136,29 @@ class TrashPurgeGuardTest {
     }
 
     @Test
+    fun trash_purge_lists_again_after_the_proof_and_leaves_a_changed_trash_alone() {
+        presence.approves()
+        val provider = TrashRemoteJsonTest.TrashProvider(items)
+        // The fourth item is there only once the person approved: a listing before the proof does not show it.
+        provider.onList = { if (presence.messages.isNotEmpty()) provider.items = items + TrashItem(id = "late", isFolder = false, name = "late", sizeBytes = 1) }
+        assertEquals(1, run(provider))
+        assertTrue("trash_changed" in out.toString(Charsets.UTF_8), out.toString())
+        assertEquals(1, presence.messages.size)
+        assertEquals(0, provider.emptied)
+    }
+
+    @Test
+    fun trash_purge_proof_binds_the_count_only_when_bytes_are_expected() {
+        presence.approves()
+        val provider = TrashRemoteJsonTest.TrashProvider(items)
+        assertEquals(0, run(provider, arrayOf("--all", "--expected-count", "3", "--expected-bytes", "3")), err.toString())
+        assertEquals(1, provider.emptied)
+        val message = String(presence.messages.single())
+        val hash = PresenceProofs.paramsHash(buildJsonObject { put("expected_count", 3) })
+        assertEquals(String(PresenceProofs.message("work", "trash.empty", hash, message.substringAfterLast('|'))), message)
+    }
+
+    @Test
     fun a_proof_for_another_count_does_not_count() {
         presence.signsInstead { it.withParamsHash(buildJsonObject { put("expected_count", 2) }) }
         val provider = TrashRemoteJsonTest.TrashProvider(items)

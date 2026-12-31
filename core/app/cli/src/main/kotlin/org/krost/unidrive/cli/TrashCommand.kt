@@ -276,6 +276,18 @@ class TrashPurgeCommand : Callable<Int> {
     )
     var paths: List<String> = emptyList()
 
+    @Option(
+        names = ["--expected-count"],
+        description = ["With --remote --all: delete nothing unless the trash holds this many items (`count` of `trash list --remote --json`)"],
+    )
+    var expectedCount: Int? = null
+
+    @Option(
+        names = ["--expected-bytes"],
+        description = ["With --remote --all: delete nothing unless the files in the trash add up to this size (`file_bytes` of `trash list --remote --json`)"],
+    )
+    var expectedBytes: Long? = null
+
     @Option(names = ["-y", "--yes"], description = ["Do not ask before purging (for scripts)"])
     var yes: Boolean = false
 
@@ -298,6 +310,13 @@ class TrashPurgeCommand : Callable<Int> {
             }
         }
         if (json && !remote) throw ParameterException(spec.commandLine(), "--json answers the provider's trash; pass --remote")
+        val expected = listOfNotNull(expectedCount?.toLong(), expectedBytes)
+        if (expected.isNotEmpty() && !(remote && purgeAll)) {
+            throw ParameterException(spec.commandLine(), "--expected-count/--expected-bytes guard the empty of the provider's trash; pass --remote --all")
+        }
+        if (expected.any { it < 0 }) {
+            throw ParameterException(spec.commandLine(), "--expected-count/--expected-bytes must be >= 0")
+        }
         if (!remote) {
             if (ids.isNotEmpty() || paths.isNotEmpty()) {
                 throw ParameterException(spec.commandLine(), "--id/--path act on the provider's trash; pass --remote")
@@ -334,8 +353,11 @@ class TrashPurgeCommand : Callable<Int> {
             val items = provider.listTrash().orRemoteTrashRefusal()
             val main = parent.parent
             if (purgeAll) {
+                requireUnchanged(items, expectedCount ?: items.size, expectedBytes ?: fileBytes(items))
                 requireConsent("Empty the provider's whole remote trash (${items.size} item(s)) FOR GOOD? This cannot be undone.")
                 CliPresence.proofFor(main.configBaseDir(), { main.resolveCurrentProfile().name }, "trash.empty", buildJsonObject { put("expected_count", items.size) })
+                // The prompt and the proof can stay open for any time: what was trashed meanwhile was not asked about.
+                requireUnchanged(provider.listTrash().orRemoteTrashRefusal(), items.size, fileBytes(items))
                 RemotePurgeResult.Emptied(items.size, provider.emptyTrash().orRemoteTrashRefusal())
             } else {
                 val selected = select(items)
@@ -347,6 +369,20 @@ class TrashPurgeCommand : Callable<Int> {
                 RemotePurgeResult.Purged(outcome.purged.size, outcome.skipped.size)
             }
         }
+
+    private fun requireUnchanged(
+        items: List<TrashItem>,
+        count: Int,
+        bytes: Long,
+    ) {
+        val held = fileBytes(items)
+        if (items.size == count && held == bytes) return
+        throw LifecycleError(
+            "trash_changed",
+            "the provider's trash now holds ${items.size} item(s), ${formatSize(held)} in the files, not the expected $count item(s), ${formatSize(bytes)}; nothing was purged",
+            details = buildJsonObject { put("count", items.size); put("file_bytes", held) },
+        )
+    }
 
     /** The items the requested ids and names name; each request must name exactly one item of the trash. */
     private fun select(items: List<TrashItem>): List<TrashItem> {
@@ -494,7 +530,7 @@ internal fun remoteRestoreRefusal(
         is TrashRestoreOutcome.Restored -> error("a restore is not a refusal")
     }
 
-/** `trash list --remote --json`: the items, their count and the bytes of the files whose size the provider reports. */
+/** `trash list --remote --json`: the items, their count and their [fileBytes]. */
 internal fun remoteTrashListJson(items: List<TrashItem>): JsonObject =
     buildJsonObject {
         putJsonArray("items") {
@@ -509,8 +545,11 @@ internal fun remoteTrashListJson(items: List<TrashItem>): JsonObject =
             }
         }
         put("count", items.size)
-        put("file_bytes", items.filter { !it.isFolder }.sumOf { it.sizeBytes ?: 0L })
+        put("file_bytes", fileBytes(items))
     }
+
+/** The bytes of the files in [items]; a folder, and a file whose size the provider does not report, add nothing. */
+internal fun fileBytes(items: List<TrashItem>): Long = items.filter { !it.isFolder }.sumOf { it.sizeBytes ?: 0L }
 
 /** What `trash purge --remote` did, for the console line and the JSON reply. */
 internal sealed class RemotePurgeResult {
