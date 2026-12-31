@@ -58,29 +58,29 @@ internal object CloudItemCodec {
 
     fun decode(bytes: ByteArray): CloudItem =
         DataInputStream(ByteArrayInputStream(bytes)).use { input ->
-            val id = input.readRequired()
-            val name = input.readRequired()
-            val path = input.readRequired()
+            val id = input.readRequired(input.available())
+            val name = input.readRequired(input.available())
+            val path = input.readRequired(input.available())
             val size = input.readLong()
             val modified = input.readInstant()
             val created = input.readInstant()
-            val hash = input.readText()
-            val mimeType = input.readText()
+            val hash = input.readText(input.available())
+            val mimeType = input.readText(input.available())
             val flags = input.readInt()
-            val parentId = input.readText()
-            val version = input.readText()
-            val contentId = input.readText()
-            val sentSha256 = input.readText()
+            val parentId = input.readText(input.available())
+            val version = input.readText(input.available())
+            val contentId = input.readText(input.available())
+            val sentSha256 = input.readText(input.available())
             val stored =
                 if (!input.readBoolean()) {
                     null
                 } else {
                     StoredObject(
-                        id = input.readRequired(),
-                        bucket = input.readRequired(),
-                        encoding = input.readText(),
+                        id = input.readRequired(input.available()),
+                        bucket = input.readRequired(input.available()),
+                        encoding = input.readText(input.available()),
                         size = input.readLong(),
-                        modifiedRaw = input.readText(),
+                        modifiedRaw = input.readText(input.available()),
                         updatedAt = input.readInstant(),
                     )
                 }
@@ -129,17 +129,17 @@ internal object CloudItemCodec {
         writeChars(text)
     }
 
-    private fun DataInputStream.readText(): String? {
+    private fun DataInputStream.readText(remaining: Int): String? {
         val length = readInt()
         if (length < 0) return null
-        if (length > available() / 2) throw EOFException()
+        if (length > remaining / 2) throw EOFException()
         val bytes = ByteArray(length * 2).also(::readFully)
         val chars = CharArray(length)
         ByteBuffer.wrap(bytes).asCharBuffer().get(chars)
         return String(chars)
     }
 
-    private fun DataInputStream.readRequired(): String = checkNotNull(readText()) { "a field that is never null read as null" }
+    private fun DataInputStream.readRequired(remaining: Int): String = checkNotNull(readText(remaining)) { "a field that is never null read as null" }
 
     private fun DataOutputStream.writeInstant(instant: Instant?) {
         writeBoolean(instant != null)

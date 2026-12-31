@@ -298,7 +298,7 @@ class SpilledChangesTest {
 
     @Test
     fun `a string length beyond the record fails before anything that long is allocated`() {
-        for (length in listOf(Int.MAX_VALUE, Int.MAX_VALUE / 2 + 1, 3)) {
+        for (length in listOf(Int.MAX_VALUE, Int.MAX_VALUE / 2 + 1, 4, 3)) {
             val bytes = java.nio.ByteBuffer.allocate(8).putInt(length).putInt(0).array()
             assertFailsWith<java.io.EOFException>("length $length") { CloudItemCodec.decode(bytes) }
         }
