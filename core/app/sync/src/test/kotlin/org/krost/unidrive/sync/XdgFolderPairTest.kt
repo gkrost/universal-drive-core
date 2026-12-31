@@ -1,6 +1,8 @@
 package org.krost.unidrive.sync
 
 import java.nio.file.Files
+import java.nio.file.attribute.FileTime
+import java.time.Instant
 import kotlin.test.Test
 import org.krost.unidrive.sync.model.ConflictPolicy
 
@@ -196,6 +198,8 @@ class XdgFolderPairTest {
             passes(2)
             cloud.drop("/Pictures")
             here("Bilder/local.jpg", "edited-before-the-delete-was-seen")
+            // last_writer_wins compares the edit with the cloud file's time: written microseconds apart, either can be the newer one.
+            Files.setLastModifiedTime(root.resolve("Bilder/local.jpg"), FileTime.from(Instant.now().plusSeconds(1)))
             forget("in-the-cloud")
             forget("added-in-Bilder")
             check()
