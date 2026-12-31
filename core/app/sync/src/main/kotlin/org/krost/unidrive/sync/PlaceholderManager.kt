@@ -211,6 +211,7 @@ open class PlaceholderManager(
         }
     }
 
+    // #1811: the folders above [remotePath] stay. One that the cloud deleted comes with a delete of its own.
     open fun deleteLocal(remotePath: String) {
         val local = resolveLocal(remotePath)
         // A junction or link below (or at) [local] goes as the entry itself, never with what it leads to.
@@ -219,7 +220,6 @@ open class PlaceholderManager(
         } else {
             withLocalIoRetryBlocking { Files.deleteIfExists(local) }
         }
-        cleanEmptyParents(local.parent)
     }
 
     fun isLocallyModified(
@@ -248,22 +248,5 @@ open class PlaceholderManager(
     ): Boolean {
         if (!Files.isRegularFile(path) || expectedSize == 0L) return false
         return SparseProbe.isStub(path, expectedSize)
-    }
-
-    protected fun cleanEmptyParents(dir: Path) {
-        // #264: [dir] arrives absolute and normalized (safeResolveLocal); stop at any path that is
-        // not at-or-inside the normalized root, so a non-normalized [syncRoot] (a hand-edited
-        // config value) can never let the walk climb past the sync root and remove it.
-        val root = syncRoot.toAbsolutePath().normalize()
-        var current = dir
-        while (current != root && current.startsWith(root) && Files.isDirectory(current)) {
-            val isEmpty = Files.list(current).use { it.findFirst().isEmpty }
-            if (isEmpty) {
-                withLocalIoRetryBlocking { Files.deleteIfExists(current) }
-                current = current.parent
-            } else {
-                break
-            }
-        }
     }
 }

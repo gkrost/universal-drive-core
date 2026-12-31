@@ -154,15 +154,13 @@ class PlaceholderManagerTest {
     }
 
     @Test
-    fun `deleteLocal removes empty parent directories`() {
+    fun `deleteLocal keeps the folders it empties`() {
         val dir = syncRoot.resolve("a/b/c")
         Files.createDirectories(dir)
-        val file = dir.resolve("file.txt")
-        Files.writeString(file, "content")
+        Files.writeString(dir.resolve("file.txt"), "content")
         mgr.deleteLocal("/a/b/c/file.txt")
-        assertFalse(Files.exists(dir))
-        assertFalse(Files.exists(syncRoot.resolve("a/b")))
-        assertFalse(Files.exists(syncRoot.resolve("a")))
+        assertFalse(Files.exists(dir.resolve("file.txt")))
+        assertTrue(Files.isDirectory(dir))
     }
 
     @Test
@@ -179,9 +177,7 @@ class PlaceholderManagerTest {
     fun `deleteLocal of the only file keeps a non-normalized sync root`() {
         val base = TestScratch.directory("unidrive-ph-raw-root")
         try {
-            // A hand-edited config value can hold dot segments; the root then never equals the
-            // resolved parents the empty-parent walk climbs, and the walk would remove the empty
-            // sync root itself and every empty ancestor above it.
+            // #264: a hand-edited config value can hold dot segments.
             val rawRootManager = PlaceholderManager(base.resolve("root/../root"))
             Files.createDirectories(base.resolve("root"))
             Files.writeString(base.resolve("root").resolve("only.txt"), "content")

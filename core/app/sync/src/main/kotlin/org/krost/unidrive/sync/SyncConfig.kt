@@ -820,10 +820,8 @@ data class SyncConfig(
         private fun RawSyncConfig.toSyncConfig(profileName: String): SyncConfig {
             val profile = providers[profileName]
             val providerType = profile?.type ?: profileName
-            // #264: a hand-edited sync_root ("./Cloud", "~/x/../Cloud") must not reach the engine
-            // raw: cleanEmptyParents compares against this path, and a non-normalized one never
-            // equals the resolved parents it walks — the empty sync root itself and every empty
-            // ancestor above it would be removed.
+            // #264: a hand-edited sync_root ("./Cloud", "~/x/../Cloud") must not reach the engine raw: the
+            // paths resolved below it are normalized and would not compare as inside it.
             val syncRoot =
                 profile?.sync_root?.let { Paths.get(expandTilde(it)).toAbsolutePath().normalize() }
                     ?: general.sync_root?.let { Paths.get(expandTilde(it)).toAbsolutePath().normalize() }
