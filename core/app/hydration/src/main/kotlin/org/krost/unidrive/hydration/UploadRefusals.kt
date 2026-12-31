@@ -6,25 +6,17 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * The upload's remembered refusals (archive#493) of one [HydrationImpl], kept beside it so the hydration
- * layer's largest file stays within its size-ratchet baseline (the [HistoryRetryRounds] precedent).
+ * The upload's remembered refusals.
  *
- * - [errorOf] types a provider's permanent refusal of the request: `parent_gone` for a folder its walk
- *   proved gone (archive#580), `plan_limit` for an upload the plan does not allow (gkrost/unidrive-cli#145),
- *   `shared_item_read_only` for an item in another drive (gkrost/universal-drive-core#1588),
- *   a typed space deferral, else the provider's own text.
- * - [earlier] reads the refusal remembered on the row: the provider refused exactly these bytes before,
- *   and asking again would be refused again (gkrost/unidrive-cli#951). A parent_gone refusal holds for
- *   every offer of the engine (a start's replay, a backoff round, a resume) and never expires; only a
- *   retry by the user ([userRetry], `history.retry`) or a client's own retry ([clearOfClientRetry],
- *   which clears the stamp) asks again.
- * - [refusalTerminal] answers a run that met such a refusal before its first attempt: the stored token
- *   goes out as `failed`, the refusal stays the row it already has (gkrost/unidrive-cli#134), and the
- *   returned Completed ends the handle.
+ * - [errorOf] types a provider's permanent refusal (`parent_gone`, `plan_limit`, `shared_item_read_only`, space
+ *   deferral, else the provider's text).
+ * - [earlier] reads the refusal on the row: these bytes were refused before. `parent_gone` never expires; only a user's
+ *   `history.retry` or a client's own retry ([clearOfClientRetry]) asks again.
+ * - [refusalTerminal] ends a handle whose content is on record as refused, before any attempt.
  */
 internal class UploadRefusals(private val impl: HydrationImpl) {
 
-    // <cache mtime ms>|<cache size> of the bytes an upload sends; null when the cache copy is gone.
+    // <cache mtime ms>|<cache size> of the bytes sent; null when the copy is gone.
     fun stampOf(cachePath: Path): String? =
         runCatching { "${Files.getLastModifiedTime(cachePath).toMillis()}|${Files.size(cachePath)}" }.getOrNull()
 
@@ -37,7 +29,7 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
             else -> HydrationError.Generic(e.message ?: "upload refused")
         }
 
-    // The error of a refusal remembered on the row ([earlier]): its typed token again, else the stored text.
+    // The typed token again, else the stored text.
     fun storedErrorOf(reason: String): HydrationError =
         HydrationError.ParentGone.parse(reason)
             ?: HydrationError.PlanLimit.parse(reason)
@@ -45,7 +37,7 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
             ?: HydrationError.SpaceDeferred.parse(reason)
             ?: HydrationError.Generic("refused earlier: $reason")
 
-    // The reason the provider refused this path's upload, when the refusal was for exactly the content the cache holds now.
+    // The reason these very cache bytes were refused.
     fun earlier(
         path: String,
         cachePath: Path,
@@ -55,18 +47,17 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
         val stamp = stampOf(cachePath) ?: return null
         if (!refusal.startsWith("$stamp|")) return null
         val detail = refusal.substring(stamp.length + 1)
-        // gkrost/unidrive-cli#962: a parent_gone refusal is final whatever deadline the row carries (a 6 h one, or none:
-        // `<stamp>|parent_gone: /dir`), so the deadline parse below cannot make it eligible once after upgrade.
+        // parent_gone is final whatever deadline the row carries.
         val reason = if ('|' in detail) detail.substringAfter('|') else detail
         if (HydrationError.ParentGone.parse(reason) != null) return if (userRetry) null else reason
-        // gkrost/universal-drive-core#1588: the item stays in someone else's drive whatever the clock says, so this refusal never expires either.
+        // The item stays in someone else's drive: never expires.
         if (reason == HydrationError.SHARED_ITEM_READ_ONLY_TOKEN) return if (userRetry) null else reason
-        // Legacy non-parent_gone refusals have no deadline: make them eligible once after upgrade.
+        // Older refusals have no deadline: eligible once.
         val retryAt = detail.substringBefore('|').toLongOrNull() ?: return null
         return if (System.currentTimeMillis() < retryAt) reason else null
     }
 
-    // The refusal a client's own retry (not the engine's `recovery-` replay) must not be answered from (gkrost/unidrive-cli#134).
+    // A client's own retry (not a `recovery-` replay) is not answered from the refusal.
     fun clearOfClientRetry(
         path: String,
         handleId: String,
@@ -74,11 +65,9 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
         if (!handleId.startsWith("recovery-")) runCatching { impl.stateDb.clearUploadRefusal(path) }
     }
 
-    // The first pass's refusal step: a client's own retry (not the engine's `recovery-` replay) clears the refusal once it
-    // holds the path's upload slot — an earlier in-flight upload may otherwise record its refusal after open_write cleared
-    // it; recovery replays keep it (gkrost/unidrive-cli#134). Then the terminal answer for content on record as refused
-    // (archive#493): the `failed` goes out with the stored token, the refusal stays the row it already has (#134,
-    // finishRefused — not a new row), and the returned Completed ends the handle. Null when nothing is on record.
+    // A client's own retry clears the refusal once it holds the slot (an earlier in-flight upload may record it after
+    // open_write cleared); recovery replays keep it. Then `failed` goes out with the stored token and the returned
+    // Completed ends the handle; no new history row. Null when nothing is on record.
     suspend fun refusalTerminal(
         path: String,
         cachePath: Path,

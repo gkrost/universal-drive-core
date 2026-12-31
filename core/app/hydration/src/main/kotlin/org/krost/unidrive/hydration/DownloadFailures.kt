@@ -10,31 +10,22 @@ import org.krost.unidrive.engine.RemoteErrors
 import org.krost.unidrive.telemetry.TransferHandle
 import org.krost.unidrive.telemetry.TransferResult
 
-/**
- * Whether a failed download says the remote item is gone (the `not_found` token), as against any other failure. Shared by
- * the read path's classification and the mount's by-path re-resolve (archive#796), so that both read a failure the same way.
- */
+/** Whether a failed download says the remote item is gone (`not_found`); shared by the read path and the by-path re-resolve. */
 internal object DownloadFailures {
-    // Two provider-agnostic signals, since this module cannot reference a concrete provider's exception type:
-    //  - PermanentDownloadFailureException itself — the typed "remote object is gone (stable 404)" signal (Internxt and
-    //    Dropbox raise it directly). A subtype is another cause (archive#941).
-    //  - An HTTP status 404 on the exception or its cause — the one rule of RemoteErrors (OneDrive's GraphApiException,
-    //    Internxt's InternxtApiException, S3's S3Exception).
+    // Gone: the typed PermanentDownloadFailureException itself (a subtype is another cause), or an HTTP 404 on it or its
+    // cause (RemoteErrors).
     fun isNotFound(e: Throwable): Boolean =
         when (e) {
-            // A short stored object (archive#536) IS a PermanentDownloadFailureException — quarantined like one — but it is not a
-            // gone file: it keeps its own remote_incomplete token.
+            // A short stored object is quarantined like one but is not gone.
             is RemoteIncompleteDownloadException, is RemoteObjectMissingDownloadException -> false
-            // archive#941: a refused content and an unreadable object exist in the cloud: not a gone file either.
+            // Refused or unreadable content exists in the cloud.
             is RemoteContentRefusedDownloadException, is UnsupportedRemoteObjectDownloadException -> false
             is PermanentDownloadFailureException -> true
             else -> RemoteErrors.hasHttpStatus404(e)
         }
 }
 
-// archive#652: the end of a download's logical transfer. A read served from the cache, and a cold read refused for a pause
-// before it began, never started their handle and leave no row. A download the pause aborted ends interrupted: the
-// client reads again later, which is a new transfer. (Moved here from HydrationImpl, gkrost/unidrive-cli#534 size ratchet.)
+// Ends a download's history row. A warm read or a pause refusal never started one; an aborted download ends interrupted.
 internal fun TransferHandle?.endDownload(bytes: Long) {
     if (this != null && hasStarted) finish(TransferResult.SUCCESS, bytesDone = bytes)
 }
@@ -49,10 +40,8 @@ internal fun TransferHandle?.endDownloadFailed(e: Exception) {
 }
 
 /**
- * gkrost/unidrive-cli#40: the download by the row's remote id failed as gone, and the item the provider shows at the row's
- * path cannot stand in for it. [reason] is short and names no file (it is the wire token's tail). It carries no cause on
- * purpose: the by-id failure is a 404, and the not-found rules walk the cause chain ([RemoteErrors]), so a cause would
- * make this read as a gone file again wherever a failure is classified.
+ * The file at the row's path cannot stand in for the gone id. [reason] names no file. No cause on purpose: the by-id
+ * failure is a 404 and the not-found rules walk causes, so it would read as gone again.
  */
 internal class UnresolvableRowException(
     val reason: String,
@@ -65,21 +54,16 @@ internal class UnresolvableRowException(
     }
 }
 
-// One classification for a failed download, shared by the open_read path and the hydrate verb:
-// a refusal for a pause (archive#778) carries the paused token, a stored object of a different size than the
-// drive reports (archive#536) carries its own token with the numbers, a download whose content failed its
-// integrity check (archive#940) content_refused and an object this client cannot read as stored
-// unsupported_object (archive#941), both with a short reason that names no file; a genuinely-gone read the
-// not_found token, everything else stays Generic (→ EIO).
+// One classification for open_read and hydrate; reasons name no file.
 internal fun downloadFailureOf(e: Exception, fallback: String): HydrationError = when {
-    // archive#778: the daemon is paused (or paused while this download ran): not a failure of the download.
+    // Paused, not a failure.
     e is TransferPausedException -> HydrationError.Paused
-    e is StreamRestartedException -> HydrationError.VersionChanged // #1407: the staged bytes a streamed read saw may not be the new attempt's
+    e is StreamRestartedException -> HydrationError.VersionChanged // the bytes a streamed read saw may be another attempt's
     e is RemoteIncompleteDownloadException -> HydrationError.RemoteIncomplete(e.storedBytes, e.declaredBytes)
     e is RemoteObjectMissingDownloadException -> HydrationError.RemoteObjectMissing
     e is RemoteContentRefusedDownloadException -> HydrationError.ContentRefused(e.reason)
     e is UnsupportedRemoteObjectDownloadException -> HydrationError.UnsupportedObject(e.reason)
-    // gkrost/unidrive-cli#40: a row the cloud and the state view disagree about; not a gone file.
+    // The state and the cloud disagree; not gone.
     e is UnresolvableRowException -> HydrationError.UnresolvableRow(e.reason)
     DownloadFailures.isNotFound(e) -> HydrationError.NotFound
     else -> HydrationError.Generic(e.message ?: fallback)
