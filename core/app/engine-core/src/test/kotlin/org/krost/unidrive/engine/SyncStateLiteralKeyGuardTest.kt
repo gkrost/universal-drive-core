@@ -104,14 +104,7 @@ class SyncStateLiteralKeyGuardTest {
         /** The one safety-key call that stays outside [CursorState]: the checkpoint read, not a second default. */
         val SAFETY_CALLS_ALLOWED: Set<Pair<String, String>> = setOf("StateDatabase.kt" to "last_full_scan")
 
-        /**
-         * Literal-key calls that stay outside the owners: the only entry is a comment (check 8, state-vs-config
-         * drift) in DoctorCommand, not a call. Any new entry needs a typed owner of its own first.
-         */
-        val ALLOWED: Set<Pair<String, String>> =
-            setOf(
-                // In a comment (check 8, state-vs-config drift), not a call.
-                "DoctorCommand.kt" to "sync_root",
-            )
+        /** Literal-key calls that stay outside the owners. Any new entry needs a typed owner of its own first. */
+        val ALLOWED: Set<Pair<String, String>> = emptySet()
     }
 }
