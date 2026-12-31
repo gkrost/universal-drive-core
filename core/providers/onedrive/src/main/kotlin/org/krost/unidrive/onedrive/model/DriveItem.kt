@@ -53,26 +53,12 @@ data class DriveItem(
             if (remoteItem != null) return false
             val noFacets = folder == null && file == null
             val zeroSize = size == 0L
-            val nameMatches = name != null && VAULT_NAMES.any { it.equals(name, ignoreCase = true) }
-            // The vault stub has no facets and size 0. Any non-blank name passes: the name list does not narrow this.
-            return noFacets && zeroSize && (nameMatches || !name.isNullOrBlank())
+            // The vault stub has no facets and size 0; any non-blank name passes.
+            return noFacets && zeroSize && !name.isNullOrBlank()
         }
 
     companion object {
         internal const val SIZE_ABSENT: Long = -1L
-
-        /** Display names of OneDrive Personal Vault in the localised OneDrive clients. */
-        internal val VAULT_NAMES: Set<String> =
-            setOf(
-                "Personal Vault",
-                "Persönlicher Tresor",
-                "Coffre-fort personnel",
-                "Almacén personal",
-                "Cassaforte personale",
-                "Cofre Pessoal",
-                "個人用 Vault",
-                "个人保管库",
-            )
     }
 }
 

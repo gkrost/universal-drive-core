@@ -40,6 +40,21 @@ import kotlin.test.assertEquals
  * this class comment when both runs are in.
  */
 class LiveVaultCaptureTest {
+    private companion object {
+        // Display names of the vault in the localised OneDrive clients: reported by the capture, not part of the filter.
+        val VAULT_NAMES =
+            setOf(
+                "Personal Vault",
+                "Persönlicher Tresor",
+                "Coffre-fort personnel",
+                "Almacén personal",
+                "Cassaforte personale",
+                "Cofre Pessoal",
+                "個人用 Vault",
+                "个人保管库",
+            )
+    }
+
     private class Shape(item: DriveItem) {
         val hasFolder = item.folder != null
         val hasFile = item.file != null
@@ -47,7 +62,7 @@ class LiveVaultCaptureTest {
         val zeroSize = item.size == 0L
         val isTombstone = item.removed != null || item.deleted != null
         val hasParent = item.parentReference != null
-        val vaultName = DriveItem.VAULT_NAMES.any { it.equals(item.name, ignoreCase = true) }
+        val vaultName = VAULT_NAMES.any { it.equals(item.name, ignoreCase = true) }
         val vaultSignature = item.isPersonalVault
         val stubShape = !hasFolder && !hasFile && !hasPackage && zeroSize && !isTombstone
 
