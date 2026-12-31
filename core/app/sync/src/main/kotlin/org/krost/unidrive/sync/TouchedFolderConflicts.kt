@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.SyncAction
 import org.krost.unidrive.sync.model.SyncEntry
@@ -54,6 +55,6 @@ internal fun settleTouchedFolderConflictsIn(
         val action = iterator.next()
         if (action is SyncAction.Conflict && action.path in settledPaths) iterator.set(SyncAction.DeleteRemote(action.path))
     }
-    log.info("Deleting {} folder(s) removed locally whose only remote change is their own modified time: {}", settled.size, settledPaths.sorted())
+    LogPath.info(log, "Deleting {} folder(s) removed locally whose only remote change is their own modified time: {}", settled.size, LogPath.hashedList(settledPaths.sorted()))
     return settled.map { it.path }
 }

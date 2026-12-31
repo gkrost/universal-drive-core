@@ -6,6 +6,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.EnumerateResult
 import org.slf4j.LoggerFactory
 import kotlin.random.Random
@@ -183,7 +185,7 @@ class EnumeratePoller(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    log.warn("auto-poll: tick error; backing off", e)
+                    LogPath.warn(log, "auto-poll: tick error; backing off ({})", e.nameAndStatus(), LogPath.atDebug(e))
                     afterFailure = true
                     hintsMayWake = false
                     pushCovers = false
@@ -218,7 +220,7 @@ class EnumeratePoller(
             result.ok -> intervalMs
             else -> {
                 val backed = (nextMs * backoffMultiplier).coerceAtMost(backoffCapMs)
-                log.warn("auto-poll: enumerate failed (${result.error}); backing off to ${backed}ms")
+                LogPath.warn(log, "auto-poll: enumerate failed ({}); backing off to ${backed}ms", LogPath.atDebug(result.error))
                 backed
             }
         }

@@ -429,7 +429,7 @@ class CloudRelocator(
                         LogPath.hashed(path),
                         e.javaClass.simpleName,
                         LogPath.atDebug(e.message),
-                        e,
+                        LogPath.atDebug(e),
                     )
                     errorCount.incrementAndGet()
                     val message =
@@ -571,7 +571,7 @@ class CloudRelocator(
                         LogPath.hashed(sourcePath),
                         e.javaClass.simpleName,
                         LogPath.atDebug(e.message),
-                        e,
+                        LogPath.atDebug(e),
                     )
                     // gkrost/unidrive-cli#61: the walk itself failed, so the run is not clean — mark it
                     // failed the same way a per-file failure is. Without this a mid-walk loss reported

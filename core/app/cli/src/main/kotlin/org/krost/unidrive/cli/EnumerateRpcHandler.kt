@@ -5,10 +5,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.krost.unidrive.engine.EnumerationEntryPoint
 import org.krost.unidrive.http.UrlRedaction
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.ipc.EnumerateDoneEvent
 import org.krost.unidrive.ipc.EnumerateStartedReply
 import org.krost.unidrive.ipc.ErrorReply
 import org.krost.unidrive.ipc.IpcErrorTokens
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.EnumerateResult
 import org.slf4j.LoggerFactory
 import java.util.UUID
@@ -93,7 +95,7 @@ class EnumerateRpcHandler(
                     runCatching { emit(shutdownLine) }.onFailure { log.debug("enumerate.done for the cancelled run reached no subscriber: job_id=$jobId", it) }
                     throw e
                 } catch (e: Exception) {
-                    log.warn("sync.enumerate failed: job_id=$jobId", e)
+                    LogPath.warn(log, "sync.enumerate failed: job_id=$jobId ({})", e.nameAndStatus(), LogPath.atDebug(e))
                     EnumerateDoneEvent(jobId = jobId, ok = false, error = IpcErrorTokens.ProviderError.token, message = UrlRedaction.redact(e.message ?: "")).encode()
                 }
             runCatching { emit(terminalEvent) }

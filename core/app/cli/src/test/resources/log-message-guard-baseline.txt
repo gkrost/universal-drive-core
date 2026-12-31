@@ -39,3 +39,42 @@ app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcAuth.kt|log.error(e.messag
 
 # The message is the engine's own text, "Stopping sync after N consecutive failures": no path, and it is the line's reason.
 app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|LogPath.error(log, "Stopping sync pass: {} (last on {}) — treating as upstream outage", deferredStreak.failure?.message, LogPath.hashed(action.path))
+
+# Not a throwable: the argument is a String (a line another function built, or a configured value).
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonHealthLine.kt|log.info("{}", it)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRunRecord.kt|log.info("{}", it)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRunRecord.kt|log.warn("{}", it)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.info(it)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/LogLevelPolicy.kt|log.warn("{}='{}' is not warn, info or debug; using {}", ENV, it, DEFAULT.lowercase())
+app/engine-core/src/main/kotlin/org/krost/unidrive/engine/PlacedNamespace.kt|log.warn("{} '{}' is not a usable folder name; using '{}'", settingKey, LogPath.of(configuredName), it)
+app/engine-core/src/main/kotlin/org/krost/unidrive/engine/ViewNamespaces.kt|log.warn("{}_folder_name '{}' is not a usable folder name; using '{}'", wireName(spec.kind), LogPath.of(asked), it)
+
+# Whole throwable kept: only the local state database can throw here (SQLite names no row value), and the trace is what makes a report useful.
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonRuntime.kt|log.warn("compacting state.db at start failed", it)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/TombstonePurge.kt|log.warn("purging expired tombstones failed; trying again in {}", interval, e)
+app/engine-core/src/main/kotlin/org/krost/unidrive/sync/ignore/LocalRuleFiles.kt|log.warn("could not record the current ignore rule generation: {}", e.toString())
+app/hydration/src/main/kotlin/org/krost/unidrive/hydration/HydrationStats.kt|log.warn("flushing {} access time(s) failed; they are tried again next flush", drained.size, e)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/LocalScanner.kt|log.warn("UD-240h: rollbackBatch failed in scan() finally", e)
+
+# Whole throwable kept: the IPC socket and its selector, which see no cloud path.
+app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcReadSelector.kt|log.error("IPC read selector failed; the connections close", e)
+app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcServer.kt|log.warn("IPC: accept error", e)
+app/daemon/src/main/kotlin/org/krost/unidrive/sync/IpcSocketWatcher.kt|log.error("IPC: could not bind the socket file {} again: {}; trying again every {} ms", socketPath, failure.toString(), intervalMs)
+
+# Whole throwable kept: a local file of the profile or of the engine (spawn log and jar, profile lock, credential file, vault markers, journals), none under a sync root.
+app/cli/src/main/kotlin/org/krost/unidrive/cli/DaemonAutospawn.kt|log.warn("auto-spawn of the daemon failed", e)
+app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncShutdown.kt|log.warn("sync shutdown: releasing the profile lock failed: {}", it.toString())
+app/core/src/main/kotlin/org/krost/unidrive/auth/CredentialStore.kt|log.warn("Credential file at {} vanished while it was read; treating as signed out", file, e)
+app/sync/src/main/kotlin/org/krost/unidrive/sync/FailureJournal.kt|journalLog.warn("#742: the {} {} cannot be written ({}); further write errors on it are not reported until it recovers", what, path, e.toString())
+app/sync/src/main/kotlin/org/krost/unidrive/sync/Vault.kt|vaultLog.warn("X-tra marker {} not kept in step with the vault: {}", xtraMarker, it.toString())
+app/sync/src/main/kotlin/org/krost/unidrive/sync/Vault.kt|vaultLog.warn("Sealing marker {} not kept in step with the vault: {}", sealingMarker, it.toString())
+app/sync/src/main/kotlin/org/krost/unidrive/sync/audit/AuditLog.kt|log.warn( "UD-113: the audit log {} cannot be written ({}); further write errors on it are not reported until it recovers", auditFile, e.toString(), )
+
+# Whole throwable kept: a callback that only signals a wake-up, so it handles no path.
+app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncEngine.kt|log.warn("Remote-wake listener threw", e)
+providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/NotificationsClient.kt|log.warn("Remote-change callback threw", e)
+providers/onedrive/src/main/kotlin/org/krost/unidrive/onedrive/OneDriveChangeChannel.kt|log.warn("Remote-change callback threw", e)
+
+# Whole throwable kept: an account-level request or the notification socket; neither sends or receives a path.
+providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/InternxtProvider.kt|log.warn("GET /files/limits failed; maxFileSizeBytes()=null, will retry next call", e)
+providers/internxt/src/main/kotlin/org/krost/unidrive/internxt/NotificationsClient.kt|log.warn("Internxt notifications WS connect failed; falling back to poll-only sync", e)

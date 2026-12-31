@@ -15,8 +15,10 @@ import kotlin.test.assertTrue
  * converted or removed must be taken out of the list.
  *
  * The same calls must not read an exception's `message` (or `localizedMessage`) outside `LogPath.atDebug(…)` or
- * `HistorySanitizer.message(…)`: a message can quote a path. `log-message-guard-baseline.txt` holds the exceptions,
- * each under a comment line that gives its reason, and only shrinks too.
+ * `HistorySanitizer.message(…)`: a message can quote a path. Nor may they hand a throwable over whole (itself, its
+ * cause or its `toString()`), which writes that message too: `LogPath.atDebug(e)` as the last argument of a `LogPath`
+ * call keeps the trace at DEBUG. `log-message-guard-baseline.txt` holds the exceptions, each under a comment line that
+ * gives its reason, and only shrinks too.
  */
 class LogPathGuardTest {
     private val scratch = TestScratch.directory("log-path-guard")
@@ -161,6 +163,81 @@ class LogPathGuardTest {
     }
 
     @Test
+    fun `a throwable handed whole to a log line fails the guard`() {
+        val source =
+            """
+            class X {
+                fun a() {
+                    log.warn("x failed", e)
+                    log.error("handler '@verb' threw", t)
+                    log.info("@{items.size} rows, then {}", items.size, failure)
+                    log.warn("v {}", e.toString())
+                    log.warn("cause {}", e.cause)
+                    log.warn("inline @e gone")
+                    log.warn("close failed", it)
+                    LogPath.warn(log, "walk {}", LogPath.hashed(path), LogPath.atDebug(e.message), e)
+                }
+
+                fun b() =
+                    try {
+                        run()
+                    } catch (@Suppress("TooGenericExceptionCaught") boom: Exception) {
+                        log.warn("x failed", boom)
+                    }
+            }
+            """.trimIndent().replace('@', '$')
+        val findings = scanMessageFixture("m/src/main/kotlin/X.kt", source)
+        assertEquals(9, findings.size, findings.joinToString("\n"))
+    }
+
+    @Test
+    fun `a throwable handed whole on a line of its own fails the guard`() {
+        val source =
+            """
+            class X {
+                fun a() {
+                    log.warn(
+                        "Skipping {} ({})",
+                        id,
+                        status,
+                        e,
+                    )
+                    LogPath.warn(
+                        log, "restore of {} failed",
+                        LogPath.hashed(path),
+                        e,
+                    )
+                }
+            }
+            """.trimIndent()
+        assertEquals(
+            listOf(
+                "m/src/main/kotlin/X.kt|log.warn( \"Skipping {} ({})\", id, status, e, )",
+                "m/src/main/kotlin/X.kt|LogPath.warn( log, \"restore of {} failed\", LogPath.hashed(path), e, )",
+            ),
+            scanMessageFixture("m/src/main/kotlin/X.kt", source),
+        )
+    }
+
+    @Test
+    fun `a throwable kept for debug or reduced to its class passes the guard`() {
+        val source =
+            """
+            class X {
+                fun a() {
+                    LogPath.warn(log, "x failed ({})", e.nameAndStatus(), LogPath.atDebug(e))
+                    LogPath.error(log, "x {} @{requestIdSuffix(e)}", e.javaClass.simpleName, LogPath.atDebug(e))
+                    log.warn("x {} {} {}", e.statusCode, describe(cause), result.error?.length)
+                    log.warn("e, it and the error are only words in a literal")
+                    log.info("{} failures, first @{failures.firstOrNull { it.fatal }?.code}", failures.size)
+                    log.debug("x failed", e)
+                }
+            }
+            """.trimIndent().replace('@', '$')
+        assertEquals(emptyList(), scanMessageFixture("m/src/main/kotlin/X.kt", source))
+    }
+
+    @Test
     fun `a message kept for debug or sanitized passes the guard`() {
         val source =
             """
@@ -288,6 +365,12 @@ class LogPathGuardTest {
     private val pathComponents = setOf("path", "dir", "file", "folder", "root", "target", "trigger")
 
     private val messageRead = Regex("""\.\s*(?:message|localizedMessage)\b(?!\s*\()""")
+    private val usualThrowable =
+        listOf("e", "ex", "t", "th", "it", "err", "error", "cause", "failure", "exception", "throwable", "\\w*(?:Error|Exception|Failure|Cause|Throwable)")
+    private val declaredThrowable =
+        Regex("""catch\s*\((?:\s*@Suppress\([^)]*\))?\s*(\w+)\s*:|\b(\w+)\s*:\s*(?:[\w.]*\.)?\w*(?:Exception|Error|Throwable)\b|onFailure\s*\{\s*(\w+)\s*->""")
+    private val sameThrowable = Regex("""!!|\??\.\s*(?:toString\(\)|cause\b)""")
+    private val nested = Regex("""\([^()]*\)|\{[^{}]*\}""")
     private val safeCall = Regex("""\b(?:LogPath\.atDebug|HistorySanitizer\.message)\(""")
 
     // An identifier names a path when one of its camelCase components is path-like (`remotePath`, `syncRoot`,
@@ -310,7 +393,30 @@ class LogPathGuardTest {
     private fun messageFindings(
         relative: String,
         text: String,
-    ): List<String> = calls(relative, text) { code, _ -> messageRead.containsMatchIn(withoutSafeCalls(code)) }
+    ): List<String> {
+        val throwable = wholeThrowable(text)
+        return calls(relative, text) { code, _ ->
+            messageRead.containsMatchIn(withoutSafeCalls(code)) || throwable.containsMatchIn(withoutNested(code))
+        }
+    }
+
+    // A throwable by name: the usual ones, and those the file declares in a catch, a parameter or an onFailure lambda.
+    // Not one that is only read from (`e.statusCode`, `f(e)`, which [withoutNested] removes).
+    private fun wholeThrowable(text: String): Regex {
+        val names = (usualThrowable + declaredThrowable.findAll(text).map { m -> m.groupValues.drop(1).first { it.isNotEmpty() } }).distinct()
+        return Regex("""(?<![\w.])(?:${names.joinToString("|")}|\w+\.(?:error|cause|failure|exception))(?![\w])(?!\s*(?:\?\.|\.|=[^=]|->|::|§))""")
+    }
+
+    // The code with `toString()` and `cause` read as the throwable itself, and what stands in parentheses or in a lambda reduced to `§`, so that
+    // a call (`f§`) is told from a value.
+    private fun withoutNested(code: String): String {
+        var left = code.replace(sameThrowable, "")
+        while (true) {
+            val next = left.replace(nested, "§")
+            if (next == left) return left
+            left = next
+        }
+    }
 
     private fun calls(
         relative: String,

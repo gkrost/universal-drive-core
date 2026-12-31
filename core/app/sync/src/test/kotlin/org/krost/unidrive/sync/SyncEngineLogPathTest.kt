@@ -10,11 +10,15 @@ import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.PermanentUploadFailureException
 import org.krost.unidrive.RemoteContentRefusedDownloadException
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.sync.model.ChangeState
 import org.krost.unidrive.sync.model.ConflictPolicy
+import org.krost.unidrive.sync.model.SyncAction
+import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.testing.TestScratch
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -173,6 +177,38 @@ class SyncEngineLogPathTest {
                     "over an unprotected connection",
                 reason = "shard url is not https",
             )
+        }
+    }
+
+    @Test
+    fun `settled_touched_folder_deletes_are_logged_with_the_path_hash_and_no_clear_name`() {
+        val logger = LoggerFactory.getLogger("org.krost.unidrive.sync.TouchedFolderConflicts") as Logger
+        logger.addAppender(appender)
+        try {
+            val folder = cloudItem("/Old name").copy(isFolder = true, size = 0)
+            val row =
+                SyncEntry(
+                    path = folder.path,
+                    remoteId = folder.id,
+                    remoteHash = null,
+                    remoteSize = 0,
+                    remoteModified = null,
+                    localMtime = null,
+                    localSize = null,
+                    isFolder = true,
+                    isPinned = false,
+                    isHydrated = true,
+                    lastSynced = Instant.now(),
+                )
+            val conflict = SyncAction.Conflict(folder.path, ChangeState.DELETED, ChangeState.MODIFIED, folder, ConflictPolicy.KEEP_BOTH)
+
+            settleTouchedFolderConflictsIn(mutableListOf(conflict), mapOf(folder.path to folder), mapOf(folder.path to row)) { _, _ -> false }
+
+            val info = appender.list.single { it.level.levelStr == "INFO" }.formattedMessage
+            assertTrue(info.contains(LogPath.of("/Old name")), info)
+            assertFalse(info.contains("Old name"), info)
+        } finally {
+            logger.detachAppender(appender)
         }
     }
 

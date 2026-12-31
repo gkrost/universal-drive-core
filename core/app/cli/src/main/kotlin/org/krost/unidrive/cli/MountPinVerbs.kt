@@ -5,6 +5,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.IpcServer
 import org.slf4j.LoggerFactory
 
@@ -48,7 +50,7 @@ internal fun launchCacheStart(
     }
 
 private inline fun <T> startStep(
-    failure: String,
+    what: String,
     body: () -> T,
 ): T? =
     try {
@@ -58,6 +60,6 @@ private inline fun <T> startStep(
     } catch (
         @Suppress("TooGenericExceptionCaught") e: Exception,
     ) {
-        log.warn(failure, e)
+        LogPath.warn(log, "$what ({})", e.nameAndStatus(), LogPath.atDebug(e))
         null
     }
