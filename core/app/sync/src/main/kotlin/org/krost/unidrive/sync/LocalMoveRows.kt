@@ -80,6 +80,8 @@ internal class LocalMoveRows(
     /** What is at [path] is what the row there describes, if that row waits for no move of its own. */
     fun describes(file: ReplacedFile): Boolean = db.getEntry(file.at)?.takeIf { it.remoteId != null && it.isFolder == file.isFolder }?.let(::hasBytes) == true
 
+    fun awaitsFileAt(path: String): Boolean = db.awaitsFileAt(path)
+
     fun isFile(path: String): Boolean = db.getEntry(path)?.let { it.remoteId != null && !it.isFolder && hasBytes(it) } == true
 
     private suspend fun inSteps(

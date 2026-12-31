@@ -61,9 +61,6 @@ class LocalMoveRandomTest {
             delta = if (random.nextBoolean()) all.shuffled(random) else all.sortedBy { it.path }
         }
 
-        /** #1793 is about a name that changes between file and folder without a rename. */
-        val changesKind = before.items().associateBy { it.path }.let { old -> after.items().any { item -> item.id !in before.nodes && old[item.path]?.let { it.id !in after.nodes && it.isFolder != item.isFolder } == true } }
-
         private fun create(tree: Tree) {
             val parent = (tree.nodes.values.filter { it.folder }.map { it.id } + null).random(random)
             val name = NAMES.random(random)
@@ -115,7 +112,6 @@ class LocalMoveRandomTest {
         scenario: suspend MoveTestMirror.(Case) -> Unit,
     ) = runTest {
         for (case in cases) {
-            if (case.changesKind) continue
             try {
                 MoveTestMirror(case.streaming).use { it.scenario(case) }
             } catch (_: SafeguardTrippedException) {

@@ -90,6 +90,15 @@ class KindChangeTest {
     }
 
     @Test
+    fun `scan says nothing of a folder where the cloud has a file that never arrived, nor of what is in it`() {
+        db.upsertEntry(row("/x", isFolder = false).copy(isHydrated = false, localMtime = null, localSize = null))
+        db.upsertEntry(row("/x/gone", isFolder = false))
+        makeFolderWithChild()
+
+        assertEquals(emptyMap(), LocalScanner(syncRoot, db).scan())
+    }
+
+    @Test
     fun `scan reports a file at the path of a tracked folder as new and its children as deleted`() {
         trackFolderWithChild()
         makeFile()

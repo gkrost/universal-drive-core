@@ -41,6 +41,7 @@ class LocalScanner(
 ) {
     private val log = LoggerFactory.getLogger(LocalScanner::class.java)
     internal val parkedEntries = mutableSetOf<String>()
+    private var owedFolders = emptySet<String>()
     private val scopeAncestors: Set<String> = SyncScope.ancestors(scope)
 
     private fun inScope(relativePath: String): Boolean = SyncScope.contains(relativePath, scope)
@@ -198,7 +199,7 @@ class LocalScanner(
         val changes = mutableMapOf<String, ChangeState>()
         blockedPaths.clear()
         blockedKeys.clear()
-        skippedKeys.clear().also { lastScopeSkipped = 0; parkedEntries.clear() }
+        skippedKeys.clear().also { lastScopeSkipped = 0; parkedEntries.clear(); owedFolders = db.owedFolders() }
         val seenPaths = mutableSetOf<String>()
         var skipped = 0
         // What the walk could not read, and so did not see; the root itself is "".
@@ -286,10 +287,10 @@ class LocalScanner(
                     visited++
 
                     val entry = knownEntry(relativePath)
+                    if (isOwedOtherKind(entry, isDirectoryOnDisk = false, owedFolders)) return FileVisitResult.CONTINUE
                     if (entry != null && entry.isFolder) {
-                        // gkrost/unidrive-cli#723: a file where the tracked row is a folder. The row is left as it is:
-                        // the plan deletes the folder through its remote id and then uploads this file as a new item,
-                        // which a pending-upload row written over it would make impossible.
+                        // gkrost/unidrive-cli#723: a file where the tracked row is a folder. The row is left as it is: the plan deletes
+                        // the folder through its remote id and then uploads this file, which a pending-upload row would prevent.
                         changes[relativePath] = ChangeState.NEW
                     } else if (entry == null) {
                         changes[relativePath] = ChangeState.NEW
@@ -412,11 +413,11 @@ class LocalScanner(
                         LogPath.warn(log, "Skipping linked folder {}: it leads outside the sync root", LogPath.hashed(relativePath))
                         return FileVisitResult.SKIP_SUBTREE
                     }
+                    if (isOwedOtherKind(knownEntry(relativePath), isDirectoryOnDisk = true, owedFolders)) return FileVisitResult.SKIP_SUBTREE.also { unreadable.add(relativePath) }
                     refuseNfcTwins(dir)
                     seenPaths.add(relativePath)
 
-                    // gkrost/unidrive-cli#723: a folder where the tracked row is a file is a new item too; the file's row
-                    // stays for the plan's delete.
+                    // gkrost/unidrive-cli#723: a folder where the tracked row is a file is new too; the row stays for the plan's delete.
                     if (knownEntry(relativePath)?.isFolder != true) {
                         changes[relativePath] = ChangeState.NEW
                     }

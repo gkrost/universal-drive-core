@@ -181,7 +181,7 @@ private fun ReplacedFile.discard(
         val place = places.placeOf(at)
         val taken = place == null || (place == at && rows.describes(this))
         if (!taken) disk.discardUnchanged(this)
-        done = true
+        done = !isFolder || !disk.isPresent(at) || !rows.awaitsFileAt(at)
     } catch (e: IOException) {
         problem = e
     }

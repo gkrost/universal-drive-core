@@ -23,6 +23,7 @@ internal fun StateDatabase.followRows(
                 is SyncAction.Upload -> action.takeIf { row == null || (row.path == action.path && id !in goneWithFolder) }
                 is SyncAction.DeleteLocal -> if (id == null) action else row?.let { action.copy(path = it.path, remoteId = id) }
                 is SyncAction.RemoveEntry -> if (id == null) action else row?.let { action.copy(path = it.path) }
+                is SyncAction.UpdatePlaceholder -> action.takeIf { it.path !in left }
                 is SyncAction.Conflict -> if (action.remoteItem?.deleted != true) action.takeIf { it.path !in left } else if (id == null) action else row?.let { action.copy(path = it.path) }
                 else -> action
             }
