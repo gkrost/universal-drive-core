@@ -280,6 +280,7 @@ open class SyncEngine(
     }
     private val uploadOnlyNames by lazy { UploadOnlyNames(db, syncRoot, ::remoteItemIfPresent, ::moveInCloud, ::recordMoveRemote, reporter::onWarning) }
     private val waitingConflicts by lazy { WaitingConflicts(db, conflictLog, syncDirection, { item, path -> entryFromCloudItem(item, path, isHydrated = false) }, reporter::onWarning) }
+    private val landedUploads by lazy { LandedUploads(db, placeholder::resolveLocal, ::holdsLocalBytes) { transferRows.upsertEntry(it) } }
     private val olderRules by lazy { OlderRulesWarning(reporter::onWarning) }
     internal val mirrorMerge by lazy { MirrorMerge(db, remoteGather, plannedMoves, ::markAwaitingContent) }
     // archive#737: the current pass's (unscoped) remote changes, for [CloudCopyProof]: a file this pass
@@ -1327,7 +1328,7 @@ open class SyncEngine(
         var actions = if (syncDirection == SyncDirection.BIDIRECTIONAL) allActions else allActions.filter { syncDirection.applies(it, propagateDeletes) }
         if (syncDirection == SyncDirection.UPLOAD) actions = uploadOnlyNames.withoutWaiting(actions) { keepsCloudName(it, runScope) }
         actions = db.withoutActionsBelowFiles(unfinishedMoves.withoutWaiting(actions))
-        actions = waitingConflicts.leaveFrom(allActions, actions, allRemoteChanges, { syncDirection.settles(it, cloudWins(it, localFileOf(it))) }, skipTransfers, dryRun)
+        actions = waitingConflicts.leaveFrom(allActions, actions, allRemoteChanges, { settlesHere(it) || (!dryRun && !skipTransfers && landedUploads.mayBe(it)) }, skipTransfers, dryRun)
 
         // UD-201: pass both pre-filter (reconciler verdict) and post-filter
         // (executor input) counts so reporters can distinguish "reconciler
@@ -1967,7 +1968,7 @@ open class SyncEngine(
             when (action) {
                 is SyncAction.DownloadContent -> applyDownload(action)
                 is SyncAction.Upload -> applyUpload(action)
-                is SyncAction.Conflict -> applyConflict(action)
+                is SyncAction.Conflict -> if (adoptedOrLeft(action)) return settled() else applyConflict(action)
                 is SyncAction.CreatePlaceholder -> applyCreatePlaceholder(action)
                 is SyncAction.UpdatePlaceholder -> applyUpdatePlaceholder(action)
                 else -> error("not a transfer: ${action::class.simpleName}")
@@ -3172,14 +3173,10 @@ open class SyncEngine(
         // A refused write is resolved once (compared, adopted or kept both); the writes of that resolution are not resolved again.
         resolveRefusal: Boolean = true,
     ) {
-        // archive#115: LOCAL read uses action.path (the real local path); the REMOTE
-        // upload target is action.remoteTarget ?: action.path. For a non-aliased
-        // upload remoteTarget is null, so remotePath == action.path and this is
-        // byte-identical to pre-archive#115 behaviour.
+        // archive#115: read here at the real local path, sent to the canonical one (remoteTarget, null without an alias).
         val localPath = placeholder.resolveLocal(action.path)
         val remotePath = action.remoteTarget ?: action.path
         val sizeForLog = if (Files.isRegularFile(localPath)) Files.size(localPath) else -1L
-        // UD-753: per-operation log at the engine (was repeated across provider services).
         log.debug("Upload: {} -> {} ({} bytes)", action.path, remotePath, sizeForLog)
         // UD-113: capture pre-action remote hash so the audit entry's oldHash reflects
         // the version we replaced (or null for a fresh upload).
@@ -3430,7 +3427,6 @@ open class SyncEngine(
         // null and remoteTarget null → identical to pre-archive#115 behaviour.
         val remoteFrom = oldEntry?.remotePath ?: action.fromPath
         val remoteTo = action.remoteTarget ?: action.path
-        // UD-753: per-operation log at the engine (was repeated across provider services).
         log.debug("Move: {} -> {} (remote {} -> {})", action.fromPath, action.path, remoteFrom, remoteTo)
         return try {
             // archive#402: aim the move at the twin the row tracks, not at whichever
@@ -3813,7 +3809,6 @@ open class SyncEngine(
         // delete at action.path, byte-identical to pre-archive#115.
         val remotePath = priorEntry?.remotePath ?: action.path
         val remoteId = priorEntry?.remoteId
-        // UD-753: per-operation log at the engine (was repeated across provider services).
         log.debug("Delete: {} (remote {})", action.path, remotePath)
         var auditResult = "success"
         if (priorEntry?.isFolder == true && folderHoldsUnprovenRemoteContent(remotePath)) return false
@@ -4260,6 +4255,20 @@ open class SyncEngine(
             }
             ConflictPolicy.LAST_WRITER_WINS -> applyLastWriterWins(action, local, cloudWins)
         }
+    }
+
+    private fun settlesHere(conflict: SyncAction.Conflict): Boolean = syncDirection.settles(conflict, cloudWins(conflict, localFileOf(conflict)))
+
+    // A conflict that is none (#1207), or that a one-way pass kept in its plan only for that comparison.
+    private suspend fun adoptedOrLeft(conflict: SyncAction.Conflict): Boolean {
+        if (!landedUploads.mayBe(conflict)) return false
+        if (landedUploads.adopt(conflict)) {
+            LogPath.info(log, "{} is in the cloud with the same bytes already; adopted", LogPath.hashed(conflict.path))
+            return true
+        }
+        if (settlesHere(conflict)) return false
+        waitingConflicts.leave(listOf(conflict))
+        return true
     }
 
     // Read once, for the decision and what follows it. What was deleted here has no version, whatever this pass put there since.
