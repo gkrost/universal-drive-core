@@ -20,13 +20,7 @@ import picocli.CommandLine.ParentCommand
 import java.util.Locale
 import kotlin.math.max
 
-/**
- * `relocate` was switched off while four data-loss defects were open: a remote item name used as a path below the temp
- * dir (gkrost/unidrive-cli#56), `--delete-source` deleting by string prefix and ignoring failed transfers (#61), two
- * files of equal size and different hash treated as the same file (#62), and a temp file named by the leaf only (#63).
- * All four are fixed and the command is on again (#653). The switch stays as one place to turn it off if a new defect
- * of that kind is found; `RelocateCommandTest` runs the full command path against it.
- */
+/** One place to turn `relocate` off if a data-loss defect is found; `RelocateCommandTest` runs the full path. */
 internal const val RELOCATE_ENABLED: Boolean = true
 
 internal const val RELOCATE_DISABLED_MESSAGE =
@@ -34,10 +28,7 @@ internal const val RELOCATE_DISABLED_MESSAGE =
         "Nothing was read or changed. " +
         "Copy the data with the provider's own tools until this is fixed."
 
-/**
- * What one migrate run reported: its `Completed` event (null when the flow ended without one) and every
- * `Error` event. The delete gate reads it with the manifest to decide whether the source may be deleted.
- */
+/** One run's `Completed` event (null without one) and every `Error`; the delete gate reads it. */
 internal data class MigrationOutcome(
     val completed: MigrateEvent.Completed?,
     val errors: List<MigrateEvent.Error>,
@@ -94,13 +85,8 @@ class RelocateCommand : Runnable {
             throw IllegalArgumentException("Same provider for source and target")
         }
 
-        // UD-294: relocate touches TWO profiles, so Main.resolveCurrentProfile (sync's
-        // profile-MDC anchor) doesn't apply here. Seed the `profile` and `scan` MDC keys
-        // explicitly so the runBlocking(MDCContext() + Priority.Foreground) snapshots below capture a meaningful
-        // [<sha>] [<from>+<to>] [<migId>] triplet. Without this every relocate log line
-        // rendered [<sha>] [*] [-------] (132 k unfilterable lines on 2026-04-29).
-        // UD-284 fixed the relocate flow's MDCContext propagation; this fills in
-        // the snapshot it propagates.
+        // Two profiles, so resolveCurrentProfile's MDC stamp does not apply: seed `profile` and `scan` for the
+        // runBlocking snapshots below.
         stampLogProperty("profile", "$fromProvider+$toProvider")
         RelocateMdc.withRelocateMdc(fromProvider, toProvider, RelocateMdc.newMigId()) {
             runRelocate()
@@ -108,10 +94,7 @@ class RelocateCommand : Runnable {
     }
 
     private fun runRelocate() {
-        // UD-269: GC orphan tempDirs from previous aborted relocates (kill -9
-        // / OS force-terminate / power loss) before starting a new migration.
-        // 24h cutoff so a legitimate concurrent relocate doesn't get its
-        // tempDir deleted out from under it; silent — caller doesn't care.
+        // GC of temp dirs of aborted relocates; 24 h cutoff so a concurrent run keeps its own.
         val gcCount = CloudRelocator.cleanStaleTempDirs()
         if (gcCount > 0) {
             org.slf4j.LoggerFactory
@@ -132,14 +115,7 @@ class RelocateCommand : Runnable {
         val fromProviderObj = parent.createProviderFor(fromProfile, fromConfigDir)
         val toProviderObj = parent.createProviderFor(toProfile, toConfigDir)
 
-        // Authenticate both providers unconditionally
-        // UD-284: every runBlocking in this command propagates MDC via
-        // MDCContext() so that the `build`, `profile`, and `scan` MDC keys
-        // set by `Main.main` / `Main.resolveCurrentProfile` reach the
-        // DefaultDispatcher / IO worker threads. Without it, log lines from
-        // CloudRelocator's coroutines render as `[???????] [*] [-------]`
-        // (the logback fallback values from logback.xml line 31), making
-        // postmortem against unidrive.log impossible.
+        // Every runBlocking here carries MDCContext(), else the workers' log lines lose build, profile and scan.
         runBlocking(MDCContext() + Priority.Foreground) { fromProviderObj.authenticateOrSignIn() }
         runBlocking(MDCContext() + Priority.Foreground) { toProviderObj.authenticateOrSignIn() }
 
@@ -152,10 +128,7 @@ class RelocateCommand : Runnable {
             throw IllegalStateException("Run 'unidrive -p $toProvider auth' first")
         }
 
-        // UD-289: per-target concurrency from ProviderMetadata. The target
-        // is the bottleneck (uploads back-pressure on its rate limit /
-        // socket pool); source-side reads parallelise naturally underneath.
-        // Default 4 if metadata is missing.
+        // The target is the bottleneck.
         val maxConcurrent =
             org.krost.unidrive.ProviderRegistry
                 .getMetadata(toProfile.type)
@@ -172,9 +145,7 @@ class RelocateCommand : Runnable {
 
         val sourceQuota: QuotaInfo = runBlocking(MDCContext() + Priority.Foreground) { fromProviderObj.quota() }
 
-        // UD-408: tail -f-style scrollback. Was: in-place rewrite via `\r...padEnd(72)`
-        // mirroring CliProgressReporter's UD-735 behaviour. Now one heartbeat line per
-        // 1 s of pre-flight scanning; the path is shown in full (no 45-char truncate).
+        // One heartbeat line per second, path in full.
         var lastEmit = 0L
         val (sourceSize, sourceCount) =
             runBlocking(MDCContext() + Priority.Foreground) {
@@ -189,7 +160,6 @@ class RelocateCommand : Runnable {
 
         val targetQuota: QuotaInfo = runBlocking(MDCContext() + Priority.Foreground) { toProviderObj.quota() }
 
-        // Guard: fail fast when target quota is known and insufficient
         if (targetQuota.total > 0 && targetQuota.remaining < sourceSize) {
             val missing = sourceSize - targetQuota.remaining
             System.err.println(
@@ -216,13 +186,8 @@ class RelocateCommand : Runnable {
             return
         }
 
-        // UD-279: planner-time transport-fitness warning. WebDAV is a poor fit
-        // for bulk media migration even on the LAN — DSM's nginx-bound
-        // throughput ceiling, no-chunked-PUT, and the no-resume risk
-        // (UD-327 / UD-328 territory) make any WebDAV plan > 50 GiB
-        // worth flagging at plan time. The user can pick a better-fit
-        // sibling profile on the same NAS (sftp / rclone) before burning
-        // the upload time. --confirm-transport suppresses for scripts / CI.
+        // WebDAV is a poor fit for bulk migration (throughput, no chunked PUT, no resume): warn over 50 GiB.
+        // --confirm-transport suppresses it.
         if (!confirmTransport) {
             val warnings = mutableListOf<String>()
             toProviderObj.transportWarning(sourceSize)?.let { warnings.add(it) }
@@ -235,12 +200,7 @@ class RelocateCommand : Runnable {
             }
         }
 
-        // UD-327: warn early about files exceeding the target's per-file size
-        // cap (Synology DSM WebDAV defaults to 4 GiB). Pre-fix, oversized
-        // PUTs failed at minute 10 of a wasted transfer with a 409 / silent
-        // connection reset. The cap surfaces only when the user configured
-        // `max_file_size_bytes` in the profile TOML; generic WebDAV servers
-        // (Box / Nextcloud) without an explicit cap remain unaffected.
+        // Files over the target's `max_file_size_bytes` would fail only after transferring.
         val oversized = runBlocking(MDCContext() + Priority.Foreground) { relocator.preflightOversized(sourcePath) }
         if (oversized.isNotEmpty()) {
             val cap = toProviderObj.maxFileSizeBytes() ?: 0L
@@ -268,11 +228,7 @@ class RelocateCommand : Runnable {
         var completedEvent: MigrateEvent.Completed? = null
         val errorEvents = mutableListOf<MigrateEvent.Error>()
 
-        // UD-269: register a shutdown hook so CTRL-C / SIGTERM produces a
-        // visible abort summary, a logged INFO line, and tempDir cleanup —
-        // instead of the pre-fix silent JVM exit that left
-        // `%TEMP%\unidrive-relocate-<random>\` orphans on disk and zero
-        // record in unidrive.log of what was already transferred.
+        // Ctrl-C / SIGTERM prints and logs what was transferred and cleans the temp dir.
         val abortLog = org.slf4j.LoggerFactory.getLogger(RelocateCommand::class.java)
         val abortFiles =
             java.util.concurrent.atomic
@@ -313,8 +269,7 @@ class RelocateCommand : Runnable {
                             println("Migrating ${event.totalFiles} files (${formatSize(event.totalSize)})...")
                         }
                         is MigrateEvent.FileProgressEvent -> {
-                            // UD-269: surface running totals so the shutdown hook
-                            // has a useful number to print on abort.
+                            // Running totals for the abort message.
                             abortFiles.set(event.doneFiles)
                             abortSize.set(event.doneSize)
                             abortSkipped.set(event.skippedFiles)
@@ -347,15 +302,14 @@ class RelocateCommand : Runnable {
                 }
             }
         } finally {
-            // UD-269: only remove the hook on normal completion; abort
-            // path goes through the hook itself.
+            // Only on normal completion; an abort runs the hook.
             runCatching { Runtime.getRuntime().removeShutdownHook(shutdownHook) }
         }
 
         finishRun(fromProviderObj, manifest, MigrationOutcome(completedEvent, errorEvents), sourcePath)
     }
 
-    /** Runs the delete-source pass when asked, then fails the command if the run left anything undone. */
+    /** The delete-source pass when asked, then fail if anything is left undone. */
     private fun finishRun(
         provider: CloudProvider,
         manifest: MigrationManifest,
@@ -389,11 +343,7 @@ class RelocateCommand : Runnable {
         return problems
     }
 
-    /**
-     * The `--delete-source` pass: gate on the migration outcome, confirm, then delete exactly the
-     * manifest (gkrost/unidrive-cli#61). The gate runs before the prompt, so the user is never
-     * asked to confirm a deletion that will not happen.
-     */
+    /** Gate on the outcome, confirm, delete exactly the manifest. The gate runs before the prompt. */
     private suspend fun deleteSourceAfterMigration(
         provider: CloudProvider,
         manifest: MigrationManifest,
@@ -410,11 +360,8 @@ class RelocateCommand : Runnable {
             System.err.println()
             error("delete-source refused: nothing was deleted")
         }
-        // #1325: the delete pass is the destructive step and asks for a presence proof where `[general]
-        // require_presence` asks for one, through the unlock helper's `sign` op. The proof's target is
-        // `relocate.delete_source` and its params hash binds the migration whose source is deleted (from, to and the
-        // two paths). It is asked before the confirm prompt — the gate above refused first, so neither prompt is
-        // wasted on a pass that will not run.
+        // The destructive step asks a presence proof (`require_presence`), whose params bind the migration (from, to,
+        // both paths); after the gate, before the prompt.
         CliPresence.proofFor(
             parent.configBaseDir(),
             { fromProvider },
@@ -435,8 +382,7 @@ class RelocateCommand : Runnable {
         println("Deleting source files...")
         val deletedFiles = deleteMigratedSource(provider, manifest, sourcePath, outcome)
         println("Deleted $deletedFiles files")
-        // Reaching this line means every source folder re-listed clean before its delete
-        // (gkrost/unidrive-cli#749); a folder that still held anything would have thrown above.
+        // Every source folder re-listed clean before its delete.
         println(
             "Only the files the migration transferred were deleted; each source folder was deleted only after a fresh " +
                 "listing of it held nothing else (an item created in the moment between that listing and the delete is not covered).",
@@ -444,9 +390,8 @@ class RelocateCommand : Runnable {
     }
 
     /**
-     * Why the source must not be deleted after a migration (gkrost/unidrive-cli#61). Empty means every
-     * pre-flight-counted file is in the manifest as transferred or hash-proven equivalent, no error was
-     * reported, and the walk reached the whole tree.
+     * Empty means every pre-flight-counted file is transferred or hash-proven equivalent, no error was reported and
+     * the walk reached the whole tree.
      */
     internal fun deleteGateProblems(
         manifest: MigrationManifest,
@@ -482,16 +427,9 @@ class RelocateCommand : Runnable {
     }
 
     /**
-     * Delete exactly what the migration recorded in [manifest], by id — never a drive walk, never a
-     * string prefix (gkrost/unidrive-cli#61). The root is normalized, resolved through the provider's
-     * own metadata, and compared with a path boundary. A gate refusal or any failed delete throws;
-     * nothing is deleted unless the gate passes, and a failed file leaves the rest of the pass running
-     * so the report names every casualty.
-     *
-     * Every provider deletes a folder with everything still under it, so a manifest folder is only
-     * deleted after a fresh listing of it shows nothing this pass has not already confirmed deleted
-     * by id (gkrost/unidrive-cli#749): a file that landed after the walk listed the folder, or one
-     * whose own delete failed, would otherwise go to the trash with its folder.
+     * Deletes exactly [manifest], by id: no drive walk, no string prefix. Nothing is deleted unless the gate
+     * passes; one failure lets the rest run so the report names every casualty. Providers delete a folder with its
+     * contents, so a folder goes only after a fresh listing shows nothing not already confirmed deleted.
      */
     internal suspend fun deleteMigratedSource(
         provider: CloudProvider,
@@ -511,7 +449,7 @@ class RelocateCommand : Runnable {
         val failures = mutableListOf<String>()
         val confirmedGone = mutableSetOf<String>()
         var deletedFiles = 0
-        // #972: the files go to the provider as one batch (it chunks as its API allows); each keeps its own answer.
+        // One batch; each file keeps its own answer.
         val files = manifest.entries.values.filter { inSubtree(it.sourcePath, boundaryRoot) }
         val answers = provider.deleteMany(files.map { DeleteRequest(it.sourceId, it.sourcePath, isFolder = false) })
         files.forEachIndexed { i, entry ->
@@ -530,8 +468,7 @@ class RelocateCommand : Runnable {
         for ((path, id) in folders) {
             deleteFolderWhenReListedClean(provider, id, path, confirmedGone, failures)
         }
-        // The drive root itself is not deletable; anything else the migration was rooted at goes last,
-        // under the same fresh-listing rule.
+        // The drive root is not deletable; another migration root goes last, under the same rule.
         if (boundaryRoot != "/") {
             deleteFolderWhenReListedClean(provider, resolved.id, boundaryRoot, confirmedGone, failures)
         }
@@ -544,14 +481,13 @@ class RelocateCommand : Runnable {
         return deletedFiles
     }
 
-    // The boundary of the delete pass: the resolved root itself and everything under it, never a
-    // prefix without the separator (a root of /docs must not match /docs-old).
+    // The root itself or under it with the separator: /docs must not match /docs-old.
     private fun inSubtree(
         path: String,
         root: String,
     ): Boolean = if (root == "/") path.startsWith("/") else path == root || path.startsWith("$root/")
 
-    // Returns true when the item was deleted; records a failure otherwise. Cancellation is never swallowed.
+    // Records a failure; cancellation is never swallowed.
     private suspend fun deleteByIdReporting(
         provider: CloudProvider,
         id: String,
@@ -566,19 +502,11 @@ class RelocateCommand : Runnable {
         return false
     }
 
-    // Deletes the folder [id] at [path] only when the path still names that folder and a fresh listing
-    // of it shows no item this pass has not already confirmed deleted by id ([confirmedGone]). Every
-    // provider deletes a folder with its whole subtree — OneDrive's graphApi.deleteItem, Internxt's
-    // api.trashItems, Dropbox's files/delete_v2, S3's deleteTree, localfs's recursive delete — so
-    // deleting a manifest folder on the strength of the migration walk alone would trash a file that
-    // landed after the walk listed the folder, or one whose own delete failed (gkrost/unidrive-cli#749).
-    // The listing goes by the manifest path: the provider interface has no listing by id. The metadata
-    // check is what makes a path that no longer resolves to the walked folder a reported failure, never
-    // a delete: a walked folder moved away leaves its old path to a new folder (ids survive moves),
-    // whose listing would stand in for the moved one, and the delete by id would trash the moved folder
-    // with everything now in it, including files the migration never saw. A folder that does not re-list
-    // clean is a reported condition, not a crash; the pass carries on and the report names it.
-    // Returns true when the folder was deleted; its id joins [confirmedGone] then.
+    // Deletes folder [id] only when [path] still names it and a fresh listing shows nothing outside
+    // [confirmedGone]: providers delete the whole subtree, so a file that landed after the walk, or one whose own
+    // delete failed, would be trashed with it. The listing goes by path (no listing by id), and the metadata check
+    // matters: a moved folder leaves its path to a new one, whose listing would pass while the delete by id took
+    // the moved folder with files never migrated.
     private suspend fun deleteFolderWhenReListedClean(
         provider: CloudProvider,
         id: String,
@@ -616,7 +544,7 @@ class RelocateCommand : Runnable {
         return deleted
     }
 
-    // A negative count (a quota that is over) was printed as plain bytes here, and still is; the sign-keeping format is StatusAudit's.
+    // A negative count (quota over) prints as plain bytes.
     private fun formatSize(bytes: Long): String = if (bytes < 0) "$bytes B" else formatSizePrecise(bytes, ByteUnit.TiB)
 
     @Suppress("LongParameterList")

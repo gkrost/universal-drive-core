@@ -17,152 +17,120 @@ import org.krost.unidrive.sync.ProfileMode
 import org.krost.unidrive.sync.ignore.HeldBackDir
 
 /**
- * The health objects of the `daemon.status` reply (archive#658; docs/dev/specs/unidrive-daemon-design.md §4.3).
- * A value the daemon does not have is `null` here, never 0 and never a "healthy" default.
+ * The health objects of `daemon.status` (docs/dev/specs/unidrive-daemon-design.md §4.3). A value the daemon
+ * does not have is `null`, never 0 and never a healthy default.
  */
 
-/**
- * `uploads`: see [HydrationImpl.UploadHealth] for what each count includes and leaves out. `as_of_ms` (archive#747) is the epoch-milliseconds stamp of the reading: the last good one is served while state.db is busy, so a front-end tells fresh from frozen by the stamp not advancing. `blocked` is present only
- * while there is something blocked by name: absent means none, so a reply with nothing blocked is unchanged.
- */
+/** `uploads`; see [HydrationImpl.UploadHealth]. `blocked` is present only when something is blocked. */
 internal fun HydrationImpl.UploadHealth.toJson(): JsonObject =
     buildJsonObject {
         put("pending", pending)
         put("in_flight", inFlight)
         put("failed", failed)
         put("oldest_pending_age_ms", oldestPendingAgeMs)
-        // archive#747: when the counts were taken. The last good reading is served when state.db is busy, so a
-        // front-end tells fresh from frozen by the stamp not advancing. Absent when never read.
+        // The last good reading is served while state.db is busy: a stamp that does not advance says frozen.
         put("as_of_ms", asOfMs)
-        // archive#1095: uploads in a retry backoff, and when the earliest next attempt starts (null while none waits).
+        // Uploads in a retry backoff; next attempt null while none waits.
         put("retrying", retrying)
         put("next_try_at_ms", nextTryAtMs)
-        // gkrost/unidrive-cli#706: file rows not downloaded (cloud-only placeholders). Not pending transfers: `status --pending` reads it from here.
+        // Cloud-only placeholders, not pending transfers; `status --pending` reads it.
         put("cloud_only", cloudOnly)
-        // Pending uploads held back for space (local_space, remote_space), not counted in failed. Present only while there are
-        // some, like `blocked`: a reply with nothing deferred is unchanged.
+        // Held back for space, not counted in failed; present only while there are some.
         if (deferred > 0) put("deferred", deferred)
-        // Conflict copies made since this daemon started (a mount edit that lost to a newer cloud version): a since-start count,
-        // deliberately not kept across a restart (the copies themselves are files). Present only when some were made.
+        // Since this daemon started, not across restarts; present only when some were made.
         if (conflicts > 0) put("conflicts", conflicts)
         if (blocked.count > 0) put("blocked", blocked.toJson())
         if (parentGone.count > 0) put("parent_gone", parentGone.toJson()) // gkrost/unidrive-cli#1104
         if (running.count > 0) put("running", running.toJson())
     }
 
-/** The `daemon.status` capability that says `uploads` names the uploads under way (`uploads.running`, archive#1200). */
+/** `uploads` names the uploads under way (`uploads.running`). */
 internal const val RUNNING_UPLOADS_CAPABILITY = "uploads.running"
 
-/** The `daemon.status` capability that says the daemon answers `hydration.matches_local` (archive#1219). */
+/** `hydration.matches_local` is answered. */
 internal const val MATCHES_LOCAL_CAPABILITY = "hydration.matches_local"
 
-/** The `daemon.status` capability that says the daemon answers `hydration.refuse_name` (gkrost/unidrive-cli#24). */
+/** `hydration.refuse_name` records a client's refusal of a twin. */
 internal const val REFUSE_NAME_CAPABILITY = "hydration.refuse_name"
 
-/** The `daemon.status` capability that says `hydration.list` reads a folder from the cloud while the first scan has not brought it in (gkrost/unidrive-cli#27). */
+/** `hydration.list` reads a folder from the cloud while the first scan has not brought it in. */
 internal const val LIST_LIVE_CAPABILITY = "hydration.list_live"
 
-/**
- * The `daemon.status` capability that says a `hydration.list` file entry carries `content_id` wherever the row names its bytes
- * (gkrost/unidrive-cli#171), so a client tells "no id for this row" from "an engine that sends none".
- */
+/** A `hydration.list` file entry carries `content_id` wherever the row names its bytes. */
 internal const val LIST_CONTENT_ID_CAPABILITY = "hydration.list_content_id"
 
-/** The `daemon.status` capability that says the daemon answers `hydration.stat` (gkrost/unidrive-cli#415). */
+/** `hydration.stat`: one row without the folder listing. */
 internal const val HYDRATION_STAT_CAPABILITY = "hydration.stat"
 
-/** The `daemon.status` capability that says the daemon answers `hydration.locate` (gkrost/unidrive-cli#632). */
+/** `hydration.locate` is answered. */
 internal const val HYDRATION_LOCATE_CAPABILITY = "hydration.locate"
 
-/**
- * The `daemon.status` capability that says `hydration.cancel` with a `handle_id` ends the `open_read` of that handle and no upload,
- * and that a cancel or a closing connection stops a download nobody waits for (gkrost/unidrive-cli#23).
- */
+/** `hydration.cancel` with a `handle_id` ends that `open_read` (no upload); a download nobody waits for stops. */
 internal const val CANCEL_READ_CAPABILITY = "hydration.cancel_read"
 
-/** The `daemon.status` capability that says the daemon answers `hydration.handle_status` (gkrost/unidrive-cli#437). */
+/** `hydration.handle_status` is answered. */
 internal const val HANDLE_STATUS_CAPABILITY = "hydration.handle_status"
 
-/**
- * The `daemon.status` capability that says every hydration event carries `seq` and `hydration.subscribe` replays from a `since_seq`
- * (gkrost/unidrive-cli#437).
- */
+/** Every hydration event carries `seq`; `hydration.subscribe` replays from `since_seq`. */
 internal const val SUBSCRIBE_REPLAY_CAPABILITY = "hydration.subscribe_replay"
 
-/** The `daemon.status` capability that says a `hydration.list` reply carries `complete` and `listed_at_ms` (gkrost/unidrive-cli#445). */
+/** A `hydration.list` reply carries `complete` and `listed_at_ms`. */
 internal const val LIST_COMPLETE_CAPABILITY = "hydration.list_complete"
 
-/** The `daemon.status` capability that says `hydration.rmdir` with `recursive` takes `discard_local` (gkrost/unidrive-cli#445). */
+/** A recursive `hydration.rmdir` takes `discard_local`. */
 internal const val RMDIR_DISCARD_LOCAL_CAPABILITY = "hydration.rmdir_discard_local"
 
-/**
- * The `daemon.status` capability that says a `hydration.open_read` ok reply carries `etag` wherever the bytes served are the version
- * the row records: the row's etag as `hydration.list` hands it out, which a client may send back as `base_etag` (gkrost/unidrive-cli#707).
- */
+/** `hydration.open_read` carries the row's `etag` where the bytes served are that version (usable as `base_etag`). */
 internal const val OPEN_READ_ETAG_CAPABILITY = "hydration.open_read_etag"
 
-/** gkrost/unidrive-cli#717: a rmdir refused with not_empty names its `reason` and one `child` in the reply. */
+/** A not_empty rmdir refusal names its `reason` and one `child`. */
 internal const val RMDIR_NOT_EMPTY_REASON_CAPABILITY = "hydration.rmdir_not_empty_reason"
 
-/**
- * The `daemon.status` capability that says a `hydration.list` (and `hydration.stat`) file entry names who last changed the
- * row — `changed_by`, `local` or `remote` — and when the engine saw that change (`changed_at_ms`), wherever the row knows
- * (gkrost/unidrive-cli#849). A row that does not know carries neither field, on an engine with the capability too.
- */
+/** A file entry names `changed_by` (`local`/`remote`) and `changed_at_ms` where the row knows. */
 internal const val LIST_CHANGED_BY_CAPABILITY = "hydration.list_changed_by"
 
-/**
- * gkrost/unidrive-cli#851: `hydration.unlink` and `hydration.rmdir` take `sweep_total`, and while a released hold's
- * sweep is under way daemon.status carries the `delete_sweep` object (the sweep's id, total, remaining and start time;
- * counts only, no paths). A client's removal card shows "remaining of total" with an ETA and keeps two sweeps apart.
- */
+/** `unlink` / `rmdir` take `sweep_total`; daemon.status carries `delete_sweep` while a released hold's sweep runs. */
 internal const val SWEEP_PROGRESS_CAPABILITY = "hydration.sweep_progress"
 
-/** gkrost/unidrive-cli#949: `hydration.open_write` takes `mtime_ms`, the client's set time, and stamps the cache copy with it. */
+/** `open_write` takes `mtime_ms` and stamps the cache copy with it. */
 internal const val OPEN_WRITE_MTIME_CAPABILITY = "hydration.open_write_mtime"
 
-/** gkrost/unidrive-cli#445: `hydration.create`, `hydration.open_write_begin` and `hydration.rename` take `create_parents`; `open_write_begin` accepts it and changes nothing. */
+/** `create`, `open_write_begin` and `rename` take `create_parents`; `open_write_begin` changes nothing by it. */
 internal const val CREATE_PARENTS_CAPABILITY = "hydration.create_parents"
 
-/** gkrost/unidrive-cli#445: the `open_read` ok reply carries `size`, the length of the cache file served. */
+/** The `open_read` ok reply carries `size`, the length of the cache file served. */
 internal const val OPEN_READ_SIZE_CAPABILITY = "hydration.open_read_size"
 
-/** gkrost/unidrive-cli#445: `hydration.list` takes `limit` and `cursor` and answers one page in path order with `next_cursor`. */
+/** `hydration.list` takes `limit` and `cursor`; one page in path order with `next_cursor`. */
 internal const val LIST_PAGING_CAPABILITY = "hydration.list_paging"
 
-/** gkrost/unidrive-cli#445: the `queued` event carries `handle_id` where the waiting upload has one; the upload's first `uploading` (bytes_done 0) says it took its slot. */
+/** The `queued` event carries `handle_id`; the first `uploading` (bytes_done 0) says it took its slot. */
 internal const val QUEUED_HANDLE_CAPABILITY = "hydration.queued_handle"
 
-/** gkrost/unidrive-cli#445 item 7: `hydration.open_read` takes `"async":true`, answers `queued` at once and ends with the handle's `completed`. */
+/** `open_read` takes `"async":true`, answers `queued` and ends with the handle's `completed`. */
 internal const val OPEN_READ_ASYNC_CAPABILITY = "hydration.open_read_async"
 
-/** gkrost/unidrive-cli#1407: an async `open_read` with `"stream":true` sends `stream_ready` with the file the download writes, and `completed` ends it as before. */
+/** An async `open_read` with `"stream":true` sends `stream_ready` with the file the download writes. */
 internal const val OPEN_READ_STREAM_CAPABILITY = "hydration.open_read_stream"
 
 /**
- * gkrost/unidrive-cli#798: `deletes.sweep_begin` (presence-guarded), `deletes.sweep_add` and `deletes.sweep_cancel` hold
- * the authorisation of one release of the client's delete hold, and `hydration.unlink` / `hydration.rmdir` take a
- * `sweep_id` that must match an approved item exactly, flags included. Under `require_presence = "destructive"` a delete
- * marked `sweep_total` without a `sweep_id` is refused `sweep_required`; a client detects the guard through this
- * capability (an older client's release stops working under `destructive` — deliberate, fail closed).
+ * `deletes.sweep_begin` (presence-guarded), `sweep_add` and `sweep_cancel` hold the authorisation of one hold
+ * release; `unlink` / `rmdir` take a `sweep_id` that must match an approved item exactly, flags included. Under
+ * `require_presence = "destructive"` a `sweep_total` delete without one is refused `sweep_required`, so older
+ * clients' releases stop working there (deliberate, fail closed).
  */
 internal const val DELETES_SWEEP_GUARD_CAPABILITY = "deletes.sweep_guard"
 
-/** The `daemon.status` capability that says `ignore.explain` answers a batch of `paths` (gkrost/unidrive-cli#445). */
+/** `ignore.explain` takes a batch of `paths`. */
 internal const val IGNORE_EXPLAIN_BATCH_CAPABILITY = "ignore.explain_batch"
 
-/**
- * The `daemon.status` capability that says the daemon answers `share.create` (#615), present only while the provider
- * declares `Capability.Share`: a client shows its share entry for a mount only then.
- */
+/** `share.create`, only while the provider declares `Capability.Share`. */
 internal const val SHARE_CREATE_CAPABILITY = "share.create"
 
 /**
- * `uploads.running` (archive#1200): the uploads holding a transfer permit right now, present only while there is one. `count` is all
- * of them, `items` the first [HydrationImpl.RUNNING_ITEMS_CAP] by start time, `more` the rest. Each item: `path`,
- * `started_at_ms` (epoch ms the attempt began), `bytes_done` (as the provider last reported) and `bytes_total` (null while the
- * provider has not said). A retry starts a new attempt, so `started_at_ms` is the current attempt's. Paths are user data:
- * they appear here and nowhere in the log.
+ * The uploads holding a transfer permit now. `count` is all of them, `items` the first
+ * [HydrationImpl.RUNNING_ITEMS_CAP] by start, `more` the rest; `started_at_ms` is the current attempt's.
+ * Paths are user data: never logged.
  */
 internal fun HydrationImpl.RunningUploads.toJson(): JsonObject =
     buildJsonObject {
@@ -183,9 +151,8 @@ internal fun HydrationImpl.RunningUploads.toJson(): JsonObject =
     }
 
 /**
- * `uploads.blocked`: the entries the drive refuses by their name. `items` is capped (see [HydrationImpl.BLOCKED_ITEMS_CAP]);
- * `more` counts the rest. A `similar_name` item carries `sibling` (the name it conflicts with, null when unknown); a
- * `blocked_by_parent` item carries `parent` (the blocked folder it waits for).
+ * `items` is capped at [HydrationImpl.BLOCKED_ITEMS_CAP]. `similar_name` carries `sibling` (null when unknown),
+ * `blocked_by_parent` carries `parent`.
  */
 internal fun HydrationImpl.BlockedUploads.toJson(): JsonObject =
     buildJsonObject {
@@ -204,7 +171,7 @@ internal fun HydrationImpl.BlockedUploads.toJson(): JsonObject =
         }
     }
 
-/** `cache`: `bytes` is null until the cache directory has been measured, `budget_bytes` null without a budget. `stats` (gkrost/unidrive-cli#606) rides once the hydration_stats table has rows. */
+/** `bytes` null until measured, `budget_bytes` null without a budget; `stats` once hydration_stats has rows. */
 internal fun HydrationImpl.CacheHealth.toJson(): JsonObject =
     buildJsonObject {
         put("bytes", bytes)
@@ -219,26 +186,22 @@ internal fun HydrationImpl.CacheHealth.toJson(): JsonObject =
         }
     }
 
-/** The `daemon.status` capability that says the `cache` member can carry the hydration_stats `stats` object (gkrost/unidrive-cli#606). */
+/** `cache` can carry `stats`. */
 internal const val CACHE_STATS_CAPABILITY = "hydration.cache_stats"
 
-/** The `daemon.status` capability that says a small `view.invalidated` carries `rows` and `gone` (#1723). */
+/** A small `view.invalidated` carries `rows` and `gone`. */
 internal const val INVALIDATED_ROWS_CAPABILITY = "hydration.invalidated_rows"
 
-/** The `daemon.status` capability that says the reply carries [notificationsStatusJson]. */
+/** The reply carries [notificationsStatusJson]. */
 internal const val NOTIFICATIONS_STATUS_CAPABILITY = "notifications.status"
 
 /**
- * The `daemon.status` capability of contract level 31 (gkrost/unidrive-cli#266): every wire `error` is a stable token of
- * `IpcErrorTokens`, and a provider failure answers `provider_error` with its redacted text in the reply's `message`
- * member instead of in `error`.
+ * Every wire `error` is a stable token of `IpcErrorTokens`; a provider failure is `provider_error` with its
+ * redacted text in `message`.
  */
 internal const val ERROR_TOKENS_CAPABILITY = "error.tokens:v1"
 
-/**
- * `notifications` in `daemon.status` (archive#111): the provider's remote-change push channel. A provider that reports none
- * ([org.krost.unidrive.CloudProvider.remoteChangeChannelStatus] null) is `unsupported`. Never the endpoint: a credential.
- */
+/** A provider reporting no channel is `unsupported`. Never the endpoint: it is a credential. */
 internal fun notificationsStatusJson(status: RemoteChangeChannelStatus?): JsonObject =
     buildJsonObject {
         put("state", status?.state?.wireName ?: "unsupported")
@@ -248,7 +211,7 @@ internal fun notificationsStatusJson(status: RemoteChangeChannelStatus?): JsonOb
         put("rotations", status?.rotations ?: 0L)
     }
 
-/** `provider_health`: `last_contact_ms` is null until the provider has answered once since the daemon started. `strict_names` is present only for a provider that runs a strict-name mode (Internxt's `internxt_strict_names`). `skipped` is present only for a provider that reports skipped listing entries and has skipped some (gkrost/unidrive-cli#405). */
+/** `last_contact_ms` null until the provider answered once. `strict_names` and `skipped` only where they apply. */
 internal fun providerHealthJson(
     lastContactMs: Long?,
     strictNames: JsonObject? = null,
@@ -260,12 +223,7 @@ internal fun providerHealthJson(
         if (skipped != null) put("skipped", skipped)
     }
 
-/**
- * `provider_health.skipped` (gkrost/unidrive-cli#405): the listing entries the provider deliberately leaves out —
- * OneDrive's Personal Vault stub and its package entries — so an operator sees that the drive carries something
- * this engine does not sync, without reading the log. Present only while the counts are not both zero: the
- * provider reports them only once it has listed, and a restart starts at 0.
- */
+/** Listing entries the provider leaves out (OneDrive's Personal Vault stub, packages). Null while both are zero. */
 internal fun skippedEntriesJson(
     vault: Long,
     packageEntries: Long,
@@ -278,10 +236,8 @@ internal fun skippedEntriesJson(
     }
 
 /**
- * `provider_health.strict_names` (issue 29): the provider's strict-name mode (`on`) and how many names it currently
- * blocks (`blocked`) — the writes it refused and the cloud items the gather quarantined, the rows behind
- * `uploads.blocked` whose reason is `name_incompatible`. Zero is a reading, not a default: the mode is on and
- * nothing is blocked now.
+ * `blocked` counts refused writes and quarantined cloud items (`uploads.blocked` reason `name_incompatible`).
+ * Zero is a reading: the mode is on.
  */
 internal fun strictNamesStatusJson(
     on: Boolean,
@@ -293,10 +249,8 @@ internal fun strictNamesStatusJson(
     }
 
 /**
- * `remote_incomplete` in `daemon.status`: present only while the daemon remembers a cloud object whose stored copy is
- * of a different size than the drive reports (reads of it are refused with `remote_incomplete`). `count` is how many it
- * remembers in this run, without names; an object is forgotten when a read finds it whole or its cloud version
- * (size, hash, modification time) changes, so after a restart the count starts at 0 until a read meets one again.
+ * Cloud objects whose stored size differs from the reported one (reads refused `remote_incomplete`). In memory:
+ * forgotten when found whole or changed, 0 after a restart.
  */
 internal fun remoteIncompleteJson(count: Int): JsonObject =
     buildJsonObject {
@@ -304,10 +258,8 @@ internal fun remoteIncompleteJson(count: Int): JsonObject =
     }
 
 /**
- * `paused` (archive#778): present only while the daemon is paused. `since_ms` is epoch ms of the first request of the
- * pause; `auto` says whether a rule of the client (true) or a person (false) paused; `until_ms` (epoch ms at which
- * the daemon resumes by itself) is present only for a timed pause. The same object is the reply of
- * `daemon.pause` and the body of the `paused` event.
+ * `since_ms` is the pause's first request; `auto` = a client rule, not a person; `until_ms` only when timed.
+ * Also the reply of `daemon.pause` and the body of the `paused` event.
  */
 internal fun PauseGate.State.toJson(): JsonObject =
     buildJsonObject {
@@ -317,19 +269,13 @@ internal fun PauseGate.State.toJson(): JsonObject =
         untilMs?.let { put("until_ms", it) }
     }
 
-/**
- * archive#813: the credential rejection `credential_health` still has to report: [authRejectedAtMs] unless a sign-in through
- * the daemon loaded new credentials after it ([signedInAtMs]); a rejection of the replaced credentials is history.
- */
+/** null once a sign-in through the daemon came after the rejection. */
 internal fun rejectionAfterSignIn(
     authRejectedAtMs: Long?,
     signedInAtMs: Long?,
 ): Long? = authRejectedAtMs?.takeIf { signedInAtMs == null || it > signedInAtMs }
 
-/**
- * When the provider last answered (epoch ms): the later of the last completed enumeration and the last
- * transfer that succeeded through the daemon. Failures move neither, so an outage keeps the last success.
- */
+/** The later of the last completed enumeration and successful transfer; failures move neither. */
 internal fun lastProviderContactMs(
     enumerationLastSuccessAtMs: Long?,
     lastTransferReachedAtMs: Long?,
@@ -341,9 +287,8 @@ internal fun lastProviderContactMs(
     }
 
 /**
- * `credential_health` (archive#586): `state` is one of `ok`, `expiring`, `expired`, `missing`, `unknown`. `expires_in_ms` is the
- * time left at this reply (0 for `expired`), null when no expiry is known; `checked_at_ms` is when the daemon last
- * checked, or saw the provider reject the credentials, null while it has not checked yet.
+ * `state`: ok, expiring, expired, missing or unknown. `expires_in_ms` null when no expiry is known;
+ * `checked_at_ms` null until checked or rejected.
  */
 internal fun CredentialHealthMonitor.Reading.toJson(nowMs: Long): JsonObject =
     buildJsonObject {
@@ -352,12 +297,7 @@ internal fun CredentialHealthMonitor.Reading.toJson(nowMs: Long): JsonObject =
         put("checked_at_ms", checkedAtMs)
     }
 
-/**
- * `trash` in `daemon.status`: present only while something is in the provider's trash. [rootPath] is where the read-only
- * folder that shows it is now (`/Papierkorb`), `folder_name` its name on disk (the configured name, suffixed with ` (2)`, ...
- * when a live top-level item already has it) and `configured_name` the name the profile asks for (`trash_folder_name`, or the
- * default), so a client sees at once whether the two differ.
- */
+/** `folder_name` is suffixed ` (2)`, ... when a live top-level item holds [configured_name]. */
 internal fun trashStatusJson(
     rootPath: String,
     configuredName: String,
@@ -368,11 +308,7 @@ internal fun trashStatusJson(
         put("configured_name", configuredName)
     }
 
-/**
- * `backups` in `daemon.status` (docs/dev/specs/unidrive-daemon-design.md section 4.3): present only while the read-only backups
- * folder exists. As `trash`: `root_path`, `folder_name` (suffixed with ` (2)`, ... when a live top-level item or the trash
- * holds the configured name) and `configured_name`; [devices] is how many backup devices are listed in it.
- */
+/** As `trash`; the suffix also avoids the trash's name. [devices] counts the backup devices listed. */
 internal fun backupsStatusJson(
     rootPath: String,
     configuredName: String,
@@ -386,17 +322,10 @@ internal fun backupsStatusJson(
     }
 
 /**
- * `views` in `daemon.status`: present only while the profile shows at least one read-only view (Recents, ...), one object
- * per view in kind order. `root_path` is where its folder is now, `folder_name` its name on disk (suffixed with ` (2)`, ...
- * when a live top-level item already has the configured name), `configured_name` the name the profile asks for. `entries` and
- * `skipped` are as of the view's last listing (the entries it showed, the references that had no row to show); nothing is
- * counted before the first listing. `as_of_ms` is when the list was fetched, null while it never was. `state` is `ok`, `stale`
- * (the last refresh failed, the list before it is served) or `unavailable` (no list: never fetched, or the provider has no such
- * view). `truncated` is true while the list was cut (at the view's limit or at a cap of the provider): there are more items
- * than the view shows. `previous_root_path` is present from the root's first move on (a live top-level item took its name
- * while the client was away) and names the path the root had before its last move; it is kept for the daemon's lifetime, so
- * a client that was away pairs the moved view with its old placeholder by identity instead of by name. Nothing here asks the
- * provider.
+ * One object per view. `entries` / `skipped` (references without a row) are as of the last listing. `state`:
+ * ok, stale (refresh failed, old list served) or unavailable (no list). `truncated`: cut at a cap.
+ * `previous_root_path`, kept for the daemon's lifetime, lets a client that was away pair a moved view root by
+ * identity. Never asks the provider.
  */
 internal fun viewsStatusJson(views: List<ViewStatus>): JsonArray =
     buildJsonArray {
@@ -419,10 +348,8 @@ internal fun viewsStatusJson(views: List<ViewStatus>): JsonArray =
     }
 
 /**
- * `ignore` in `daemon.status` (archive#660): the folders whose uploads are held back because a rule file in them cannot be
- * read (fail closed). `held_back.count` counts the folders found so far: a folder's rules are read when something below
- * it is written or asked about, so a folder nothing was written to is not known yet. `items` is capped
- * ([HELD_BACK_ITEMS_CAP]) and `more` counts the rest; each item names the folder, the rule file and why it cannot be read.
+ * Folders whose uploads are held back over an unreadable rule file (fail closed). Rules are read lazily, so
+ * `count` covers only folders touched so far. `items` is capped at [HELD_BACK_ITEMS_CAP].
  */
 internal fun ignoreHealthJson(heldBack: List<HeldBackDir>): JsonObject =
     buildJsonObject {
@@ -448,48 +375,17 @@ internal fun ignoreHealthJson(heldBack: List<HeldBackDir>): JsonObject =
 
 internal const val HELD_BACK_ITEMS_CAP = 20
 
-/**
- * `ipc` (gkrost/unidrive-cli#460): `requests` holds, per verb, how many requests its handler was given since the daemon
- * started (the [org.krost.unidrive.sync.IpcServer.requestCounts] reading). A verb not asked yet is absent (0); a request
- * the authentication gate answered or refused, or one for an unknown verb, is not counted. Names verbs only, never a path.
- */
+/** Requests per verb that reached a handler (not those the authentication gate took, nor unknown verbs). No paths. */
 internal fun ipcStatusJson(requestCounts: Map<String, Long>): JsonObject =
     buildJsonObject {
         put("requests", buildJsonObject { requestCounts.forEach { (verb, n) -> put(verb, n) } })
     }
 
 /**
- * The `capabilities` array of `daemon.status` (archive#603 U4): what this daemon serves, so a client can check the
- * hosting contract before it sends a verb the profile refuses.
- *
- * `views` is a capability only where the profile shows a view: a daemon without one answers as it always did.
- * `view_page` with it: such a daemon answers view.page for its views.
- * `notifications.status` (archive#111): this reply carries the `notifications` object.
- * `hydration.refuse_name` (gkrost/unidrive-cli#24): the daemon records a client's refusal of a twin.
- * `hydration.list_live` (gkrost/unidrive-cli#27): hydration.list reads a folder from the cloud while the first scan has not brought it in.
- * `hydration.list_content_id` (gkrost/unidrive-cli#171): a hydration.list file entry names its bytes (`content_id`) where the row does.
- * `hydration.stat` (gkrost/unidrive-cli#415): the daemon answers one row without the folder listing.
- * `hydration.cancel_read` (gkrost/unidrive-cli#23): hydration.cancel with a handle_id ends that open_read, and a download nobody waits for stops.
- * `hydration.list_complete`, `hydration.rmdir_discard_local`, `ignore.explain_batch` (gkrost/unidrive-cli#445): hydration.list
- * says whether a folder is listed whole, rmdir takes discard_local, ignore.explain takes paths.
- * `hydration.open_read_etag` (gkrost/unidrive-cli#707): open_read names the etag of the version it served, where it is the row's.
- * `hydration.rmdir_not_empty_reason` (gkrost/unidrive-cli#717): a rmdir refused with not_empty names its reason and one child.
- * `hydration.list_changed_by` (gkrost/unidrive-cli#849): a hydration.list file entry names who last changed the row and when,
- * where the row knows.
- * `hydration.sweep_progress` (gkrost/unidrive-cli#851): unlink/rmdir take `sweep_total` and daemon.status carries `delete_sweep` while a released hold's sweep is under way.
- * `hydration.open_write_mtime` (gkrost/unidrive-cli#949): open_write takes `mtime_ms` and re-stamps the cache copy with it.
- * `hydration.create_parents` and `hydration.open_read_size` (gkrost/unidrive-cli#445): create and rename take `create_parents` (mkdir -p of the folders above), open_read carries `size`.
- * `hydration.list_paging` (gkrost/unidrive-cli#445): hydration.list takes `limit` and `cursor` and answers one page, keyset on path.
- * `hydration.open_read_async` (gkrost/unidrive-cli#445): open_read with `"async":true` answers `queued`; the `completed` event carries the read.
- * `history.order.v1` and `history.retry.v1` (gkrost/unidrive-cli#848): `history.list` takes an `order` member, and a
- * failed upload row can be queued again through `history.retry` — where a history is open to serve them from.
- * `hydration.queued_handle` (gkrost/unidrive-cli#445): the `queued` event names the handle, and `uploading` at 0 bytes marks the start.
- * `trash.restore` (gkrost/unidrive-cli#664): the daemon's provider puts an item of its own trash back where it was;
- * `trash.list` (the same issue): it lists its own trash by original path.
- * `trash.empty` (presence-destructive-verbs-design.md section 3.2): it empties its own trash for good, presence-guarded;
- * `trash.purge`: it deletes named items of its own trash for good (where the provider's API can do that safely).
- * `quota.refresh:v1` (#1319): the daemon reads the account's quota now on request; listed where the provider reports one
- * and the quota facility is on.
+ * What this daemon serves. Each capability is documented at its constant; of those without one here:
+ * `views` / `view_page` only with a view shown; `history.*` only with an open history; `trash.restore`,
+ * `trash.list`, `trash.empty` (presence-guarded) and `trash.purge` follow the provider's trash;
+ * `quota.refresh:v1` needs an account quota and the quota facility.
  */
 @Suppress("LongParameterList") // one flag per optional capability group
 internal fun daemonCapabilities(
@@ -498,19 +394,17 @@ internal fun daemonCapabilities(
     uploadIgnore: Boolean,
     viewNamespaces: ViewNamespaces,
     shareCapable: Boolean,
-    // gkrost/unidrive-cli#848: the history verbs serve only where a history is open (a mirror records none, and a
-    // mount whose history.db did not open answers unavailable, so neither advertises the capabilities).
+    // A mirror, or a mount whose history.db did not open, advertises none of the history capabilities.
     historyOpen: Boolean = false,
-    // issue#796: the vault verbs exist (vault.enc present); `vault.unlock` and `vault.lock` answer.
+    // vault.enc present.
     vaultUnlockable: Boolean = false,
-    // gkrost/unidrive-cli#860: scope.set swaps the scope live (a mount daemon that can persist it).
+    // A mount daemon that can persist the scope.
     scopeSettable: Boolean = false,
-    // gkrost/unidrive-cli#861: an Internxt daemon keeps its sign-in in the vault and signs an expired session in again.
+    // Internxt: signs an expired session in again with the vaulted password.
     internxtPassword: Boolean = false,
-    // gkrost/unidrive-cli#664: the capabilities of the provider's own trash: trash.restore (it restores an item), trash.list (it lists its
-    // trash by path), trash.empty (it empties the whole trash) and trash.purge (it purges named items).
+    // The provider's trash verbs.
     trashVerbs: List<String> = emptyList(),
-    // #1319: quota.refresh's capability where the provider reports an account quota and the quota facility is on.
+    // quota.refresh, where offered.
     quotaVerbs: List<String> = emptyList(),
 ): List<String> =
     profileMode.capabilities + NOTIFICATIONS_STATUS_CAPABILITY + ERROR_TOKENS_CAPABILITY +
@@ -524,39 +418,30 @@ internal fun daemonCapabilities(
         (if (vaultUnlockable) listOf(VAULT_UNLOCK_CAPABILITY, VAULT_XTRA_CAPABILITY, VAULT_LOCKED_CAPABILITY) else emptyList()) +
         (if (vaultUnlockable && internxtPassword) listOf(VAULT_INTERNXT_PASSWORD_CAPABILITY) else emptyList())
 
-/** The `daemon.status` capability that says `history.list` takes an `order` member (gkrost/unidrive-cli#848). */
+/** `history.list` takes `order`. */
 internal const val HISTORY_ORDER_CAPABILITY = "history.order.v1"
 
-/** The `daemon.status` capability that says the daemon answers `history.retry` (gkrost/unidrive-cli#848). */
+/** `history.retry` is answered. */
 internal const val HISTORY_RETRY_CAPABILITY = "history.retry.v1"
 
-/** The `daemon.status` capability that says the daemon answers `history.report` (gkrost/unidrive-cli#848). */
+/** `history.report` is answered. */
 internal const val HISTORY_REPORT_CAPABILITY = "history.report.v1"
 
-/** The `daemon.status` capability that says `history.report` takes `count` and `first_paths` and `history.list` echoes them (gkrost/unidrive-cli#954). */
+/** `history.report` takes `count` and `first_paths`, echoed by `history.list`. */
 internal const val HISTORY_REPORT_COUNT_CAPABILITY = "history.report.count:v1"
 
-/** The `daemon.status` capability that says `history.list` takes `filters.superseded` and applies it (gkrost/unidrive-cli#1111). */
+/** `history.list` applies `filters.superseded`. */
 internal const val HISTORY_SUPERSEDED_CAPABILITY = "history.superseded.v1"
 
-/**
- * The `daemon.status` capability that says the daemon answers `vault.unlock` and `vault.lock`
- * (issue#796) — present exactly where `vault.enc` exists, locked or not.
- */
+/** `vault.unlock` / `vault.lock`; exactly where `vault.enc` exists. */
 internal const val VAULT_UNLOCK_CAPABILITY = "vault-unlock:v1"
 
 /**
- * The `daemon.status` capability that says this engine releases a vaulted X-tra passphrase (the reserved `.xtra`
- * entry, set with `vault xtra-set`) to the daemon's X-tra wiring on `vault.unlock` (issue#796) — present with
- * [VAULT_UNLOCK_CAPABILITY]. Whether the vault holds one is known only after the unlock: with no `.xtra` entry
- * the chain falls through to the unlock helper or the console.
+ * `vault.unlock` releases a vaulted X-tra passphrase (`.xtra` entry, `vault xtra-set`) to the daemon; without
+ * one the chain falls through to the unlock helper or console.
  */
 internal const val VAULT_XTRA_CAPABILITY = "vault-xtra:v1"
 
-/**
- * The `daemon.status` capability that says a locked start of this engine answers `vault_locked` (not `unknown_verb`) to
- * the documented verbs outside its locked phase (gkrost/unidrive-cli#1329, contract level 35) — present with
- * [VAULT_UNLOCK_CAPABILITY].
- */
+/** A locked start answers `vault_locked`, not `unknown_verb`, to documented verbs outside its phase. */
 internal const val VAULT_LOCKED_CAPABILITY = "vault-locked:v1"
 

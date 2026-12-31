@@ -19,13 +19,9 @@ import java.nio.file.Paths
 import java.util.concurrent.Callable
 
 /**
- * Key management of the X-tra layer (client-side encryption of a profile's file content, config key
- * `xtra_encryption`). One key per installation and algorithm, beside config.toml: `init` creates the symmetric
- * aes-gcm-sym master key (`--algorithm aes-gcm` the older RSA pair); export it to a second machine with `export-key`
- * and `import-key`; a lost key loses the encrypted content — nothing else can decrypt it. The `-age` verbs do the
- * same for the age-v1 algorithm's identity (`xtra_algorithm = "age-v1"`, file `xtra-age.key`), whose recovery story
- * is stronger: the export is the standard age identity, so `age -d -i <identity-file>` decrypts the age file that
- * begins after the stored object's 266-byte XTRA header, not the raw object.
+ * Key management of the X-tra layer (client-side encryption, config key `xtra_encryption`). One key per
+ * installation and algorithm, beside config.toml; a lost key loses the encrypted content. An age export is the
+ * standard age identity, but `age -d` applies to what follows the stored object's 266-byte XTRA header.
  */
 @Command(
     name = "xtra",
@@ -54,14 +50,11 @@ class XtraCommand : Runnable {
     }
 }
 
-// ── The two key files the generic verbs manage ───────────────────────────────
+// The two key files the generic verbs manage
 
 /**
- * `init`, `export-key`, `import-key` and `change-passphrase` manage the key file of [XtraAlgorithm.AES_GCM_SYM] (the
- * symmetric master key, what `init` creates when no `--algorithm` is named) or of [XtraAlgorithm.AES_GCM] (the RSA
- * pair). Without `--algorithm`, `init` creates the symmetric key and the other three take xtra.key where it exists
- * ([XtraAlgorithm.keyVerbDefault]), so the commands an installation used before the symmetric default still act on
- * its RSA key file. age-v1 and tink-aes-gcm keep their own verbs.
+ * These verbs manage aes-gcm-sym (the `init` default) or aes-gcm (RSA). Without `--algorithm` the other three
+ * take xtra.key where it exists ([XtraAlgorithm.keyVerbDefault]), so older installations act on their RSA file.
  */
 internal fun keyVerbAlgorithm(
     option: String?,
@@ -76,7 +69,7 @@ internal fun keyVerbAlgorithm(
     return null
 }
 
-/** One line naming the algorithm of a key file, and whether it holds against a quantum attacker. */
+/** The algorithm of a key file, and whether it holds against a quantum attacker. */
 internal fun algorithmLine(algorithm: XtraAlgorithm): String =
     when (algorithm) {
         XtraAlgorithm.AES_GCM_SYM ->
@@ -85,7 +78,7 @@ internal fun algorithmLine(algorithm: XtraAlgorithm): String =
         else -> "Algorithm: ${algorithm.configName}" + if (algorithm.quantumResistant) " (quantum-resistant)" else " (not quantum-resistant)"
     }
 
-/** Loads [keyPath] as [algorithm]'s key file under [passphrase]; throws on a wrong passphrase or a file that is not one. */
+/** Throws on a wrong passphrase or a wrong file. */
 internal fun loadKeyFile(
     algorithm: XtraAlgorithm,
     keyPath: java.nio.file.Path,
@@ -104,13 +97,9 @@ private fun readConfig(configPath: java.nio.file.Path): Pair<String, org.krost.u
 }
 
 /**
- * The profile `xtra init` acts on, resolved before any key is made. Without `-p`: `[general] default_profile`, else the
- * only profile, else none (the key is the installation's, so `init` still makes it). With `-p`, the rules of the other
- * commands ([Main.resolveCurrentProfile]): the profile of that exact name, else the one profile of that provider type
- * (case-insensitive), and nothing else. An explicit selector that names no profile, or several of one type, is refused
- * with [IllegalArgumentException]; it is never replaced by another profile. (Where [Main.resolveCurrentProfile] takes a
- * lowercase type name with no section of its own as a section-less profile, there is nothing to name an algorithm on, so
- * the one section of that type is the answer here.)
+ * The profile `xtra init` acts on, before any key is made. Without `-p`: default_profile, else the only one,
+ * else none. With `-p`: that name, else the one profile of that type; anything else throws
+ * [IllegalArgumentException], never another profile.
  */
 internal fun resolveInitProfile(
     configDir: java.nio.file.Path,
@@ -132,7 +121,7 @@ internal fun resolveInitProfile(
     return ofType.single()
 }
 
-/** The guarded command that names [algorithm] on [profile]: `--force` where the profile has sync state, as `profile set` asks. */
+/** With `--force` where the profile has sync state, as `profile set` asks. */
 private fun nameAlgorithmCommand(
     configDir: java.nio.file.Path,
     profile: String,
@@ -142,12 +131,9 @@ private fun nameAlgorithmCommand(
         if (ProfileSettings.hasSyncState(configDir.resolve(profile))) " --force" else ""
 
 /**
- * Owner decision (#1006): `xtra init` writes the algorithm it created a key for into [profile]'s section (the one
- * [resolveInitProfile] chose), so the profile names its algorithm explicitly. It does not where the profile already names
- * one or already runs encrypted (an unset encrypted profile is aes-gcm and stays it), nor where it has sync state and the
- * algorithm would change what it reads as: the files it stored were sealed with what it reads as now, so that change
- * stays the explicit, guarded `profile set ... --force`. The line returned says what happened, null when there is nothing
- * to say (no profile, no config).
+ * Owner decision (#1006): `xtra init` names the algorithm in [profile]'s section, except where one is named or
+ * implied (encrypted and unset is aes-gcm), or sync state exists that was sealed with another: that change
+ * stays `profile set ... --force`. Returns the line to print, or null.
  */
 internal fun pinProfileAlgorithm(
     configDir: java.nio.file.Path,
@@ -177,7 +163,7 @@ internal fun pinProfileAlgorithm(
     }
 }
 
-// ── xtra init ─────────────────────────────────────────────────────────────────
+// ── xtra init
 
 @Command(
     name = "init",
@@ -210,7 +196,7 @@ class XtraInitCommand : Callable<Int> {
             System.err.println("Key already exists at $keyPath. Use '${algorithm.changePassphraseCommand}' to update it.")
             return 1
         }
-        // An explicit -p that selects nothing, or several profiles, is refused here, before a key exists.
+        // A bad -p is refused before a key exists.
         val profile =
             try {
                 resolveInitProfile(configDir, xtraCmd.parent.provider)
@@ -221,7 +207,7 @@ class XtraInitCommand : Callable<Int> {
         try {
             if (!generate(algorithm, keyPath)) return 1
         } catch (e: IllegalStateException) {
-            // Another initialization created the key file first (create-new install): its key stands, this one is gone.
+            // Another initialization created the key file first: its key stands.
             System.err.println("Error: ${e.message}")
             return 1
         }
@@ -238,8 +224,7 @@ class XtraInitCommand : Callable<Int> {
         keyPath: java.nio.file.Path,
     ): Boolean {
         if (algorithm == XtraAlgorithm.AES_GCM_SYM) {
-            // The master key's passphrase comes from the same chain the daemon loads it with, so what is generated
-            // here decrypts there by construction (as for init-age and init-tink).
+            // The passphrase comes from the chain the daemon loads with, so what is generated decrypts there.
             xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_REASON) { XtraSymmetricKeyStore(keyPath).generate(it) }
             println("Symmetric master key generated at $keyPath")
             return true
@@ -255,7 +240,7 @@ class XtraInitCommand : Callable<Int> {
     }
 }
 
-// ── xtra export-key ───────────────────────────────────────────────────────────
+// ── xtra export-key
 
 @Command(name = "export-key", description = ["Export the encryption key for backup"], mixinStandardHelpOptions = true)
 class XtraExportCommand : Callable<Int> {
@@ -283,9 +268,7 @@ class XtraExportCommand : Callable<Int> {
             return 1
         }
         if (!guardExport(xtraCmd.parent, "xtra.export_key", Paths.get(output), algorithm.configName)) return 1
-        // The export is the backup that decrypts everything; it is written owner-only and atomically, like the
-        // installation's own copy. Both key files open only under their passphrase, so the export is the file as stored.
-        // A create-new, so a file that lands at dest after the check above is refused too (#1066).
+        // The export decrypts everything: owner-only, atomic, and create-new (a file appearing at dest is refused).
         if (!exportExclusively(dest, Files.readAllBytes(keyPath))) return 1
         println("Key exported to $dest")
         println(algorithmLine(algorithm))
@@ -295,10 +278,8 @@ class XtraExportCommand : Callable<Int> {
 }
 
 /**
- * The algorithm of the backup in [inputDir] when `import-key` names none: read from what the folder holds, never from
- * this installation (a clean one would otherwise look for xtra-sym.key and miss an RSA backup). Exactly one of
- * xtra-sym.key and xtra.key must be there, and its content must be that kind of key file (a symmetric key file starts
- * with `XSYM`, an RSA one never does). Null after printing why not.
+ * The algorithm of the backup in [inputDir], read from its content, never from this installation: exactly one
+ * of xtra-sym.key (starts `XSYM`) and xtra.key. null after printing why not.
  */
 internal fun importAlgorithmOf(inputDir: java.nio.file.Path): XtraAlgorithm? {
     val present = listOf(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.AES_GCM).filter { Files.isRegularFile(inputDir.resolve(it.keyFileName)) }
@@ -323,7 +304,7 @@ internal fun importAlgorithmOf(inputDir: java.nio.file.Path): XtraAlgorithm? {
     return algorithm
 }
 
-// ── xtra import-key ───────────────────────────────────────────────────────────
+// ── xtra import-key
 
 @Command(name = "import-key", description = ["Import an encryption key from another machine"], mixinStandardHelpOptions = true)
 class XtraImportCommand : Callable<Int> {
@@ -342,7 +323,7 @@ class XtraImportCommand : Callable<Int> {
     )
     var force: Boolean = false
 
-    // Whatever the probe load throws, the answer is the same: refuse, the local key stays.
+    // Any failure refuses; the local key stays.
     @Suppress("TooGenericExceptionCaught")
     override fun call(): Int {
         val configDir = xtraCmd.parent.configBaseDir()
@@ -354,13 +335,10 @@ class XtraImportCommand : Callable<Int> {
         if (!Files.exists(src)) { System.err.println("Error: no key found at $src; nothing was imported."); return 1 }
         val keyPath = configDir.resolve(algorithm.keyFileName)
         val data = Files.readAllBytes(src)
-        // The passphrase the imported key must work under is this installation's — the daemon loads the imported
-        // key with xtraPassphrase(), so it is resolved here, before the probe, where its own error stands.
-        // With or without a profile, it is the import that asks: the refusal names the import, never a
-        // profile's xtra_encryption (#1363).
+        // The imported key must work under this installation's passphrase; the refusal names the import, never a
+        // profile's xtra_encryption.
         val passphrase = xtraCmd.parent.xtraPassphrase(reason = XTRA_PASSPHRASE_IMPORT_REASON)
-        // Prove the import is a key before it can replace one: it must load from a temp path, so a wrong file
-        // fails here with the installation's key untouched.
+        // Load from a temp path first, so a wrong file never replaces the key.
         var probe: Path? = null
         try {
             probe = XtraImportProbe.create(data)
@@ -370,7 +348,7 @@ class XtraImportCommand : Callable<Int> {
             return 1
         } finally {
             probe?.let(Files::deleteIfExists)
-            // #1322: the probe load is the passphrase's last use (the install below takes the file as stored).
+            // The passphrase's last use.
             passphrase.fill('\u0000')
         }
         try {
@@ -391,7 +369,7 @@ class XtraImportCommand : Callable<Int> {
     }
 }
 
-// ── xtra change-passphrase ────────────────────────────────────────────────────
+// ── xtra change-passphrase
 
 @Command(name = "change-passphrase", description = ["Change the encryption key's passphrase (the key itself is unchanged)"], mixinStandardHelpOptions = true)
 class XtraChangePassphraseCommand : Callable<Int> {
@@ -401,7 +379,7 @@ class XtraChangePassphraseCommand : Callable<Int> {
     @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
-    // Test seam: the console the passphrases are read from; a test drives the verb with a scripted one.
+    // Test seam.
     internal var consoleSource: () -> WizardConsole? = { System.console()?.asWizardConsole() }
 
     override fun call(): Int {
@@ -420,10 +398,9 @@ class XtraChangePassphraseCommand : Callable<Int> {
             ?: return 1
         val confirm = console.readPassword("Confirm passphrase: ")
         if (!newPass.contentEquals(confirm)) { System.err.println("Passphrases don't match"); return 1 }
-        // Re-wraps the same key under the new passphrase; a fresh generate would orphan every file already
-        // encrypted with the old key.
+        // Re-wraps the same key: a fresh one would orphan every file encrypted with the old.
         val newForVault = newPass.copyOf()
-        // A key file another run replaced since the load is the store's refusal (#1065), answered as a lost race.
+        // A key file replaced meanwhile is refused.
         if (!refusesLostRace { rewrap(newPass) }) {
             newForVault.fill('\u0000')
             return 1
@@ -438,7 +415,7 @@ class XtraChangePassphraseCommand : Callable<Int> {
     }
 }
 
-// ── xtra init-age ─────────────────────────────────────────────────────────────
+// ── xtra init-age
 
 @Command(name = "init-age", description = ["Generate the age-v1 encryption identity (xtra_algorithm = \"age-v1\") up front"], mixinStandardHelpOptions = true)
 class XtraInitAgeCommand : Callable<Int> {
@@ -451,8 +428,7 @@ class XtraInitAgeCommand : Callable<Int> {
             System.err.println("An identity already exists at $keyPath. Use 'xtra change-passphrase-age' to update it.")
             return 1
         }
-        // The identity's passphrase comes from the same chain the daemon loads it with, so what is generated here
-        // decrypts there by construction — this is the first content operation's silent generate, made explicit.
+        // The daemon's passphrase chain, so it decrypts there.
         if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_AGE_REASON) { XtraAgeKeyStore(keyPath).generate(it) } }) return 1
         println("Age identity generated at $keyPath")
         println()
@@ -462,7 +438,7 @@ class XtraInitAgeCommand : Callable<Int> {
     }
 }
 
-// ── xtra export-age ───────────────────────────────────────────────────────────
+// ── xtra export-age
 
 @Command(
     name = "export-age",
@@ -485,8 +461,7 @@ class XtraExportAgeCommand : Callable<Int> {
             return 1
         }
         if (!guardExport(xtraCmd.parent, "xtra.export_age", Paths.get(output), XtraAlgorithm.AGE_V1.configName)) return 1
-        // The export is the identity itself — the file 'age -d -i' takes — so it is written owner-only and atomically,
-        // like the installation's own copy, and as a create-new (#1066).
+        // The file `age -d -i` takes: owner-only, atomic, create-new.
         val identity = xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_EXPORT_AGE_REASON) { XtraAgeKeyStore(keyPath).exportIdentity(it) }
         if (!exportExclusively(dest, identity.toByteArray())) return 1
         println("Age identity exported to $dest")
@@ -496,7 +471,7 @@ class XtraExportAgeCommand : Callable<Int> {
     }
 }
 
-// ── xtra import-age ───────────────────────────────────────────────────────────
+// ── xtra import-age
 
 @Command(name = "import-age", description = ["Import an age identity from another machine"], mixinStandardHelpOptions = true)
 class XtraImportAgeCommand : Callable<Int> {
@@ -512,21 +487,19 @@ class XtraImportAgeCommand : Callable<Int> {
     )
     var force: Boolean = false
 
-    // Whatever the probe decode throws, the answer is the same: refuse, the local identity stays.
+    // Any failure refuses; the local identity stays.
     @Suppress("TooGenericExceptionCaught")
     override fun call(): Int {
         val src = Paths.get(input).resolve("xtra-age-identity.txt")
         if (!Files.exists(src)) { System.err.println("No identity file found at $src"); return 1 }
         val keyPath = xtraCmd.parent.configBaseDir().resolve("xtra-age.key")
         val encoded = Files.readString(src).trim()
-        // The identity string carries no passphrase; the envelope it lands in uses this installation's — resolved
-        // here, before the probe, where its own error stands.
+        // The identity carries no passphrase; its envelope uses this installation's.
         val passphrase = xtraCmd.parent.xtraPassphrase(reason = XTRA_PASSPHRASE_IMPORT_AGE_REASON)
-        // #1322: the install is the passphrase's last use; zeroed once it answered, on every exit.
+        // Zeroed on every exit.
         try {
             val store = XtraAgeKeyStore(keyPath)
-            // Prove the import is an identity before it can replace one: a wrong file fails here with the local
-            // identity untouched.
+            // Prove it is an identity before it can replace one.
             try {
                 store.probeIdentity(encoded)
             } catch (e: Exception) {
@@ -542,7 +515,7 @@ class XtraImportAgeCommand : Callable<Int> {
     }
 }
 
-// ── xtra change-passphrase-age ────────────────────────────────────────────────
+// ── xtra change-passphrase-age
 
 @Command(name = "change-passphrase-age", description = ["Change the age identity's passphrase (the identity itself is unchanged)"], mixinStandardHelpOptions = true)
 class XtraChangePassphraseAgeCommand : Callable<Int> {
@@ -558,8 +531,7 @@ class XtraChangePassphraseAgeCommand : Callable<Int> {
             ?: return 1
         val confirm = console.readPassword("Confirm passphrase: ")
         if (!newPass.contentEquals(confirm)) { System.err.println("Passphrases don't match"); return 1 }
-        // Re-wraps the same identity under the new passphrase; a fresh generate would orphan every file already
-        // encrypted to the old one.
+        // Re-wraps the same identity: a fresh one would orphan every file encrypted to the old.
         val newForVault = newPass.copyOf()
         XtraAgeKeyStore(keyPath).changePassphrase(current, newPass)
         println("Passphrase changed successfully.")
@@ -572,7 +544,7 @@ class XtraChangePassphraseAgeCommand : Callable<Int> {
     }
 }
 
-// ── xtra init-tink ────────────────────────────────────────────────────────────
+// ── xtra init-tink
 
 @Command(name = "init-tink", description = ["Generate the tink-aes-gcm encryption keyset (xtra_algorithm = \"tink-aes-gcm\") up front"], mixinStandardHelpOptions = true)
 class XtraInitTinkCommand : Callable<Int> {
@@ -585,8 +557,7 @@ class XtraInitTinkCommand : Callable<Int> {
             System.err.println("A keyset already exists at $keyPath. Use 'xtra change-passphrase-tink' to update it.")
             return 1
         }
-        // The keyset's passphrase comes from the same chain the daemon loads it with, so what is generated here
-        // decrypts there by construction — the same up-front generate the other algorithms' init verbs make.
+        // The daemon's passphrase chain, so it decrypts there.
         if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_TINK_REASON) { XtraTinkKeyStore(keyPath).generate(it) } }) return 1
         println("Tink keyset generated at $keyPath")
         println()
@@ -597,7 +568,7 @@ class XtraInitTinkCommand : Callable<Int> {
     }
 }
 
-// ── xtra change-passphrase-tink ───────────────────────────────────────────────
+// ── xtra change-passphrase-tink
 
 @Command(name = "change-passphrase-tink", description = ["Change the tink keyset's passphrase (the keyset itself is unchanged)"], mixinStandardHelpOptions = true)
 class XtraChangePassphraseTinkCommand : Callable<Int> {
@@ -613,7 +584,7 @@ class XtraChangePassphraseTinkCommand : Callable<Int> {
             ?: return 1
         val confirm = console.readPassword("Confirm passphrase: ")
         if (!newPass.contentEquals(confirm)) { System.err.println("Passphrases don't match"); return 1 }
-        // Re-wraps the same keyset under the new passphrase; a fresh generate would orphan every file it sealed.
+        // Re-wraps the same keyset: a fresh one would orphan every file it sealed.
         val newForVault = newPass.copyOf()
         XtraTinkKeyStore(keyPath).changePassphrase(current, newPass)
         println("Passphrase changed successfully.")
@@ -626,11 +597,7 @@ class XtraChangePassphraseTinkCommand : Callable<Int> {
     }
 }
 
-/**
- * Runs a key store's install or re-wrap; false after printing the refusal when another run's key file stands (the
- * create-new install's [IllegalStateException], #1066) or replaced the loaded one (the re-wrap's, #1065), as `xtra init`
- * answers it.
- */
+/** false after printing the refusal when another run created or replaced the key file. */
 private inline fun refusesLostRace(install: () -> Unit): Boolean =
     try {
         install()
@@ -640,12 +607,12 @@ private inline fun refusesLostRace(install: () -> Unit): Boolean =
         false
     }
 
-/** The seam of the export guard: the live unidrive FUSE mountpoints. */
+/** Seam: the live unidrive FUSE mountpoints. */
 internal object XtraExportHooks {
     var liveMounts: () -> List<java.nio.file.Path> = { StaleMountDetector.unidriveFuseMountpoints().map(java.nio.file.Path::of) }
 }
 
-// Both exports: a directory inside a sync root, mount root or live mount is refused, then the presence proof is asked for.
+// Refused inside a sync root, mount root or live mount; then the presence proof.
 private fun guardExport(
     main: Main,
     verb: String,
@@ -660,7 +627,7 @@ private fun guardExport(
         false
     }
 
-/** The guards of an export: not inside a sync root, and the presence proof where `[general] require_presence` asks for one. */
+/** Not inside a sync root; presence proof under `require_presence`. */
 internal fun requireExportGuards(
     main: Main,
     verb: String,
@@ -677,13 +644,13 @@ internal fun requireExportGuards(
     CliPresence.proofFor(configDir, { main.resolveCurrentProfile().name }, verb, params)
 }
 
-// Real paths on both sides, so a symlink on the way into a root is caught, also where the export or the root is yet to be created.
+// Real paths on both sides, so a symlink into a root is caught, also for paths yet to be created.
 private fun refuseInsideSyncRoot(
     configDir: java.nio.file.Path,
     directory: java.nio.file.Path,
 ) {
     val target = realPathOf(directory)
-    // A mountpoint from the mount table is already a real path; resolving it would reach into the FUSE file system.
+    // Already a real path; resolving it would reach into FUSE.
     val hit =
         configuredRootHolding(configDir, target)
             ?: XtraExportHooks.liveMounts().firstOrNull { target.startsWith(it) }?.let { "the Universal Drive mount at $it" }
@@ -710,7 +677,7 @@ private fun configuredRootHolding(
     return null
 }
 
-// The real path of the deepest existing ancestor plus the rest, which is how Files.createDirectories will follow it.
+// Deepest existing ancestor's real path plus the rest.
 internal fun realPathOf(path: java.nio.file.Path): java.nio.file.Path {
     val absolute = path.toAbsolutePath()
     var existing: java.nio.file.Path? = absolute
@@ -723,7 +690,7 @@ internal fun realPathOf(path: java.nio.file.Path): java.nio.file.Path {
     }
 }
 
-/** Writes an export to [dest] as a create-new; false after printing the refusal when something is there (#1066). */
+/** Create-new; false after printing the refusal. */
 private fun exportExclusively(
     dest: java.nio.file.Path,
     bytes: ByteArray,

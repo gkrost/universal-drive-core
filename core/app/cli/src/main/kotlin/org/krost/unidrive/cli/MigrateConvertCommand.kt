@@ -25,16 +25,11 @@ import java.time.Instant
 import kotlin.io.path.name
 
 /**
- * archive#604 U5b: the one-time conversion of a legacy profile to its explicit mode. The command is
- * the only writer of the `mode` key on an existing profile; no ordinary startup assigns one.
- *
- * Contract (the issue's gate): writers must be quiesced (a live lock holder refuses it); an
- * idempotent journal (`conversion-journal.json` in the profile dir) records phases, the
- * original section, and every byte move, so an interrupted run resumes instead of repeating;
- * the new mode is published only after the byte work is done; nothing touches the network —
- * quarantined files are uploaded by the separate, explicit `migrate upload-quarantined`.
- * Every unique local byte survives: identical copies are retired, differing or local-only
- * copies are quarantined with a manifest, the hydration cache and state.db are never deleted.
+ * The one-time conversion of a legacy profile to an explicit mode, the only writer of `mode` on an existing
+ * profile. Contract: a live lock holder refuses it; `conversion-journal.json` records phases, the original
+ * section and every byte move, so an interrupted run resumes; the mode is published only after the byte work;
+ * nothing touches the network. Every unique local byte survives: identical copies are retired, differing or
+ * local-only ones quarantined with a manifest; hydration cache and state.db are never deleted.
  */
 @Command(
     name = "convert",
@@ -80,11 +75,7 @@ class MigrateConvertCommand : Runnable {
     }
 }
 
-/**
- * `unidrive -p <profile> migrate upload-quarantined` (archive#604): the one explicit command that
- * uploads the files a retire conversion quarantined, as conflict copies at their original
- * remote paths. Requires the conversion to be complete and the profile authenticated.
- */
+/** Uploads what a retire conversion quarantined, as conflict copies at the original remote paths. */
 @Command(
     name = "upload-quarantined",
     description = [
@@ -127,13 +118,9 @@ class MigrateUploadQuarantinedCommand : Runnable {
     }
 
     /**
-     * Uploads [local] to [remotePath]; a name that is taken is never written to. On providers whose create
-     * overwrites (S3's plain PUT, Dropbox's) a first upload does not fail on a collision — it replaces the live
-     * copy — so the free name is chosen by probe, and only a name the probe proved free is filled. A collision
-     * the probe missed still falls through to the conflict naming, and a probe that cannot tell (a blip) throws
-     * instead of risking the live copy. Where the provider has no conditional create, the window between probe
-     * and upload stays: a name freed in it can lose the race, but no live copy is ever written over on purpose.
-     * [beforeUpload] is told each name just before its upload starts; the name that took the bytes is returned.
+     * Uploads [local] to [remotePath], never over a taken name. Where create overwrites (S3's PUT, Dropbox) the
+     * free name is probed first, and a probe that cannot tell throws; without a conditional create a name freed
+     * between probe and upload can still race. [beforeUpload] hears each name; the one that took the bytes returns.
      */
     internal suspend fun uploadAsConflictCopy(
         provider: org.krost.unidrive.CloudProvider,
@@ -147,7 +134,7 @@ class MigrateUploadQuarantinedCommand : Runnable {
                 provider.upload(local, remotePath)
                 return remotePath
             } catch (_: ProviderException) {
-                // taken since the probe, or a transient failure — the conflict naming probes again either way
+                // taken since the probe, or transient: the conflict naming probes again
             }
         }
         val date = java.time.LocalDate.now().toString()
@@ -163,15 +150,14 @@ class MigrateUploadQuarantinedCommand : Runnable {
                 provider.upload(local, candidate)
                 return candidate
             } catch (_: ProviderException) {
-                // another conflict copy with the same counter exists — try the next
+                // another conflict copy with this counter exists
             }
         }
         throw ProviderException("could not place a conflict copy for $remotePath after 20 attempts")
     }
 
-    // True when the provider proves [path] present. A proven absence is false; anything else propagates: an
-    // upload that guesses past an unreadable probe is the overwrite this must never do. The absence signals are
-    // the house rule, RemoteErrors.isNotFound.
+    // True when [path] is provably present, false when provably absent (RemoteErrors.isNotFound); anything else
+    // propagates: guessing past an unreadable probe would overwrite.
     @Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound, anything else is rethrown unchanged
     private suspend fun taken(
         provider: org.krost.unidrive.CloudProvider,
@@ -185,22 +171,15 @@ class MigrateUploadQuarantinedCommand : Runnable {
         }
 }
 
-/**
- * The conversion engine behind [MigrateConvertCommand]. Internal and side-effect-explicit so
- * tests can drive it against fixture trees without picocli or System.exit.
- */
-// One conversion walk: its copy, verify, give-up-the-source and journal steps belong together.
+/** The engine of [MigrateConvertCommand], apart from picocli so tests can drive it. */
 @Suppress("TooManyFunctions")
 internal object LegacyConversion {
     const val JOURNAL_FILE = "conversion-journal.json"
 
-    /**
-     * Test seam: runs once a file has left the sync_root and before the run records it as moved, so a test can kill
-     * the run in that window. Null outside the tests.
-     */
+    /** Test seam between a file leaving the sync_root and the move being recorded. */
     internal var afterMove: ((Path) -> Unit)? = null
 
-    // The staging suffix of copyAside's sibling, the house `*.unidrive-tmp` every sweeper matches.
+    // The house `*.unidrive-tmp` suffix every sweeper matches.
     private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
     @Serializable
@@ -233,7 +212,7 @@ internal object LegacyConversion {
         val conversionDir: String? = null,
         val baselineCleared: Boolean = false,
         val convertedAt: String? = null,
-        /** `migrate upload-quarantined`'s progress: absent in a journal written before it recorded any. */
+        /** Absent in a journal written before progress was recorded. */
         val uploads: List<QuarantineUpload> = emptyList(),
     ) {
         companion object {
@@ -241,14 +220,14 @@ internal object LegacyConversion {
 
             fun file(profileDir: Path): Path = profileDir.resolve(JOURNAL_FILE)
 
-            /** The journal with the moves its [ConversionJournalLog] holds folded in. */
+            /** The journal with the logged moves folded in. */
             fun load(profileDir: Path): Journal? {
                 val f = file(profileDir)
                 if (!Files.exists(f)) return null
                 return ConversionJournalLog.fold(profileDir, json.decodeFromString(serializer(), Files.readString(f)))
             }
 
-            /** Replaces the journal whole, then drops the log: [journal] must already hold it (see [ConversionJournalLog]). */
+            /** Replaces the journal whole, then drops the log: [journal] must already hold it. */
             fun save(
                 profileDir: Path,
                 journal: Journal,
@@ -273,15 +252,13 @@ internal object LegacyConversion {
         val dbPath: Path,
         val configFile: Path,
         val engineVersion: String,
-        /** The hydration cache to inventory; null = the profile's canonical cache directory. */
+        /** null = the profile's canonical cache directory. */
         val cacheDir: Path? = null,
     )
 
     private data class Refusal(val message: String)
 
-    // ── helpers ──────────────────────────────────────────────────────────────
-
-    /** The conflict-copy leaf name, matching the engine's "(conflict <date>)" shape (UD-366). */
+    /** The engine's "(conflict <date>)" leaf shape. */
     internal fun conflictLeaf(
         plain: String,
         ext: String,
@@ -292,7 +269,7 @@ internal object LegacyConversion {
         return base + ext
     }
 
-    /** Release part of a `VERSION+COMMIT` build string, as comparable segments. */
+    /** Release part of `VERSION+COMMIT`, as comparable segments. */
     private fun releaseOf(version: String): List<Int> =
         version
             .substringBefore('+')
@@ -328,12 +305,9 @@ internal object LegacyConversion {
 
     private fun hasModeLine(section: List<String>): Boolean = section.any { it.trim().startsWith("mode") }
 
-    // ── the conversion ───────────────────────────────────────────────────────
-
     /**
-     * Runs the conversion; returns the process exit code (0 ok, 1 refused/failed). Every
-     * refusal happens before the first mutation; a failure mid-way leaves the journal and
-     * the moved files as the resume point and mutates nothing further.
+     * Returns the exit code (0 ok, 1 refused or failed). Every refusal precedes the first mutation; a mid-way
+     * failure leaves journal and moved files as the resume point.
      */
     internal fun execute(
         setup: Setup,
@@ -370,8 +344,7 @@ internal object LegacyConversion {
             return 1
         }
 
-        // Refusal 1: writers quiesced. Any LIVE lock holder (daemon, sync watcher, mount client's
-        // engine-side daemon) means the coordinated state is being mutated concurrently.
+        // Refusal 1: any live lock holder is mutating the state.
         val pidFile = setup.profileDir.resolve(".lock").resolveSibling(".lock.pid")
         when (val lock = readLockPid(pidFile)) {
             is LockPidReadResult.Present -> {
@@ -391,9 +364,8 @@ internal object LegacyConversion {
             LockPidReadResult.Absent -> Unit
         }
 
-        // Load the journal before checking mode. Publication and recording its PUBLISH phase are
-        // separate durable writes: a crash in between leaves mode in config but an unfinished
-        // journal. That is a resume point, not an already-converted profile.
+        // Journal before the mode check: publishing and recording PUBLISH are separate writes, and a crash between
+        // them is a resume point, not an already-converted profile.
         var loaded = Journal.load(setup.profileDir)
         if (loaded != null && isNewerEngine(loaded.engineVersion, setup.engineVersion)) {
             System.err.println(
@@ -411,9 +383,7 @@ internal object LegacyConversion {
             return 1
         }
 
-        // Refusal 2: a mode without an unfinished journal means the profile has already been
-        // converted. A matching unfinished journal is allowed through so a crash immediately
-        // after config publication can finish its durable tail.
+        // Refusal 2: a mode without an unfinished journal means already converted.
         val configText =
             if (Files.exists(setup.configFile)) Files.readString(setup.configFile) else "[general]\n"
         val section = sectionLines(configText, setup.profileName)
@@ -426,9 +396,7 @@ internal object LegacyConversion {
             return 1
         }
 
-        // Phase INVENTORY: the same read-only classification `migrate inventory` reports. It runs
-        // before the journal is created so a refusal below leaves nothing behind (not even a PLAN
-        // journal that would pin a later, different --mode to this attempt).
+        // INVENTORY before the journal exists, so a refusal leaves nothing behind that would pin --mode.
         val cacheDir =
             setup.cacheDir
                 ?: org.krost.unidrive.sync.SyncEngine.hydrationCacheRoot(
@@ -444,22 +412,15 @@ internal object LegacyConversion {
                 is LegacyInventory.Outcome.Collected -> outcome.report
             }
 
-        // Refusal 3: a legacy hybrid profile cannot become a mirror. Its hydrated rows whose bytes
-        // live only in the hydration cache are absent from the sync root, so the first mirror sync
-        // would read them as local deletes and plan DeleteRemote. Mirror and mount profiles are
-        // independent and no migration of hybrid state is supported (archive#459, archive#680).
-        // Which rows count: cache_backed = true always (the mount wrote the bytes to the cache). A
-        // NULL row counts unless its sync_root file is present: only the mount engine writes
-        // cache_backed, so every row a plain mirror profile ever hydrated is NULL, and with its
-        // sync_root file present it is a mirror row (archive#706). A NULL row with no copy in the sync
-        // root - whether its bytes sit in the cache or are gone entirely - is absent from the sync
-        // root, so the first mirror sync would read it as a local delete and plan DeleteRemote.
-        // cache_backed = false (a sync-root baseline the mount adopted) passes, as before.
-        // A conversion that already published its mode (resume) passed this check before.
+        // Refusal 3: a legacy hybrid profile cannot become a mirror: hydrated rows whose bytes are only in the
+        // hydration cache are absent from the sync root, and the first mirror sync would plan DeleteRemote for them.
+        // cache_backed = true always counts; NULL counts unless its sync_root file is present (only the mount engine
+        // writes cache_backed, so every row of a plain mirror is NULL); false (an adopted sync-root baseline) passes.
+        // A resume past PUBLISH has passed this before.
         if (targetMode == "mirror" && (loaded == null || "PUBLISH" !in loaded.phases)) {
             val flagged = inventory.db?.cacheBacked?.get("true") ?: 0
             val nullHydrated = inventory.db?.cacheBacked?.get("null") ?: 0
-            // NULL rows the mirror re-adopts: their sync_root file is present, so no local byte is missing.
+            // NULL rows with their sync_root file present: the mirror re-adopts them.
             val nullWithSyncRoot =
                 inventory.files.count {
                     it.hydrated == true && it.cacheBacked == null && it.syncRootBytes != null
@@ -478,14 +439,9 @@ internal object LegacyConversion {
             }
         }
 
-        // Journal: resume an interrupted run, or start over on --restart. A restart keeps the earlier
-        // quarantined list: the entries name unique local bytes whose upload command would otherwise
-        // forget them. The earlier conversion directory stays exactly where it is — moving it aside
-        // before the fresh journal is saved orphaned the copies when that save failed (the list is the
-        // only pointer to them), and rewriting every entry's path through a string comparison dangled
-        // them when the directory was spelled differently. Carrying the entries unchanged keeps every
-        // copy at its recorded path through any crash; the fresh run writes its own directory name, so
-        // nothing collides.
+        // Resume, or start over on --restart. A restart carries the quarantined list unchanged and leaves the old
+        // directory where it is: the list is the only pointer to those bytes, and moving or rewriting paths orphaned
+        // or dangled them.
         var carried: List<QuarantinedFile> = emptyList()
         if (loaded != null && restart) {
             carried = loaded.quarantined
@@ -527,7 +483,7 @@ internal object LegacyConversion {
 
         val conversionDir = journal.conversionDir?.let { Path.of(it) }
 
-        // Phase PRESERVE (mount target): retire the sync_root into the conversion directory.
+        // PRESERVE (mount target): retire the sync_root into the conversion directory.
         var retired = 0
         var quarantinedCount = 0
         if (targetMode == "mount") {
@@ -545,8 +501,7 @@ internal object LegacyConversion {
                 return 1
             }
             if (rootRecords.isNotEmpty()) {
-                // A new run gets a directory the filesystem names uniquely (a minute-resolution name let a restart in the same
-                // minute reuse the earlier run's quarantine). Recorded in the journal before the first file moves.
+                // A filesystem-unique directory, recorded before the first file moves, so a restart never reuses a quarantine.
                 val dir = conversionDir ?: Files.createTempDirectory(setup.profileDir, "conversion-")
                 Files.createDirectories(dir)
                 if (journal.conversionDir != dir.toString()) {
@@ -560,8 +515,7 @@ internal object LegacyConversion {
                     if (!Files.exists(source)) continue // already moved by an interrupted run, and journaled before it went
                     val bucket = if (record.cls == PathClass.BOTH_IDENTICAL) "retired" else "quarantine"
                     val destination = dir.resolve(bucket).resolve(record.path.removePrefix("/"))
-                    // The move is journaled before the source is given up: a kill after the removal leaves the copy named
-                    // for upload, and the resume finds it at the recorded destination. One synced log line, not a rewrite.
+                    // Journaled before the source is given up: a kill after the removal still leaves the copy named for upload.
                     fun journalMove() {
                         val bytes = record.syncRootBytes ?: 0L
                         moveLog.recordMove(
@@ -570,11 +524,8 @@ internal object LegacyConversion {
                         )
                     }
                     if (Files.exists(destination)) {
-                        // A copy a previous run finished but whose source delete never ran: finishing the delete is
-                        // the resume — proven by equal content, never by size. A killed cross-volume copy can leave
-                        // the full source size with an unwritten tail, and a size match is exactly how such a corpse
-                        // was once taken for a finished copy; equal SHA-256 is the proof the bytes really crossed.
-                        // Anything else at the destination is a different file and refuses, as before.
+                        // A finished copy whose source delete never ran. Only equal SHA-256 proves it: a killed cross-volume copy can
+                        // have the full size with an unwritten tail. Anything else there is a different file and refuses.
                         if (Files.isRegularFile(destination) &&
                             HashVerifier.computeSha256Hex(source) == HashVerifier.computeSha256Hex(destination)
                         ) {
@@ -612,7 +563,7 @@ internal object LegacyConversion {
             }
         }
 
-        // Phase PUBLISH: the mode becomes visible only after the byte work is done.
+        // PUBLISH: the mode appears only after the byte work.
         if ("PUBLISH" !in journal.phases) {
             ConfigFileTransaction.withLock(setup.configFile) {
                 val latestConfig = Files.readString(setup.configFile)
@@ -623,8 +574,7 @@ internal object LegacyConversion {
             }
         }
 
-        // Mirror adopt: reset the enumeration baseline so the first sync gathers fresh and the
-        // absence of a cloud row can never be read as a delete.
+        // Mirror adopt: reset the enumeration baseline, so a missing cloud row is never read as a delete.
         if (targetMode == "mirror" && !journal.baselineCleared) {
             if (Files.exists(setup.dbPath)) {
                 val db = StateDatabase(setup.dbPath)
@@ -648,10 +598,7 @@ internal object LegacyConversion {
         return 0
     }
 
-    /**
-     * A journaled move whose source is gone must have its copy at the recorded destination. Nothing is moved or deleted
-     * here: a source gone with no copy beside it is said, not taken for a finished move.
-     */
+    /** A journaled move whose source is gone must have its copy at the destination; else say so. */
     private fun reconcilePendingMoves(journal: Journal) {
         for (move in journal.moves) {
             if (Files.exists(Path.of(move.from))) continue
@@ -678,9 +625,8 @@ internal object LegacyConversion {
         )
 
     /**
-     * Moves [source] to [destination] whole before the source is given up: an atomic move when the volume has one,
-     * else the cross-volume [copyAside]. The sync root can lie on another volume than the profile folder, and a
-     * copy that fell short must never take the only differing copy of the bytes with it.
+     * Moves [source] whole before giving it up: atomic on one volume, else [copyAside]. A short copy must never
+     * take the only copy of the bytes with it.
      */
     private fun moveAside(
         source: Path,
@@ -692,22 +638,17 @@ internal object LegacyConversion {
             Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE)
             return
         } catch (_: AtomicMoveNotSupportedException) {
-            // Another volume: carry the bytes over through a staging name, check, then give up the source.
+            // Another volume.
         }
         copyAside(source, destination, expectedBytes)
     }
 
     /**
-     * The cross-volume move, one step short of giving up the source at every moment: the bytes are copied to a
-     * staging sibling of [destination] (never to [destination] itself, where a killed copy would leave a file a
-     * later run can mistake for the finished move), flushed with [FileChannel.force], verified — size against
-     * [expectedBytes], the inventory's record, then SHA-256 against the [source] — and only then renamed into
-     * place atomically and the source deleted. The staging pattern and the force are [org.krost.unidrive.localfs.LocalFsProvider]'s
-     * durable copy; the SHA-256 is what proves the bytes whole, since a killed copy can carry the full source size
-     * with an unwritten tail. Internal so the cross-volume tests can drive the verification directly: through
-     * `execute` an imperfect copy is reachable only by killing the run mid-file.
+     * Cross-volume move: copy to a staging sibling (never [destination], where a killed copy would pass for the
+     * finished move), [FileChannel.force], verify size against [expectedBytes] and SHA-256 against [source], rename
+     * atomically, then delete the source. Internal so tests can drive the verification.
      */
-    // Any copy failure must take the staging corpse with it before it rethrows, whatever threw.
+    // Any failure removes the staging file before rethrowing.
     @Suppress("TooGenericExceptionCaught")
     internal fun copyAside(
         source: Path,
@@ -718,7 +659,7 @@ internal object LegacyConversion {
         val staging = destination.resolveSibling(stagingSiblingName(destination.fileName.toString(), STAGING_SUFFIX))
         try {
             Files.copy(source, staging, StandardCopyOption.REPLACE_EXISTING)
-            // A read-only source can leave staging unwritable, preventing the flush below and cleanup.
+            // A read-only source can leave staging unwritable, preventing the flush and cleanup.
             staging.toFile().setWritable(true)
             FileChannel.open(staging, StandardOpenOption.WRITE).use { it.force(true) }
             val copied = Files.size(staging)
@@ -732,7 +673,7 @@ internal object LegacyConversion {
             }
             Files.move(staging, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } catch (e: Exception) {
-            // Whatever failed, the staging corpse goes: no partial copy is ever left behind for a resume to trip on.
+            // No partial copy is left for a resume to trip on.
             Files.deleteIfExists(staging)
             throw e
         }
@@ -740,13 +681,8 @@ internal object LegacyConversion {
     }
 
     /**
-     * Gives up the source after its bytes are proven at the destination. Windows refuses to delete a
-     * read-only file outright (AccessDeniedException), where the same-volume atomic move never needed
-     * anything cleared (a rename does not) — so a read-only file made the cross-volume run fail, and
-     * every resume fail again, after its copy had long landed. The read-only bit is cleared through the
-     * DOS view only: null on filesystems without one (Linux, a zip archive), where the delete answers
-     * for itself. A delete that fails again after the clear was refused for another reason and stays a
-     * failure.
+     * Windows refuses to delete a read-only file, so the bit is cleared through the DOS view (null on other
+     * filesystems); a delete that fails again is a real failure.
      */
     private fun deleteMovedSource(source: Path) {
         try {
@@ -758,7 +694,7 @@ internal object LegacyConversion {
         }
     }
 
-    /** Deletes now-empty directories under [root], deepest first; [root] itself is kept. */
+    /** Deletes empty directories under [root], deepest first, keeping [root]. */
     private fun deleteEmptyDirs(
         root: Path,
         keepRoot: Boolean,
@@ -778,5 +714,5 @@ internal object LegacyConversion {
     }
 }
 
-// One instance for the pretty-printed output of this file: a Json format is expensive to build per use.
+// Json formats are expensive to build.
 private val prettyJson = Json { prettyPrint = true }

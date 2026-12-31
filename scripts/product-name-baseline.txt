@@ -7,15 +7,13 @@
 4 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/LegacyInventory.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/LegacyLogonEntry.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/LockContention.kt
-3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/Main.kt
+2 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/Main.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/MountCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ProfileCommand.kt
 3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/RefreshCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/RefreshRpcHandler.kt
-1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/RelocateCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/ScopeCommand.kt
 3 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/StaleMountDetector.kt
-2 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/SyncCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/TrashCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraCommand.kt
 1 core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraNameEncryption.kt
