@@ -968,9 +968,33 @@ This section lists the hydration events. The sync progress stream of `sync.subsc
 | `dehydrated` | `{"event":"dehydrated","path":…}` | cache copy freed |
 | `failed` | `{"event":"failed","path":…,"error":"…"[,"retry_scheduled":true\|false]}` | attempt failed; uploads say whether the daemon will retry |
 | `completed` | `{"event":"completed","path":…,"handle_id":…,"direction":"upload\|download","ok":true\|false[,"error":"…"]}` | handle-scoped outcome — the in-sync signal. An upload that landed (`ok:true`) also carries, additively, `entry` (the row as state.db holds it once the upload's slot is released, in the exact shape of the `hydration.stat` entry: `etag`, `remote_id`, `remote_modified_ms`, `size`, `content_id`, `pending_upload:false`, …) and, when the cloud already held these bytes and nothing was sent, `"skipped":true` (the entry is then the unchanged row). No `entry` for a download, a failure, a kept-both conflict (the row at `path` is then the cloud's version) or a row that cannot be read: a client falls back to `hydration.stat`. A reader that ignores unknown members parses the event as before. Pinned by `events/completed-upload-entry.ndjson`. The outcome of an async `open_read` (the `hydration.open_read_async` paragraph of section 3) carries on success the members of the synchronous reply: `cache_path`, and `content_id`, `etag`, `size`, `excluded` where that reply has them; pinned by `sessions/open-read-async.ndjson` |
-| `view.invalidated` | `{"event":"view.invalidated","paths":[…][,"moved":[{"from":…,"to":…}]]}` or `{"event":"view.invalidated","full":true}` | `full:true` stands alone, without `paths` (more than 256 changed paths, or the tracked scope was reshaped: drop every cache); otherwise `paths` is present. Enumeration changed the view, or `hydration.unlink` / `hydration.rmdir` removed `paths` (a delete through the daemon, e.g. `unidrive rm`, archive#1199); drop readdir/getattr caches |
+| `view.invalidated` | `{"event":"view.invalidated","paths":[…][,"moved":[{"from":…,"to":…}]]}` or `{"event":"view.invalidated","full":true}` | `full:true` stands alone, without `paths` (more than 256 changed paths, or the tracked scope was reshaped: drop every cache); otherwise `paths` is present. Enumeration changed the view, or `hydration.unlink` / `hydration.rmdir` removed `paths` (a delete through the daemon, e.g. `unidrive rm`, archive#1199); drop readdir/getattr caches. A small change also carries `rows` and `gone` (capability `hydration.invalidated_rows`, below) |
 | `scope.changed` | `{"event":"scope.changed","included":[…],"version":"…"}` | `scope.set` changed the synced folders (section 3.10); also on `sync.subscribe` |
 | `lost` | `{"event":"lost","since_last":N}` | your queue overflowed; resync from `hydration.list`, or subscribe again with `since_seq` (below) |
+
+**Rows of a small change (#1723).** Additive; capability `hydration.invalidated_rows`, `contract_level` 42. A `view.invalidated`
+that names at most 50 paths can also say what became of them, so a client need not list a folder again for one changed file:
+
+```
+{"event":"view.invalidated","seq":7,"paths":["/docs/a.txt","/docs/b.txt"],"rows":[{"path":"/docs/a.txt","size":5,…}],"gone":["/docs/b.txt"]}
+```
+
+- `rows` holds entries in the exact shape of a `hydration.list` entry (NFC paths), read when the event is sent, after the
+  commit it speaks of: a `hydration.list` right after it answers the same entries.
+- `gone` holds the paths that have no row any more. A gone folder takes what a client holds below it along, as a listing
+  without the folder does.
+- **A path of `paths` that is in neither is listed again, as before the members existed.** That is a folder that stands for
+  what it holds (rows below it learned an id or a refusal, an item was restored into it), both ends of a renamed folder
+  (the rows it took along are not named), a path in a read-only view, and a top-level item whose name can move a view's root.
+- The row of a folder in `rows` is the folder's own; what changed below it is in `paths` by itself.
+- Both members are left out where they would be empty. The event is exactly the one of level 41 when it names more than 50
+  paths or is `full`, when the rows and the gone paths would take more than 16 KiB, before the first enumeration has
+  completed (`hydration.list` may ask the provider then), and when the rows cannot be read. The daemon reads no row for an
+  event of more than 50 paths, nor while nobody subscribes; a `since_seq` replay sends such an event as it was numbered.
+- Events are applied in `seq` order: of two that name a path, the later one holds the later row. A replayed row can be older
+  than what `hydration.list` answers by then; the events that follow in the replay bring it up to date.
+- Only `hydration.subscribe` carries the members (the read class, as `hydration.list`); the copy of a restore's event on
+  `sync.subscribe` does not. Pinned by `events/view.invalidated-rows.ndjson`.
 
 **Sequence numbers and replay (gkrost/unidrive-cli#437).** Additive; the shape of `history.subscribe`
 ([unidrive-daemon-design.md](unidrive-daemon-design.md) §4.8). Every event line carries `seq` right after its name

@@ -43,8 +43,14 @@ private fun HydrationEvent.toLine(seq: Long?): HydrationEventLine =
             if (full) {
                 ViewInvalidatedEvent(seq = seq, full = true)
             } else {
-                // The rename hint is additive: left out when empty, so a consumer written before it reads the line unchanged.
-                ViewInvalidatedEvent(seq = seq, paths = paths, moved = moved.takeIf { it.isNotEmpty() }?.map { MovedPath(it.from, it.to) })
+                // The rename hint, the rows and the gone paths are additive: left out when empty, so a consumer written before it reads the line unchanged.
+                ViewInvalidatedEvent(
+                    seq = seq,
+                    paths = paths,
+                    moved = moved.takeIf { it.isNotEmpty() }?.map { MovedPath(it.from, it.to) },
+                    rows = rows.takeIf { it.isNotEmpty() }?.map { it.toWire() },
+                    gone = gone.takeIf { it.isNotEmpty() },
+                )
             }
     }
 
