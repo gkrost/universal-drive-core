@@ -1,9 +1,8 @@
 package org.krost.unidrive.hydration
 
 /**
- * Hydration state-change events emitted as a Flow by the SPI.
- * Phase 3 consumers subscribe via `hydration.subscribe` to drive
- * icon overlays / desktop notifications.
+ * Hydration state-change events emitted as a Flow by the SPI, for the clients of `hydration.subscribe`. The wire line of each
+ * is in docs/dev/specs/ipc-write-protocol.md section 4.
  */
 sealed class HydrationEvent {
     abstract val path: String
@@ -40,9 +39,6 @@ sealed class HydrationEvent {
      * [handleId] names the handle the waiting upload belongs to (additive; absent when there is none), so a client
      * can tell which of its handles waits. The upload's own first `uploading` (bytes_done 0) says it took its slot:
      * a client starts its settle clock there, not at hand-over.
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   `{"event":"queued","path":"/a/save.doc","handle_id":"h1"}`
      */
     data class Queued(override val path: String, val handleId: String? = null) : HydrationEvent()
 
@@ -53,9 +49,6 @@ sealed class HydrationEvent {
      * never present as in-sync. Followed by a [Completed] with
      * [HydrationError.Excluded] so the client's handle correlation still
      * terminates.
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   `{"event":"skipped","path":"/a/scratch.tmp"}`
      */
     data class Skipped(override val path: String) : HydrationEvent()
 
@@ -110,9 +103,6 @@ sealed class HydrationEvent {
      * handle like [Completed]. Coalesced to at most a few per second per file
      * (providers that cannot report progress simply never emit this — the
      * stream only carries the hydrating/hydrated pair and the Completed).
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   `{"event":"uploading","path":"/a/save.doc","handle_id":"h1","bytes_done":4096,"bytes_total":65536}`
      */
     data class Uploading(
         override val path: String,
@@ -128,9 +118,6 @@ sealed class HydrationEvent {
      * or `hydrate` ([handleId] null, absent on the wire). Sent about twice a second per waiting request while bytes come
      * down, also when none arrived since the last one; [bytesTotal] is 0 when the size is unknown. A read served from the
      * cache sends none. The download ends with [Completed] (open_read) or [Hydrated] / [Failed].
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   `{"event":"downloading","path":"/a/big.iso","handle_id":"h1","bytes_done":4096,"bytes_total":65536}`
      */
     data class Downloading(
         override val path: String,
@@ -162,12 +149,6 @@ sealed class HydrationEvent {
      * `state.db` (upserts and/or reaps rows). Signals subscribed FUSE co-daemons to drop
      * stale `readdir`/`getattr` cache entries.
      *
-     * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   - Up to [VIEW_INVALIDATED_PATH_CAP] paths: `{"event":"view.invalidated","paths":["/a","/b",…]}`
-     *   - With renames (archive#595): `…"paths":["/a","/b"],"moved":[{"from":"/a","to":"/b"}]` —
-     *     additive and optional for consumers; `paths` always holds both ends of a move.
-     *   - More than [VIEW_INVALIDATED_PATH_CAP] paths:  `{"event":"view.invalidated","full":true}`
-     *
      * [path] is always the empty string — this event is not tied to a single path.
      */
     data class ViewInvalidated(
@@ -182,6 +163,12 @@ sealed class HydrationEvent {
          * [paths] is always correct.
          */
         val moved: List<Moved> = emptyList(),
+        /** #1723: the rows of some of [paths] ([ChangedRows]). */
+        val rows: List<ListResult.Entry> = emptyList(),
+        /** Those of [paths] without a row. A path in neither list is for the client to list again. */
+        val gone: List<String> = emptyList(),
+        /** In-process only: a folder in [paths] is there for its own row. False: for what it holds, so the client lists it again. */
+        val namesRows: Boolean = false,
     ) : HydrationEvent() {
         override val path: String get() = ""
 

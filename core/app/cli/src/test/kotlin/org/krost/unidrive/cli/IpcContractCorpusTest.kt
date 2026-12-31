@@ -1473,6 +1473,23 @@ class IpcContractCorpusTest {
         )
     }
 
+    /** #1723: `events/view.invalidated-rows.ndjson`, the event of a small change: a renamed file, a changed one, and their folder to list again. */
+    @Test
+    fun view_invalidated_with_rows_matches_the_serialiser() {
+        val event =
+            HydrationEvent.ViewInvalidated(
+                paths = listOf("/docs", "/docs/new.txt", "/docs/old.txt", "/docs/report.docx"),
+                moved = listOf(HydrationEvent.ViewInvalidated.Moved("/docs/old.txt", "/docs/new.txt")),
+                rows =
+                    listOf(
+                        ListResult.Entry("/docs/new.txt", 7, 3000, false, false, 3000, "r2", "e2"),
+                        ListResult.Entry("/docs/report.docx", 5, 2000, true, false, 2000, "r1", "e1", "c1"),
+                    ),
+                gone = listOf("/docs/old.txt"),
+            )
+        assertEquals(loadEventLine("view.invalidated-rows"), serialiseHydrationEvent(event), "events/view.invalidated-rows")
+    }
+
     /**
      * `events/failed-parent-gone.ndjson` and `events/completed-parent-gone.ndjson`: the lines a subscriber of the hydration
      * stream is pushed for an upload whose folder the provider's walk proved gone in the cloud (archive#580). The shape is the

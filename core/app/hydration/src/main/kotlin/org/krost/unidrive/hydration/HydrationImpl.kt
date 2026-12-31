@@ -2435,7 +2435,7 @@ class HydrationImpl(
     // THIS row alone — its own name block, else the nearest blocked ancestor folder for a pending row. Two indexed
     // point lookups, none of the listing's bulk read of every blocked row in the profile: a post-upload stat costs
     // the same however many name refusals other folders carry (gkrost/unidrive-cli#415).
-    private fun statEntryOf(e: org.krost.unidrive.sync.model.SyncEntry): ListResult.Entry =
+    internal fun statEntryOf(e: org.krost.unidrive.sync.model.SyncEntry): ListResult.Entry =
         entryOf(
             e,
             stateDb.nameBlock(e.path)?.reason

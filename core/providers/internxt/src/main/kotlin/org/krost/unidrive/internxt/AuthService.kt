@@ -456,7 +456,7 @@ open class AuthService(
             }
             throw AuthenticationException(detail, requestId = requestId)
         }
-        return json.decodeFromString<TokenRefreshResponse>(response.bodyAsText()).newToken
+        return json.decodeRefreshedJwt(response.bodyAsText())
     }
 
     /**
@@ -512,3 +512,12 @@ open class AuthService(
         httpClient.close()
     }
 }
+
+private fun kotlinx.serialization.json.Json.decodeRefreshedJwt(body: String): String =
+    try {
+        decodeFromString<TokenRefreshResponse>(body).newToken
+    } catch (e: kotlinx.serialization.SerializationException) {
+        throw kotlinx.serialization.SerializationException(
+            "the token refresh answer is a payload this client cannot read (${org.krost.unidrive.auth.describeDecodeError(e)})",
+        )
+    }
