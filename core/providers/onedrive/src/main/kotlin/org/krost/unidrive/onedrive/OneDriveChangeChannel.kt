@@ -8,10 +8,7 @@ import org.krost.unidrive.http.UrlRedaction
 import org.slf4j.LoggerFactory
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * What a OneDrive change channel has done since the provider was created; outlives each [OneDriveChangeChannel]
- * (sign-out and sign-in make a new one), so `daemon.status` counts across them.
- */
+/** Counters that outlive each [OneDriveChangeChannel] (sign-out and sign-in make a new one). */
 internal class ChangeChannelCounters {
     val hints = AtomicLong(0)
     val rotations = AtomicLong(0)
@@ -20,30 +17,21 @@ internal class ChangeChannelCounters {
 }
 
 /**
- * The OneDrive remote-change hint: Graph's socket.io endpoint for the drive (`GET /me/drive/root/subscriptions/socketIo`,
- * archive#111). Every `notification` event is a "something changed, walk the delta" hint; the payload is not parsed.
+ * The OneDrive remote-change hint: Graph's socket.io endpoint for the drive (`GET /me/drive/root/subscriptions/socketIo`).
+ * Every `notification` event means "walk the delta"; the payload is not parsed.
  *
- * ## Rotation (spike E2, 2026-10-21)
+ * Measured 2026-10-21: the subscription behind the endpoint expires 30 minutes after creation and cannot be renewed (PATCH
+ * answers 404); a GET before the expiry returns the same URL and expiry, a GET after it a new URL. The old socket goes silent
+ * at the expiry but stays "connected" until the server closes it much later. So the channel rotates [ROTATION_GRACE_MS] after
+ * `expirationDateTime`; a disconnect, connect error or failed GET retries after a back-off.
  *
- * The subscription behind the endpoint expires 30 minutes after it was created and cannot be renewed (PATCH answers
- * 404); a GET before the expiry returns the same URL and expiry, a GET after it a new URL. The old socket goes silent
- * at the expiry but stays "connected" until the server closes it much later. So the channel reads `expirationDateTime`
- * and, [ROTATION_GRACE_MS] after it, GETs a new endpoint, closes the old socket and connects the new URL. A server-side
- * disconnect or a connect error does the same (GET, then connect) after a back-off of 1 s doubling to 60 s; socket.io's
- * own reconnect is off ([SocketIoChangeSocketFactory]). A failing GET backs off the same way. The back-off starts
- * again from 1 s only after a connection that held for [STABLE_CONNECTION_MS].
+ * Besides notifications, every rotation and every (re)connect is a hint, for the changes made while nothing listened. The
+ * receiver debounces, and the periodic poll stays the safety net.
  *
- * Hints: every notification, every rotation at an expiry (a change made in the seconds before it would have been
- * notified on the old endpoint) and every (re)connect (what happened while the channel was down). The receiver
- * debounces; the delta walk is the authority and the periodic poll stays the safety net.
+ * The endpoint's query carries `token` and `applicationId`, so it is a credential: it is never logged (only
+ * [SocketIoEndpoint.tag]) or put in a status, and error texts pass through [UrlRedaction].
  *
- * ## The endpoint is a credential
- *
- * Its query carries `token` and `applicationId`. It is never logged (the log names it by [SocketIoEndpoint.tag], a
- * short hash), never put in a status, and error texts pass through [UrlRedaction] before they reach the log.
- *
- * All work runs on [scheduler]'s single thread; socket.io's listeners only post to it. [stop] is final: the provider
- * makes a new channel to open it again.
+ * All work runs on [scheduler]'s single thread; socket.io's listeners only post to it. [stop] is final.
  */
 internal class OneDriveChangeChannel(
     private val fetchEndpoint: suspend () -> SocketIoEndpoint,
@@ -55,8 +43,7 @@ internal class OneDriveChangeChannel(
 ) {
     private val log = LoggerFactory.getLogger(OneDriveChangeChannel::class.java)
 
-    // gkrost/unidrive-cli#225: the MDC (profile, build) of the daemon that made the channel. Every task the channel hands to
-    // its scheduler runs around it, so the channel's lines name the daemon in the log two daemons share.
+    // Every task handed to the scheduler runs in the MDC of the daemon that made the channel: two daemons share one log.
     private val logContext = MdcSnapshot.capture()
 
     @Volatile private var running = false
@@ -76,7 +63,7 @@ internal class OneDriveChangeChannel(
     private var connectedSinceMs: Long? = null
     private var outageWarned = false
 
-    /** Open the channel: fetch the endpoint and connect, in the background. Idempotent; a stopped channel stays stopped. */
+    /** Connects in the background. Idempotent; a stopped channel stays stopped. */
     @Synchronized
     fun start() {
         if (running || stopped) return
@@ -85,7 +72,7 @@ internal class OneDriveChangeChannel(
         scheduler.execute(logContext.wrap { openEndpoint(generation) })
     }
 
-    /** Close the socket and drop every timer. Idempotent and final. */
+    /** Closes the socket and drops every timer. Idempotent and final. */
     @Synchronized
     fun stop() {
         if (stopped) return
@@ -189,7 +176,6 @@ internal class OneDriveChangeChannel(
         hint()
     }
 
-    /** Drop the current socket and try again (GET, then connect) after the back-off. */
     private fun onFailure(
         what: String,
         cause: Any?,
@@ -220,7 +206,6 @@ internal class OneDriveChangeChannel(
         try {
             onHint()
         } catch (e: Exception) {
-            // The callback is the engine's; a misbehaving one must not stop the channel.
             log.warn("Remote-change callback threw", e)
         }
     }
@@ -246,13 +231,10 @@ internal class OneDriveChangeChannel(
         internal const val BACKOFF_INITIAL_MS = 1_000L
         internal const val BACKOFF_MAX_MS = 60_000L
 
-        /** A connection that held this long resets the back-off to [BACKOFF_INITIAL_MS]. */
         internal const val STABLE_CONNECTION_MS = 60_000L
 
-        /** 1 s, 2 s, 4 s, ... capped at 60 s, for the [failures]-th failure in a row (1-based). */
         internal fun backoffMs(failures: Int): Long = minOf(BACKOFF_INITIAL_MS shl (failures - 1).coerceIn(0, 6), BACKOFF_MAX_MS)
 
-        /** One line for the log: exception class and redacted message, or the redacted reason text. */
         internal fun describe(cause: Any?): String {
             val text =
                 when (cause) {
