@@ -2588,23 +2588,14 @@ open class SyncEngine(
         }
 
         // archive#403: the twins get their decorated keys once every page is in (RemoteGather.placeTwins). A page may have
-        // planned a twin at the name a later page's item won: that plan is dropped while it is still unapplied, and
+        // planned a twin at the name a later page's item won: that plan is dropped (dropPlansOfRekeyed), and
         // every re-keyed item is planned here at its own key, with the resolution the pages get.
         val keyedBefore = HashMap(changes)
         remoteGather.placeTwins(changes, collisions, isFullSync)
         // A re-keyed tombstone too: scan-end counts its new key as carried, so only this meets a local change there.
         val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id }
         if (rekeyed.isNotEmpty()) {
-            safeAccumulator.removeAll { action ->
-                val planned =
-                    when (action) {
-                        is SyncAction.DownloadContent -> action.remoteItem
-                        is SyncAction.CreatePlaceholder -> action.remoteItem
-                        is SyncAction.UpdatePlaceholder -> action.remoteItem
-                        else -> null
-                    }
-                planned != null && changes[action.path].let { it != null && it.id != planned.id }
-            }
+            dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it) }, buffer, executedPaths) { path, id -> (db.getEntry(path)?.remoteId == id).also { if (it) dropStreamedCopy(path) } }
             val rekeyedActions =
                 reconciler.resolveSlice(
                     rekeyed,

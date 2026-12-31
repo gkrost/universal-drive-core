@@ -44,11 +44,7 @@ fun interface LandedIds {
  * path, and is never applied beside it). Last verdict wins; the actions
  * one [classify] call emits for a path stay together.
  *
- * The class is single-thread-from-engine — `gatherRemoteChanges` calls
- * [classify] sequentially as pages arrive, then calls [drainDeferred]
- * at scan-end. No synchronisation needed; the engine's existing
- * `coroutineScope { ... }` gives the gather loop a single coroutine
- * driving the reconciler and this buffer.
+ * No synchronisation: one coroutine of the streaming gather calls [classify] page by page, then [drainDeferred].
  */
 internal class StreamingReconcileBuffer : LandedIds {
     private val deleteLocalClass = SyncAction.DeleteLocal::class.java.simpleName
@@ -148,6 +144,11 @@ internal class StreamingReconcileBuffer : LandedIds {
         val atPath = deferred[path] ?: return
         atPath.values.removeIf { it is SyncAction.Conflict && it.remoteItem?.id == id }
         if (atPath.isEmpty()) deferred.remove(path)
+    }
+
+    fun forgetPlansAt(path: String) {
+        remoteContentIds.remove(path)
+        deferred.remove(path)
     }
 
     /** Union of paths that fired safe-now plus paths buffered as deferred. */
