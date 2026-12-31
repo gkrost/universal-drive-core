@@ -2431,7 +2431,10 @@ class HydrationImpl(
         }
     }
 
-    // `stat` looks up the blocked reason for this row alone (two point lookups), not the listing's bulk read.
+    // The wire entry `stat` answers with: the same fields the listing writes, but the blocked reason looked up for
+    // THIS row alone — its own name block, else the nearest blocked ancestor folder for a pending row. Two indexed
+    // point lookups, none of the listing's bulk read of every blocked row in the profile: a post-upload stat costs
+    // the same however many name refusals other folders carry (gkrost/unidrive-cli#415).
     private fun statEntryOf(e: org.krost.unidrive.sync.model.SyncEntry): ListResult.Entry =
         entryOf(
             e,
