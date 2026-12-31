@@ -32,7 +32,7 @@ metrics: the sibling's own failure is the WARN to read (#1387). A cancel by the 
 cut and the attempt's own timeout stay WARN.
 
 An exception's message can quote a path, so a WARN, ERROR or INFO line names the exception's class and the message goes to
-the DEBUG line beside it (`LogPath.atDebug`); `log-message-guard-baseline.txt` lists the lines that keep it, each block with its reason. The same holds for an exception handed over whole, stack and all: `LogPath.atDebug(e)` as the last argument keeps it on the DEBUG line, and the list names the sites that keep it higher.
+the DEBUG line beside it (`LogPath.atDebug`); `log-message-guard-baseline.txt` lists the lines that keep it, each block with its reason. The same holds for an exception handed over whole, stack and all: `LogPath.atDebug(e)` as the last argument keeps it on the DEBUG line, and the list names the sites that keep it higher. The two ERROR lines for an unexpected error (IPC handler, daemon lifecycle) also print `LogPath.frames(e)`: class names and frames, no messages.
 
 ## Wall clocks
 

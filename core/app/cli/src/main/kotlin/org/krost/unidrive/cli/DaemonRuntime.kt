@@ -1031,7 +1031,7 @@ class DaemonRuntime(
             // An IPC startup refusal is already reported as its one line.
             throw e
         } catch (e: Exception) {
-            LogPath.error(log, "daemon: lifecycle error ({})", e.javaClass.simpleName, LogPath.atDebug(e))
+            LogPath.error(log, "daemon: lifecycle error ({})\n{}", e.javaClass.simpleName, LogPath.frames(e), LogPath.atDebug(e))
             throw e
         } finally {
             cleanup()

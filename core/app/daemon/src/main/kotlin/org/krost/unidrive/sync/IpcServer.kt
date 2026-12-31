@@ -736,7 +736,7 @@ class IpcServer(
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive() // #743-12: our own cancellation (daemon stop) propagates
                 handlerThrew = true
-                LogPath.error(log, "IPC: handler '$verb' threw ({})", e.nameAndStatus(), LogPath.atDebug(e))
+                LogPath.error(log, "IPC: handler '$verb' threw ({})\n{}", e.nameAndStatus(), LogPath.frames(e), LogPath.atDebug(e))
                 handlerThrewReply(connId, verb, e)
             }
         }
