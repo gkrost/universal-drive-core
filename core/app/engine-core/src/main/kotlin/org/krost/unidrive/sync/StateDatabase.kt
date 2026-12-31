@@ -3561,7 +3561,7 @@ class StateDatabase(
                 "(SELECT upload_refused FROM sync_entries WHERE remote_id=? AND path=? AND status='EXISTS'), " +
                 "(SELECT name_block FROM sync_entries WHERE remote_id=? AND path=? AND status='EXISTS'), ?, ?)"
 
-        /** The download hint's columns, moved as one tuple wherever the row is written. */
+        // The download hint's columns, moved as one tuple wherever the row is written.
         private val HINT_COLUMNS =
             listOf("hint_file_id", "hint_bucket", "hint_encrypt_version", "hint_size", "hint_modified", "hint_updated_at")
 
@@ -3571,12 +3571,10 @@ class StateDatabase(
         /** `path` starts with the bound prefix, as a range (see [underPrefix]): the prefix and its range end. */
         private const val PATH_IN_RANGE = "path >= ? AND path < ?"
 
-        /**
-         * The folder part of `path`, up to and including its last '/' (`/a/b.txt` -> `/a/`, `/x` -> `/`): rtrim strips
-         * the trailing characters that occur in the path without its slashes, never the '/' itself. SQLite counts
-         * characters, so names outside the BMP work. The expression of `idx_sync_entries_dir_alive`; SQLite uses the
-         * index only for exactly this text.
-         */
+        // The folder part of `path`, up to and including its last '/' (`/a/b.txt` -> `/a/`, `/x` -> `/`): rtrim strips
+        // the trailing characters that occur in the path without its slashes, never the '/' itself. SQLite counts
+        // characters, so names outside the BMP work. The expression of `idx_sync_entries_dir_alive`; SQLite uses the
+        // index only for exactly this text.
         private const val PARENT_DIR_OF_PATH = "rtrim(path, replace(path, '/', ''))"
 
         private const val REMOTE_ANCESTOR_SQL =
@@ -3587,10 +3585,8 @@ class StateDatabase(
         /** The direct children of a path: one parameter, the folder with its trailing '/' (the root: `/`). */
         internal const val DIRECT_CHILDREN_BY_PATH = "SELECT * FROM alive_entries WHERE $PARENT_DIR_OF_PATH = ?"
 
-        /**
-         * [foldersWithoutContentIds]: the folder expression and alive predicate are those of
-         * `idx_sync_entries_dir_alive`, so the folders come in index order from the bound, one seek per page.
-         */
+        // [foldersWithoutContentIds]: the folder expression and alive predicate are those of
+        // `idx_sync_entries_dir_alive`, so the folders come in index order from the bound, one seek per page.
         private const val FOLDERS_WITHOUT_CONTENT_IDS =
             "SELECT DISTINCT $PARENT_DIR_OF_PATH AS dir FROM sync_entries " +
                 "WHERE status='EXISTS' AND $PARENT_DIR_OF_PATH > ? AND is_folder=0 AND remote_content_id IS NULL " +

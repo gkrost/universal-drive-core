@@ -230,7 +230,7 @@ private class GoneFile(
 ) {
     var changedAt: Any? = null
 
-        /** Size and recorded hash decide; without a hash the times (also ctime while this daemon runs). */
+    /** Size and recorded hash decide; without a hash the times (also ctime while this daemon runs). */
     fun isStillIn(
         copy: Path,
         algorithm: HashAlgorithm?,

@@ -46,8 +46,8 @@ code. Request/reply byte shapes are pinned by the golden corpus under
   and nesting deeper than 64 levels are all answered with `missing_verb` (after authentication; before it,
   `auth_required`).
 - A flag (a boolean member) of a hydration verb is `true`, `false`, or one of
-  those words quoted, in any case; only `async` refuses any other value
-  (`invalid_async`), the others read it as their default. The other verbs take
+  those words quoted, in any case; only `async` and `stream` refuse any other value
+  (`invalid_async`, `invalid_stream`), the others read it as their default. The other verbs take
   only the JSON literals and refuse anything else, a quoted word included, with
   `invalid_<flag>`: `daemon.pause` `auto`, `auth.logout` `force`, `scope.get`
   `list_excluded`, `scope.set` `dry_run`, `ignore.explain` `is_dir`,
