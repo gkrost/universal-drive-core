@@ -3806,9 +3806,9 @@ class InternxtProvider(
         hasStagedRows: Boolean,
     ) {
         if (marker != null || hasStagedRows) {
-            log.info(
+            LogPath.info(log, 
                 "The stored scan (marker {}, staged rows: {}) is not one the cursor listing can resume; listing from the start",
-                marker?.take(60),
+                LogPath.atDebug(marker?.take(60)),
                 hasStagedRows,
             )
         } else {

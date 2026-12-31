@@ -655,10 +655,10 @@ class RemoteGather(
                         // Invalidate any scan checkpoint: its offsets index into the previous cursor's result set, and
                         // resuming them would silently skip items. No live `sync_entries` rows are touched.
                         db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_ID)?.let { staleScanId ->
-                            log.info(
+                            LogPath.info(log, 
                                 "UD-223 fast-bootstrap: invalidating stale scan checkpoint scan={} marker={}",
                                 staleScanId,
-                                db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_MARKER),
+                                LogPath.atDebug(db.getSyncState(StateDatabase.SCAN_IN_PROGRESS_MARKER)),
                             )
                             db.completeScan(staleScanId)
                         }
@@ -718,7 +718,7 @@ class RemoteGather(
         val resumedItems: Iterable<CloudItem> =
             if (activeScan != null) db.stagedRowsSnapshot(scanId) else emptyList()
         if (activeScan != null) {
-            log.info("Resuming Internxt-style scan id={} marker={}", scanId, activeScan.marker)
+            LogPath.info(log, "Resuming Internxt-style scan id={} marker={}", scanId, LogPath.atDebug(activeScan.marker))
         }
         val scanContext =
             org.krost.unidrive.ScanContext(
