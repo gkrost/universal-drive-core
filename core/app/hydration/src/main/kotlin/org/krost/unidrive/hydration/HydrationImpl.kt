@@ -389,7 +389,7 @@ class HydrationImpl(
         mount.onMovingCacheCopy { from, to, move -> if (handles.following(from, to, move)) moveCacheAccounting(from, to) }
         mount.onEnumeratedPaths { parentBackOffers.onEnumerated(it) } // evidence that a gone folder exists again
         mount.onFolderListed { parentBackOffers.onFolderListed(it) }
-        pause.onResume { recoveryUploadScope.launch { offerFailedPendingUploadsAgain() } } // test drive 2 E3
+        pause.onResume { recoveryUploadScope.launch { offerFailedPendingUploadsAgain() } }
     }
 
     // Last walk of the cache directory (0 = none). A trigger inside [evictionMinIntervalMs] is dropped, not queued.
