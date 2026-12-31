@@ -83,7 +83,7 @@ class LocalMoveRecoveryTest {
     private fun forEveryCase(
         which: List<Case> = cases,
         scenario: suspend MoveTestMirror.(Case) -> Unit,
-    ) = runTest {
+    ) = runTest(timeout = MANY_PASSES_LIMIT) {
         val failures = mutableListOf<String>()
         for (case in which) {
             try {

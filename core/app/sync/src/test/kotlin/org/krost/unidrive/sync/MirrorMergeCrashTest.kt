@@ -277,7 +277,7 @@ class MirrorMergeCrashTest {
 
     @Test
     fun `a pass killed after any chunk is finished by the next one as if it had never stopped`() =
-        runTest {
+        runTest(timeout = MANY_PASSES_LIMIT) {
             for (scenario in scenarios) {
                 for (streaming in listOf(false, true)) {
                     val undisturbed = prepared(scenario, streaming)

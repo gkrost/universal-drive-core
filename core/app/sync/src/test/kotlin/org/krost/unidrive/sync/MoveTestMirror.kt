@@ -12,8 +12,12 @@ import java.time.Instant
 import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.minutes
 
 internal const val EMPTY_FOLDER = "<empty folder>"
+
+/** For the tests that run a pass again for every step at which it can die: 4 s on a quiet machine, more than `runTest`'s minute on a slow runner (#1820). */
+internal val MANY_PASSES_LIMIT = 10.minutes
 
 internal fun cloudFile(
     path: String,
