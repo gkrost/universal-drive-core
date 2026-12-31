@@ -42,31 +42,33 @@ class RemoteEnumerationTwinDeleteTest {
 
     private fun cachePath(path: String): Path = tmp.resolve("cache").resolve(path.removePrefix("/"))
 
+    private fun gather() =
+        RemoteGather(
+            provider = provider,
+            db = db,
+            guard =
+                RemoteOperationGuard(
+                    standingScope = emptyList(),
+                    syncPaths = emptyList(),
+                    excludePatterns = emptyList(),
+                    maxConcurrentTransfers = 2,
+                    matchesGlob = { _, _ -> false },
+                ),
+            options = RemoteGather.Options(providerId = "test"),
+            listener =
+                object : RemoteGather.Listener {
+                    override fun onViewInvalidated(
+                        changedPaths: Set<String>,
+                        full: Boolean,
+                        moved: List<RemoteGather.RemoteMerge.Move>,
+                    ) = Unit
+                },
+            log = LoggerFactory.getLogger(RemoteEnumerationTwinDeleteTest::class.java),
+        )
+
     private fun enumeration() =
         RemoteEnumeration(
-            gather =
-                RemoteGather(
-                    provider = provider,
-                    db = db,
-                    guard =
-                        RemoteOperationGuard(
-                            standingScope = emptyList(),
-                            syncPaths = emptyList(),
-                            excludePatterns = emptyList(),
-                            maxConcurrentTransfers = 2,
-                            matchesGlob = { _, _ -> false },
-                        ),
-                    options = RemoteGather.Options(providerId = "test"),
-                    listener =
-                        object : RemoteGather.Listener {
-                            override fun onViewInvalidated(
-                                changedPaths: Set<String>,
-                                full: Boolean,
-                                moved: List<RemoteGather.RemoteMerge.Move>,
-                            ) = Unit
-                        },
-                    log = LoggerFactory.getLogger(RemoteEnumerationTwinDeleteTest::class.java),
-                ),
+            gather = gather(),
             db = db,
             tracker = EnumerationTracker(),
             reapGuards = RemoteEnumeration.ReapGuards(cachePathOf = ::cachePath),
@@ -163,9 +165,31 @@ class RemoteEnumerationTwinDeleteTest {
             assertEquals(mapOf("/d (dup-bbbbbbbb)" to B, "/d (dup-bbbbbbbb)/x" to "y", "/keep" to "k"), rows())
         }
 
+    /**
+     * Only the tombstone of the item tracked at the key takes it back in [RemoteGather.placeTwins]: beside a changed kept
+     * twin, the tombstone of another id that lost the same key stays out, so the key is absent from the changes and no
+     * delete of that other item is delivered here.
+     */
+    @Test
+    fun `placeTwins leaves the key free when a tombstone of another id loses it beside a changed kept twin`() = runTest {
+        started(item(A, "/dup.txt"), item(B, "/dup.txt"), item("k", "/keep"))
+        val gather = gather()
+        gather.loadTwins()
+        val changed = item(B, "/dup.txt").copy(size = 9)
+        val changes = mutableMapOf("/dup.txt" to changed)
+        val collisions =
+            mutableMapOf(
+                "/dup.txt" to RemoteGather.CollisionRecord(item(A, "/dup.txt")).also { it.tombstones.add(gone(C, "/dup.txt")) },
+            )
+        gather.placeTwins(changes, collisions, fullListing = false)
+        assertEquals(changed, changes[TWIN], "$changes")
+        assertFalse(changes.containsKey("/dup.txt"), "$changes")
+    }
+
     private companion object {
         const val A = "aaaaaaaa-1"
         const val B = "bbbbbbbb-1"
+        const val C = "cccccccc-1"
         const val TWIN = "/dup (dup-bbbbbbbb).txt"
     }
 
