@@ -100,6 +100,42 @@ class UploadKilledBeforeRowTest {
         }
 
     @Test
+    fun `an edit in place during the comparison that keeps size and time is no part of the baseline`() {
+        // Only a change time shows it, and Windows gives none here.
+        org.junit.Assume.assumeTrue("unix" in java.nio.file.FileSystems.getDefault().supportedFileAttributeViews())
+        assertKeptBothWhen { Files.writeString(it, "MINE") }
+    }
+
+    @Test
+    fun `a file put in its place during the comparison with the same size and time is no part of the baseline`() =
+        assertKeptBothWhen {
+            val new = Files.writeString(it.resolveSibling("new.tmp"), "MINE")
+            Files.setLastModifiedTime(new, Files.getLastModifiedTime(it))
+            Files.move(new, it, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+
+    @Test
+    fun `an edit during the comparison within the same millisecond is no part of the baseline`() =
+        assertKeptBothWhen(laterNanos = 1_000) { Files.writeString(it, "MINE") }
+
+    private fun assertKeptBothWhen(
+        laterNanos: Long = 0,
+        edit: (Path) -> Unit,
+    ) = everywhere(listOf(Compares.BY_PROOF)) {
+        killedUpload("mine")
+        drive.onCompare = {
+            val time = Files.getLastModifiedTime(file()).toInstant()
+            edit(file())
+            Files.setLastModifiedTime(file(), FileTime.from(time.plusNanos(laterNanos)))
+        }
+        pass()
+        drive.onCompare = {}
+        passes(3)
+        val both = "/new.conflict-local.txt=MINE, /new.txt=mine"
+        assertEquals("cloud=[$both] local={$both} rows={$both}", state())
+    }
+
+    @Test
     fun `an edit right after the adoption is sent in place`() =
         everywhere(comparing) {
             killedUpload("mine")
@@ -324,7 +360,9 @@ class UploadKilledBeforeRowTest {
 
         private var writes = 0L
 
-        fun stats() = root.resolve(NAME.drop(1)).let { Files.getLastModifiedTime(it) to Files.size(it) }
+        fun file(): Path = root.resolve(NAME.drop(1))
+
+        fun stats() = file().let { Files.getLastModifiedTime(it) to Files.size(it) }
 
         fun write(
             content: String,
