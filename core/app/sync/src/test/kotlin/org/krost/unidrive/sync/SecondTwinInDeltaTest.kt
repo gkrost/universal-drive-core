@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 
 /**
  * A drive that keeps duplicates: an incremental delta brings a second item of a name whose first item is tracked and not in
- * the delta. The streaming gather plans each page before it knows that, and must still end where the buffered one does.
+ * the delta, or changes the second and deletes the first. The streaming gather plans each page before it knows that, and must still end where the buffered one does.
  */
 class SecondTwinInDeltaTest {
     private val first = file(A, "/dup.txt", "first")
@@ -285,6 +285,238 @@ class SecondTwinInDeltaTest {
             }
         }
 
+    @Test
+    fun `the delete of the first file arrives also when the delta changes the second`() =
+        everywhere {
+            for (content in listOf("second", "second, changed")) {
+                val changed = file(B, "/dup.txt", content, 2)
+                for (pages in everyOrder(first.gone(), changed)) {
+                    reset()
+                    sync(first, second, other)
+                    assertSettled(both)
+                    pass(*pages.toTypedArray())
+                    assertSettled(both - "/dup.txt")
+                    assertEquals(content, contentOf(B))
+                    repeat(3) { pass() }
+                    assertSettled(both - "/dup.txt")
+                    assertEquals(emptyList(), sent)
+                }
+            }
+        }
+
+    @Test
+    fun `the delete of the second file arrives also when the delta changes the first`() =
+        everywhere {
+            for (pages in everyOrder(second.gone(), file(A, "/dup.txt", "first, changed", 2))) {
+                reset()
+                sync(first, second, other)
+                pass(*pages.toTypedArray())
+                assertSettled(mapOf("/dup.txt" to A, "/other" to C))
+                repeat(3) { pass() }
+                assertSettled(mapOf("/dup.txt" to A, "/other" to C))
+                assertEquals(emptyList(), sent)
+            }
+        }
+
+    @Test
+    fun `the delete of both arrives`() =
+        everywhere {
+            for (pages in everyOrder(first.gone(), second.gone())) {
+                reset()
+                sync(first, second, other)
+                pass(*pages.toTypedArray())
+                repeat(3) { pass() }
+                assertSettled(mapOf("/other" to C))
+                assertEquals(emptyList(), sent)
+            }
+        }
+
+    @Test
+    fun `a late delete of another item with the name takes neither of the two`() =
+        everywhere {
+            val changed = file(B, "/dup.txt", "second, changed", 2)
+            for (pages in everyOrder(file("99999999-1", "/dup.txt", "older").gone(), changed)) {
+                reset()
+                sync(first, second, other)
+                pass(*pages.toTypedArray())
+                repeat(3) { pass() }
+                assertSettled(both)
+                assertEquals(emptyList(), sent)
+            }
+        }
+
+    @Test
+    fun `a new file takes the name of the deleted one while the second changes and keeps its own`() =
+        everywhere {
+            val changed = file(B, "/dup.txt", "second, changed", 2)
+            for (id in listOf("11111111-1", "cccccccc-1")) {
+                val new = file(id, "/dup.txt", "new", 3)
+                for (order in listOf(listOf(first.gone(), changed, new), listOf(changed, first.gone(), new), listOf(new, changed, first.gone()), listOf(changed, new, first.gone()))) {
+                    for (pages in listOf(listOf(order), order.map(::listOf))) {
+                        reset()
+                        sync(first, second, other)
+                        pass(*pages.toTypedArray())
+                        repeat(3) { pass() }
+                        assertSettled(mapOf("/dup.txt" to id, twinName to B, "/other" to C))
+                        assertEquals(emptyList(), sent)
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `of three the first is deleted while both others change, and they keep their names`() =
+        everywhere {
+            val third = file("cccccccc-1", "/dup.txt", "third", 1)
+            val order = listOf(first.gone(), file(B, "/dup.txt", "second, changed", 2), file(third.id, "/dup.txt", "third, changed", 2))
+            for (items in listOf(order, order.reversed(), listOf(order[1], order[0], order[2]))) {
+                for (pages in listOf(listOf(items), items.map(::listOf))) {
+                    reset()
+                    sync(first, second, third, other)
+                    pass(*pages.toTypedArray())
+                    repeat(3) { pass() }
+                    assertSettled(mapOf(twinName to B, "/dup (dup-cccccccc).txt" to third.id, "/other" to C))
+                    assertEquals(emptyList(), sent)
+                }
+            }
+        }
+
+    @Test
+    fun `the first folder is deleted with what is in it while the second and a file in it change`() =
+        everywhere {
+            val docs = folder(A, "/docs")
+            val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = A)
+            val docs2 = folder(B, "/docs")
+            val x2 = file("dddddddd-1", "/docs/x", "x2", 1).copy(parentId = B)
+            val changed = file("dddddddd-1", "/docs/x", "x2, changed", 2).copy(parentId = B)
+            for (items in listOf(listOf(docs.gone(), x.gone(), docs2, changed), listOf(docs2, changed, x.gone(), docs.gone()), listOf(docs2, docs.gone(), changed))) {
+                for (pages in listOf(listOf(items), items.map(::listOf))) {
+                    reset()
+                    sync(docs, x, docs2, x2, other)
+                    pass(*pages.toTypedArray())
+                    dropFromCloud(x.id)
+                    repeat(3) { pass() }
+                    assertSettled(mapOf("/docs (dup-bbbbbbbb)" to B, "/docs (dup-bbbbbbbb)/x" to x2.id, "/other" to C))
+                    assertEquals(emptyList(), sent)
+                }
+            }
+        }
+
+    @Test
+    fun `the same for two files of one name in a second folder, buffered`() =
+        everywhere {
+            // A streaming pass keeps a copy of the old bytes of any changed file below a second folder, with or without a delete.
+            if (streaming) return@everywhere
+            val docs = folder(A, "/docs")
+            val docs2 = folder(B, "/docs")
+            val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = B)
+            val x2 = file("dddddddd-1", "/docs/x", "x2", 1).copy(parentId = B)
+            val changed = file("dddddddd-1", "/docs/x", "x2, changed", 2).copy(parentId = B)
+            for (pages in everyOrder(x.gone(), changed)) {
+                reset()
+                sync(docs, docs2, x, x2, other)
+                pass(*pages.toTypedArray())
+                repeat(3) { pass() }
+                assertSettled(mapOf("/docs" to A, "/docs (dup-bbbbbbbb)" to B, "/docs (dup-bbbbbbbb)/x (dup-dddddddd)" to x2.id, "/other" to C))
+                assertEquals(emptyList(), sent)
+            }
+        }
+
+    @Test
+    fun `the same below a folder that has another name here, for a delete`() =
+        everywhere {
+            val pictures = folder("cccccccc-1", "/Pictures")
+            val a = file(A, "/Pictures/dup.txt", "first")
+            val changed = file(B, "/Pictures/dup.txt", "second, changed", 2)
+            for (pages in everyOrder(a.gone(), changed)) {
+                reset()
+                mkdir("/Bilder")
+                sync(pictures, a, file(B, "/Pictures/dup.txt", "second", 1), other)
+                pass(*pages.toTypedArray())
+                repeat(3) { pass() }
+                assertEquals(mapOf("/Bilder/dup (dup-bbbbbbbb).txt" to "second, changed", "/other" to "other"), local(), state())
+                assertEquals(emptyList(), sent, state())
+            }
+        }
+
+    @Test
+    fun `an unsent change here ends as it does when the delete and the change come one after the other`() =
+        everywhere {
+            val changed = file(B, "/dup.txt", "second, changed", 2)
+            val unsent =
+                mapOf<String, World.() -> Unit>(
+                    "edit of the first" to { write("/dup.txt", "my own") },
+                    "edit of the second" to { write(twinName, "my own") },
+                    "delete of the second" to { delete(twinName) },
+                )
+            for ((what, change) in unsent) {
+                for (p in ConflictPolicy.entries) {
+                    suspend fun outcome(vararg deltas: List<List<CloudItem>>): List<Any> {
+                        reset(p)
+                        sync(first, second, other)
+                        change()
+                        for (delta in deltas) pass(*delta.toTypedArray())
+                        repeat(3) { pass() }
+                        return listOf(local().values.sortedBy { it }, cloud(), sent.toList()).map { it.toString().replace(Regex("-local-\\w+"), "-local") }
+                    }
+                    val apart = listOf(listOf(listOf(first.gone())), listOf(listOf(changed))).let { if ("first" in what) it else it.reversed() }.let { outcome(*it.toTypedArray()) }
+                    for (pages in everyOrder(first.gone(), changed)) {
+                        assertEquals(apart, outcome(pages), "$what, $p, ${pages.map { page -> page.map { it.id } }}: ${state()}")
+                    }
+                }
+            }
+        }
+
+    @Test
+    fun `a full listing ends in the same state`() =
+        everywhere {
+            sync(first, second, other)
+            pass(listOf(other, file(B, "/dup.txt", "second, changed", 2)), listing = true)
+            assertSettled(both - "/dup.txt")
+            repeat(2) { pass(cloudItems(), listing = true) }
+            pass()
+            assertSettled(both - "/dup.txt")
+            assertEquals(emptyList(), sent)
+        }
+
+    @Test
+    fun `two kept duplicates that change in one delta leave the name to the first file`() =
+        everywhere {
+            val third = file("cccccccc-1", "/dup.txt", "third", 1)
+            val changes = everyOrder(file(B, "/dup.txt", "second, changed", 2), file(third.id, "/dup.txt", "third, changed", 2))
+            for (pages in changes) {
+                reset()
+                sync(first, second, third, other)
+                pass(*pages.toTypedArray())
+                repeat(3) { pass() }
+                assertSettled(both + ("/dup (dup-cccccccc).txt" to third.id))
+                assertEquals(emptyList(), sent)
+            }
+        }
+
+    @Test
+    fun `an unsent delete of the first file is not sent when the cloud deleted it too`() =
+        everywhere {
+            for (pages in everyOrder(first.gone(), file(B, "/dup.txt", "second, changed", 2))) {
+                reset()
+                sync(first, second, other)
+                delete("/dup.txt")
+                pass(*pages.toTypedArray())
+                repeat(3) { pass() }
+                assertSettled(both - "/dup.txt")
+                assertEquals(emptyList(), sent)
+            }
+        }
+
+    /** The two changes in both orders, on one page, on two, and with pages between them. */
+    private fun everyOrder(
+        a: CloudItem,
+        b: CloudItem,
+    ): List<List<List<CloudItem>>> =
+        listOf(a to b, b to a).flatMap { (x, y) ->
+            listOf(listOf(listOf(x, y)), listOf(listOf(x), listOf(y)), listOf(listOf(x), listOf(other), listOf(other), listOf(y)))
+        }
+
     private fun file(
         id: String,
         path: String,
@@ -350,7 +582,12 @@ class SecondTwinInDeltaTest {
         }
 
         /** The delta has these pages and, on the first, what the engine did in the pass before. */
-        suspend fun pass(vararg pages: List<CloudItem>) {
+        suspend fun pass(
+            vararg pages: List<CloudItem>,
+            listing: Boolean = false,
+        ) {
+            if (listing) drive.held.keys.retainAll(pages.toList().flatten().mapTo(HashSet()) { it.id })
+            drive.deltaIsFullListing = listing
             drive.deliver(pages.toList())
             SyncEngine(
                 provider = drive,
@@ -381,6 +618,12 @@ class SecondTwinInDeltaTest {
                 act()
             }
         }
+
+        fun cloudItems() = drive.held.values.toList()
+
+        fun dropFromCloud(id: String) = drive.held.remove(id)
+
+        fun cloud() = drive.held.values.map { "${it.path}=${it.hash}" }.sorted()
 
         fun contentOf(id: String) = drive.held[id]?.hash?.removePrefix("hash-")
 
@@ -420,6 +663,7 @@ class SecondTwinInDeltaTest {
         override val displayName = "Second Twin Drive"
         override var isAuthenticated = true
         override val allowsDuplicateNames = true
+        override var deltaIsFullListing = false
 
         val held = LinkedHashMap<String, CloudItem>()
         val sent = mutableListOf<String>()
@@ -445,6 +689,8 @@ class SecondTwinInDeltaTest {
             onPageProgress: ((itemsSoFar: Int) -> Unit)?,
             scanContext: ScanContext?,
         ): DeltaPage {
+            // Without a cursor the whole drive is listed.
+            if (cursor.isNullOrEmpty() && passes > 1) pages = listOf(held.values.toList())
             val at = cursor?.substringAfter("page-", "")?.toIntOrNull() ?: 0
             val last = at == pages.lastIndex
             if (last) beforeLastPage().also { beforeLastPage = {} }

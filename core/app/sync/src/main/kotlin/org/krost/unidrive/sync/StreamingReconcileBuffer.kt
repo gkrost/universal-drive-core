@@ -149,6 +149,7 @@ internal class StreamingReconcileBuffer : LandedIds {
     fun forgetPlansAt(path: String) {
         remoteContentIds.remove(path)
         deferred.remove(path)
+        taken.remove(path)
     }
 
     /** Union of paths that fired safe-now plus paths buffered as deferred. */

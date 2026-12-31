@@ -441,33 +441,37 @@ class RemoteGather(
             for (fold in levelKeys) settle(fold)
         }
 
-        // The item that holds [fold] after the level: a collision's losers go to their decorated names, a lone item to its
-        // decorated name when it is a twin of what state.db holds there.
+        // The item that holds [fold] after the level: a collision's losers go to their decorated names, items state.db keeps
+        // there go back; then the name is the tracked item's, whose tombstone (it lost to them in [admit]) takes the key again.
         private fun settle(fold: String) {
             val key = keyToPath[fold] ?: return
             val holder = changes[key] ?: return
             placed[holder.id] = key to holder.path
             val record = collisions[key]
-            if (record != null && record.losers.isNotEmpty()) {
-                record.quiet = record.losers.all { isKeptDecorated(it, key) }
-                for (loser in record.losers.sortedBy { it.id }) record.placedAs[loser.id] = putDecorated(loser, freeTwinKey(key, loser.id, keyToPath))
+            val losers = record?.losers.orEmpty().sortedBy { it.id }
+            val allKept = !holder.deleted && isKeptDecorated(holder, key) && losers.all { isKeptDecorated(it, key) }
+            if (record != null && losers.isNotEmpty() && !allKept) {
+                record.quiet = losers.all { isKeptDecorated(it, key) }
+                for (loser in losers) record.placedAs[loser.id] = putDecorated(loser, freeTwinKey(key, loser.id, keyToPath))
                 return
             }
             if (holder.deleted) return
-            val keptAs = twins[holder.id]?.key?.takeIf { isKeptDecorated(holder, key) }
-            val tracked = if (keptAs == null && looksForNewTwins && key == holder.path) newTwinOf(holder, gatheredIds) else null
-            if (keptAs == null && tracked == null) return
-            // The name is held by an item this gather did not carry: the holder is its twin.
+            val tracked = if (!allKept && looksForNewTwins && key == holder.path) newTwinOf(holder, gatheredIds) else null
+            if (!allKept && tracked == null) return
             changes.remove(key)
             keyToPath.remove(fold)
-            val decorated = putDecorated(holder, keptAs ?: freeTwinKey(key, holder.id, keyToPath))
             val winner = tracked ?: trackedIdAt(key)?.let(::trackedRow) ?: holder
             collisions[key] =
                 CollisionRecord(winner).also {
-                    it.losers.add(holder)
-                    it.placedAs[holder.id] = decorated
-                    it.quiet = keptAs != null
+                    for (twin in losers + holder) {
+                        it.losers.add(twin)
+                        it.placedAs[twin.id] = putDecorated(twin, twins[twin.id]?.key?.takeIf { allKept } ?: freeTwinKey(key, twin.id, keyToPath))
+                    }
+                    it.quiet = allKept
                 }
+            val gone = record?.tombstones?.firstOrNull { trackedIdAt(baseKey(it, placed)) == it.id } ?: return
+            changes[baseKey(gone, placed)] = gone
+            keyToPath[fold] = baseKey(gone, placed)
         }
 
         private fun putDecorated(
@@ -1487,7 +1491,7 @@ class RemoteGather(
     ): Boolean {
         if (!enabled || renamedFrom != null) return false
         if (existing == null || !existing.isPendingUpload) return false
-        log.info("remote merge: an item arrived at the path of a pending upload; the upload settles it (create collision)")
+        log.info("remote merge: the cloud lists an item at the path of a pending upload; the row stays as it is until the upload has ended")
         return true
     }
 
