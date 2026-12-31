@@ -11,6 +11,7 @@ import java.nio.file.attribute.BasicFileAttributes
 class WaitingConflictCount(
     db: StateDatabase,
     private val syncRoot: Path?,
+    private val holdsBytes: (Path, BasicFileAttributes, SyncEntry) -> Boolean = ::holdsUserBytes,
 ) {
     private val deletedInCloud = if (syncRoot == null) emptySet() else db.pendingLocalMarks().filter { (_, mark) -> PendingLocal.base(mark) == PendingLocal.DELETE }.mapTo(HashSet()) { (row, _) -> row.path }
 
@@ -22,7 +23,10 @@ class WaitingConflictCount(
         val waits =
             try {
                 val attrs = Files.readAttributes(file, BasicFileAttributes::class.java)
-                attrs.isRegularFile && if (row.isHydrated) differsFromBaseline(attrs, row) else holdsUserBytes(file, attrs, row)
+                attrs.isRegularFile && if (row.isHydrated) differsFromBaseline(attrs, row) else {
+                    // holdsUserBytes is false for a file that is as recorded, and may read all of it to say so.
+                    (row.localSize == 0L || differsFromBaseline(attrs, row)) && holdsBytes(file, attrs, row)
+                }
             } catch (_: IOException) {
                 false
             }
