@@ -12,9 +12,8 @@ import kotlin.test.assertTrue
 /**
  * UD-315: unit tests for the `DriveItem.isPersonalVault` discriminator.
  *
- * The rule must catch OneDrive's facet-less Personal Vault stub in two ways:
- *   (a) by locale-specific display name (en, de, fr, es, it, pt-BR, ja, zh-Hans)
- *   (b) by the zero-facets + size=0 signature, so future-locale vaults still get filtered
+ * The rule catches OneDrive's facet-less Personal Vault stub by its signature (no facets, size 0, a non-blank name),
+ * whatever language the name is in.
  *
  * It must NOT false-positive on ordinary empty folders (which carry `folder != null`).
  */
@@ -131,6 +130,12 @@ class DriveItemVaultTest {
                 file = null,
             )
         assertFalse(weird.isPersonalVault, "Null-name stub must not match — too broad")
+    }
+
+    @Test
+    fun `blank-named facet-less stub is NOT flagged`() {
+        val blank = DriveItem(id = "blank", name = "  ", reportedSize = 0)
+        assertFalse(blank.isPersonalVault, "Blank-name stub must not match")
     }
 
     @Test

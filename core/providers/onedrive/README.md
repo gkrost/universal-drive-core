@@ -137,7 +137,7 @@ cloud still propagates its delete). Content access is not available through Grap
 A full delta walk did **not** carry the vault on the drive measured for gkrost/unidrive-cli#405 (one personal account, complete walk,
 no decode failures): the stub appeared in `root/children` but never in delta. That exclusion is an observation on one drive, not a
 documented Microsoft guarantee — which is why the `children` filter is treated as the load-bearing one and the capture instrument
-reports a walk with decode skips or a page cap as INCOMPLETE rather than concluding absence. The stub's shape is the filter's signature: no folder/file/package facet, size 0, and a name from the vault locale list or any non-blank
+reports a walk with decode skips or a page cap as INCOMPLETE rather than concluding absence. The stub's shape is the filter's signature: no folder/file/package facet, size 0, and any non-blank
 name; an ordinary folder that merely shares a vault display name has a real folder facet and is synced normally. The skips are counted per
 daemon run and surface in `daemon.status` under `provider_health.skipped` (`vault`, `package`, and `remote_item`: kept for the report's shape; OneDrive follows shortcuts whose facets are only on `remoteItem` and no longer skips them; such a shortcut is never counted as vault) (`EntrySkipReporting`; present only while a run skipped something).
 A package (a OneNote notebook, the `package` facet) is left out of the listings by the same mechanism, so the engine never tries to download it.
