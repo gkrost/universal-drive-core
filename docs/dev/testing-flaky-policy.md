@@ -49,7 +49,7 @@ Delete the two lines (and the imports) when the fix is in and has held: ten gree
 
 ## How CI reports it
 
-After the stable `check` of each job, a step runs `./gradlew flakyTest --continue --no-daemon` with `continue-on-error`. It writes a table (run, passed, failed, skipped, and each test) to the job summary, one `::warning::` annotation per failed flaky test, and uploads the reports as an artifact. The step cannot turn a job red.
+After the stable `check` of each job (of the Linux gate's module groups only `rest`, for every module), a step runs `./gradlew flakyTest --continue --no-daemon` with `continue-on-error`. It writes a table (run, passed, failed, skipped, and each test) to the job summary, one `::warning::` annotation per failed flaky test, and uploads the reports as an artifact. The step cannot turn a job red.
 
 ## Review
 
