@@ -10,18 +10,12 @@ import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * archive#1040 M7 (the owner's decision of 2026-10-28, compare first): whether a cloud item found at the path of a never-uploaded
- * row holds the bytes of that row's cache copy, so that it is the row's own upload that landed without the row learning it (a
- * "ghost") and not another device's file that took the same path ([MountEngine.ghostItemOrNull]).
+ * Whether an item at the path of a never-uploaded row holds the bytes of its cache copy: the row's own upload that
+ * landed unrecorded (a "ghost"), not another device's file.
  *
- * The sizes decide first. Then the content, where both sides have one: the provider's content hash of the cache bytes against
- * the item's hash ([RowHashProof], else [HashVerifier.verify], which skips a value that is not a content hash), or, for a provider
- * without a hash of its own, its proof from the stored object ([CloudProvider.contentMatchesLocal]). A hash or proof that cannot
- * be compared decides nothing; one that differs decides. A row created and never written has no cache copy: its upload was empty.
- *
- * gkrost/unidrive-cli#580: an upload whose create the provider refused (the name is taken) settles as done only on a proof, so it asks
- * with `strict`: a hash or proof that cannot be compared, or an item with no hash, is then "not the same". The ghost callers (rename,
- * unlink) keep the lenient answer, where a wrong "same" costs a cloud-side delete of a same-sized file only after the size matched.
+ * Size first, then content where both sides have it (the item's hash, or for a hashless provider its stored-object
+ * proof). What cannot be compared decides nothing. A row without a cache copy had an empty upload. With `strict` (a
+ * create refused as name-taken, which settles only on proof) "cannot compare" means not the same.
  */
 internal object GhostMatch {
     @Suppress("TooGenericExceptionCaught") // whatever the provider's proof throws, it proved nothing: the size decides
@@ -33,7 +27,7 @@ internal object GhostMatch {
         log: Logger,
         strict: Boolean = false,
     ): Boolean {
-        // Read in line, as the rename and the unlink move and delete their cache copies.
+        // In line, as rename and unlink move and delete their copies.
         val size = if (Files.isRegularFile(cache)) Files.size(cache) else null
         if (item.size != (size ?: 0L)) return false
         if (size == null) return true
@@ -51,12 +45,12 @@ internal object GhostMatch {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The class name only: a message may carry a URL or an id.
+                // Class name only: a message may carry a URL or id.
                 log.debug("the stored object at {} could not be compared with its cache copy: {}", remotePath, e.javaClass.simpleName)
                 null
             }
         if (proof?.same == true && item.version != null) {
-            // A provider may prove a later object than the one the refusal found. Do not adopt across that change.
+            // The provider may prove a later object than the one the refusal found.
             val now = try {
                 provider.getMetadata(remotePath)
             } catch (e: CancellationException) {

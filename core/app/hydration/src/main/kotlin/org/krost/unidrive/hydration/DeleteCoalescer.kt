@@ -14,19 +14,13 @@ import kotlinx.coroutines.withContext
 import org.krost.unidrive.DeleteRequest
 
 /**
- * The synchronous coalescing window of the mount's deletes by id (gkrost/unidrive-cli#634 B, #831): deletes that arrive while
- * the provider calls before them are still running share one call ([flush], at most [maxBatch] items). Each caller still waits
- * for its own item's answer and gets it unchanged (null: deleted; else the error is thrown to that caller alone), so the IPC
- * reply of each unlink stays what it was. Nothing is deferred past the caller's return and nothing is queued
- * durably: a crash loses no acknowledged delete.
+ * Coalesces the mount's deletes by id: those arriving while earlier provider calls run share one call ([flush], at most
+ * [maxBatch]). Each caller still waits for its own item's answer. Nothing is deferred past the caller's return or queued
+ * durably, so a crash loses no acknowledged delete. No timer: a batch goes as soon as one of [maxInFlight] calls is
+ * free, so a lone delete goes at once.
  *
- * The window is the provider's own latency, not a timer: a batch is sent as soon as one of the [maxInFlight] calls is free,
- * so a delete that arrives alone goes out at once, with no added wait (a sequential `rm -rf` is no slower), and a burst of
- * concurrent deletes fills the next batch while the calls ahead of it run.
- *
- * The first caller of a batch sends it under [NonCancellable] so its cancellation cannot strand the others. Sealing the
- * batch commits only the requests that are still active. Once committed, a caller completes its item's local work before
- * propagating cancellation.
+ * The first caller sends its batch under [NonCancellable] so it cannot strand the others; once committed, a caller
+ * finishes its local work before propagating cancellation.
  */
 internal class DeleteCoalescer(
     private val flush: suspend (List<DeleteRequest>) -> List<Throwable?>,
@@ -81,7 +75,7 @@ internal class DeleteCoalescer(
     private suspend fun send(batch: Batch) {
         withContext(NonCancellable) {
             calls.withPermit {
-                // Sealed: a delete that comes after this point opens the next batch.
+                // Sealed: a later delete opens the next batch.
                 val requests =
                     lock.withLock {
                         if (open === batch) open = null
@@ -99,10 +93,10 @@ internal class DeleteCoalescer(
     }
 
     companion object {
-        /** The most items one call carries: Internxt's server cap of `POST /storage/trash/add`. */
+        /** Internxt's server cap of `POST /storage/trash/add`. */
         const val MAX_BATCH = 50
 
-        /** The calls that may run at once; a batch waits for one of them, which is what lets the next batch fill. */
+        /** While a batch waits for one, the next fills. */
         const val MAX_IN_FLIGHT = 2
     }
 }

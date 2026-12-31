@@ -11,11 +11,9 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Test drive 2, owner decision: a mount edit whose upload lost to a newer cloud version (the upload's precondition refused,
- * RemoteConflictException) is kept as a conflict copy beside the file, named as the sync engine names its keep-both copies
- * ([ConflictCopyNames]: `<stem>.conflict-local-<stamp>.<ext>`). The copy is a new, never-uploaded file of the mount: it
- * uploads like one, and the start-up replay sends it if the daemon stops first. The original path then takes the cloud's
- * version. This is the one place a lost edit is kept.
+ * A mount edit that lost to a newer cloud version is kept as a conflict copy beside the file, named like the sync
+ * engine's ([ConflictCopyNames]). The copy is a new never-uploaded file, so it uploads and replays like one, and the
+ * original path takes the cloud's version. This is the one place a lost edit is kept.
  */
 internal class ConflictCopies(
     private val stateDb: StateDatabase,
@@ -24,13 +22,12 @@ internal class ConflictCopies(
 ) {
     private val made = AtomicInteger()
 
-    /** How many conflict copies this daemon has made since it started. */
+    /** Made since the daemon started. */
     val count: Int get() = made.get()
 
     /**
-     * Moves the edit at [path] to a conflict copy, hands the copy over for upload through [hydration], and rebases [path] to the
-     * cloud ([forgetCacheFile] drops its accounting). Returns the copy's path, or null when [path] is not a cloud-backed row
-     * or the copy could not be made (the edit then stays where it is).
+     * Moves the edit at [path] to a conflict copy, uploads it through [hydration] and rebases [path] to the cloud. Null
+     * when [path] is not cloud-backed or the copy failed (the edit stays).
      */
     suspend fun keepEditAside(
         hydration: Hydration,
@@ -42,8 +39,8 @@ internal class ConflictCopies(
         val handle = "conflict-${UUID.randomUUID()}"
         val created = hydration.create(CONNECTION, handle, copy) as? CreateResult.Ok ?: return null
         try {
-            // Test drive 3: the move sits between the cloud lookup and the row write, so the row never lists the base's size
-            // without its bytes.
+            // The move sits between the cloud lookup and the row write, so the row never lists the base's size without its
+            // bytes.
             mount.rebaseToCloudAfterConflict(path) {
                 Files.move(mount.resolveCachePath(path), created.cachePath, StandardCopyOption.REPLACE_EXISTING)
             }

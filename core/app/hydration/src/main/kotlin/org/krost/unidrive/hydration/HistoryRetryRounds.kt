@@ -11,38 +11,26 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * gkrost/unidrive-cli#848: the round timers and the `history.retry` admission of one [HydrationImpl], kept
- * beside it so the hydration layer's largest file does not grow past its size-ratchet baseline.
+ * The round timers and the `history.retry` admission of one [HydrationImpl].
  *
- * - **The rounds** ([scheduleRound]) are gkrost/unidrive-cli#70's: a timer per path, and a retry that cancels
- *   the pending one and takes its place, so there is never a second upload of the same path.
- * - **The verb** ([retryUpload]) runs the admission checks of a round now and — when every one holds — the
- *   round itself. A conflict and a cloud version that moved since the edit began are refused on their own
- *   tokens: a conflict is resolved by the user, never by a retry, and the replay's base check guards whatever
- *   the row's state still showed. The outcome is recorded durably under [HistoryRetryRounds.retryUpload]'s
- *   request id (the payload is the failed row the request named) before the submission is queued, so a resend
- *   replays it and a lost reply cannot produce a second transfer; a repeat resets the round count, like the
- *   client's own `open_write` does. Acceptance means queued, not completed: the execution re-runs the checks,
- *   under the same coordination as an automatic round.
+ * - [scheduleRound]: one timer per path, and a retry takes its place, so a path never uploads twice.
+ * - [retryUpload]: runs a round's admission checks now. A conflict and a moved cloud version are refused (the user
+ *   resolves a conflict). The outcome is stored under the request id before the submission is queued, so a resend
+ *   cannot start a second transfer. Acceptance means queued; execution checks again.
  */
 internal class HistoryRetryRounds(
     private val impl: HydrationImpl,
 ) {
-    // The round timers that are scheduled and not yet run, by path.
+    // Scheduled rounds by path.
     private val pendingRounds = ConcurrentHashMap<String, Job>()
 
-    /**
-     * Paths whose history.retry submission is dispatched but has not registered its slot yet. Between the
-     * admission and the launched coroutine's first dispatch the slot map does not show the path yet; this
-     * marker keeps a second retry's admission from passing in that gap. Removed when the submission has been
-     * queued (its slot exists) or ended.
-     */
+    // Dispatched submissions with no slot yet, so a second retry cannot pass in the gap.
     private val retrySubmissions = ConcurrentHashMap<String, Unit>()
 
-    // One admission at a time (the checks and the submission that follows them).
+    // One admission at a time.
     private val retryAdmissionLock = Any()
 
-    /** Schedules the next round of an exhausted upload: [waitMs] from now, then gone from the map either way. */
+    /** [waitMs] from now; leaves the map either way. */
     fun scheduleRound(
         failedPath: String,
         waitMs: Long,
@@ -52,7 +40,7 @@ internal class HistoryRetryRounds(
             impl.recoveryUploadScope.launch {
                 try {
                     kotlinx.coroutines.delay(waitMs)
-                    val entry = impl.stateDb.getEntry(failedPath) ?: return@launch // deleted or renamed away: nothing left to upload at this path
+                    val entry = impl.stateDb.getEntry(failedPath) ?: return@launch // deleted or renamed away
                     if (!waitingForUpload(entry) || impl.isUploading(failedPath) || !impl.replayable(failedPath)) return@launch
                     val cachePath = impl.mount.resolveCachePath(failedPath)
                     if (impl.refusedEarlier(failedPath, cachePath) != null) return@launch
@@ -75,7 +63,7 @@ internal class HistoryRetryRounds(
         requestId: String,
     ): HistoryRetryOutcome {
         val h = impl.history ?: return HistoryRetryOutcome.Refused("retry_unavailable")
-        // One admission at a time: the checks read live state that the submission below must follow without a gap.
+        // The checks read live state the submission must follow without a gap.
         synchronized(retryAdmissionLock) {
             val cachePath = impl.mount.resolveCachePath(path)
             val refusal = admit(path, cachePath)
@@ -84,7 +72,7 @@ internal class HistoryRetryRounds(
             }
             val entry = impl.stateDb.getEntry(path)
             if (entry == null || !waitingForUpload(entry)) {
-                // The row stopped waiting between the checks and here; the refusal is what the file answers.
+                // The row stopped waiting meanwhile.
                 return recordRefusal(h, requestId, payloadOperationId, "not_retryable")
             }
             val tx =
@@ -96,12 +84,12 @@ internal class HistoryRetryRounds(
                 )
             when (val recorded = h.recordRetryOutcome(requestId, RetryOutcomeRecord(payloadOperationId, true, tx.operationId, null, System.currentTimeMillis()))) {
                 is RetryOutcomeWrite.Existing ->
-                    // Another answer for this request id is on file: replay it, submit nothing.
+                    // Another answer for this request id is on file: replay it.
                     return outcomeFor(RetryOutcomeRecord.decode(recorded.value), payloadOperationId)
                 RetryOutcomeWrite.NotRecorded -> return HistoryRetryOutcome.Refused("queue_unavailable")
                 RetryOutcomeWrite.Recorded -> Unit
             }
-            // The retry takes the pending round's place and counts as a user action: never a second upload.
+            // The retry takes the pending round's place.
             pendingRounds.remove(path)?.cancel()
             impl.exhaustedRounds.remove(path)
             retrySubmissions[path] = Unit
@@ -122,11 +110,8 @@ internal class HistoryRetryRounds(
     }
 
     /**
-     * The admission checks of a round, run for the verb: null when they all hold, else the token to refuse
-     * with (§4.8). A conflict needs no check of its own here: in this engine a conflict for a path shows as
-     * a row that no longer waits (the edit was rebased or kept aside) or as a later row that supersedes the
-     * failed one — both refused by the checks above — and the replay's base check below refuses the cloud
-     * version that moved. The provider's precondition stays the final guard at execution.
+     * Null when all checks hold, else the refusal token. A conflict shows as a row no longer waiting or superseded, so it
+     * needs no check of its own; the provider's precondition is the final guard.
      */
     private fun admit(
         path: String,
@@ -138,13 +123,10 @@ internal class HistoryRetryRounds(
             return "busy"
         }
         if (!Files.exists(cachePath)) return "source_changed"
-        // #1073: while the hold of a full drive stands, a remote_space row is not re-queued — its 6-h deferral
-        // expires into a hold that is still on, and the retry would meet the same refusal.
+        // While a full drive's hold stands, re-queueing a remote_space row would meet the same refusal.
         if (impl.quotaHoldActive && impl.holdsRemoteSpaceDeferral(path)) return "quota_hold"
         if (impl.refusedEarlier(path, cachePath, userRetry = true) != null) return "refused_bytes"
-        // The replay's base check, at admission time: a cloud version that moved since the edit began sends
-        // nothing (both copies must survive). A row without a noted base offers its current token, as the
-        // replay does; the execution's precondition is what keeps that honest.
+        // The replay's base check: a moved cloud version sends nothing, both copies survive.
         if (entry.remoteId != null) {
             val base = entry.editBase
             if (!base.isNullOrEmpty() && entry.writeToken != null && !entry.isBasedOn(base)) return "destination_changed"
@@ -152,13 +134,11 @@ internal class HistoryRetryRounds(
         return null
     }
 
-    // The row-still-waits check the rounds and the verb share: a never-uploaded row waits while it is
-    // hydrated; an upload in the cloud waits while the cache copy is an unsent edit of it.
+    // A never-uploaded row waits while hydrated, an uploaded one while its copy is an unsent edit.
     private fun waitingForUpload(entry: org.krost.unidrive.sync.model.SyncEntry): Boolean =
         if (entry.remoteId == null) entry.isHydrated else impl.isDirtyReplayCandidate(entry)
 
-    // Records a refusal under the request id and returns the outcome to answer: the refusal, or the earlier
-    // answer this request id already has on file (a resend's replay, or a reused id's conflict).
+    // Returns the refusal, or the answer already on file for this request id.
     private fun recordRefusal(
         h: TransferHistory,
         requestId: String,
@@ -170,7 +150,7 @@ internal class HistoryRetryRounds(
             else -> HistoryRetryOutcome.Refused(token)
         }
 
-    // The reply outcome a stored record replays; a record for another payload is a reused request id.
+    // A record for another payload is a reused request id.
     private fun outcomeFor(
         record: RetryOutcomeRecord?,
         payloadOperationId: String,

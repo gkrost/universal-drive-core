@@ -13,27 +13,23 @@ import org.slf4j.Logger
 import java.time.Instant
 
 /**
- * gkrost/unidrive-cli#40: a row the daemon lists whose download by the remote id it keeps answered "gone" (archive#796 is the
- * by-path re-resolve that reads the file the provider shows at the row's path instead). What the path showed decides the
- * answer: a file that can stand in is read and the row takes its id; nothing there is `not_found`; anything else is
- * `unresolvable_row` with the reason. A row that is not healed is marked, so `unidrive doctor` names it. The provider is
- * only read here: nothing is deleted or moved in the cloud.
+ * A row whose download by id answered gone: what the provider shows at its path decides. A file that can stand in is
+ * read and the row takes its id; nothing is `not_found`; anything else is `unresolvable_row`, and the row is marked for
+ * `unidrive doctor`. The provider is only read.
  */
 internal sealed interface AtPath {
-    /** A file that can stand in for the row: the read takes it. */
+    /** The read takes it. */
     data class Replacement(val item: CloudItem) : AtPath
 
-    /** Nothing (or a deleted item): the file is gone in the cloud, the answer stays `not_found`. */
+    /** Gone in the cloud: stays `not_found`. */
     data object Nothing : AtPath
 
-    /** Something is there (or the provider could not say) that cannot stand in; [reason] names no file. */
+    /** Cannot stand in, or the provider could not say; [reason] names no file. */
     data class Unusable(val reason: String) : AtPath
 }
 
-// The file at [remotePath] when it can stand in for a row ([path]) whose id [staleId] is gone: a file (not a folder, not
-// deleted) under another id that no row of this profile holds. The provider fails closed on two items of one name
-// (archive#402), so a twin is never picked: that lookup failure is [AtPath.Unusable], like any other the provider does not
-// answer as not found.
+// The file at [remotePath] that can stand in for [path]'s gone [staleId]: not a folder or deleted, under an id no row
+// holds. Providers fail closed on two items of one name, so a twin is never picked.
 internal suspend fun CloudProvider.fileStandingInFor(
     remotePath: String,
     staleId: String,
@@ -63,9 +59,7 @@ internal suspend fun CloudProvider.fileStandingInFor(
     }
 }
 
-// A row the read could not heal. It is marked, so doctor names it until a read or a refresh heals it (a delivery that
-// changes the row ends the mark, RemoteGather.deliveryEndsQuarantine; a read that comes through, [endingDownloadQuarantine]),
-// and the read is logged with what the path showed. [reason] null: nothing is at the path, [byId] is the answer.
+// Marks an unhealed row until a read or a delivery changes it. [reason] null: nothing at the path.
 internal fun StateDatabase.unresolvedRow(
     path: String,
     staleId: String,
@@ -87,7 +81,6 @@ internal fun StateDatabase.unresolvedRow(
     return if (reason == null) byId else UnresolvableRowException(reason)
 }
 
-// A read that came through ends the mark of one that did not. An upload failure's last_error_at, which carries no
-// quarantine, stays.
+// An upload failure's last_error_at carries no quarantine and stays.
 internal fun SyncEntry.endingDownloadQuarantine(): SyncEntry =
     if (downloadQuarantined) copy(downloadQuarantined = false, lastErrorAt = null) else this

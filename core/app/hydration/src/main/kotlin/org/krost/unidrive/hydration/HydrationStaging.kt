@@ -6,26 +6,20 @@ import java.nio.file.Path
 import java.util.UUID
 
 /**
- * The staging file of a hydration download and how many bytes have arrived in it (gkrost/unidrive-cli#23, #508).
- *
- * The mount hands the provider a staging path of its own (`<cache name>.hydrating-<uuid>`). The providers stream into a
- * staging file of THEIR own next to it and move that over the mount's path only at the end, so the mount's file stays
- * empty until then. Their name is the mount's name plus `.<random>.unidrive-tmp` (`writeStagedDownload`, localfs) or plus
- * `.unidrive-tmp` (Internxt). The random part means the provider's file cannot be named in advance: it is
- * found by listing the folder for the mount's name as a prefix.
+ * The staging file of a hydration download and its byte count. The mount hands the provider a staging path, but the
+ * providers stream into a file of their own beside it and move it over only at the end. That file is the mount's name
+ * plus `.<random>.unidrive-tmp` (localfs) or `.unidrive-tmp` (Internxt), so it is found by prefix.
  */
 internal object HydrationStaging {
     const val PROVIDER_STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
-    // The most a provider appends to the name it is given: `.` + a UUID + the suffix (writeStagedDownload).
+    // `.` + a UUID + the suffix (writeStagedDownload).
     private const val PROVIDER_RESERVE_BYTES = 1 + 36 + PROVIDER_STAGING_SUFFIX.length
     private const val NAME_MAX_BYTES = 255
 
     /**
-     * The mount's staging name for the cache file [cacheName]: `<cacheName>.hydrating-<uuid>`, or `.ud-<8 hex>.hydrating-<uuid>`
-     * when that name would leave a provider no room for its own suffix inside one path component (archive#529). Without
-     * the room the provider falls back to a short name of its own (`.ud-<hex>.unidrive-tmp`), which carries nothing of the
-     * mount's name, and the bytes of the download could not be measured.
+     * `<cacheName>.hydrating-<uuid>`, or `.ud-<8 hex>.hydrating-<uuid>` when a provider would have no room for its suffix
+     * within one path component: it would fall back to a name without the mount's, and the bytes could not be measured.
      */
     fun stagingName(cacheName: String): String {
         val suffix = ".hydrating-" + UUID.randomUUID()
@@ -36,19 +30,10 @@ internal object HydrationStaging {
 }
 
 /**
- * One hydration download's staging, measured (gkrost/unidrive-cli#508): the bytes its current attempt has written, for the
- * stall watchdog and the readers' progress, and the bytes all its attempts moved, for the bandwidth meter.
- *
- * The provider's staging file is found by listing the folder once and then remembered: a sample stats one or two files,
- * however many readers poll and however many cached siblings the folder holds. The folder is listed again only while no
- * provider file is known (the attempt has not opened one yet, or it is gone: an attempt was abandoned, or the download ended).
- * Once the mount's own file holds bytes (the provider moved its file over it, or writes it directly) no listing is needed.
- *
- * An attempt the watchdog abandons ([attemptAbandoned]) takes its staging file with it, but its bytes crossed the line: the
- * most it was seen to hold is carried into [bytesMoved], so the meter is charged for every attempt, not only the last.
- *
- * A streamed read (#1407) takes one [snapshot] per poll, shared with the other readers of the download, and counts the drops
- * ([generation]): the writers' (`StagingDrops`, while [countingDrops] runs) and the abandoned attempts that held bytes.
+ * One download's staging, measured: the current attempt's bytes for the stall watchdog and progress, and all attempts'
+ * bytes for the meter. The folder is listed only while no provider file is known. An abandoned attempt's bytes crossed
+ * the line, so they stay in [bytesMoved]. A streamed read takes one shared [snapshot] per poll and counts the drops
+ * ([generation]).
  */
 internal class StagedDownload(
     val path: Path,
@@ -63,13 +48,12 @@ internal class StagedDownload(
     @Volatile private var shared: Snapshot? = null
 
     /**
-     * How many times bytes a streamed read (#1407) may have read were dropped: a writer emptied or replaced the staging file,
-     * or the watchdog abandoned an attempt that held bytes. A read that saw the file at one count and ends at another may hold
-     * bytes of another attempt.
+     * How often bytes a streamed read may have read were dropped (file emptied or replaced, attempt abandoned): a read
+     * that ends at another count than it started may hold another attempt's bytes.
      */
     val generation: Long get() = drops.get()
 
-    /** Runs [block], the download, with the writers' drops of this staging counted ([org.krost.unidrive.http.StagingDrops]). */
+    /** Runs [block] with the writers' drops counted ([org.krost.unidrive.http.StagingDrops]). */
     suspend fun <T> countingDrops(block: suspend () -> T): T {
         org.krost.unidrive.http.StagingDrops.watch(path, onDropped)
         try {
@@ -80,9 +64,8 @@ internal class StagedDownload(
     }
 
     /**
-     * One look at the staging for a streamed read (#1407): the [file] the current attempt writes (the mount's own once it holds
-     * bytes, else the provider's; null while none is known), its [bytes], and the [generation] read before them, so a drop
-     * between the look and the read's use of it is counted against the read, never missed.
+     * One look for a streamed read: the [file] being written (null while unknown), its [bytes], and the [generation] read
+     * before them, so a later drop is counted against the read.
      */
     class Snapshot internal constructor(
         val file: Path?,
@@ -93,8 +76,8 @@ internal class StagedDownload(
     )
 
     /**
-     * A [Snapshot] for a reader whose previous one was [after]: a look another reader took since then is shared, so the readers
-     * of one download list its folder about once per poll between them, not once each. A reader's first look is its own.
+     * A newer look than [after] is shared, so the readers of one download list its folder about once per poll between
+     * them.
      */
     fun snapshot(after: Snapshot?): Snapshot =
         synchronized(sharing) {
@@ -107,23 +90,23 @@ internal class StagedDownload(
             Snapshot(file, bytes, generation, this, (latest?.seq ?: 0L) + 1).also { shared = it }
         }
 
-    /** How many times the folder was listed (tests). */
+    /** Folder listings (tests). */
     internal val folderListings: Int get() = listings.get()
 
-    /** The bytes the current attempt has written: the larger of the mount's file and the provider's. */
+    /** The larger of the mount's file and the provider's. */
     fun bytes(): Long {
         val now = measure()
         synchronized(this) { if (now > attemptMax) attemptMax = now }
         return now
     }
 
-    /** The bytes every attempt moved: those of the abandoned attempts and the most the current one was seen to hold. */
+    /** Abandoned attempts plus the current one's most. */
     fun bytesMoved(): Long {
         bytes()
         return synchronized(this) { carried + attemptMax }
     }
 
-    /** The current attempt was abandoned (its staging file goes); the next one starts from no bytes. */
+    /** The next attempt starts from no bytes. */
     fun attemptAbandoned() {
         val held =
             synchronized(this) {
@@ -136,7 +119,7 @@ internal class StagedDownload(
 
     private fun measure(): Long = sample().second
 
-    // The file the current attempt writes and its length, from one look (null and 0: none known).
+    // Null and 0 when no file is known.
     private fun sample(): Pair<Path?, Long> {
         val own = sizeOrNull(path) ?: 0L
         if (own > 0L) return path to own
@@ -146,7 +129,7 @@ internal class StagedDownload(
         return sizeOrNull(found)?.let { found to it } ?: (null to 0L)
     }
 
-    // The largest file named after the mount's staging name with the providers' suffix (see [HydrationStaging]).
+    // Largest file with the mount's staging name as prefix and the providers' suffix.
     private fun findProviderFile(): Path? {
         listings.incrementAndGet()
         val name = path.fileName.toString()
@@ -159,7 +142,7 @@ internal class StagedDownload(
         }.getOrNull()
     }
 
-    // java.io.File reports a missing file as length 0 without throwing; Files.size throws NoSuchFileException on every poll (#1087).
+    // java.io.File answers 0 for a missing file; Files.size would throw on every poll.
     private fun sizeOrNull(p: Path): Long? {
         val f = p.toFile()
         val length = f.length()

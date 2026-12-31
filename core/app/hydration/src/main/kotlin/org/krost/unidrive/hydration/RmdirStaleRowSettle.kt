@@ -8,12 +8,10 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * gkrost/unidrive-cli#824: a strict rmdir found alive rows below a folder. They may only be the view's lag behind the cloud
- * (another client emptied or deleted the folder since the last poll), so one walk of the live subtree decides before the
- * refusal. When the folder is gone in the cloud, or no row below holds a cloud id still listed there, the rows go as an
- * enumeration's reap drops them (tombstoned, cache copies evicted). A row without a cloud id, or one [pinned] (bytes the
- * cloud has not seen, an upload slot, an open handle), is never reaped: the refusal stands, as it does for a walk that
- * fails or a row that changed meanwhile.
+ * A strict rmdir found alive rows below that may only lag the cloud, so one walk of the live subtree decides. When the
+ * folder is gone, or no row below holds a still-listed id, the rows are reaped as an enumeration would. A row without a
+ * cloud id, or a [pinned] one (unsynced bytes, upload slot, open handle), is never reaped: the refusal stands, as it does
+ * for a failed walk or a changed row.
  */
 internal class RmdirStaleRowSettle(
     private val stateDb: StateDatabase,
@@ -28,27 +26,21 @@ internal class RmdirStaleRowSettle(
 
     companion object {
         /**
-         * How recently a row may have been written from the cloud and still be reaped because one listing no longer shows
-         * it. A listing can lag a create made elsewhere as it lags a trash (#635), and would then hide a child that is
-         * there: the folder would go with it. Evidence for the size: `FolderUuidCache` (Internxt provider) names a 1-3 s
-         * read-after-write window of the Internxt API; the 2026-11-19 live probes for #824 saw no listing lag at 1.0-1.6 s
-         * resolution. 10 s gives a margin over both and leaves the #824 case (a row indexed 52 s before) settleable.
-         * Not `RemoteGather.LAGGING_LISTING_WINDOW` (2 h): that one bounds a receipt of this mount's own deletes, and here
-         * it would keep #824's own case blocked.
+         * A listing can lag a create made elsewhere and hide a child that is there. Internxt's read-after-write window is
+         * 1-3 s (`FolderUuidCache`) and probes saw no listing lag at 1.0-1.6 s resolution; 10 s is margin over both. Not
+         * `RemoteGather.LAGGING_LISTING_WINDOW` (2 h), which bounds this mount's own delete receipts.
          */
         val SETTLE_LISTING_LAG_WINDOW: Duration = Duration.ofSeconds(10)
 
         /**
-         * The first of [rows] written from the cloud within [SETTLE_LISTING_LAG_WINDOW] before [now], or null. Its age is
-         * read from [SyncEntry.lastSynced], the only per-row time: every write of the row stamps it (a delivery with the
-         * time the item arrived), so it is no older than the last time the cloud was seen to hold the item. #717's guard
-         * reads it the same way. A row exactly [SETTLE_LISTING_LAG_WINDOW] old is outside the window.
+         * The first row written from the cloud within the window, by [SyncEntry.lastSynced] (stamped by every write, so
+         * no older than the last sighting). Exactly the window old is outside.
          */
         internal fun insideLagWindow(rows: List<SyncEntry>, now: Instant): SyncEntry? =
             now.minus(SETTLE_LISTING_LAG_WINDOW).let { edge -> rows.firstOrNull { it.lastSynced.isAfter(edge) } }
     }
 
-    /** The answer of the strict rmdir of [folder] (its row [entry]), or null when its rows below were stale and the delete goes on. */
+    /** Null when the rows below were stale and the delete goes on. */
     suspend fun strict(folder: String, entry: SyncEntry): RmdirResult? =
         when (settle(folder, entry, requireFolderGone = false)) {
             Outcome.LIVE -> refusedNotEmpty(log, folder, recursive = false, "alive_descendants")
@@ -60,7 +52,7 @@ internal class RmdirStaleRowSettle(
             Outcome.REAPED -> null
         }
 
-    /** A folder without a row has nothing to delete in the cloud: only a folder gone there settles. */
+    /** Without a row there is nothing to delete: only a folder gone in the cloud settles. */
     suspend fun rowless(folder: String): RmdirResult {
         if (settle(folder, entry = null, requireFolderGone = true) != Outcome.FOLDER_GONE) {
             return refusedNotEmpty(log, folder, recursive = false, "alive_descendants")
@@ -84,7 +76,7 @@ internal class RmdirStaleRowSettle(
                 return Outcome.LIVE
             }
         if (live != null && (requireFolderGone || rows.any { it.remoteId in live })) return Outcome.LIVE
-        // A not-found for the folder itself can lag a create elsewhere just as a listing can: its own row goes too then.
+        // A not-found for the folder can lag a create too: then its own row is kept.
         if (live == null && entry != null && deferredByLag(folder, listOf(entry))) return Outcome.LIVE
         val reaped = stateDb.markDeletedChunked(rows.map { it.path }, expectedRows = rows.associateBy { it.path }).toHashSet()
         rows.filter { !it.isFolder && it.path in reaped }.forEach { evictFile(it.path) }
@@ -102,8 +94,7 @@ internal class RmdirStaleRowSettle(
         return true
     }
 
-    // The cloud ids of every live item below [folder], from one walk of its live subtree; null when the folder itself is gone
-    // in the cloud. A listing that repeats a folder throws, as the snapshot guard's does: the walk cannot be compared with the rows.
+    // Cloud ids below [folder]; null when the folder is gone. A repeating listing throws.
     private suspend fun liveRemoteIdsBelow(
         folder: String,
         entry: SyncEntry?,

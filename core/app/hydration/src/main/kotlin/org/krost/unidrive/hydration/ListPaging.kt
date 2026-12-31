@@ -13,18 +13,10 @@ data class ListWindow(
 )
 
 /**
- * `hydration.list` one page at a time (gkrost/unidrive-cli#445 item 14; ipc-write-protocol.md, `hydration.list_paging`).
- * A request that names neither `limit` nor `cursor` (or names them null) is not paged: [of] is null and the reply is the
- * whole folder, as before. A paged request is answered with the entries in path order (String order, UTF-16 code units)
- * after the cursor's path, at most `limit` of them, and `next_cursor` while more follow.
+ * `hydration.list` paging (ipc-write-protocol.md, `hydration.list_paging`); [of] is null for an unpaged request.
  *
- * Keyset on path: every page reads the folder afresh from the last path answered, so a row created or deleted between two
- * pages moves no other row, and an unchanged row is answered exactly once. The filter relies on unique paths (a unique
- * index on the live rows, `ViewNames.assign` in a view): two entries of one path would be dropped at a page boundary.
- *
- * The cursor is opaque to a client: base64url of the format version, the folder it pages and the last path answered. A
- * cursor that does not decode, of another version, or of another folder is refused with [INVALID_CURSOR] before the
- * folder is listed.
+ * Keyset on path, so changes between pages move no other row. The filter relies on unique paths (a unique index on live
+ * rows, `ViewNames.assign` in views): two entries of one path would be dropped at a page boundary.
  */
 internal sealed interface ListPaging {
     data class Refused(val token: String) : ListPaging
@@ -34,7 +26,7 @@ internal sealed interface ListPaging {
         private val after: String?,
         private val limit: Int,
     ) : ListPaging {
-        val window get() = ListWindow(after, atMost = limit + 1) // the one more tells whether a page follows
+        val window get() = ListWindow(after, atMost = limit + 1) // one more tells whether a page follows
 
         fun reply(r: ListResult.Ok): String {
             val rest = r.entries.sortedBy { it.path }.let { all -> if (after == null) all else all.filter { it.path > after } }
@@ -52,7 +44,7 @@ internal sealed interface ListPaging {
         private const val CURSOR_VERSION = "1"
         private const val SEPARATOR = '\u0000' // a logical path holds no control character
 
-        /** The paging [request] asks for on the folder [prefix] (already validated); null for an unpaged request. */
+        /** [prefix] is validated; null for an unpaged request. */
         fun of(
             request: HydrationRequest,
             prefix: String,
@@ -71,7 +63,7 @@ internal sealed interface ListPaging {
             return Page(folder, after, limit)
         }
 
-        // "/" and "" are the root, a trailing slash names the same folder, either Unicode spelling the same folder.
+        // "/" and "" are the root; a trailing slash or other Unicode spelling is the same folder.
         private fun folderKey(prefix: String): String = PathNormalizer.nfc(prefix.trimEnd('/'))
 
         internal fun encodeCursor(
@@ -81,7 +73,7 @@ internal sealed interface ListPaging {
             Base64.getUrlEncoder().withoutPadding()
                 .encodeToString("$CURSOR_VERSION$SEPARATOR$folder$SEPARATOR$lastPath".toByteArray(StandardCharsets.UTF_8))
 
-        // The last path answered, or null for a cursor this folder did not hand out.
+        // Null for a cursor this folder did not hand out.
         private fun decodeCursor(
             cursor: String,
             folder: String,

@@ -7,18 +7,10 @@ import org.krost.unidrive.io.LogPath
 import org.slf4j.LoggerFactory
 
 /**
- * gkrost/unidrive-cli#508: the no-progress limit of a hydration download, the download counterpart of the upload stall
- * watchdog (`HydrationImpl.runTrackedTransferAttempt`). An attempt whose staged bytes have not changed for [timeoutMs] is
- * abandoned (cancelled, its staging file goes with it) and started again, up to [attempts] attempts in all; the last
- * stall fails the read with [DownloadStalledException]. A download that keeps writing bytes is never cut, however long it
- * runs: this replaces a wall-clock budget by file size, which fails a slow but healthy line and lets a stuck fast one hang.
- *
- * Progress is what `bytesStaged` reads (MountEngine's staging-file measure, the same one the pacer and the transfer meter
- * use), sampled every [pollMs]; any change of the value counts. The clock starts when the attempt starts, which is after
- * the download budget's permit is held: a read queued behind others has not stalled.
- *
- * [timeoutMs] is set once by the daemon from the profile key `download_stall_timeout` before the mount serves; 0 or less
- * runs the attempt unwatched (tests that hold a download while virtual time runs on, as for the upload watchdog).
+ * The no-progress limit of a hydration download. An attempt whose staged bytes do not change for [timeoutMs] is
+ * abandoned and restarted, up to [attempts]; then [DownloadStalledException]. A download that keeps writing is never
+ * cut: a wall-clock budget by size fails slow lines and lets fast stuck ones hang. The clock starts once the budget
+ * permit is held. 0 or less runs unwatched (tests on virtual time).
  */
 class DownloadStallWatchdog(
     @Volatile var timeoutMs: Long = DEFAULT_TIMEOUT_MS,
@@ -28,7 +20,7 @@ class DownloadStallWatchdog(
 
     private val pollMs: Long get() = (timeoutMs / POLLS_PER_TIMEOUT).coerceIn(1L, MAX_POLL_MS)
 
-    /** Runs [attempt] under the watchdog, again after each stall ([abandoned] first), and gives its result. */
+    /** [abandoned] runs before each retry. */
     suspend fun <T> run(
         path: String,
         bytesStaged: () -> Long,
@@ -57,8 +49,7 @@ class DownloadStallWatchdog(
         coroutineScope {
             val limit = timeoutMs
             val poll = pollMs
-            // The watcher's failure fails this scope, which cancels the attempt and rethrows the stall: a plain failure,
-            // not a cancellation of the caller.
+            // A plain failure of this scope, not a cancellation of the caller.
             val watcher = launch {
                 var last = bytesStaged()
                 var idleMs = 0L
@@ -82,10 +73,10 @@ class DownloadStallWatchdog(
         }
 
     companion object {
-        /** The no-progress limit a profile without `download_stall_timeout` gets: 10 minutes, as for uploads. */
+        /** For a profile without `download_stall_timeout`. */
         const val DEFAULT_TIMEOUT_MS: Long = 10L * 60 * 1000
 
-        /** Attempts in all before a stalled download fails the read. */
+        /** In all, before the read fails. */
         const val DEFAULT_ATTEMPTS: Int = 3
 
         private const val POLLS_PER_TIMEOUT = 10L
@@ -94,7 +85,6 @@ class DownloadStallWatchdog(
 }
 
 /**
- * A hydration download that made no byte progress for the stall limit on every attempt. An I/O failure of the read, not a
- * permanent one: the next open tries again.
+ * No byte progress on every attempt. Not permanent: the next open tries again.
  */
 class DownloadStalledException(message: String) : java.io.IOException(message)
