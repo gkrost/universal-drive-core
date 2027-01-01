@@ -1,0 +1,160 @@
+package org.krost.unidrive.sync
+
+import kotlinx.coroutines.test.runTest
+import org.krost.unidrive.CloudItem
+import java.nio.file.Files
+import kotlin.random.Random
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** #1846: after a pass dies right after its merge, a second cloud change to the same names must not bring an old empty folder back in the cloud. */
+class KilledMergeResurrectFolderTest {
+    private fun id(
+        path: String,
+        version: Long,
+        pathIds: Boolean,
+    ) = if (pathIds) path else "$path-v$version"
+
+    private val stays = (1..8).map { cloudFile("/stays$it", "s$it", "/stays$it") }
+
+    @Test
+    fun `folder created then killed after merge then deleted is not recreated in the cloud`() =
+        runTest {
+            for (pathIds in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = true
+                    forceDelete = true
+                    val t2 = stays + cloudFolder("/a", id("/a", 2, pathIds))
+                    sync(stays)
+                    hold(t2)
+                    passKilledAfterTheMerge(t2)
+                    hold(stays)
+                    pass(stays)
+                    quietPasses(1)
+                    assertSettled(stays)
+                }
+            }
+        }
+
+    @Test
+    fun `folder with child created then killed after merge then deleted is not recreated in the cloud`() =
+        runTest {
+            for (pathIds in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = true
+                    forceDelete = true
+                    val t2 = stays + listOf(cloudFolder("/a", id("/a", 2, pathIds)), cloudFile("/a/b", "b2", id("/a/b", 2, pathIds), 2))
+                    sync(stays)
+                    hold(t2)
+                    passKilledAfterTheMerge(t2)
+                    hold(stays)
+                    pass(stays)
+                    quietPasses(1)
+                    assertSettled(stays)
+                }
+            }
+        }
+
+    @Test
+    fun `folder created then killed after merge then replaced by file is not recreated in the cloud`() =
+        runTest {
+            for (pathIds in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = true
+                    forceDelete = true
+                    val t2 = stays + cloudFolder("/a", id("/a", 2, pathIds))
+                    val t3 = stays + cloudFile("/a", "file now", id("/a", 3, pathIds), 3)
+                    sync(stays)
+                    hold(t2)
+                    passKilledAfterTheMerge(t2)
+                    hold(t3)
+                    pass(t3)
+                    quietPasses(1)
+                    assertSettled(t3)
+                }
+            }
+        }
+
+    @Test
+    fun `locally created folder is still uploaded and user file is kept`() =
+        runTest {
+            for (pathIds in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = true
+                    forceDelete = true
+                    val t2 = stays + cloudFolder("/a", id("/a", 2, pathIds))
+                    sync(stays)
+                    hold(t2)
+                    passKilledAfterTheMerge(t2)
+                    Files.createDirectory(root.resolve("mine"))
+                    write("/note.txt", "keep me")
+                    hold(stays)
+                    pass(stays)
+                    assertEquals("keep me", local()["/note.txt"], state())
+                    assertEquals(EMPTY_FOLDER, local()["/mine"], state())
+                    assertEquals(listOf("mk /mine", "up /note.txt"), sent.sorted(), state())
+                    hold(stays + listOf(cloudFolder("/mine", "id-/mine"), cloudFile("/note.txt", "keep me", "id-/note.txt")))
+                    quietPasses(1)
+                    assertEquals("keep me", local()["/note.txt"], state())
+                    assertEquals(EMPTY_FOLDER, local()["/mine"], state())
+                    assertEquals(listOf("mk /mine", "up /note.txt"), sent.sorted(), state())
+                }
+            }
+        }
+
+    private fun randomTree(
+        random: Random,
+        version: Long,
+        pathIds: Boolean,
+    ): List<CloudItem> {
+        fun below(
+            folder: String,
+            depth: Int,
+        ): List<CloudItem> =
+            listOf("a", "b", "c").flatMap { name ->
+                val path = "$folder/$name"
+                when (random.nextInt(if (depth < 3) 3 else 2)) {
+                    0 -> emptyList()
+                    1 -> listOf(cloudFile(path, "$path v$version", id(path, version, pathIds), version))
+                    else -> listOf(cloudFolder(path, id(path, version, pathIds))) + below(path, depth + 1)
+                }
+            }
+        return below("", 1)
+    }
+
+    @Test
+    fun `random trees after killed merge and second change settle without recreating old folders`() =
+        runTest(timeout = MANY_PASSES_LIMIT) {
+            for (pathIds in listOf(true, false)) {
+                for (seed in 1..60) {
+                    try {
+                        withBothGathers {
+                            val random = Random(seed)
+                            listsWhole = true
+                            forceDelete = true
+                            val t1 = stays + randomTree(random, 1, pathIds)
+                            val t2 = stays + randomTree(random, 2, pathIds)
+                            val t3 = stays + randomTree(random, 3, pathIds)
+                            sync(t1)
+                            hold(t2)
+                            passKilledAfterTheMerge(t2)
+                            val marksAfterKill = marks()
+                            hold(t3)
+                            pass(t3)
+                            quietPasses(1)
+                            try {
+                                assertSettled(t3)
+                            } catch (e: AssertionError) {
+                                throw AssertionError(
+                                    "${e.message}\n  t1=${t1.filter { "stays" !in it.path }.map { (if (it.isFolder) "D:" else "F:") + it.path }}\n  t2=${t2.filter { "stays" !in it.path }.map { (if (it.isFolder) "D:" else "F:") + it.path }}\n  t3=${t3.filter { "stays" !in it.path }.map { (if (it.isFolder) "D:" else "F:") + it.path }}\n  marksAfterKill=$marksAfterKill",
+                                    e,
+                                )
+                            }
+                        }
+                    } catch (e: AssertionError) {
+                        throw AssertionError("pathIds=$pathIds seed=$seed: ${e.message}", e)
+                    }
+                }
+            }
+        }
+}

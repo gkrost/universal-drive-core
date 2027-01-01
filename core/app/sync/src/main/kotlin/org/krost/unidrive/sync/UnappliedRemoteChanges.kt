@@ -39,13 +39,18 @@ internal class UnappliedRemoteChanges(
         val marked = db.pendingLocalMarks()
         if (marked.isEmpty()) return
         val aliveById = HashMap<String, CloudItem>()
+        val deletedIds = HashSet<String>()
         // The local paths an alive item of this delivery occupies: a delete mark never applies to a path a newer item took.
-        val occupied = HashSet<String>()
+        val aliveByLocalPath = HashMap<String, CloudItem>()
         for ((key, item) in remoteChanges) {
-            if (item.deleted) continue
+            if (item.deleted) {
+                if (item.id.isNotEmpty()) deletedIds.add(item.id)
+                continue
+            }
             aliveById.putIfAbsent(item.id, item)
-            occupied.add(remoteToLocal(key))
+            aliveByLocalPath.putIfAbsent(remoteToLocal(key), item)
         }
+        val occupied = aliveByLocalPath.keys
         for ((entry, mark) in marked) {
             if (PendingLocal.isPlanned(mark) || isUnfinished(entry) || skip(entry, syncPaths)) continue
             if (PendingLocal.attempts(mark) >= maxPendingAttempts) {
@@ -54,7 +59,17 @@ internal class UnappliedRemoteChanges(
             }
             when {
                 PendingLocal.placeOf(mark) == null && PendingLocal.isDelete(mark) -> replanDelete(actions, aliveById, occupied, entry, remoteTargetOf)
-                PendingLocal.base(mark) == PendingLocal.MKDIR -> if (aliveById[entry.remoteId]?.isFolder != false) replanFolder(actions, entry)
+                PendingLocal.base(mark) == PendingLocal.MKDIR -> {
+                    val live = aliveById[entry.remoteId]
+                    val atPath = aliveByLocalPath[entry.path]
+                    val shouldCreate =
+                        when {
+                            live != null -> live.isFolder
+                            atPath != null -> atPath.isFolder
+                            else -> entry.remoteId == null || entry.remoteId !in deletedIds
+                        }
+                    if (shouldCreate) replanFolder(actions, entry)
+                }
                 else -> PendingLocal.moveFrom(mark)?.let { replanMove(actions, aliveById, entry, it, remoteToLocal, contentChanged) }
             }
         }
@@ -227,7 +242,7 @@ internal class UnappliedRemoteChanges(
         for (action in actions) {
             if (action.path != path) continue
             when (action) {
-                is SyncAction.CreatePlaceholder, is SyncAction.DeleteLocal, is SyncAction.MoveLocal -> return true
+                is SyncAction.CreatePlaceholder, is SyncAction.DeleteLocal, is SyncAction.MoveLocal, is SyncAction.RemoveEntry -> return true
                 else -> {}
             }
         }
