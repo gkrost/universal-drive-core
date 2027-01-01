@@ -1081,7 +1081,7 @@ class HydrationImpl(
             } catch (e: org.krost.unidrive.RemoteConflictException) {
                 return completeConflict(path, handleId, e, tx)
             } catch (e: org.krost.unidrive.NameRefusedException) {
-                return completeNameRefused(path, handleId, e)
+                return completeNameRefused(path, handleId, cachePath, e)
             } catch (e: BlockedByParentException) {
                 return completeBlockedByParent(path, handleId, e)
             } catch (e: org.krost.unidrive.ParentGoneException) {
@@ -1178,18 +1178,30 @@ class HydrationImpl(
         )
     }
 
-    // The drive refuses this name whatever the content. The row is marked blocked, the file stays, and only the next
-    // start asks again.
+    // The drive refuses this name whatever the content. A new row is blocked; an edit of a row the cloud holds is refused
+    // like any other refused upload. The file stays.
     private suspend fun completeNameRefused(
         path: String,
         handleId: String,
+        cachePath: Path,
         e: org.krost.unidrive.NameRefusedException,
     ): HydrationEvent.Completed {
-        runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling) }
+        val existingRemoteId = runCatching { stateDb.getEntry(path)?.remoteId }.getOrNull()
+        val blocked = existingRemoteId == null || existingRemoteId.startsWith("local:")
         val err = HydrationError.NameRefused(e.reason, e.sibling)
+        if (blocked) {
+            runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling, requireNoRemoteId = true) }
+        } else {
+            runCatching { stateDb.markUploadFailed(path, java.time.Instant.now()) }
+            refusalStamp(cachePath)?.let { stamp ->
+                runCatching { stateDb.markUploadRefused(path, "$stamp|${System.currentTimeMillis() + UPLOAD_REFUSAL_RETRY_AFTER_MS}|${err.message}", keepCloudBaseline = true) }
+            }
+            LogPath.warn(log, "upload of {} refused by name ({}) but its row has a remote id; not blocked: recorded as a refused upload, the same bytes are not sent again before the retry time", LogPath.hashed(path), e.reason)
+        }
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        log.warn("upload of {} refused by the drive by its name, blocked ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)
-        log.debug("upload of {} refused by the drive by its name, blocked ({}): {}", path, err.message, e.message ?: "name refused")
+        val state = if (blocked) ", blocked" else ", refused"
+        log.warn("upload of {} refused by the drive by its name$state ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)
+        log.debug("upload of {} refused by the drive by its name$state ({}): {}", path, err.message, e.message ?: "name refused")
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
 

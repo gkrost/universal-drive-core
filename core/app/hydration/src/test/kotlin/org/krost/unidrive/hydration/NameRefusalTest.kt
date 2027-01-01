@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
@@ -14,8 +17,10 @@ import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.engine.MountHost
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -23,6 +28,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -109,6 +115,7 @@ class NameRefusalTest {
             onProgress: ((Long, Long) -> Unit)?,
         ): CloudItem {
             calls += "upload $remotePath"
+            refuse[remotePath]?.let { throw NameRefusedException("refused: $remotePath", sibling = it.takeIf { s -> s.isNotEmpty() }) }
             val content = Files.readAllBytes(localPath)
             if (existingRemoteId != null && items.containsKey(remotePath)) {
                 val old = items.getValue(remotePath)
@@ -343,6 +350,48 @@ class NameRefusalTest {
         assertEquals(1, health.failed, "still a failed pending upload as well")
         val listed = assertIs<ListResult.Ok>(runBlocking { hydration.list("/dir") }).entries.single()
         assertEquals("similar_name", listed.blocked)
+    }
+
+    @Test
+    fun `an edit of a synced file refused by name is not blocked and the local edit stays`() {
+        mkdir("/dir")
+        assertTrue(write("/dir/f.txt", "v1").ok)
+        assertNotNull(row("/dir/f.txt").remoteId)
+        provider.refuse["/dir/f.txt"] = "sibling.txt"
+        provider.calls.clear()
+        val logger = LoggerFactory.getLogger(HydrationImpl::class.java) as Logger
+        val lines = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(lines)
+        val done =
+            try {
+                write("/dir/f.txt", "v2")
+            } finally {
+                logger.detachAppender(lines)
+            }
+
+        assertEquals(false, done.ok)
+        assertEquals("similar_name: sibling.txt", done.error?.message)
+        assertEquals(1, provider.callsOf("upload").size, "the refused edit was asked once, no retry ladder")
+        assertNull(db.nameBlock("/dir/f.txt"), "a row the cloud holds under an id is not blocked by name")
+        assertEquals(0, hydration.uploadHealth().blocked.count)
+        assertNotNull(row("/dir/f.txt").remoteId, "the row keeps its remote id")
+        assertEquals("v2", cacheText("/dir/f.txt"), "the local edit is untouched")
+        val refused = assertNotNull(db.uploadRefusal("/dir/f.txt"), "the edit is recorded as a refused upload, which doctor and status list")
+        assertTrue(refused.endsWith("|similar_name: sibling.txt"), refused)
+        assertNotNull(row("/dir/f.txt").lastErrorAt)
+        assertEquals("similar_name: sibling.txt", hydration.refusedEarlier("/dir/f.txt", engine.resolveCachePath("/dir/f.txt")), "the same bytes are not sent again before the retry time")
+        provider.refuse.clear()
+        provider.calls.clear()
+        runBlocking { hydration.replayPendingUploads() }
+        Thread.sleep(300)
+        assertTrue(provider.callsOf("upload").isEmpty(), "a replay before the retry time asks nothing")
+
+        val warns = lines.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
+        val guard = warns.single { it.contains("not blocked: recorded as a refused upload") }
+        assertTrue(guard.contains(LogPath.of("/dir/f.txt")), guard)
+        assertFalse(guard.contains("/dir/f.txt"), guard)
+        assertFalse(warns.any { it.contains("refused by the drive by its name, blocked") }, "the log says blocked only for a blocked row: $warns")
+        assertTrue(lines.list.any { it.level.levelStr == "DEBUG" && it.formattedMessage.contains("not blocked: recorded as a refused upload") && it.formattedMessage.contains("/dir/f.txt") }, "the guard's clear path is on a DEBUG line beside it")
     }
 
     @Test
