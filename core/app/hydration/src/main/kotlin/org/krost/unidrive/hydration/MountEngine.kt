@@ -543,9 +543,7 @@ class MountEngine private constructor(
     // TRUNCATE_EXISTING into a file a first handle is reading, and two cold opens download twice.
     private val hydrateLocks = PathLocks()
 
-    // Orders the truncate of open_write_begin against the END of a download of the same path (the last look at the row,
-    // move, hash and row write), without waiting for the whole download. A truncate in between lost its edit mark to
-    // the row write, or emptied a copy the move then replaced.
+    // A staged write's publication takes this lock against the END of a download of the same path: the one that comes second sees the first.
     @PublishedApi
     internal val cacheSwapLocks = PathLocks()
 
@@ -557,7 +555,6 @@ class MountEngine private constructor(
 
     internal fun writeStagingRoot(): Path = wiring.writeStagingRoot
 
-    // The edits a staged write installed at a path since its current download began; a path is in it only while that runs.
     private val publications = ConcurrentHashMap<String, Long>()
 
     internal fun notePublication(path: String) {
@@ -844,8 +841,7 @@ class MountEngine private constructor(
         }
     }
 
-    // Whether a download of [entry] gives way at its end: a write was installed at the path while it ran, or the row
-    // was noted as edited since the snapshot (a begin of an older version, which took no publication).
+    // Whether a download of [entry] gives way at its end: a write was installed at the path while it ran, or the row was noted as edited since.
     private fun supplanted(
         path: String,
         entry: SyncEntry,
@@ -1516,10 +1512,9 @@ class MountEngine private constructor(
     }
 
     /**
-     * The If-Match of a mount write is read from the row when the transfer starts, not frozen at the submission: the
-     * version the copy is noted from ([SyncEntry.editBase]), else the row's own token (a copy without a note is the
-     * cloud's, or a write of this path that just landed); [baseToken] only where the row has neither. It goes to the
-     * provider only when the provider takes it ([SyncEntry.ifMatchFor]).
+     * The If-Match is read from the row when the transfer starts, not frozen at the submission: [SyncEntry.editBase]
+     * (the version the copy is noted from), else the row's own token, else [baseToken]; sent only where the provider
+     * takes it ([SyncEntry.ifMatchFor]).
      */
     suspend fun uploadMountWriteFromCache(
         path: String,

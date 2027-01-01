@@ -678,7 +678,6 @@ class HydrationImpl(
                 if (!isInsideCacheFolder(mount.hydrationCacheDir(), cachePath)) return refusedOutsideCache(path, cachePath, log)
             is StagedWrites.Handover.Live ->
                 if (handover.sameBytes || !handover.sameFile) {
-                    // The same hand-over again (a lost reply): the upload it queued stands. A copy another write replaced is not the client's.
                     handles.register(connectionId, handleId, path)
                     rememberClientHandle(path, handleId)
                     return OpenResult.Ok(handover.path, excluded = mount.isExcludedPath(path))
@@ -687,9 +686,7 @@ class HydrationImpl(
                 }
             else -> Unit
         }
-        // A staged write is published under the swap lock: its bytes take the cache path, and the row the base they began from.
         if (handover is StagedWrites.Handover.Staged) {
-            // A file deleted in the cloud while it was open comes back as a new one: nothing to base it on.
             val attempt = if (returned && handover.attempt.remoteId != null) handover.attempt.copy(remoteId = null, base = null) else handover.attempt
             when (val landing = mount.withCacheSwapLock(path) { stagedWrites.publish(attempt, baseEtag?.takeIf { attempt.remoteId != null } ?: attempt.base, mtimeMillis) }) {
                 is StagedWrites.Landing.Done -> live = landing.path.also { accountCacheFileOnDisk(path) }
@@ -729,12 +726,10 @@ class HydrationImpl(
             return OpenResult.Ok(live, excluded = true)
         }
 
-        // Refuse a write whose base etag no longer matches the row's writeToken before any upload runs, so a newer
-        // remote version is not silently overwritten: a stale client gets `conflict` and keeps both copies. A row
-        // without a token cannot be guarded. SyncEntry.isBasedOn also accepts an older content-hash base for the same
-        // content. The upload passes the base on as If-Match where the provider takes it, closing the gap between this
-        // check and the transfer. A staged write met this check at its publication; a re-hand-over of a published one
-        // continues on the version its own upload put in the cloud, so only a direct write meets the client's token.
+        // A direct write whose base etag no longer matches the row's token is refused `conflict` before any upload, so a
+        // stale client keeps both copies (isBasedOn accepts an older content hash of the same bytes; a row without a
+        // token cannot be guarded). The upload passes the base on as If-Match where the provider takes it. A staged
+        // write met the check at its publication, a re-hand-over continues on the version its own upload landed.
         if (handover !is StagedWrites.Handover.Staged) {
             val clientBase = baseEtag?.takeIf { handover is StagedWrites.Handover.Direct }
             if (clientBase != null && entry.writeToken != null && !entry.isBasedOn(clientBase)) {
@@ -1397,7 +1392,6 @@ class HydrationImpl(
      * A row whose last attempt failed is replayed [failedReplayDelayMs] later (failing uploads held both slots after
      * every start), and then only if still pending, replayable and not already uploading.
      */
-    /** What a start owes the staged writes (ipc-write-protocol.md 3.3), before anything reads or replays a copy; blocking. */
     fun settleStagedWrites() = stagedWrites.atStart()
 
     override fun writeAttempts(): WriteAttemptReport = stagedWrites.report()
@@ -3015,9 +3009,9 @@ class HydrationImpl(
     private suspend fun openWriteBeginAdmitted(connectionId: String, path: String, handleId: String?): OpenResult {
         val normalised = path.trimEnd('/').let { if (it == "") "/" else it }
         if (!resolvesInsideCache(normalised)) return OpenResult.Failed(HydrationError.InvalidPath)
-        // A truncate would empty a copy that has not followed its rename yet.
+        // A begun write would publish onto a copy whose rename is still owed.
         if (renames.blocks(normalised)) return OpenResult.Failed(HydrationError.Busy)
-        // Outside sync_path a truncate would touch data the view never shows. Read-only before scope, as for mkdir.
+        // Outside sync_path a begun write would touch data the view never shows. Read-only before scope, as for mkdir.
         if (mount.isReadOnlyPath(normalised)) return OpenResult.Failed(HydrationError.ReadOnly)
         if (mount.isOutOfScope(normalised)) return OpenResult.Failed(HydrationError.OutOfScope)
         val entry = stateDb.getEntry(normalised)
@@ -3026,7 +3020,6 @@ class HydrationImpl(
         touch(normalised)
         return try {
             val cachePath = stagedWrites.begin(normalised, entry)
-            // An O_TRUNC open registers its handle so dehydrate sees it open; a one-shot truncate has no close_handle.
             if (handleId != null) {
                 handles.register(connectionId, handleId, normalised)
             }

@@ -12,11 +12,10 @@ interface Hydration {
     suspend fun openForRead(connectionId: String, handleId: String, path: String): OpenResult
 
     /**
-     * Registers a write handle for [path] and uploads [cachePath] in the background. [cachePath] outside the hydration
-     * cache folder is refused with [HydrationError.InvalidPath] before any state changes. [baseEtag] is the `etag` the
-     * client read from `hydration.list`: a mismatch with the row's token is refused with [HydrationError.Conflict]
-     * before anything uploads; null (or a row without a token) skips the guard. [mtimeMillis] re-stamps the cache copy
-     * before the upload is queued, so the client's time wins over the copy's own stamp.
+     * Commits [cachePath] for [path] and uploads in the background (ipc-write-protocol.md 3.3): the staged file of
+     * [openWriteBegin] is published onto the cache copy, a cache copy is an in-place edit, anything else is
+     * [HydrationError.InvalidPath] before any state changes. [baseEtag] a row moved on from is [HydrationError.Conflict];
+     * null skips the guard. [mtimeMillis] re-stamps the copy before the upload is queued.
      */
     suspend fun openForWrite(
         connectionId: String,
@@ -206,17 +205,14 @@ interface Hydration {
         requestId: String,
     ): HistoryRetryOutcome = HistoryRetryOutcome.Refused("retry_unavailable")
 
-    /** The begun writes the daemon still holds (`uploads.attempts`, ipc-write-protocol.md 3.3); none where nothing stages writes. */
     fun writeAttempts(): WriteAttemptReport = WriteAttemptReport()
 
-    /** `uploads.attempts.drop`: drops the attempt [attemptId] as it stood at revision [rev]. */
     suspend fun dropWriteAttempt(
         attemptId: String,
         rev: Int?,
     ): DropAttemptResult = DropAttemptResult.Unknown
 }
 
-/** What `uploads.attempts` lists: the writes the daemon accepted, and those kept for recovery. */
 data class WriteAttemptReport(
     val accepted: List<Attempt> = emptyList(),
     val acceptedMore: Int = 0,

@@ -107,14 +107,13 @@ data class SpentReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** uploads.attempts: the begun writes the daemon accepted, and those it keeps for recovery; each the first of its kind by age. */
 @Serializable
 data class WriteAttemptsReply(
     @EncodeDefault val ok: Boolean = true,
     val accepted: List<WriteAttemptItem>,
-    val acceptedMore: Int,
+    @SerialName("accepted_more") val acceptedMore: Int,
     val recoverable: List<WriteAttemptItem>,
-    val recoverableMore: Int,
+    @SerialName("recoverable_more") val recoverableMore: Int,
 ) : IpcLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }

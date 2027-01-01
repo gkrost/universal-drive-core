@@ -177,7 +177,6 @@ class HydrationIpcHandler(
         /** Also the daemon.status capability, as are [REFUSE_NAME], [PARENT_GONE_RESOLVE] and [LOCATE]. */
         const val HANDLE_STATUS = "hydration.handle_status"
 
-        /** The begun writes the daemon still holds, and the drop of one by its id and revision (ipc-write-protocol.md 3.3). */
         const val ATTEMPTS = "uploads.attempts"
         const val ATTEMPTS_DROP = "uploads.attempts.drop"
 
@@ -241,14 +240,12 @@ class HydrationIpcHandler(
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 val cache = request.string("cache_path") ?: return reply(ok = false, error = "missing_cache_path")
                 if (cache.isEmpty()) return reply(ok = false, error = "missing_cache_path")
-                // Hydration accepts it only inside the profile's hydration cache folder.
                 val cachePath =
                     try {
                         Paths.get(cache)
                     } catch (_: InvalidPathException) {
                         return reply(ok = false, error = HydrationError.INVALID_PATH_TOKEN)
                     }
-                // Without base_etag (or a row token) the upload is unconditional.
                 val baseEtag = request.string("base_etag")
                 val (mtimeMillis, mtimeRefusal) = clientSetTimeOf(request)
                 mtimeRefusal?.let { return reply(ok = false, error = it) }
@@ -270,7 +267,6 @@ class HydrationIpcHandler(
             }
             "hydration.open_write_begin" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
-                // With handle_id this is a live O_TRUNC open; without, a one-shot truncate that registers nothing.
                 val handleId = request.string("handle_id")
                 if (reservedHandleId(handleId)) return reply(ok = false, error = INVALID_HANDLE_ID)
                 val r = claimed(rawPath(request, "path"), { it is OpenResult.Failed }) {
@@ -483,7 +479,6 @@ class HydrationIpcHandler(
         return WriteAttemptsReply(accepted = report.accepted.wire(), acceptedMore = report.acceptedMore, recoverable = report.recoverable.wire(), recoverableMore = report.recoverableMore).encode()
     }
 
-    // {attempt_id, rev}: the revision the listing gave; an attempt changed since then is stale, an in-flight one is busy.
     private suspend fun dropAttemptReply(request: HydrationRequest): String {
         val id = request.string("attempt_id")?.takeIf { it.isNotEmpty() } ?: return reply(ok = false, error = "missing_attempt_id")
         val rev = request.wholeNumber("rev")

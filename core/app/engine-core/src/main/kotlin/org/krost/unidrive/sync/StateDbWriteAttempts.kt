@@ -8,7 +8,6 @@ import java.sql.Types
 
 enum class WriteAttemptState { OPEN, ACCEPTED, PUBLISHED, DETACHED }
 
-/** One begun write of an existing row: its staged file and how far it got (ipc-write-protocol.md 3.3). */
 data class WriteAttempt(
     val id: String,
     val path: String,
@@ -23,7 +22,6 @@ data class WriteAttempt(
     val fileKey: String? = null,
 )
 
-/** Why a detached attempt was never sent. */
 object WriteAttemptReason {
     const val CONFLICT = "conflict"
     const val TARGET_GONE = "target_gone"
@@ -57,7 +55,6 @@ private const val COLUMNS = "attempt_id, path, remote_id, base, stage, state, cr
 
 private val COLUMNS_A = COLUMNS.split(", ").joinToString(", ") { "a.$it" }
 
-// A published attempt is owed while its row still waits for that upload: its note stands, or the file was never uploaded.
 private const val OWED = "EXISTS (SELECT 1 FROM sync_entries s WHERE s.path = a.path AND (s.edit_base IS NOT NULL OR s.pending_upload = 1))"
 
 private fun ResultSet.row(): WriteAttempt =
@@ -134,7 +131,6 @@ private fun Connection.delete(
         stmt.executeUpdate() == 1
     }
 
-// A cloud file takes the base its accepted edit started from, only while the row is still that item.
 private fun Connection.noteEdit(a: WriteAttempt): Boolean =
     a.remoteId == null ||
         prepareStatement("UPDATE sync_entries SET edit_base=? WHERE path=? AND status='EXISTS' AND is_folder=0 AND remote_id=?").use { stmt ->
@@ -169,7 +165,6 @@ fun StateDatabase.deleteWriteAttempt(
     ifRev: Int? = null,
 ): Boolean = withWriter("deleteWriteAttempt") { it.delete(id, ifRev) }
 
-/** The published attempts of [path] nobody holds any more, once their upload is through. */
 fun StateDatabase.forgetPublishedWriteAttempts(path: String): Int =
     withWriter("forgetPublishedWriteAttempts") {
         it.prepareStatement("DELETE FROM write_attempts AS a WHERE a.path=? AND a.state=? AND NOT $OWED").use { stmt ->
@@ -179,13 +174,11 @@ fun StateDatabase.forgetPublishedWriteAttempts(path: String): Int =
         }
     }
 
-/** The published attempts whose row still waits for their upload: what `uploads.attempts` lists as accepted. */
 fun StateDatabase.publishedWriteAttempts(): List<WriteAttempt> =
     readTable("publishedWriteAttempts") {
         it.query("SELECT $COLUMNS_A FROM write_attempts a WHERE a.state=? AND $OWED ORDER BY a.created_ms, a.attempt_id", { s -> s.setString(1, WriteAttemptState.PUBLISHED.name) }) { all() }
     }
 
-/** A begun write follows its row to [to], whatever remote id a move gives it; a detached one stays with its old name. */
 fun StateDatabase.repathWriteAttempts(
     from: String,
     to: String,
@@ -205,7 +198,6 @@ fun StateDatabase.repathWriteAttempts(
 /** Marks an open attempt that followed a rename: its row's id may have changed with it. */
 const val WRITE_ATTEMPT_RENAMED = "renamed"
 
-/** The alive rows whose cache copy carried an edit noted before staged writes existed. */
 fun StateDatabase.legacyEditedPaths(): List<String> =
     readTable("legacyEditedPaths") { it.query("SELECT path FROM sync_entries WHERE edit_base IS NOT NULL AND status='EXISTS' AND is_folder=0", {}) { rows { getString("path") } } }
 
@@ -213,10 +205,6 @@ fun StateDatabase.legacyEditsMoved(): Boolean = getSyncState(LEGACY_EDITS_MOVED)
 
 fun StateDatabase.markLegacyEditsMoved() = setSyncState(LEGACY_EDITS_MOVED, "1")
 
-/**
- * Records the acceptance of [a] in one transaction with the check that its row is the one it began on (the same remote
- * id) and still names the version [base] writes from. Null when the row refused it.
- */
 fun StateDatabase.acceptWriteAttempt(
     a: WriteAttempt,
     base: String?,
@@ -231,7 +219,6 @@ fun StateDatabase.acceptWriteAttempt(
         }
     }
 
-/** Ends the publication of accepted [a]: its row takes the base, while the row is still that item. The published attempt, or null when it is not. */
 fun StateDatabase.landWriteAttempt(a: WriteAttempt): WriteAttempt? =
     withWriter("landWriteAttempt") { c ->
         val row = getEntry(a.path)

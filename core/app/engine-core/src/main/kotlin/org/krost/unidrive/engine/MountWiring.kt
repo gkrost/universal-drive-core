@@ -30,7 +30,6 @@ class MountWiring(
     // The hydration-cache file of a logical path (the layout belongs to the host: the mirror's
     // Reconciler and the enumeration's reap read the same paths).
     val cachePathOf: (path: String) -> Path,
-    // gkrost/universal-drive-core#1850: the folder a mount stages a begun write in, beside the cache folder and on its volume.
     val writeStagingRoot: Path,
     val options: Options,
     // UD-113: the audit log of mutations, or null when none is configured.

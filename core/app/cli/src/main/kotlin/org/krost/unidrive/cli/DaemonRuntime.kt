@@ -438,8 +438,15 @@ class DaemonRuntime(
                         null
                     }
 
-                // A stopped daemon's half-committed writes are settled before a client, a sweep or the replay sees a copy.
-                hydration?.let { h -> withContext(startupIoDispatcher) { h.settleStagedWrites() } }
+                hydration?.let { h ->
+                    try {
+                        h.settleStagedWrites()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        LogPath.warn(log, "staged-write settle at start failed ({})", e.javaClass.simpleName, LogPath.atDebug(e))
+                    }
+                }
                 db?.let { serveScope.launch(startupIoDispatcher) { it.purgeTombstonesEvery(tombstoneRetentionDays) } } // #607: not at start only
                 if (hydration != null && hydrationIpc != null) {
                     launchCacheStart(serveScope, startupIoDispatcher, { hydration.sweepCache() }, hydrationLink.pins) // archive#450, #1450

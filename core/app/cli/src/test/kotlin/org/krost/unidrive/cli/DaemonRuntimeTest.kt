@@ -606,6 +606,9 @@ class DaemonRuntimeTest {
                     """{"verb":"quota.refresh"}""",
                     // gkrost/unidrive-cli#1104: answered (not_parent_gone: no row is refused here), never unknown_verb.
                     """{"verb":"uploads.parent_gone.resolve","folder":"/startup","action":"keep_local"}""",
+                    // gkrost/universal-drive-core#1850: the begun writes (none here) and the drop of an unknown one: unknown_attempt.
+                    """{"verb":"uploads.attempts"}""",
+                    """{"verb":"uploads.attempts.drop","attempt_id":"wa-nobody"}""",
                     // gkrost/universal-drive-core#1450: the pin rules; an empty state, so the pin matches nothing and the unpin finds it.
                     """{"verb":"hydration.pin","pattern":"startup/*"}""",
                     """{"verb":"hydration.unpin","pattern":"startup/*"}""",

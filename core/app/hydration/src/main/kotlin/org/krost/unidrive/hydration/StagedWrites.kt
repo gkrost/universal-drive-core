@@ -30,20 +30,15 @@ import org.krost.unidrive.sync.writeAttempt
 import org.krost.unidrive.sync.writeAttemptAtStage
 import org.krost.unidrive.sync.writeAttempts
 
-/**
- * The writes `open_write_begin` stages for an existing file (ipc-write-protocol.md 3.3): nothing but an accepted
- * `open_write` puts bytes at the cache path, so a begin that was never handed over is never uploaded, read or lost.
- */
+/** The writes `open_write_begin` stages; the protocol is ipc-write-protocol.md 3.3. */
 internal class StagedWrites(private val impl: HydrationImpl) {
     private val db get() = impl.stateDb
     private val mount get() = impl.mount
     private val log get() = impl.log
 
-    /** What an `open_write` hands over: [Staged] is published by the caller, [Live] writes on a published copy. */
     sealed class Handover {
         class Staged(val attempt: WriteAttempt) : Handover()
 
-        /** [sameBytes]: nothing was written since the publication; [sameFile]: the copy is still the published file. */
         class Live(
             val path: Path,
             val sameBytes: Boolean,
@@ -77,7 +72,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
 
     private fun spelling(cachePath: Path): String = cachePath.toAbsolutePath().normalize().toString()
 
-    /** An empty staged file for [entry]; the readable copy and the row stay as they are. */
     fun begin(
         path: String,
         entry: SyncEntry,
@@ -90,7 +84,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         return stage
     }
 
-    /** What [cachePath] is for the write of [row]: a staged file of that row, a published one, or a cache path. */
     fun handover(
         path: String,
         row: SyncEntry?,
@@ -103,8 +96,7 @@ internal class StagedWrites(private val impl: HydrationImpl) {
             LogPath.warn(log, "open_write of '{}' names a staged file that no begin made: refused, nothing is uploaded", LogPath.hashed(path))
             return Handover.Refused(HydrationError.InvalidPath)
         }
-        // A file deleted in the cloud while its write was open comes back as a new one, so the row has no remote id then;
-        // one renamed under its write follows its row, whatever id a move gave it.
+        // A file deleted in the cloud while open comes back with no remote id; one renamed follows its row's new id.
         val follows = attempt.state == WriteAttemptState.OPEN && attempt.fileKey == RENAMED
         val sameFile =
             follows || row != null && !row.isFolder &&
@@ -115,7 +107,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
             attempt.state == WriteAttemptState.ACCEPTED -> Handover.Refused(HydrationError.Busy)
             attempt.state == WriteAttemptState.PUBLISHED -> {
                 val live = mount.resolveCachePath(path)
-                // The staged file became the copy at its publication: a hand-over of its path again finds the client's bytes there.
                 val stamp = stampOf(live)
                 Handover.Live(live, sameBytes = stamp == attempt.fileKey, sameFile = stamp.keyPart() == attempt.fileKey.keyPart())
             }
@@ -127,11 +118,7 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         }
     }
 
-    /**
-     * Installs a handed-over [attempt] at its row's cache path: its bytes are made durable, its acceptance is recorded
-     * with the row's check, the file is moved in atomically, and the row takes the base. The caller holds the path's
-     * swap lock.
-     */
+    // The caller holds the path's swap lock.
     fun publish(
         attempt: WriteAttempt,
         base: String?,
@@ -166,7 +153,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         }
     }
 
-    // A refused in-place write: its bytes leave the live cache, kept beside the staged ones, and the row owes nothing.
     fun detachRefused(
         path: String,
         entry: SyncEntry,
@@ -191,7 +177,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         LogPath.warn(log, "a write of {} refused as a conflict was moved out of the cache; uploads.attempts lists it", LogPath.hashed(path))
     }
 
-    /** At a start, before anything reads or replays: the notes of an earlier version, accepted publications, leftovers. */
     fun atStart() {
         moveLegacyEdits()
         for (attempt in db.writeAttempts(WriteAttemptState.ACCEPTED)) resolveAccepted(attempt)
@@ -258,7 +243,7 @@ internal class StagedWrites(private val impl: HydrationImpl) {
                     db.insertWriteAttempt(WriteAttempt(id, path, row.remoteId, row.editBase, spelling(aside), WriteAttemptState.DETACHED, at, at, reason = WriteAttemptReason.LEGACY))
                     moved++
                 } catch (e: IOException) {
-                    log.debug("the copy of {} noted by an earlier version stays where it is: {}", LogPath.of(path), e.message)
+                    LogPath.warn(log, "the copy of {} noted by an earlier version could not be moved out of the cache ({}): it stays and is sent as before", LogPath.hashed(path), e.javaClass.simpleName)
                     continue
                 }
             }
@@ -284,12 +269,10 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         }
     }
 
-    /** The published attempts of [path] go once no handle holds it. */
     fun forgetPublished(path: String) {
         db.forgetPublishedWriteAttempts(path)
     }
 
-    /** A rename carries the begun writes of [from] to [to], as it carries the row. */
     fun repath(
         from: String,
         to: String,
@@ -297,7 +280,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         db.repathWriteAttempts(from, to)
     }
 
-    /** What `uploads.attempts` lists: the accepted writes, and those kept for recovery with nobody writing them. */
     fun report(): WriteAttemptReport {
         val accepted = db.publishedWriteAttempts()
         val kept = db.writeAttempts(WriteAttemptState.DETACHED) + db.writeAttempts(WriteAttemptState.OPEN).filterNot { impl.handles.isOpen(it.path) }
@@ -309,7 +291,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         )
     }
 
-    /** `uploads.attempts.drop`: the kept bytes go, and a published copy only while it is still that edit. */
     suspend fun drop(
         id: String,
         rev: Int?,
@@ -385,7 +366,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         LogPath.warn(log, "the staged write of {} was not committed ({}) and is kept for recovery", LogPath.hashed(attempt.path), reason)
     }
 
-    // The installed file as published: identity, size and time, so a repeated hand-over of the same bytes is recognised.
     private fun stampOf(file: Path): String? =
         runCatching {
             val attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes::class.java)
@@ -416,7 +396,6 @@ internal class StagedWrites(private val impl: HydrationImpl) {
     }
 
     private companion object {
-        // A published attempt outlives a daemon stop by this long: a client may still hand over its path again.
         const val PUBLISHED_KEEP_MS = 24 * 60 * 60 * 1000L
 
         const val LIST_CAP = 50

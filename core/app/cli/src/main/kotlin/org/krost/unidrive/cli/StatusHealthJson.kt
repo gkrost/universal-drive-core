@@ -47,7 +47,6 @@ internal fun HydrationImpl.UploadHealth.toJson(): JsonObject =
 /** `uploads` names the uploads under way (`uploads.running`). */
 internal const val RUNNING_UPLOADS_CAPABILITY = "uploads.running"
 
-/** `uploads.attempts` lists the begun writes the daemon holds and `uploads.attempts.drop` drops one. */
 internal const val UPLOADS_ATTEMPTS_CAPABILITY = "uploads.attempts"
 
 /** `hydration.matches_local` is answered. */
