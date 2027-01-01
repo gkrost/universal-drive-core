@@ -9,35 +9,13 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * The socket.io connection to Internxt's change feed. A frame is only a wake signal for [onRemoteChange]. Frames are
- * not filtered by `clientId`: every installation sends the same product name, so it cannot prove a mutation was ours.
- * socket.io reconnects with capped exponential backoff; each (re)connect fires one hint for what was missed. The
- * periodic poll is the safety net throughout.
+ * Socket.io client for Internxt's change feed; frames are wake signals for [onRemoteChange] (not filtered by
+ * `clientId`, since every installation sends the same product name). Periodic polling remains the safety net.
  *
- * ## Which `connect_error` is an auth problem
- *
- * Only one that looks like a rejected token (401/403 on the upgrade, somewhere in the cause chain, or an
- * authentication message in the namespace payload) forces a token refresh and one rebuild. Transport errors must not:
- * a rebuild restarts socket.io's backoff from 1 s, which made an unreachable endpoint a rebuild every ~10 s for ever.
- *
- * Forced refreshes are rate limited: one per window, 60 s doubling to 15 min while a refresh fails or does not cure
- * the rejection, reset by a connect. A failed refresh keeps the old socket; a destroyed one (namespace rejection) is
- * retried on a timer, as it never reports again.
- *
- * ## Which `connect_error` is permanent
- *
- * A failed TLS identity (seen: a certificate for another domain) or an upgrade answered with 2xx, 3xx, 404 or 410
- * stops the client for the process. Offline, timeout, refused and 5xx keep the backoff.
- *
- * ## Backing off an unreachable endpoint
- *
- * socket.io alone retries every <= 60 s for ever. After [PARK_AFTER_ATTEMPTS] failures in a row the socket is closed
- * and probed with a new one after [REFRESH_MIN_INTERVAL_MS], doubling to [REFRESH_MAX_INTERVAL_MS]; a connect resets
- * it. Auth rejections are never parked.
- *
- * ## Logging
- *
- * One WARN per outage, DEBUG after it, one INFO on recovery; a failed refresh logs the HTTP status only at WARN.
+ * Only token rejections (401/403 on upgrade or namespace auth error) force a rate-limited refresh and rebuild (60 s to
+ * 15 min backoff, reset on connect). Failed TLS identity or upgrade 2xx/3xx/404/410 stops the client for the process.
+ * After [PARK_AFTER_ATTEMPTS] transport failures in a row, the socket is closed and re-probed on the same backoff.
+ * Logs one WARN per outage, DEBUG during it, and one INFO on recovery.
  */
 internal class NotificationsClient(
     private val notificationsUrl: String,
