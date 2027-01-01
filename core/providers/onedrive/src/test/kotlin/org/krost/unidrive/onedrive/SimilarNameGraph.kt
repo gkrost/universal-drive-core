@@ -65,6 +65,12 @@ class SimilarNameGraph(
     /** The next this many file creates are answered 409 "Name already exists" whatever the folder holds (a sibling gone since). */
     var forcedConflicts = 0
 
+    /** Folder ids whose by-path calls (`root:/...`) answer 404 "incompatible with a similar name". */
+    val pathUnresolvableFolderIds = mutableSetOf<String>()
+
+    /** Folder ids whose `/items/{id}/children` listing answers 404 "incompatible with a similar name". */
+    val listingSimilarName404FolderIds = mutableSetOf<String>()
+
     fun requestsOf(method: String, contains: String = ""): List<String> =
         requests.filter { it.startsWith("$method ") && it.contains(contains) }
 
@@ -143,6 +149,18 @@ class SimilarNameGraph(
 
     private fun MockRequestHandleScope.similarName() =
         error(HttpStatusCode.Conflict, "nameAlreadyExists", "The specified item name is incompatible with a similar name on an existing item.")
+
+    private fun MockRequestHandleScope.pathIncompatibleWithSimilarName() =
+        error(HttpStatusCode.NotFound, "itemNotFound", "The specified item name is incompatible with a similar name on an existing item.")
+
+    private fun isPathUnresolvable(node: Node?): Boolean {
+        var cur = node
+        while (cur != null && cur !== root) {
+            if (cur.id in pathUnresolvableFolderIds) return true
+            cur = cur.parent
+        }
+        return false
+    }
 
     private val drivePrefix = "/v1.0/me/drive/"
 
@@ -226,11 +244,22 @@ class SimilarNameGraph(
 
     private fun MockRequestHandleScope.listChildren(path: String): HttpResponseData {
         val node = if (path.isEmpty()) root else (resolveParent("/$path")?.let { lookupChild(it, path.substringAfterLast('/')) } ?: return itemNotFound())
+        if (isPathUnresolvable(node)) return pathIncompatibleWithSimilarName()
+        return json("""{"value":[${node.children.values.joinToString(",") { itemJson(it) }}]}""")
+    }
+
+    private fun MockRequestHandleScope.listChildrenOfNode(node: Node): HttpResponseData {
+        if (node.id in listingSimilarName404FolderIds) return pathIncompatibleWithSimilarName()
         return json("""{"value":[${node.children.values.joinToString(",") { itemJson(it) }}]}""")
     }
 
     private fun MockRequestHandleScope.createFolder(request: HttpRequestData, parentPath: String): HttpResponseData {
         val parent = if (parentPath.isEmpty()) root else (resolveParent("/$parentPath")?.let { lookupChild(it, parentPath.substringAfterLast('/')) } ?: return itemNotFound())
+        if (isPathUnresolvable(parent)) return pathIncompatibleWithSimilarName()
+        return createChildIn(request, parent)
+    }
+
+    private fun MockRequestHandleScope.createChildIn(request: HttpRequestData, parent: Node): HttpResponseData {
         val body = (request.body as TextContent).text
         val name = Regex("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(body)!!.groupValues[1].let { unescape(it) }
         if (exact(parent, name) != null || similar(parent, name) != null) return nameExists()
@@ -270,7 +299,11 @@ class SimilarNameGraph(
 
     private fun MockRequestHandleScope.putContent(request: HttpRequestData, path: String): HttpResponseData {
         val parent = resolveParent("/$path") ?: return itemNotFound()
-        val name = path.substringAfterLast('/')
+        if (isPathUnresolvable(parent)) return pathIncompatibleWithSimilarName()
+        return putContentIn(request, parent, path.substringAfterLast('/'))
+    }
+
+    private fun MockRequestHandleScope.putContentIn(request: HttpRequestData, parent: Node, name: String): HttpResponseData {
         val behavior = request.url.parameters["@microsoft.graph.conflictBehavior"] ?: "replace"
         if (behavior == "fail" && forcedConflicts > 0) {
             forcedConflicts--
@@ -348,6 +381,7 @@ class SimilarNameGraph(
     }
 
     private fun MockRequestHandleScope.byIdRequest(request: HttpRequestData, id: String): HttpResponseData {
+        byFolderId(request, id)?.let { return it }
         // archive#1178: POST items/{id}/permanentDelete removes the node outright, bypassing the recycle bin.
         if (request.method == HttpMethod.Post && id.endsWith("/permanentDelete")) {
             val target = byId[id.removeSuffix("/permanentDelete")] ?: return itemNotFound()
@@ -356,7 +390,14 @@ class SimilarNameGraph(
             return respond("", HttpStatusCode.NoContent)
         }
         if (request.method == HttpMethod.Post && id.endsWith("/createUploadSession")) {
-            return createSession(request, pathOf(byId[id.removeSuffix("/createUploadSession")] ?: return itemNotFound()).removePrefix("/"))
+            val raw = id.removeSuffix("/createUploadSession")
+            if (raw.contains(":/") && raw.endsWith(":")) {
+                val parentId = raw.substringBefore(":/")
+                val name = URLDecoder.decode(raw.substringAfter(":/").removeSuffix(":"), "UTF-8")
+                val parent = byId[parentId] ?: return itemNotFound()
+                return createSession(request, (pathOf(parent).trimEnd('/') + "/" + name).removePrefix("/"))
+            }
+            return createSession(request, pathOf(byId[raw] ?: return itemNotFound()).removePrefix("/"))
         }
         val node = byId[id] ?: return itemNotFound()
         return when (request.method) {
@@ -368,19 +409,54 @@ class SimilarNameGraph(
             HttpMethod.Get -> json(itemJson(node))
             HttpMethod.Patch -> {
                 val body = (request.body as TextContent).text
-                val newName = Regex("^\\{\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(body)?.groupValues?.get(1)?.let { unescape(it) }
-                if (newName != null && newName != node.name) {
-                    val parent = node.parent!!
-                    if (foldsAsDuplicate && (exact(parent, newName) != null || similar(parent, newName) != null)) return nameExists()
-                    if (similar(parent, newName) != null || exact(parent, newName) != null) return similarName()
-                    parent.children.remove(node.name)
-                    node.name = newName
-                    parent.children[newName] = node
+                val newName = Regex("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(body)?.groupValues?.get(1)?.let { unescape(it) }
+                val newParentId = Regex("\"parentReference\"\\s*:\\s*\\{[^}]*\"id\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+                val targetParent = if (newParentId != null) (byId[newParentId] ?: return itemNotFound()) else node.parent!!
+                val targetName = newName ?: node.name
+                if (targetName != node.name || targetParent !== node.parent) {
+                    if (foldsAsDuplicate && (exact(targetParent, targetName) != null || similar(targetParent, targetName) != null)) return nameExists()
+                    if (similar(targetParent, targetName) != null || exact(targetParent, targetName) != null) return similarName()
+                    node.parent?.children?.remove(node.name)
+                    node.name = targetName
+                    node.parent = targetParent
+                    targetParent.children[targetName] = node
                 }
                 json(itemJson(node))
             }
             else -> error(HttpStatusCode.BadRequest, "invalidRequest", "unhandled ${request.method}")
         }
+    }
+
+    // The calls addressed to a folder's id: its child by name, that child's content, its children.
+    private fun MockRequestHandleScope.byFolderId(
+        request: HttpRequestData,
+        id: String,
+    ): HttpResponseData? {
+        // ID-addressed child lookup: GET items/{parentId}:/{name}
+        if (request.method == HttpMethod.Get && id.contains(":/")) {
+            val parentId = id.substringBefore(":/")
+            val name = URLDecoder.decode(id.substringAfter(":/"), "UTF-8")
+            val parent = byId[parentId] ?: return itemNotFound()
+            val node = lookupChild(parent, name) ?: return itemNotFound()
+            return json(itemJson(node))
+        }
+        // ID-addressed child PUT: items/{parentId}:/{name}:/content
+        if (request.method == HttpMethod.Put && id.contains(":/") && id.endsWith(":/content")) {
+            val parentId = id.substringBefore(":/")
+            val name = URLDecoder.decode(id.substringAfter(":/").removeSuffix(":/content"), "UTF-8")
+            val parent = byId[parentId] ?: return itemNotFound()
+            return putContentIn(request, parent, name)
+        }
+        // ID-addressed children listing / create: items/{parentId}/children
+        if (id.endsWith("/children")) {
+            val parent = byId[id.removeSuffix("/children")] ?: return itemNotFound()
+            return when (request.method) {
+                HttpMethod.Get -> listChildrenOfNode(parent)
+                HttpMethod.Post -> createChildIn(request, parent)
+                else -> error(HttpStatusCode.BadRequest, "invalidRequest", "unhandled ${request.method} items/$id")
+            }
+        }
+        return null
     }
 
     private fun removeTree(node: Node) {

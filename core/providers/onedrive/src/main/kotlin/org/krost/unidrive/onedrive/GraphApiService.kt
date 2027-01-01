@@ -364,6 +364,11 @@ class GraphApiService(
 
     suspend fun getItemById(id: String): DriveItem = fetchItem(id)
 
+    suspend fun getItemByParentAndName(parentId: String, name: String): DriveItem {
+        val response = authenticatedRequest("${itemUrl(parentId)}:/${encodePath(name)}")
+        return json.decodeFromString<DriveItem>(response.bodyAsText())
+    }
+
     // Never feeds the download-URL cache: an item read for a write may be newer or older than a listing.
     private suspend fun fetchItem(id: String): DriveItem {
         val response = authenticatedRequest(itemUrl(id))
@@ -379,6 +384,13 @@ class GraphApiService(
             } else {
                 "$driveBase/root:/${encodePath(cleanPath)}:/children?\$top=999"
             }
+        return listChildrenFromUrl(firstUrl)
+    }
+
+    suspend fun listChildrenById(folderId: String): List<DriveItem> =
+        listChildrenFromUrl("${itemUrl(folderId)}/children?\$top=999")
+
+    private suspend fun listChildrenFromUrl(firstUrl: String): List<DriveItem> {
 
         val accumulated = mutableListOf<DriveItem>()
         val pages = PageGuard("Graph repeated a listing link it was already asked for; the listing stopped incomplete", "Graph was still listing after $MAX_PAGES pages; the listing stopped incomplete", MAX_PAGES)
@@ -743,6 +755,7 @@ class GraphApiService(
         ifMatchETag: String? = null,
         // The existing item to replace in place, when the upload is an update addressed by id (see [SharedItemId]).
         itemId: String? = null,
+        parentId: String? = null,
     ): DriveItem {
         log.debug("Upload (simple): {} ({} bytes, conflictBehavior={})", remotePath, size, conflictBehavior)
         val encoded = encodePath(remotePath.removePrefix("/"))
@@ -751,10 +764,10 @@ class GraphApiService(
         // "replace" for an update, "fail" for a create so an existing remote is never overwritten; the same on both upload
         // paths, so the policy does not shift with the file size.
         val contentUrl =
-            if (itemId != null) {
-                "${itemUrl(itemId)}/content"
-            } else {
-                "$driveBase/root:/$encoded:/content?@microsoft.graph.conflictBehavior=$conflictBehavior"
+            when {
+                itemId != null -> "${itemUrl(itemId)}/content"
+                parentId != null -> "${itemUrl(parentId)}:/${encodePath(remotePath.substringAfterLast('/'))}:/content?@microsoft.graph.conflictBehavior=$conflictBehavior"
+                else -> "$driveBase/root:/$encoded:/content?@microsoft.graph.conflictBehavior=$conflictBehavior"
             }
         val response =
             sendThrottled(contentUrl, HttpMethod.Put) {
@@ -824,14 +837,17 @@ class GraphApiService(
     suspend fun createFolder(
         name: String,
         parentPath: String?,
+        parentId: String? = null,
     ): DriveItem {
         log.debug("mkdir: {}/{}", parentPath ?: "/", name)
         val url =
-            if (parentPath == null || parentPath == "/") {
-                "$driveBase/root/children"
-            } else {
-                val clean = parentPath.removePrefix("/")
-                "$driveBase/root:/${encodePath(clean)}:/children"
+            when {
+                parentId != null -> "${itemUrl(parentId)}/children"
+                parentPath == null || parentPath == "/" -> "$driveBase/root/children"
+                else -> {
+                    val clean = parentPath.removePrefix("/")
+                    "$driveBase/root:/${encodePath(clean)}:/children"
+                }
             }
 
         val requestBody =
@@ -867,6 +883,7 @@ class GraphApiService(
         newPath: String,
         oldPath: String? = null,
         ifMatchETag: String? = null,
+        newParentId: String? = null,
     ): DriveItem {
         val cleanPath = newPath.removePrefix("/")
         val newName = cleanPath.substringAfterLast("/")
@@ -879,14 +896,14 @@ class GraphApiService(
             buildJsonObject {
                 put("name", newName)
                 if (changesFolder) {
-                    val parentItem =
-                        if (newParentPath.isEmpty()) {
-                            getItemByPath("")
+                    val resolvedParentId =
+                        newParentId ?: if (newParentPath.isEmpty()) {
+                            getItemByPath("").id
                         } else {
-                            getItemByPath(newParentPath)
+                            getItemByPath(newParentPath).id
                         }
                     putJsonObject("parentReference") {
-                        put("id", parentItem.id)
+                        put("id", resolvedParentId)
                     }
                 }
             }
@@ -912,6 +929,7 @@ class GraphApiService(
         conflictBehavior: String = "replace",
         ifMatchETag: String? = null,
         itemId: String? = null,
+        parentId: String? = null,
     ): DriveItem {
         val fileSize = source.length
         log.debug("Upload (chunked): {} ({} bytes, conflictBehavior={})", remotePath, fileSize, conflictBehavior)
@@ -921,7 +939,7 @@ class GraphApiService(
         var lastSessionGone: GraphApiException? = null
         repeat(2) { attempt ->
             try {
-                return uploadLargeFileOnce(source, UploadTarget(remotePath, itemId), fileSize, onProgress, fileSystemInfo, conflictBehavior, ifMatchETag)
+                return uploadLargeFileOnce(source, UploadTarget(remotePath, itemId, parentId), fileSize, onProgress, fileSystemInfo, conflictBehavior, ifMatchETag)
             } catch (e: UploadSessionGoneException) {
                 if (attempt == 0) {
                     LogPath.info(
@@ -1239,7 +1257,7 @@ class GraphApiService(
     ): Pair<String, Long> {
         val remotePath = target.remotePath
         val itemId = target.itemId
-        val own = if (conflictBehavior == "fail" && itemId == null) createUploadItem(remotePath, fileSystemInfo) else null
+        val own = if (conflictBehavior == "fail" && itemId == null) createUploadItem(remotePath, fileSystemInfo, target.parentId) else null
         val sessionResponse =
             if (own != null) {
                 requestSessionOfOwnItem(remotePath, own.id, fileSystemInfo)

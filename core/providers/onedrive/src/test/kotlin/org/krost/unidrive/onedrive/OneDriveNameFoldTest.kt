@@ -1,9 +1,14 @@
 package org.krost.unidrive.onedrive
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.PermanentUploadFailureException
 import org.krost.unidrive.ProviderException
+import org.slf4j.LoggerFactory
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,8 +17,10 @@ import java.util.Locale
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -134,22 +141,127 @@ class OneDriveNameFoldTest {
             provider.close()
         }
 
-    @Test
-    fun `a 409 with no exact-name sibling is refused as similar_name, never kept as a renamed copy`() =
-        runTest {
-            // A fold our key does not know: the drive ignores digits, the provider's key does not.
-            val graph = SimilarNameGraph(keyOf = { n -> n.filterNot { it.isDigit() }.lowercase() }, foldsAsDuplicate = true)
-            graph.seed("/fold", isFolder = true)
-            graph.seed("/fold/a.txt", bytes = "old".toByteArray())
-            val provider = providerWith(graph)
+    // `a7.txt` against a seeded `a.txt`: same key to the drive, different to the engine.
+    private fun unmodelledFold(
+        foldsAsDuplicate: Boolean,
+        name: String = "a7.txt",
+    ): SimilarNameGraph =
+        SimilarNameGraph(keyOf = { n -> n.filterNot { it.isDigit() }.lowercase() }, foldsAsDuplicate = foldsAsDuplicate).also { g ->
+            g.seed("/fold", isFolder = true)
+            g.seed("/fold/${siblingOf(name)}", bytes = "old".toByteArray())
+        }
 
-            val refusal = assertFailsWith<NameRefusedException> { provider.upload(local(), "/fold/a7.txt", existingRemoteId = null) }
+    private fun siblingOf(name: String): String = "a." + name.substringAfterLast('.')
 
-            assertEquals(NameRefusedException.SIMILAR_NAME, refusal.reason)
-            assertNull(refusal.sibling, "no key-matched sibling to name")
-            assertEquals(listOf("a.txt"), graph.find("/fold")!!.children.keys.toList(), "no ' 1' copy")
-            assertTrue(graph.requests.none { it.contains("conflictBehavior=rename") }, "never retried as keep-both: ${graph.requests}")
+    private suspend fun assertLandsUnderServerName(
+        foldsAsDuplicate: Boolean,
+        source: Path = local(),
+        name: String = "a7.txt",
+    ) {
+        val sibling = siblingOf(name)
+        val graph = unmodelledFold(foldsAsDuplicate, name)
+        val provider = providerWith(graph)
+        try {
+            val item = provider.upload(source, "/fold/$name", existingRemoteId = null)
+
+            val serverName = OneDriveServerNames.disambiguate(name)
+            assertEquals(serverName, item.name)
+            assertEquals("/fold/$serverName", item.path)
+            assertEquals(setOf(sibling, serverName), graph.find("/fold")!!.children.keys.toSet(), "the sibling and the copy, no ' 1' copy")
+            assertEquals("old", String(assertNotNull(graph.find("/fold/$sibling")).bytes), "the sibling is untouched")
+            assertContentEquals(Files.readAllBytes(source), assertNotNull(graph.find(item.path)).bytes, "the local copy's bytes")
+            assertTrue(graph.requests.none { it.contains("conflictBehavior=rename") }, "never a keep-both copy: ${graph.requests}")
+        } finally {
             provider.close()
+        }
+    }
+
+    @Test
+    fun `upload_409_name_already_exists_with_no_exact_sibling_lands_under_a_server_name`() =
+        runTest {
+            assertLandsUnderServerName(foldsAsDuplicate = true)
+        }
+
+    @Test
+    fun `upload_409_similar_name_lands_under_a_server_name`() =
+        runTest {
+            assertLandsUnderServerName(foldsAsDuplicate = false)
+        }
+
+    @Test
+    fun `a large create of an unmodelled fold lands under a server name too`() =
+        runTest {
+            val big = TestScratch.file(tmp, "big", ".bin").also { Files.write(it, ByteArray(5 * 1024 * 1024)) }
+            assertLandsUnderServerName(foldsAsDuplicate = true, source = big, name = "a7.bin")
+        }
+
+    @Test
+    fun `two_fold_equal_files_uploaded_concurrently_keep_both_files`() =
+        runTest {
+            for (foldsAsDuplicate in listOf(true, false)) {
+                val graph = SimilarNameGraph(keyOf = { n -> n.filterNot { it.isDigit() }.lowercase() }, foldsAsDuplicate = foldsAsDuplicate)
+                graph.seed("/fold", isFolder = true)
+                val provider = providerWith(graph)
+                val one = TestScratch.file(tmp, "one", ".txt").also { Files.write(it, "one".toByteArray()) }
+                val two = TestScratch.file(tmp, "two", ".txt").also { Files.write(it, "two".toByteArray()) }
+
+                val first = provider.upload(one, "/fold/b.txt", existingRemoteId = null)
+                val second = provider.upload(two, "/fold/b7.txt", existingRemoteId = null)
+
+                assertEquals("b.txt", first.name)
+                assertEquals(OneDriveServerNames.disambiguate("b7.txt"), second.name)
+                assertEquals("one", String(assertNotNull(graph.find("/fold/b.txt")).bytes))
+                assertEquals("two", String(assertNotNull(graph.find(second.path)).bytes))
+                assertEquals(setOf("b.txt", second.name), graph.find("/fold")!!.children.keys.toSet())
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `refuse_folded_name_still_blocks_a_modelled_twin`() =
+        runTest {
+            for (foldsAsDuplicate in listOf(true, false)) {
+                val graph = SimilarNameGraph(keyOf = ::driveKey, foldsAsDuplicate = foldsAsDuplicate)
+                graph.seed("/fold", isFolder = true)
+                graph.seed("/fold/files.txt", bytes = "old".toByteArray())
+                val provider = providerWith(graph)
+
+                val refusal = assertFailsWith<NameRefusedException> { provider.upload(local(), "/fold/ﬁles.txt", existingRemoteId = null) }
+
+                assertEquals(NameRefusedException.SIMILAR_NAME, refusal.reason, "wording ${if (foldsAsDuplicate) "Name already exists" else "similar name"}")
+                assertEquals("files.txt", refusal.sibling)
+                assertEquals(listOf("files.txt"), graph.find("/fold")!!.children.keys.toList(), "no ' 1' copy and no server name")
+                assertTrue(graph.requests.none { it.contains("conflictBehavior=rename") }, "never retried as keep-both: ${graph.requests}")
+                provider.close()
+            }
+        }
+
+    @Test
+    fun `an unmodelled fold on upload logs the hashed paths only`() =
+        runTest {
+            val providerLog = LoggerFactory.getLogger(OneDriveProvider::class.java) as Logger
+            val foldLog = LoggerFactory.getLogger(OneDriveNameFolds::class.java) as Logger
+            val providerLines = ListAppender<ILoggingEvent>().also { it.start() }
+            val foldLines = ListAppender<ILoggingEvent>().also { it.start() }
+            providerLog.addAppender(providerLines)
+            foldLog.addAppender(foldLines)
+            try {
+                val graph = unmodelledFold(foldsAsDuplicate = true)
+                val provider = providerWith(graph)
+                val item = provider.upload(local(), "/fold/a7.txt", existingRemoteId = null)
+                provider.close()
+
+                val landing = providerLines.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }.single { it.contains("landing the local copy as") }
+                assertTrue(landing.contains(LogPath.of("/fold/a7.txt")), landing)
+                assertTrue(landing.contains(LogPath.of(item.path)), landing)
+                assertFalse(landing.contains("a7.txt"), landing)
+                val unexplained = foldLines.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }.single { it.contains("landing the local copy under a server name") }
+                assertTrue(unexplained.contains(LogPath.of("/fold/a7.txt")), unexplained)
+                assertFalse(unexplained.contains("a7.txt"), unexplained)
+            } finally {
+                providerLog.detachAppender(providerLines)
+                foldLog.detachAppender(foldLines)
+            }
         }
 
     @Test
