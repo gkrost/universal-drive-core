@@ -8,11 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
-/**
- * `quota.refresh`'s success (#1319): [quota] is daemon.status's `quota` object, [fromCache] false when its values come from
- * a fetch made or joined for this request. Both are absent for a provider without an account quota, as daemon.status's
- * `quota` is: the line is then `{"ok":true}`.
- */
+/** [quota] and [fromCache] are omitted for providers without account quota. */
 @Serializable
 data class QuotaRefreshReply(
     @EncodeDefault val ok: Boolean = true,

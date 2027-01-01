@@ -11,11 +11,7 @@ import kotlinx.serialization.json.JsonContentPolymorphicSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-/**
- * `vault.internxt_password.set`'s success. [staleMarker] is present (as `stale_marker: true`) only when the vault write
- * committed but the stale sealing marker beside it could not be removed (#1386, #1494); the line of a clean write is
- * `{"ok":true}`, as an older client always read it, and an older client ignores the member.
- */
+/** `stale_marker: true` is written only when the vault write committed but the sealing marker could not be removed. */
 @Serializable
 data class InternxtPasswordSetReply(
     @EncodeDefault val ok: Boolean = true,
@@ -24,10 +20,7 @@ data class InternxtPasswordSetReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * `vault.internxt_password.clear`'s success: [removed] says whether there was an entry. [staleMarker] as for
- * [InternxtPasswordSetReply].
- */
+/** [staleMarker] matches [InternxtPasswordSetReply]. */
 @Serializable
 data class InternxtPasswordClearReply(
     @EncodeDefault val ok: Boolean = true,
@@ -37,7 +30,7 @@ data class InternxtPasswordClearReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** The pause of `daemon.pause`'s reply; [untilMs] is present only for a timed pause. */
+/** [untilMs] is set only for a timed pause. */
 @Serializable
 data class PausedState(
     val reason: String,
@@ -46,7 +39,6 @@ data class PausedState(
     @SerialName("until_ms") val untilMs: Long? = null,
 )
 
-/** `daemon.pause`'s success. */
 @Serializable
 data class PauseReply(
     @EncodeDefault val ok: Boolean = true,
@@ -55,15 +47,14 @@ data class PauseReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** A percentile pair of a metrics row; a pair no attempt could provide is `null`. */
+/** `null` where no attempt provided a value. */
 @Serializable
 data class MetricsPercentiles(
     val p50: Long?,
     val p95: Long?,
 )
 
-/** One per-minute roll-up row of `metrics.query`. */
-@Suppress("LongParameterList") // one member per wire field, in the wire's order
+@Suppress("LongParameterList")
 @Serializable
 data class MetricsSeriesRow(
     @SerialName("minute_ms") val minuteMs: Long,
@@ -80,8 +71,7 @@ data class MetricsSeriesRow(
     @SerialName("bytes_down") val bytesDown: Long?,
 )
 
-/** `metrics.query`'s success; the nullable members are written as `null` where no value is known. */
-@Suppress("LongParameterList") // one member per wire field, in the wire's order
+@Suppress("LongParameterList")
 @Serializable
 data class MetricsQueryReply(
     @EncodeDefault val ok: Boolean = true,
@@ -99,7 +89,6 @@ data class MetricsQueryReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `sync.enumerate`'s success: the job whose `enumerate.done` event follows. */
 @Serializable
 data class EnumerateStartedReply(
     @EncodeDefault val ok: Boolean = true,
@@ -108,11 +97,8 @@ data class EnumerateStartedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * The verdict of `ignore.explain` for one path. The single form is the reply itself, with [ok] `true`; in a batch the
- * result carries no `ok` (it stays null and is omitted). The rule members are `null` where no rule decided.
- */
-@Suppress("LongParameterList") // one member per wire field, in the wire's order
+/** Single-path replies set [ok] `true`; batch items omit it. */
+@Suppress("LongParameterList")
 @Serializable
 data class IgnoreVerdict(
     val ok: Boolean? = null,
@@ -128,14 +114,12 @@ data class IgnoreVerdict(
     @SerialName("exclude_pattern") val excludePattern: String?,
 ) : IgnoreBatchItem
 
-/** A batch entry the single form would have refused: [path] as sent (`null` where it was no string) and the token. */
 @Serializable
 data class IgnoreItemRefusal(
     val path: String?,
     val error: String,
 ) : IgnoreBatchItem
 
-/** An entry of a batched `ignore.explain`: a verdict, or the refusal of that one path. */
 @Serializable(with = IgnoreBatchItemSerializer::class)
 sealed interface IgnoreBatchItem : IpcLine {
     override fun encode(): String =
@@ -150,7 +134,6 @@ object IgnoreBatchItemSerializer : JsonContentPolymorphicSerializer<IgnoreBatchI
         if ("error" in (element as JsonObject)) IgnoreItemRefusal.serializer() else IgnoreVerdict.serializer()
 }
 
-/** A batched `ignore.explain`'s success: one entry per requested path, in request order. */
 @Serializable
 data class IgnoreBatchReply(
     @EncodeDefault val ok: Boolean = true,
@@ -159,7 +142,6 @@ data class IgnoreBatchReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `ignore.explain`'s refusal of a batch over the cap. */
 @Serializable
 data class TooManyPathsReply(
     @EncodeDefault val ok: Boolean = false,
@@ -169,7 +151,7 @@ data class TooManyPathsReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `auth.logout`'s success; [revoked] is `null` where nothing was asked of the provider. */
+/** [revoked] is `null` when nothing was asked of the provider. */
 @Serializable
 data class AuthLogoutReply(
     @EncodeDefault val ok: Boolean = true,
@@ -180,7 +162,6 @@ data class AuthLogoutReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `auth.logout`'s refusal while uploads are on their way: the counts and the first few paths. */
 @Serializable
 data class UploadsPendingReply(
     @EncodeDefault val ok: Boolean = false,
