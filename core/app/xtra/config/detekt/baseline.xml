@@ -1,9 +1,9 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:XtraEncryptedProvider.kt$private suspend fun uploadSealed( strategy: XtraEncryptionStrategy, plain: UploadSource, send: suspend (UploadSource) -&gt; CloudItem, ): CloudItem</ID>
-    <ID>CommentOverPrivateProperty:XtraKeyManager.kt$XtraKeyManager$/** The key file's bytes the loaded key came from: a change re-wraps the key only over the same file (#1065). */ private var loadedFile: ByteArray? = null</ID>
-    <ID>CommentOverPrivateProperty:XtraSymmetricKeyStore.kt$XtraSymmetricKeyStore$/** The key file's bytes the master key came from: a change re-seals it only over the same file (#1065). */ private var loadedFile: ByteArray? = null</ID>
+    <ID>DocumentationOverPrivateFunction:XtraEncryptedProvider.kt:private suspend fun uploadSealed: CloudItem</ID>
+    <ID>ThrowsCount:AesGcmStrategy.kt:AesGcmStrategy$override fun unwrapFileKey: ByteArray</ID>
+    <ID>ThrowsCount:TinkStreamingStrategy.kt:TinkStreamingStrategy$override fun decrypt</ID>
   </CurrentIssues>
 </SmellBaseline>

@@ -1,9 +1,7 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:DropboxProvider.kt$DropboxProvider$private fun correctOffsetOf(e: DropboxApiException): Long?</ID>
-    <ID>CommentOverPrivateFunction:DropboxProvider.kt$DropboxProvider$private suspend fun appendChunkOrCorrect( remotePath: String, sessionId: String, source: org.krost.unidrive.UploadSource, offset: Long, length: Long, offsetCorrected: Boolean, ): Long?</ID>
-    <ID>TooManyFunctions:DropboxApi.kt$DropboxApi : AutoCloseable</ID>
+    <ID>ThrowsCount:DropboxProvider.kt:DropboxProvider$override suspend fun share: CapabilityResult&lt;String></ID>
   </CurrentIssues>
 </SmellBaseline>

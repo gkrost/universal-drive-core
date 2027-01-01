@@ -1,14 +1,8 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun copyDurably( from: Path, to: Path, create: Boolean = false, )</ID>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun deleteRecursivelyNoFollow(path: Path)</ID>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun isStagingFile(p: Path): Boolean</ID>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun placeWithoutReplacing( staging: Path, to: Path, )</ID>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun toItem( norm: Path, isDir: Boolean, attrs: BasicFileAttributes, ): CloudItem</ID>
-    <ID>CommentOverPrivateFunction:LocalFsProvider.kt$LocalFsProvider$private fun walkedItem( path: Path, attrs: BasicFileAttributes, realRoot: Path, ): CloudItem?</ID>
-    <ID>CommentOverPrivateProperty:LocalFsProvider.kt$LocalFsProvider$/** Windows folders that exist on every drive and are never meant to be synced. */ private val systemFolderNames = setOf("\$RECYCLE.BIN", "System Volume Information")</ID>
-    <ID>TooManyFunctions:LocalFsProvider.kt$LocalFsProvider : CloudProvider</ID>
+    <ID>ThrowsCount:LocalFsProviderFactory.kt:LocalFsProviderFactory$override fun create: CloudProvider</ID>
+    <ID>TooManyFunctions:LocalFsProvider.kt:LocalFsProvider : CloudProvider</ID>
   </CurrentIssues>
 </SmellBaseline>

@@ -1,29 +1,18 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun absentRemoteObservation( incremental: Boolean, track: TrackingRecord?, ): RemoteObservation</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun ancestorDirsToRoot(filePath: String): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun commitDeltaCursor( remoteEnum: RemoteEnumResult, applied: List&lt;AppliedAction&gt;, verdict: BatchGuard.Verdict, )</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun isExcluded(path: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun matchesTrackedLocalSnapshot(record: TrackingRecord?, current: LocalObservation): Boolean</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun preserveConflict(path: String, local: Path, reason: String)</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private fun withScanVersion( track: TrackingRecord?, remote: RemoteObservation, ): TrackingRecord?</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private suspend fun applyKeepBoth(action: ReconcileAction.ResolveKeepBoth): AppliedAction</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private suspend fun reapEmptyDirs(deletedFilePaths: List&lt;String&gt;): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:TrackingEngine.kt$TrackingEngine$private suspend fun walkDelta( cursor: String?, incremental: Boolean, ): RemoteEnumResult</ID>
-    <ID>CommentOverPrivateFunction:TrackingReconciler.kt$TrackingReconciler$private fun collisionReason( local: LocalObservation, remote: RemoteObservation, ): String</ID>
-    <ID>CommentOverPrivateFunction:TrackingReconciler.kt$TrackingReconciler$private fun remoteSideEstablished(track: TrackingRecord): Boolean</ID>
-    <ID>CommentOverPrivateFunction:TrackingSet.kt$SqliteTrackingSet$private fun readSchemaVersion(): Int?</ID>
-    <ID>CyclomaticComplexMethod:TrackingReconciler.kt$TrackingReconciler$fun reconcile( path: String, local: LocalObservation, remote: RemoteObservation, track: TrackingRecord?, ): ReconcileAction</ID>
-    <ID>NestedBlockDepth:SqliteTrackingSetSchemaTest.kt$SqliteTrackingSetSchemaTest$private fun schemaVersionOf(dbPath: Path): Int?</ID>
-    <ID>NestedBlockDepth:SqliteTrackingSetWalTest.kt$SqliteTrackingSetWalTest$@Test fun `the file runs in WAL and the mode stays with the file`()</ID>
-    <ID>NestedBlockDepth:TrackingEngine.kt$TrackingEngine$private suspend fun reapEmptyDirs(deletedFilePaths: List&lt;String&gt;): List&lt;String&gt;</ID>
-    <ID>NestedBlockDepth:TrackingEngine.kt$TrackingEngine$private suspend fun walkDelta( cursor: String?, incremental: Boolean, ): RemoteEnumResult</ID>
-    <ID>TooGenericExceptionCaught:TrackingEngine.kt$TrackingEngine$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:TrackingSet.kt$SqliteTrackingSet$e: Throwable</ID>
-    <ID>TooManyFunctions:TrackingEngine.kt$TrackingEngine</ID>
-    <ID>TooManyFunctions:TrackingSet.kt$SqliteTrackingSet : TrackingSet</ID>
-    <ID>TooManyFunctions:TrackingSet.kt$TrackingSet</ID>
+    <ID>CyclomaticComplexMethod:TrackingReconciler.kt:TrackingReconciler$fun reconcile: ReconcileAction</ID>
+    <ID>DocumentationOverPrivateFunction:TrackingEngine.kt:TrackingEngine$private fun matchesTrackedLocalSnapshot: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:TrackingEngine.kt:TrackingEngine$private suspend fun applyKeepBoth: AppliedAction</ID>
+    <ID>DocumentationOverPrivateFunction:TrackingEngine.kt:TrackingEngine$private suspend fun walkDelta: RemoteEnumResult</ID>
+    <ID>DocumentationOverPrivateFunction:TrackingSet.kt:SqliteTrackingSet$private fun readSchemaVersion: Int?</ID>
+    <ID>ThrowsCount:FakeTrackingProvider.kt:FakeTrackingProvider$override suspend fun delete</ID>
+    <ID>ThrowsCount:FakeTrackingProvider.kt:FakeTrackingProvider$override suspend fun delta: DeltaPage</ID>
+    <ID>TooGenericExceptionCaught:TrackingEngine.kt:TrackingEngine$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:TrackingSet.kt:SqliteTrackingSet$e: Throwable</ID>
+    <ID>TooManyFunctions:TrackingEngine.kt:TrackingEngine</ID>
+    <ID>TooManyFunctions:TrackingSet.kt:SqliteTrackingSet : TrackingSet</ID>
+    <ID>TooManyFunctions:TrackingSet.kt:TrackingSet</ID>
   </CurrentIssues>
 </SmellBaseline>

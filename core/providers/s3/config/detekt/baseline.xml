@@ -1,18 +1,15 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:MultipartStore.kt$MultipartStore$private fun migrate()</ID>
-    <ID>CommentOverPrivateFunction:S3Api.kt$S3Api$private fun isThrottle(status: Int): Boolean</ID>
-    <ID>CommentOverPrivateFunction:S3Api.kt$S3Api$private fun learnedClockSkew( response: HttpResponse, body: String, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:S3BatchDelete.kt$@Suppress("TooGenericExceptionCaught") // a failed batch is retried key by key private suspend fun refusalsOf( api: S3Api, keys: List&lt;String&gt;, log: Logger, onAuth: (Throwable) -&gt; Unit, ): Map&lt;String, Throwable&gt;?</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private fun putItem( key: String, size: Long, mtime: Instant, put: S3PutResult, ): CloudItem</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun &lt;T&gt; createGuarded( key: String, write: suspend (ifNoneMatch: Boolean) -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun allObjects(prefix: String): List&lt;S3Object&gt;</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun copyAll(copies: List&lt;Pair&lt;S3Object, String&gt;&gt;)</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun digestsOf( source: org.krost.unidrive.UploadSource, md5: Boolean, partSize: Long = 0L, ): Digests</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun holdsListableKey( prefix: String, skipped: DotSegmentSkips, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:S3Provider.kt$S3Provider$private suspend fun keysWithEtags(prefix: String): Map&lt;String, String?&gt;</ID>
-    <ID>TooManyFunctions:S3Api.kt$S3Api : AutoCloseable</ID>
+    <ID>DocumentationOverPrivateFunction:S3Api.kt:S3Api$private fun isThrottle: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:S3Provider.kt:S3Provider$private suspend fun &lt;T> createGuarded: T</ID>
+    <ID>DocumentationOverPrivateFunction:S3Provider.kt:S3Provider$private suspend fun allObjects: List&lt;S3Object></ID>
+    <ID>DocumentationOverPrivateFunction:S3Provider.kt:S3Provider$private suspend fun digestsOf: Digests</ID>
+    <ID>DocumentationOverPrivateFunction:S3Provider.kt:S3Provider$private suspend fun keysWithEtags: Map&lt;String, String?></ID>
+    <ID>ThrowsCount:S3Provider.kt:S3Provider$override suspend fun authenticate</ID>
+    <ID>ThrowsCount:S3Provider.kt:S3Provider$override suspend fun move: CloudItem</ID>
+    <ID>ThrowsCount:S3ProviderFactory.kt:S3ProviderFactory$override fun create: CloudProvider</ID>
+    <ID>TooManyFunctions:S3Api.kt:S3Api : AutoCloseable</ID>
   </CurrentIssues>
 </SmellBaseline>

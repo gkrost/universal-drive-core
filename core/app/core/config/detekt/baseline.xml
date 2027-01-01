@@ -1,46 +1,27 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:AccountOwner.kt$AccountOwner$private fun readStored(profileDir: Path): String?</ID>
-    <ID>CommentOverPrivateFunction:CredentialStore.kt$CredentialStore$private fun candidateIds(): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:CredentialStore.kt$CredentialStore$private fun canonicalId(): String</ID>
-    <ID>CommentOverPrivateFunction:LinuxAtRestCredentialProtector.kt$LinuxAtRestCredentialProtector.Companion$private fun holdsStoreReference(id: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:LocalIoRetry.kt$private fun isRetriableLock(e: FileSystemException): Boolean</ID>
-    <ID>CommentOverPrivateFunction:LocalIoRetry.kt$private fun lockRetryVerdict( e: FileSystemException, attempt: Int, ): FileSystemException?</ID>
-    <ID>CommentOverPrivateFunction:LocalIoRetry.kt$private fun lockedUp(e: FileSystemException): FileSystemException</ID>
-    <ID>CommentOverPrivateFunction:OwnerOnlyGrants.kt$private fun daclAces(dacl: String): List&lt;String&gt;?</ID>
-    <ID>CommentOverPrivateFunction:SupersededReferences.kt$SupersededReferences$private fun readPending(): List&lt;String&gt;?</ID>
-    <ID>CommentOverPrivateFunction:UnidriveHttpClient.kt$private fun IOException.canBeSentAgain( method: String, cancelled: Boolean, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:UnidriveHttpClient.kt$private fun IOException.looksLikeDeadConnection(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:UnidriveHttpClient.kt$private fun Socket.isClosedByPeer(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:WindowsDpapiCredentialProtector.kt$WindowsDpapiCredentialProtector$private fun zeroBlob(blob: MemorySegment)</ID>
-    <ID>CommentOverPrivateFunction:WindowsSecurity.kt$WindowsSecurity$private fun Arena.wide(s: String): MemorySegment</ID>
-    <ID>CommentOverPrivateFunction:WindowsSecurity.kt$WindowsSecurity$private fun failure( call: String, path: Path, code: Int, ): IOException</ID>
-    <ID>CommentOverPrivateFunction:WindowsSecurity.kt$WindowsSecurity$private fun readWide(pointer: MemorySegment): String</ID>
-    <ID>CommentOverPrivateFunction:WindowsSecurity.kt$WindowsSecurity$private fun withLastError( lib: SymbolLookup, name: String, vararg args: MemoryLayout, ): MethodHandle</ID>
-    <ID>CommentOverPrivateProperty:AuthenticateAndLog.kt$/** * UD-752: shared post-authenticate debug log. The engine, the CLI and the MCP wrapper call it, so every * provider gets one post-auth line without emitting it itself. * * Production callers that previously did `provider.authenticate()` should * call this instead. Tests and integration tests can keep calling * `authenticate()` directly — the log is purely diagnostic. */ private val authLog = LoggerFactory.getLogger("org.krost.unidrive.Auth")</ID>
-    <ID>CommentOverPrivateProperty:LinuxAtRestCredentialProtector.kt$LinuxAtRestCredentialProtector$/** True: a store answered. Otherwise the time of the last "no" (null: not asked yet). */ @Volatile private var answeredYes = false</ID>
-    <ID>CommentOverPrivateProperty:LocalIoRetry.kt$/** * Retries a local file operation while another process holds the file open (archive#802): antivirus, the search * indexer or a backup tool locks a file for a second and the operation used to fail a whole poll cycle. * Only a sharing violation or an access denial on a file that still exists is retried — three attempts, * 100/300/900 ms; anything else (and a file that is gone: "locked" is not "gone") is rethrown at once. * When the attempts are used up the original failure is rethrown, a sharing violation with the lock named. Windows only: the * other platforms have no sharing violations, so there it is a plain call. * * Never swallows a [CancellationException]: it is not a [FileSystemException] and passes through. */ private val RETRY_DELAYS_MS = longArrayOf(100, 300, 900)</ID>
-    <ID>CommentOverPrivateProperty:RequestIdPlugin.kt$/** * The process-wide sequence every request id is drawn from, initialized with randomness once at * class-load: every client of this process shares it, so a client recreated mid-run cannot restart * onto ids another client already used, and the random start makes two processes writing one shared * log almost surely never overlap. One AtomicLong increment per request — no randomness on the * request path. The counter masks to 32 bits, so the wrap needs 4.3G requests in one process. */ private val requestIdSequence = AtomicLong(UUID.randomUUID().mostSignificantBits and 0xFFFFFFFFL)</ID>
-    <ID>CommentOverPrivateProperty:RequestIdPlugin.kt$/** * The reply of this attempt whose size was unknown when the response arrived; its body is counted * as the client reads it, and the `←` line is logged once the count is final — or at the attempt's * own end, with the count so far or unknown. */ private val CountedKey: AttributeKey&lt;CountedReply&gt; = AttributeKey("unidrive.countedReply")</ID>
-    <ID>CommentOverPrivateProperty:RequestIdPlugin.kt$/** Milliseconds the request waited locally from its creation to its send; travels to the `←` line as `queued=&lt;ms&gt;`. */ private val QueuedMsKey: AttributeKey&lt;Long&gt; = AttributeKey("unidrive.requestQueuedMs")</ID>
-    <ID>CommentOverPrivateProperty:RequestIdPlugin.kt$/** Nanotime the request was created at (its `→` line), from which [QueuedMsKey] is measured. */ private val CreatedNanosKey: AttributeKey&lt;Long&gt; = AttributeKey("unidrive.requestCreatedNanos")</ID>
-    <ID>CommentOverPrivateProperty:UploadProgressWatchdog.kt$UploadProgress.Companion$/** Ticks the watchdog may come late before the lateness counts as a pause of the process (see [noteTick]). */ private const val PAUSE_TICKS = 5</ID>
-    <ID>InstanceOfCheckForException:UploadProgressWatchdog.kt$e !is CancellationException</ID>
-    <ID>ThrowsCount:OAuthCallbackServer.kt$public fun parseAndValidateCallback( requestLine: String, expectedState: String, providerLabel: String, ): String</ID>
-    <ID>ThrowsCount:OwnerOnlyAtomicWrite.kt$OwnerOnlyAtomicWrite$private fun createTempFile( target: Path, onUnrestricted: ((OwnerOnly.Outcome) -&gt; Unit)?, restrict: (Path) -&gt; OwnerOnly.Outcome, ): Path</ID>
-    <ID>ThrowsCount:OwnerOnlyAtomicWriteTest.kt$OwnerOnlyAtomicWriteTest$@Test fun `a failure before the move leaves the old file as it was and no temp file`()</ID>
-    <ID>TooGenericExceptionCaught:CredentialStore.kt$CredentialStore$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:OAuthCallbackServer.kt$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:OwnerOnly.kt$OwnerOnly$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:OwnerOnlyAtomicWrite.kt$OwnerOnlyAtomicWrite$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:OwnerOnlyGrants.kt$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:UploadProgressWatchdog.kt$e: Throwable</ID>
-    <ID>TooGenericExceptionThrown:InFlightDedupTest.kt$InFlightDedupTest$throw RuntimeException("boom")</ID>
-    <ID>TooManyFunctions:CloudProvider.kt$CloudProvider</ID>
-    <ID>TooManyFunctions:OwnerOnly.kt$OwnerOnly</ID>
-    <ID>TooManyFunctions:WindowsSecurity.kt$WindowsSecurity</ID>
-    <ID>UseCheckOrError:ProviderConfigResolver.kt$ProviderConfigResolver$throw IllegalStateException("Missing required environment variable: $name\n\n$usageBlock")</ID>
+    <ID>DocumentationOverPrivateFunction:AccountOwner.kt:AccountOwner$private fun readStored: String?</ID>
+    <ID>DocumentationOverPrivateFunction:CredentialStore.kt:CredentialStore$private fun candidateIds: List&lt;String></ID>
+    <ID>DocumentationOverPrivateFunction:CredentialStore.kt:CredentialStore$private fun canonicalId: String</ID>
+    <ID>DocumentationOverPrivateFunction:LocalIoRetry.kt:private fun isRetriableLock: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:OwnerOnlyGrants.kt:private fun daclAces: List&lt;String>?</ID>
+    <ID>DocumentationOverPrivateFunction:SupersededReferences.kt:SupersededReferences$private fun readPending: List&lt;String>?</ID>
+    <ID>ThrowsCount:LinuxAtRestCredentialProtector.kt:LinuxAtRestCredentialProtector$override fun protect: String</ID>
+    <ID>ThrowsCount:OAuthCallbackServer.kt:public fun parseAndValidateCallback: String</ID>
+    <ID>ThrowsCount:OwnerOnlyAtomicWrite.kt:OwnerOnlyAtomicWrite$private fun createTempFile: Path</ID>
+    <ID>ThrowsCount:OwnerOnlyAtomicWriteTest.kt:OwnerOnlyAtomicWriteTest$@Test fun `a failure before the move leaves the old file as it was and no temp file`</ID>
+    <ID>ThrowsCount:UploadProgressWatchdog.kt:ProgressTrackingContent$@Suppress("TooGenericExceptionCaught") // whatever fails, the request is aborted with that cause and it is rethrown override suspend fun writeTo</ID>
+    <ID>TooGenericExceptionCaught:CredentialStore.kt:CredentialStore$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:OAuthCallbackServer.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:OwnerOnly.kt:OwnerOnly$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:OwnerOnlyAtomicWrite.kt:OwnerOnlyAtomicWrite$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:OwnerOnlyGrants.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:UploadProgressWatchdog.kt:e: Throwable</ID>
+    <ID>TooGenericExceptionThrown:InFlightDedupTest.kt:InFlightDedupTest$throw RuntimeException("boom")</ID>
+    <ID>TooManyFunctions:CloudProvider.kt:CloudProvider</ID>
+    <ID>TooManyFunctions:OwnerOnly.kt:OwnerOnly</ID>
+    <ID>TooManyFunctions:WindowsSecurity.kt:WindowsSecurity</ID>
   </CurrentIssues>
 </SmellBaseline>

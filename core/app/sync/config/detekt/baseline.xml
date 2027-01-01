@@ -1,88 +1,79 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:CloudRelocator.kt$CloudRelocator$private suspend fun createTargetFolder(path: String): Exception?</ID>
-    <ID>CommentOverPrivateFunction:CloudRelocator.kt$CloudRelocator$private suspend fun ensureTargetRoot(targetPath: String)</ID>
-    <ID>CommentOverPrivateFunction:CloudRelocator.kt$CloudRelocator$private suspend fun targetFolderReady( sourceFolder: String, targetFolder: String, errorCount: AtomicInteger, report: suspend (MigrateEvent.Error) -&gt; Unit, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ConfigSecrets.kt$ConfigSecrets$private fun parsedSensitiveFields(config: RawSyncConfig): Map&lt;String, Map&lt;String, String&gt;&gt;</ID>
-    <ID>CommentOverPrivateFunction:ConfigSecrets.kt$ConfigSecrets$private fun requireCompleteProtection( candidateText: String, parsedFields: Map&lt;String, Map&lt;String, String&gt;&gt;, id: String, protector: CredentialProtector, )</ID>
-    <ID>CommentOverPrivateFunction:ConfigSecrets.kt$ConfigSecrets$private fun rewriteLine( line: String, profileName: String, id: String, protector: CredentialProtector, parsed: Map&lt;String, String&gt;?, rewritten: MutableList&lt;Triple&lt;String, String, String&gt;&gt;, ): String?</ID>
-    <ID>CommentOverPrivateFunction:ConfigSecrets.kt$ConfigSecrets$private fun unescapeTomlValue(raw: String): String</ID>
-    <ID>CommentOverPrivateFunction:ConfigSecrets.kt$private fun isForeignReference( value: String, data: CredentialData, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ConfigSecrets.kt$private fun undecodable( e: CredentialProtectionException, field: String, profileName: String, ): CredentialProtectionException</ID>
-    <ID>CommentOverPrivateFunction:ConflictLog.kt$ConflictLog$private fun backupName( prefix: String, original: String, ): String</ID>
-    <ID>CommentOverPrivateFunction:Reconciler.kt$Reconciler$private fun detectSliceRenames( actions: MutableList&lt;SyncAction&gt;, pageRemoteLocal: Map&lt;String, CloudItem&gt;, localChanges: Map&lt;String, ChangeState&gt;, alias: AliasContext, )</ID>
-    <ID>CommentOverPrivateFunction:Reconciler.kt$Reconciler$private fun keepContentAction( actions: MutableList&lt;SyncAction&gt;, newPath: String, remoteItem: CloudItem, oldEntry: SyncEntry, localState: ChangeState?, )</ID>
-    <ID>CommentOverPrivateFunction:Reconciler.kt$private fun adoptableAsSameFile( localFile: Path, remoteItem: CloudItem, sameContent: ((Path, CloudItem) -&gt; Boolean?)?, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SparseProbe.kt$SparseProbe$private fun hasNonZeroByte( ch: FileChannel, offset: Long, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SparseProbe.kt$SparseProbe$private fun hasNonZeroByteAnywhere(ch: FileChannel): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SparseProbe.kt$SparseProbe$private fun sampleOffsets(size: Long): LongArray</ID>
-    <ID>CommentOverPrivateFunction:SyncConfig.kt$private fun levenshteinDistance( a: String, b: String, ): Int</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$@Suppress("TooGenericExceptionCaught") // whatever the download throws, the folder stays held back as before private suspend fun downloadRuleFile( path: String, item: CloudItem, local: Path, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun ancestorDirsToSyncRoot(filePath: String): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun cloudRuleFile(path: String): org.krost.unidrive.sync.ignore.CloudRuleFile?</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun deleteBlockedByFailedMove( action: SyncAction.DeleteRemote, failedMoveSources: List&lt;String&gt;, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun dropWritesToTrash(actions: List&lt;SyncAction&gt;): List&lt;SyncAction&gt;</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun ignoredByRules( path: String, isDir: Boolean, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun moveKeepingOccupant( path: String, oldLocal: Path, newLocal: Path, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun pruneUntrackedShell(fromPath: String)</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun renameFolderRowsKeepingMerged( fromPath: String, toPath: String, )</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun ruleFileNotDownloaded(path: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private fun ruleFileToDownload( path: String, item: CloudItem, maxBytes: Long, ): Path?</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun &lt;T&gt; withScanMdc( scanId: String, block: suspend () -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun adoptExistingTopLevelFolder( action: SyncAction.CreateRemoteFolder, remotePath: String, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun applyCreateRemoteFolderRun( run: List&lt;SyncAction.CreateRemoteFolder&gt;, concurrency: Int, passOneFailures: AtomicInteger, completedActions: AtomicInteger, totalActions: Int, ): Int</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun downloadCloudOnlyRuleFiles( listing: Map&lt;String, CloudItem&gt;, scope: List&lt;String&gt;, )</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun moveSourceStillRemote(fromPath: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun reapEmptyRemoteDirs( actions: List&lt;SyncAction&gt;, alreadyDeleted: Set&lt;String&gt;, )</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun resolveRefusedUpload( action: SyncAction.Upload, remotePath: String, localPath: Path, refusal: RemoteConflictException, )</ID>
-    <ID>CommentOverPrivateFunction:SyncEngine.kt$SyncEngine$private suspend fun runTransfer( action: SyncAction, streaming: Boolean, succeeded: AtomicInteger, transferFailures: AtomicInteger, authFailure: java.util.concurrent.atomic.AtomicReference&lt;AuthenticationException?&gt;, stopPass: () -&gt; Unit, settled: () -&gt; Unit = {}, applied: () -&gt; Unit = {}, // A failure that is no auth failure and no cancel. failed: () -&gt; Unit = {}, )</ID>
-    <ID>CommentOverPrivateFunction:VersionManager.kt$VersionManager$private fun versionFolder(contained: Path): Path</ID>
-    <ID>CommentOverPrivateProperty:ConfigSecrets.kt$ConfigSecrets$/** * The header shape is the tolerant one ktoml accepts (the filterVaultedLines contract): inner and trailing * whitespace in the header, a trailing comment. A sensitive key may be bare or quoted (either quoting), and * the value a one-line basic or literal string; the spelling after the `=` decides which, and a spelling * neither matches (a multiline string) is not rewritten — the completeness check then refuses it. */ private val headerPattern = Regex("""^\s*\[([^\]]+)]\s*(?:#.*)?$""")</ID>
-    <ID>CommentOverPrivateProperty:ConfigSecrets.kt$ConfigSecrets$/** One setter line per sensitive field: the key spelling (captured) and everything after the `=`. */ private val sensitiveSetter = SENSITIVE_FIELDS.joinToString("|") { field -&gt; """"${Regex.escape(field)}"|'${Regex.escape(field)}'|${Regex.escape(field)}""" } .let { Regex("""^\s*((?:$it))\s*=\s*(.*)$""") }</ID>
-    <ID>CommentOverPrivateProperty:SyncConfig.kt$/** * Hand-typed common section-header typos. Higher-precision than Levenshtein * for the patterns we've seen in real config.toml files. */ private val commonSectionTypos = mapOf( "profiles" to "providers", "profile" to "providers", "provider" to "providers", "general_settings" to "general", "globals" to "general", "global" to "general", "settings" to "general", )</ID>
-    <ID>CommentOverPrivateProperty:Vault.kt$Vault.Companion$/** The suffix of the marker file beside the vault that says the vault carries [XTRA_ENTRY]. */ private const val XTRA_MARKER_SUFFIX = ".xtra"</ID>
-    <ID>CyclomaticComplexMethod:Reconciler.kt$Reconciler$fun finalizeStreaming( streamedActions: List&lt;SyncAction&gt;, fullRemote: Map&lt;String, CloudItem&gt;, fullLocal: Map&lt;String, ChangeState&gt;, syncPaths: List&lt;String&gt; = emptyList(), // archive#160: mirror of the same flag on reconcile(); the local-only paths resolved here use it. downloadOnly: Boolean = false, // archive#200(b): mirror of the same flag on reconcile() — defer new-local creates // when the (cross-page) enumeration that produced fullRemote was incomplete. enumerationComplete: Boolean = true, ): List&lt;SyncAction&gt;</ID>
-    <ID>CyclomaticComplexMethod:Reconciler.kt$Reconciler$fun reconcile( remoteChanges: Map&lt;String, CloudItem&gt;, localChanges: Map&lt;String, ChangeState&gt;, // UD-240g: defaulted so existing callers (tests, anything pre-UD-240g) // stay source-compatible. SyncEngine wires the live reporter through // so the CLI and IPC clients see reconcile-phase movement. reporter: ProgressReporter = ProgressReporter.Silent, // UD-901a: syncPath filter must reach the recovery loops below — they // iterate `db.getAllEntries()` directly, NOT the already-scope-filtered // remoteChanges/localChanges. Without this parameter a `--sync-path // /foo` invocation would still resurrect every pending-upload row in // the DB regardless of its path. Confirmed live 2026-05-03: 107k // unrelated orphans surfaced when the user asked for ~106 in-scope // changes. syncPaths: List&lt;String&gt; = emptyList(), // archive#160: when true, a hydrated row whose local file is absent is planned // as a re-download instead of DeleteRemote. Only safe in download-only // mode — in bidirectional mode a locally-deleted hydrated file is a // legitimate user delete that must propagate to remote. downloadOnly: Boolean = false, // archive#200(b): when false, the remote enumeration that produced [remoteChanges] // was incomplete, so a local-present/remote-absent path may be an // un-enumerated subtree rather than a genuinely-new file. Defer new-local // creates (Upload/CreateRemoteFolder) until a complete enumeration confirms // remote-absence — mirror of the delete-side "reap only on complete". enumerationComplete: Boolean = true, ): List&lt;SyncAction&gt;</ID>
-    <ID>CyclomaticComplexMethod:Reconciler.kt$Reconciler$private fun resolveAction( path: String, localState: ChangeState, remoteState: ChangeState, remoteItem: CloudItem?, entry: SyncEntry?, pinRules: List&lt;Pair&lt;String, Boolean&gt;&gt;, // archive#115: alias context. `path` is ALWAYS the real-local path; LOCAL ops // resolve it directly via resolveLocal, REMOTE-write actions carry the // canonical remote path out-of-band via remoteTarget. alias: AliasContext = AliasContext.IDENTITY, // archive#160: when true, a hydrated row whose local file is absent is re-downloaded // instead of propagated as DeleteRemote. Only safe in download-only mode — // in bidirectional mode the same state is a legitimate user delete. downloadOnly: Boolean = false, ): SyncAction?</ID>
-    <ID>CyclomaticComplexMethod:SyncConfig.kt$SyncConfig.Companion$private fun RawSyncConfig.toSyncConfig(profileName: String): SyncConfig</ID>
-    <ID>CyclomaticComplexMethod:SyncEngine.kt$SyncEngine$private suspend fun doSyncOnce( dryRun: Boolean, forceDelete: Boolean, @Suppress("UNUSED_PARAMETER") scanId: String, reason: SyncReason, startTime: Long, skipTransfers: Boolean = false, skipRemoteGather: Boolean = false, )</ID>
-    <ID>CyclomaticComplexMethod:SyncEngine.kt$SyncEngine$private suspend fun gatherStreamingChanges( localChanges: Map&lt;String, ChangeState&gt;?, // Non-null only when [localChanges] is null: the mirror's scan waits until this pass's listing is // published, then runs before the first slice. Null keeps the historical scan-then-gather order. scanLocal: (() -&gt; Map&lt;String, ChangeState&gt;)?, scope: List&lt;String&gt;, downloaded: AtomicInteger, uploaded: AtomicInteger, transferFailures: AtomicInteger, authFailure: java.util.concurrent.atomic.AtomicReference&lt;AuthenticationException?&gt;, executedPaths: MutableSet&lt;String&gt;, transferSemaphore: kotlinx.coroutines.sync.Semaphore, ): Triple&lt;Map&lt;String, CloudItem&gt;, List&lt;SyncAction&gt;, Map&lt;String, ChangeState&gt;&gt;</ID>
-    <ID>ForEachOnRange:ApplyOrder.kt$(0 until structural.size).filter { indegree[it] == 0 }</ID>
-    <ID>ForEachOnRange:ApplyOrder.kt$(0 until structural.size).filter { it !in order }</ID>
-    <ID>InstanceOfCheckForException:SyncEngine.kt$SyncEngine$e is CancellationException</ID>
-    <ID>LargeClass:ReconcilerTest.kt$ReconcilerTest</ID>
-    <ID>LargeClass:SyncEngine.kt$SyncEngine : MountHostEnumerationEntryPoint</ID>
-    <ID>LargeClass:SyncEngineTest.kt$SyncEngineTest</ID>
-    <ID>LongMethod:Reconciler.kt$Reconciler$fun reconcile( remoteChanges: Map&lt;String, CloudItem&gt;, localChanges: Map&lt;String, ChangeState&gt;, // UD-240g: defaulted so existing callers (tests, anything pre-UD-240g) // stay source-compatible. SyncEngine wires the live reporter through // so the CLI and IPC clients see reconcile-phase movement. reporter: ProgressReporter = ProgressReporter.Silent, // UD-901a: syncPath filter must reach the recovery loops below — they // iterate `db.getAllEntries()` directly, NOT the already-scope-filtered // remoteChanges/localChanges. Without this parameter a `--sync-path // /foo` invocation would still resurrect every pending-upload row in // the DB regardless of its path. Confirmed live 2026-05-03: 107k // unrelated orphans surfaced when the user asked for ~106 in-scope // changes. syncPaths: List&lt;String&gt; = emptyList(), // archive#160: when true, a hydrated row whose local file is absent is planned // as a re-download instead of DeleteRemote. Only safe in download-only // mode — in bidirectional mode a locally-deleted hydrated file is a // legitimate user delete that must propagate to remote. downloadOnly: Boolean = false, // archive#200(b): when false, the remote enumeration that produced [remoteChanges] // was incomplete, so a local-present/remote-absent path may be an // un-enumerated subtree rather than a genuinely-new file. Defer new-local // creates (Upload/CreateRemoteFolder) until a complete enumeration confirms // remote-absence — mirror of the delete-side "reap only on complete". enumerationComplete: Boolean = true, ): List&lt;SyncAction&gt;</ID>
-    <ID>LongMethod:SyncEngine.kt$SyncEngine$private suspend fun doSyncOnce( dryRun: Boolean, forceDelete: Boolean, @Suppress("UNUSED_PARAMETER") scanId: String, reason: SyncReason, startTime: Long, skipTransfers: Boolean = false, skipRemoteGather: Boolean = false, )</ID>
-    <ID>LongMethod:SyncEngine.kt$SyncEngine$private suspend fun gatherStreamingChanges( localChanges: Map&lt;String, ChangeState&gt;?, // Non-null only when [localChanges] is null: the mirror's scan waits until this pass's listing is // published, then runs before the first slice. Null keeps the historical scan-then-gather order. scanLocal: (() -&gt; Map&lt;String, ChangeState&gt;)?, scope: List&lt;String&gt;, downloaded: AtomicInteger, uploaded: AtomicInteger, transferFailures: AtomicInteger, authFailure: java.util.concurrent.atomic.AtomicReference&lt;AuthenticationException?&gt;, executedPaths: MutableSet&lt;String&gt;, transferSemaphore: kotlinx.coroutines.sync.Semaphore, ): Triple&lt;Map&lt;String, CloudItem&gt;, List&lt;SyncAction&gt;, Map&lt;String, ChangeState&gt;&gt;</ID>
-    <ID>LongParameterList:Reconciler.kt$Reconciler$( path: String, localState: ChangeState, remoteState: ChangeState, remoteItem: CloudItem?, entry: SyncEntry?, pinRules: List&lt;Pair&lt;String, Boolean&gt;&gt;, // archive#115: alias context. `path` is ALWAYS the real-local path; LOCAL ops // resolve it directly via resolveLocal, REMOTE-write actions carry the // canonical remote path out-of-band via remoteTarget. alias: AliasContext = AliasContext.IDENTITY, // archive#160: when true, a hydrated row whose local file is absent is re-downloaded // instead of propagated as DeleteRemote. Only safe in download-only mode — // in bidirectional mode the same state is a legitimate user delete. downloadOnly: Boolean = false, )</ID>
-    <ID>MemberNameEqualsClassName:Trash.kt$Trash$fun trash(path: Path): Boolean</ID>
-    <ID>NestedBlockDepth:DryRunTwin.kt$World$private fun dumpTree( label: String, dir: Path, out: MutableMap&lt;String, String&gt;, )</ID>
-    <ID>NestedBlockDepth:LocalScanner.kt$LocalScanner$fun scan( detectDeletions: Boolean = true, onProgress: ((Int) -&gt; Unit)? = null, ): Map&lt;String, ChangeState&gt;</ID>
-    <ID>NestedBlockDepth:Reconciler.kt$Reconciler$fun finalizeStreaming( streamedActions: List&lt;SyncAction&gt;, fullRemote: Map&lt;String, CloudItem&gt;, fullLocal: Map&lt;String, ChangeState&gt;, syncPaths: List&lt;String&gt; = emptyList(), // archive#160: mirror of the same flag on reconcile(); the local-only paths resolved here use it. downloadOnly: Boolean = false, // archive#200(b): mirror of the same flag on reconcile() — defer new-local creates // when the (cross-page) enumeration that produced fullRemote was incomplete. enumerationComplete: Boolean = true, ): List&lt;SyncAction&gt;</ID>
-    <ID>NestedBlockDepth:Reconciler.kt$Reconciler$fun reconcile( remoteChanges: Map&lt;String, CloudItem&gt;, localChanges: Map&lt;String, ChangeState&gt;, // UD-240g: defaulted so existing callers (tests, anything pre-UD-240g) // stay source-compatible. SyncEngine wires the live reporter through // so the CLI and IPC clients see reconcile-phase movement. reporter: ProgressReporter = ProgressReporter.Silent, // UD-901a: syncPath filter must reach the recovery loops below — they // iterate `db.getAllEntries()` directly, NOT the already-scope-filtered // remoteChanges/localChanges. Without this parameter a `--sync-path // /foo` invocation would still resurrect every pending-upload row in // the DB regardless of its path. Confirmed live 2026-05-03: 107k // unrelated orphans surfaced when the user asked for ~106 in-scope // changes. syncPaths: List&lt;String&gt; = emptyList(), // archive#160: when true, a hydrated row whose local file is absent is planned // as a re-download instead of DeleteRemote. Only safe in download-only // mode — in bidirectional mode a locally-deleted hydrated file is a // legitimate user delete that must propagate to remote. downloadOnly: Boolean = false, // archive#200(b): when false, the remote enumeration that produced [remoteChanges] // was incomplete, so a local-present/remote-absent path may be an // un-enumerated subtree rather than a genuinely-new file. Defer new-local // creates (Upload/CreateRemoteFolder) until a complete enumeration confirms // remote-absence — mirror of the delete-side "reap only on complete". enumerationComplete: Boolean = true, ): List&lt;SyncAction&gt;</ID>
-    <ID>SwallowedException:LegacyEngine410SelfHealTest.kt$LegacyEngine410SelfHealTest$e: DeltaCursorExpiredException</ID>
-    <ID>SwallowedException:LegacyEngine410SelfHealTest.kt$LegacyEngine410SelfHealTest$e: ProviderException</ID>
-    <ID>ThrowsCount:SyncEngine.kt$SyncEngine$private suspend fun applyCreateRemoteFolder(action: SyncAction.CreateRemoteFolder)</ID>
-    <ID>ThrowsCount:SyncEngine.kt$SyncEngine$private suspend fun doSyncOnce( dryRun: Boolean, forceDelete: Boolean, @Suppress("UNUSED_PARAMETER") scanId: String, reason: SyncReason, startTime: Long, skipTransfers: Boolean = false, skipRemoteGather: Boolean = false, )</ID>
-    <ID>TooGenericExceptionCaught:AuditLog.kt$AuditLog$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:CloudRelocator.kt$CloudRelocator$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:LocalScanner.kt$LocalScanner$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:LocalWatcher.kt$LocalWatcher$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:LocalWatcher.kt$LocalWatcher.&lt;no name provided&gt;$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:NotifyProgressReporter.kt$NotifyProgressReporter$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SyncConfig.kt$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SyncEngine.kt$SyncEngine$e: Exception</ID>
-    <ID>TooGenericExceptionThrown:CloudRelocatorTest.kt$CloudRelocatorTest.FakeProvider$throw RuntimeException("Simulated download failure for $remotePath")</ID>
-    <ID>TooGenericExceptionThrown:CloudRelocatorTest.kt$CloudRelocatorTest.FakeProvider$throw RuntimeException("Simulated listChildren failure for $path")</ID>
-    <ID>TooManyFunctions:ProgressReporter.kt$ProgressReporter</ID>
-    <ID>TooManyFunctions:Reconciler.kt$Reconciler</ID>
-    <ID>TooManyFunctions:Reconciler.kt$Reconciler$Companion</ID>
-    <ID>TooManyFunctions:SyncEngine.kt$SyncEngine : MountHostEnumerationEntryPoint</ID>
-    <ID>UseCheckOrError:ConflictLog.kt$ConflictLog$throw IllegalStateException("Backup file not found: $backupPath")</ID>
-    <ID>UseRequire:SyncConfig.kt$SyncConfig.Companion$throw IllegalArgumentException( "Unknown provider type '$type' in profile '$name'. Supported: ${org.krost.unidrive.ProviderRegistry.knownTypes.joinToString( ", ", )}", )</ID>
+    <ID>CyclomaticComplexMethod:Reconciler.kt:Reconciler$fun finalizeStreaming: List&lt;SyncAction></ID>
+    <ID>CyclomaticComplexMethod:Reconciler.kt:Reconciler$fun reconcile: List&lt;SyncAction></ID>
+    <ID>CyclomaticComplexMethod:Reconciler.kt:Reconciler$private fun resolveAction: SyncAction?</ID>
+    <ID>CyclomaticComplexMethod:SyncConfig.kt:SyncConfig.Companion$private fun RawSyncConfig.toSyncConfig: SyncConfig</ID>
+    <ID>CyclomaticComplexMethod:SyncEngine.kt:SyncEngine$private suspend fun doSyncOnce</ID>
+    <ID>CyclomaticComplexMethod:SyncEngine.kt:SyncEngine$private suspend fun gatherStreamingChanges: Triple&lt;Map&lt;String, CloudItem>, List&lt;SyncAction>, Map&lt;String, ChangeState>></ID>
+    <ID>DocumentationOverPrivateFunction:CloudRelocator.kt:CloudRelocator$private suspend fun createTargetFolder: Exception?</ID>
+    <ID>DocumentationOverPrivateFunction:CloudRelocator.kt:CloudRelocator$private suspend fun ensureTargetRoot</ID>
+    <ID>DocumentationOverPrivateFunction:CloudRelocator.kt:CloudRelocator$private suspend fun targetFolderReady: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ConfigSecrets.kt:ConfigSecrets$private fun parsedSensitiveFields: Map&lt;String, Map&lt;String, String>></ID>
+    <ID>DocumentationOverPrivateFunction:ConfigSecrets.kt:ConfigSecrets$private fun requireCompleteProtection</ID>
+    <ID>DocumentationOverPrivateFunction:ConfigSecrets.kt:ConfigSecrets$private fun rewriteLine: String?</ID>
+    <ID>DocumentationOverPrivateFunction:ConfigSecrets.kt:ConfigSecrets$private fun unescapeTomlValue: String</ID>
+    <ID>DocumentationOverPrivateFunction:ConfigSecrets.kt:private fun isForeignReference: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ConfigSecrets.kt:private fun undecodable: CredentialProtectionException</ID>
+    <ID>DocumentationOverPrivateFunction:ConflictLog.kt:ConflictLog$private fun backupName: String</ID>
+    <ID>DocumentationOverPrivateFunction:Reconciler.kt:Reconciler$private fun detectSliceRenames</ID>
+    <ID>DocumentationOverPrivateFunction:Reconciler.kt:private fun adoptableAsSameFile: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SparseProbe.kt:SparseProbe$private fun hasNonZeroByte: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SparseProbe.kt:SparseProbe$private fun hasNonZeroByteAnywhere: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SparseProbe.kt:SparseProbe$private fun sampleOffsets: LongArray</ID>
+    <ID>DocumentationOverPrivateFunction:SyncConfig.kt:private fun levenshteinDistance: Int</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$@Suppress("TooGenericExceptionCaught") // whatever the download throws, the folder stays held back as before private suspend fun downloadRuleFile: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun ancestorDirsToSyncRoot: List&lt;String></ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun deleteBlockedByFailedMove: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun dropWritesToTrash: List&lt;SyncAction></ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun ignoredByRules: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun moveKeepingOccupant: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun pruneUntrackedShell</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun ruleFileNotDownloaded: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private fun ruleFileToDownload: Path?</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun &lt;T> withScanMdc: T</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun adoptExistingTopLevelFolder: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun applyCreateRemoteFolderRun: Int</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun downloadCloudOnlyRuleFiles</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun moveSourceStillRemote: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun reapEmptyRemoteDirs</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun resolveRefusedUpload</ID>
+    <ID>DocumentationOverPrivateFunction:SyncEngine.kt:SyncEngine$private suspend fun runTransfer</ID>
+    <ID>DocumentationOverPrivateFunction:VersionManager.kt:VersionManager$private fun versionFolder: Path</ID>
+    <ID>DocumentationOverPrivateProperty:ConfigSecrets.kt:ConfigSecrets$/** * The header shape is the tolerant one ktoml accepts (the filterVaultedLines contract): inner and trailing * whitespace in the header, a trailing comment. A sensitive key may be bare or quoted (either quoting), and * the value a one-line basic or literal string; the spelling after the `=` decides which, and a spelling * neither matches (a multiline string) is not rewritten — the completeness check then refuses it. */ private val headerPattern = Regex("""^\s*\[([^\]]+)]\s*(?:#.*)?$""")</ID>
+    <ID>DocumentationOverPrivateProperty:ConfigSecrets.kt:ConfigSecrets$/** One setter line per sensitive field: the key spelling (captured) and everything after the `=`. */ private val sensitiveSetter = SENSITIVE_FIELDS.joinToString("|") { field -> """"${Regex.escape(field)}"|'${Regex.escape(field)}'|${Regex.escape(field)}""" } .let { Regex("""^\s*((?:$it))\s*=\s*(.*)$""") }</ID>
+    <ID>DocumentationOverPrivateProperty:SyncConfig.kt:/** * Hand-typed common section-header typos. Higher-precision than Levenshtein * for the patterns we've seen in real config.toml files. */ private val commonSectionTypos = mapOf( "profiles" to "providers", "profile" to "providers", "provider" to "providers", "general_settings" to "general", "globals" to "general", "global" to "general", "settings" to "general", )</ID>
+    <ID>DocumentationOverPrivateProperty:Vault.kt:Vault.Companion$/** The suffix of the marker file beside the vault that says the vault carries [XTRA_ENTRY]. */ private const val XTRA_MARKER_SUFFIX = ".xtra"</ID>
+    <ID>ForEachOnRange:ApplyOrder.kt:(0 until structural.size).filter { indegree[it] == 0 }</ID>
+    <ID>ForEachOnRange:ApplyOrder.kt:(0 until structural.size).filter { it !in order }</ID>
+    <ID>LargeClass:ReconcilerTest.kt:ReconcilerTest</ID>
+    <ID>LargeClass:SyncEngine.kt:SyncEngine : MountHostEnumerationEntryPoint</ID>
+    <ID>LargeClass:SyncEngineTest.kt:SyncEngineTest</ID>
+    <ID>LongMethod:Reconciler.kt:Reconciler$fun reconcile: List&lt;SyncAction></ID>
+    <ID>LongMethod:SyncEngine.kt:SyncEngine$private suspend fun doSyncOnce</ID>
+    <ID>LongMethod:SyncEngine.kt:SyncEngine$private suspend fun gatherStreamingChanges: Triple&lt;Map&lt;String, CloudItem>, List&lt;SyncAction>, Map&lt;String, ChangeState>></ID>
+    <ID>NestedBlockDepth:LocalScanner.kt:LocalScanner$fun scan: Map&lt;String, ChangeState></ID>
+    <ID>SwallowedException:LegacyEngine410SelfHealTest.kt:LegacyEngine410SelfHealTest$e: DeltaCursorExpiredException</ID>
+    <ID>SwallowedException:LegacyEngine410SelfHealTest.kt:LegacyEngine410SelfHealTest$e: ProviderException</ID>
+    <ID>ThrowsCount:CloudRelocatorTest.kt:CloudRelocatorTest.FakeProvider$override suspend fun listChildren: List&lt;CloudItem></ID>
+    <ID>ThrowsCount:FolderRenameOrderTest.kt:FolderRenameOrderTest.TreeProvider$override suspend fun move: CloudItem</ID>
+    <ID>ThrowsCount:SyncEngine.kt:SyncEngine$private suspend fun applyCreateRemoteFolder</ID>
+    <ID>ThrowsCount:SyncEngine.kt:SyncEngine$private suspend fun doSyncOnce</ID>
+    <ID>ThrowsCount:UploadOnlyRenameTest.kt:UploadOnlyRenameTest.Cloud$override suspend fun moveById: CloudItem</ID>
+    <ID>TooGenericExceptionCaught:AuditLog.kt:AuditLog$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:CloudRelocator.kt:CloudRelocator$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:LocalScanner.kt:LocalScanner$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:LocalWatcher.kt:LocalWatcher$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:LocalWatcher.kt:LocalWatcher.&lt;no name provided>$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:NotifyProgressReporter.kt:NotifyProgressReporter$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncConfig.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncEngine.kt:SyncEngine$e: Exception</ID>
+    <ID>TooGenericExceptionThrown:CloudRelocatorTest.kt:CloudRelocatorTest.FakeProvider$throw RuntimeException("Simulated download failure for $remotePath")</ID>
+    <ID>TooGenericExceptionThrown:CloudRelocatorTest.kt:CloudRelocatorTest.FakeProvider$throw RuntimeException("Simulated listChildren failure for $path")</ID>
+    <ID>TooManyFunctions:ProgressReporter.kt:ProgressReporter</ID>
+    <ID>TooManyFunctions:Reconciler.kt:Reconciler</ID>
+    <ID>TooManyFunctions:SyncEngine.kt:SyncEngine : MountHostEnumerationEntryPoint</ID>
   </CurrentIssues>
 </SmellBaseline>

@@ -32,12 +32,12 @@ com.squareup.okhttp3
 com.squareup.okio
 commons-codec
 commons-io
+dev.detekt
 dev.drewhamilton.poko
 info.picocli
 io.github.davidburstrom.contester
 io.github.detekt.sarif4k
 io.github.java-diff-utils
-io.gitlab.arturbosch.detekt
 io.ktor
 io.socket
 it.krzeminski

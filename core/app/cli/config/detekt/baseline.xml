@@ -1,248 +1,215 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:AuthLifecycle.kt$AuthCompleteCommand$private inline fun pollUntilDone( secret: String?, pollOnce: () -&gt; JsonObject, ): JsonObject</ID>
-    <ID>CommentOverPrivateFunction:AuthLifecycle.kt$AuthLoginCommand$private fun readPasswordLine(): String</ID>
-    <ID>CommentOverPrivateFunction:AuthSteps.kt$@Suppress("TooGenericExceptionCaught") private suspend fun &lt;T&gt; providerStep( token: String, what: String, call: suspend () -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:AuthSteps.kt$@Suppress("TooGenericExceptionCaught", "ThrowsCount") private suspend fun callInternxtLogin( target: ProfileTarget, email: String, password: String, totp: String?, )</ID>
-    <ID>CommentOverPrivateFunction:CliServicesImpl.kt$CliServicesImpl$private inline fun &lt;T&gt; withProfile( name: String, block: () -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:CoroutineDebug.kt$CoroutineDebug$private suspend fun captureArmed(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:DaemonAutospawn.kt$DaemonAutospawn$private fun defaultSpawn( command: List&lt;String&gt;, logFile: Path, ): SpawnedChild</ID>
-    <ID>CommentOverPrivateFunction:DaemonAutospawn.kt$DaemonAutospawn$private fun localeArgs( env: (String) -&gt; String?, props: (String) -&gt; String?, ): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:DaemonAutospawn.kt$DaemonAutospawn$private fun staticJvmFlags(flagsFile: Path): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:DaemonCommand.kt$private fun credentialHealthGate( parent: Main, profile: org.krost.unidrive.sync.ProfileInfo, startLocked: Boolean, )</ID>
-    <ID>CommentOverPrivateFunction:DaemonCommand.kt$private fun protectConfigAtStart(parent: Main)</ID>
-    <ID>CommentOverPrivateFunction:DaemonCommand.kt$private fun resolveStartVault( parent: Main, profile: org.krost.unidrive.sync.ProfileInfo, ): Pair&lt;SyncConfig, DaemonVaultStart&gt;</ID>
-    <ID>CommentOverPrivateFunction:DaemonCommand.kt$private fun runDaemonOrExit( runRecord: DaemonRunRecord, runtime: DaemonRuntime, parent: Main, )</ID>
-    <ID>CommentOverPrivateFunction:DaemonRunRecord.kt$DaemonRunRecord$@Synchronized private fun stop( reason: String, clean: Boolean?, fatal: String? = null, )</ID>
-    <ID>CommentOverPrivateFunction:DaemonRuntime.kt$DaemonRuntime$@Suppress("TooGenericExceptionCaught") private fun closeTransferHistory(history: TransferHistory?)</ID>
-    <ID>CommentOverPrivateFunction:DaemonRuntime.kt$DaemonRuntime$@Suppress("TooGenericExceptionCaught") private fun openTransferHistory(): TransferHistory?</ID>
-    <ID>CommentOverPrivateFunction:DaemonRuntime.kt$DaemonRuntime$private fun openStateDatabase(): StateDatabase</ID>
-    <ID>CommentOverPrivateFunction:DaemonVaultStart.kt$private fun Main.profileNeedsVaultedXtraPassphrase(profile: ProfileInfo): Boolean</ID>
-    <ID>CommentOverPrivateFunction:DaemonVaultStart.kt$private fun Main.readVaultForDaemon( vault: Vault, passphrase: CharArray, ): Map&lt;String, Map&lt;String, String&gt;&gt;</ID>
-    <ID>CommentOverPrivateFunction:DaemonVaultStart.kt$private fun Main.vaultPassphraseResolutionFor(general: org.krost.unidrive.sync.RawGeneral): PassphraseResolution</ID>
-    <ID>CommentOverPrivateFunction:DedupeApply.kt$@Suppress("TooGenericExceptionCaught") // one failed set or member is reported and the others go on private suspend fun trashSet( provider: CloudProvider, plan: DedupePlan, ): List&lt;MemberOutcome&gt;</ID>
-    <ID>CommentOverPrivateFunction:DedupeApply.kt$private fun applyRefusal( main: Main, target: ProfileTarget, ): LifecycleError?</ID>
-    <ID>CommentOverPrivateFunction:DedupeApply.kt$private fun holderRefusal(target: ProfileTarget): LifecycleError?</ID>
-    <ID>CommentOverPrivateFunction:DedupeApply.kt$private fun modeRefusal( main: Main, target: ProfileTarget, ): LifecycleError?</ID>
-    <ID>CommentOverPrivateFunction:DedupeApply.kt$private fun trashPlanned( provider: CloudProvider, target: ProfileTarget, plans: List&lt;DedupePlan&gt;, ): Map&lt;DedupePlan, List&lt;MemberOutcome&gt;&gt;</ID>
-    <ID>CommentOverPrivateFunction:DedupeApply.kt$private fun trashRefusal(target: ProfileTarget): LifecycleError?</ID>
-    <ID>CommentOverPrivateFunction:DedupeCommand.kt$private fun readAliveRows(stateDb: Path): List&lt;SyncEntry&gt;</ID>
-    <ID>CommentOverPrivateFunction:DedupePlan.kt$DuplicateSets$private fun contentOf(members: List&lt;Member&gt;): Content</ID>
-    <ID>CommentOverPrivateFunction:DedupePlan.kt$DuplicateSets$private fun memberKey(row: SyncEntry): Pair&lt;String, String&gt;</ID>
-    <ID>CommentOverPrivateFunction:DedupePlan.kt$DuplicateSets$private fun memberOrNull(row: SyncEntry): Member?</ID>
-    <ID>CommentOverPrivateFunction:DetachedSpawn.kt$private fun preservePreviousConsoleLog(logFile: Path)</ID>
-    <ID>CommentOverPrivateFunction:DetachedSpawn.kt$private fun setsidOnPath(): Path?</ID>
-    <ID>CommentOverPrivateFunction:GlyphRenderer.kt$GlyphRenderer$private fun hasEmojiFallback(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:GlyphRenderer.kt$GlyphRenderer$private fun isLegacyConsole(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:GlyphRenderer.kt$GlyphRenderer$private fun isStdoutUtf8(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:HistoryListRequest.kt$HistoryListRequest.Companion$private fun parseOrder(element: JsonElement): HistoryOrder?</ID>
-    <ID>CommentOverPrivateFunction:LegacyInventory.kt$LegacyInventory$private fun copyConsistent(source: Path, copy: Path)</ID>
-    <ID>CommentOverPrivateFunction:LegacyInventory.kt$LegacyInventory$private fun readState(inputs: Inputs): State?</ID>
-    <ID>CommentOverPrivateFunction:LegacyInventory.kt$LegacyInventory$private fun walk( dir: Path, skip: List&lt;Path&gt;, keep: (String) -&gt; Boolean = { true }, ): Walk</ID>
-    <ID>CommentOverPrivateFunction:LifecycleJson.kt$private fun systemTerminalInput(): TerminalInput?</ID>
-    <ID>CommentOverPrivateFunction:LogOwnership.kt$LogOwnership$private fun sharedEncoder(context: LoggerContext): ch.qos.logback.core.encoder.Encoder&lt;ILoggingEvent&gt;</ID>
-    <ID>CommentOverPrivateFunction:LogoutCommand.kt$private fun JsonObject.optBoolean(key: String): Boolean?</ID>
-    <ID>CommentOverPrivateFunction:LogoutCommand.kt$private fun askRunningDaemon( target: ProfileTarget, socket: Path, deleteState: Boolean, forcePending: Boolean, ): LogoutResult?</ID>
-    <ID>CommentOverPrivateFunction:LogoutCommand.kt$private fun daemonRefusal( target: ProfileTarget, reply: JsonObject, ): LifecycleError</ID>
-    <ID>CommentOverPrivateFunction:LogoutCommand.kt$private fun logoutStoppedProfile( main: Main, target: ProfileTarget, delete: Boolean, forcePending: Boolean, ): LogoutResult</ID>
-    <ID>CommentOverPrivateFunction:LogoutCommand.kt$private fun providerToSignOut( main: Main, target: ProfileTarget, ): CloudProvider?</ID>
-    <ID>CommentOverPrivateFunction:LogoutCommand.kt$private fun signedOutByDaemon( target: ProfileTarget, reply: JsonObject, ): LogoutResult</ID>
-    <ID>CommentOverPrivateFunction:Main.kt$private fun forceExitAfterGracePeriod(exitCode: Int)</ID>
-    <ID>CommentOverPrivateFunction:MigrateConvertCommand.kt$LegacyConversion$private fun deleteEmptyDirs( root: Path, keepRoot: Boolean, )</ID>
-    <ID>CommentOverPrivateFunction:MigrateConvertCommand.kt$LegacyConversion$private fun deleteMovedSource(source: Path)</ID>
-    <ID>CommentOverPrivateFunction:MigrateConvertCommand.kt$LegacyConversion$private fun moveAside( source: Path, destination: Path, expectedBytes: Long?, )</ID>
-    <ID>CommentOverPrivateFunction:MigrateConvertCommand.kt$LegacyConversion$private fun reconcilePendingMoves(journal: Journal)</ID>
-    <ID>CommentOverPrivateFunction:MigrateConvertCommand.kt$LegacyConversion$private fun releaseOf(version: String): List&lt;Int&gt;</ID>
-    <ID>CommentOverPrivateFunction:PendingCommand.kt$PendingCommand.PendingEnv$private fun openReadOnly(): StateDatabase?</ID>
-    <ID>CommentOverPrivateFunction:ProfileCommand.kt$ProfileAddCommand$private fun promptMirrorSyncRoot( console: WizardConsole, type: String, ): String</ID>
-    <ID>CommentOverPrivateFunction:ProfileCommand.kt$ProfileAddCommand$private fun promptProfileMode(console: WizardConsole): org.krost.unidrive.sync.ProfileMode</ID>
-    <ID>CommentOverPrivateFunction:ProfileCommand.kt$ProfileListCommand$private fun authState( main: Main, name: String, rp: org.krost.unidrive.sync.RawProvider, useVault: Boolean = true, ): String</ID>
-    <ID>CommentOverPrivateFunction:ProfileCreate.kt$ProfileCreator$private fun credentialsFromOptions( prompts: List&lt;org.krost.unidrive.PromptSpec&gt;, envMappings: Map&lt;String, String&gt;, req: NewProfile, ): ResolvedCredentials</ID>
-    <ID>CommentOverPrivateFunction:ProfileCreate.kt$ProfileCreator$private fun parseOptions( prompts: List&lt;org.krost.unidrive.PromptSpec&gt;, options: List&lt;String&gt;, ): Map&lt;String, String&gt;</ID>
-    <ID>CommentOverPrivateFunction:ProfileCreate.kt$ProfileCreator$private fun resolveMirrorSyncRoot( given: String?, type: String, warnings: MutableList&lt;String&gt;, ): String</ID>
-    <ID>CommentOverPrivateFunction:ProfileCreate.kt$ProfileCreator$private fun secretFromStdin(missingSecrets: List&lt;String&gt;): String</ID>
-    <ID>CommentOverPrivateFunction:ProfileDefaultCommand.kt$ProfileDefaultCommand$private fun requestedTarget(): String?</ID>
-    <ID>CommentOverPrivateFunction:ProfilePurge.kt$ProfilePurge$private fun deleteLeaf( path: Path, root: ProtectedRoot, warnings: MutableList&lt;String&gt;, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfilePurge.kt$ProfilePurge$private fun isReparsePoint( path: Path, attrs: BasicFileAttributes, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$ProfileRemover$private fun lookup( raw: org.krost.unidrive.sync.RawSyncConfig, name: String, ): org.krost.unidrive.sync.RawProvider</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$ProfileRemover$private fun readConfig(configDir: Path): Pair&lt;String, org.krost.unidrive.sync.RawSyncConfig&gt;</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$ProfileRemover$private fun refuseIfHeld( holder: Holder, name: String, stop: Boolean, )</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$ProfileRemover$private fun socketAnswers(socket: Path): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$ProfileRemover$private fun stopDaemon( profileDir: Path, socket: Path, name: String, )</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun cacheHoldsUnsentEdits( profileDir: Path, configDir: Path, name: String, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun deleteEmptiedProfileDir( profileDir: Path, warnings: MutableList&lt;String&gt;, )</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun dropVaultEntry( vault: Vault, resolution: PassphraseResolution?, name: String, ): VaultDrop</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun localRootOf( name: String, raw: org.krost.unidrive.sync.RawSyncConfig, provider: org.krost.unidrive.sync.RawProvider, ): Path</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun removeCaches( name: String, syncRoot: String, holdsEdits: Boolean, keepData: Boolean, warnings: MutableList&lt;String&gt;, ): CacheResult</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun removeIpcTokens( profileDir: Path, warnings: MutableList&lt;String&gt;, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun removeSocket( socket: Path, warnings: MutableList&lt;String&gt;, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfileRemove.kt$private fun vaultPassphraseFor( vault: Vault, configDir: Path, raw: org.krost.unidrive.sync.RawSyncConfig, interactive: Boolean, ): PassphraseResolution?</ID>
-    <ID>CommentOverPrivateFunction:ProfileSettings.kt$ProfileSettings$private fun authorityUrlToml( key: String, raw: String, ): String</ID>
-    <ID>CommentOverPrivateFunction:ProfileStateResetter.kt$ProfileStateResetter$private fun checkProfile( configDir: Path, name: String, profileDir: Path, )</ID>
-    <ID>CommentOverPrivateFunction:ProfileStateResetter.kt$ProfileStateResetter$private fun deleteFile( measured: Measured, warnings: MutableList&lt;String&gt;, ): FileReport</ID>
-    <ID>CommentOverPrivateFunction:ProfileStateResetter.kt$ProfileStateResetter$private fun deleteTombstones(stateDb: Path): Long</ID>
-    <ID>CommentOverPrivateFunction:ProfileStateResetter.kt$ProfileStateResetter$private fun refuseIfBusy( profileDir: Path, name: String, all: Boolean, )</ID>
-    <ID>CommentOverPrivateFunction:ProfileStateResetter.kt$ProfileStateResetter$private fun vacuum(stateDb: Path): Boolean</ID>
-    <ID>CommentOverPrivateFunction:ProfileStateResetter.kt$ProfileStateResetter$private fun wipeAll( stateDb: Path, name: String, )</ID>
-    <ID>CommentOverPrivateFunction:QuotaCommand.kt$QuotaCommand$private fun queryDaemonStatus( socketPath: java.nio.file.Path, profileName: String, ): String?</ID>
-    <ID>CommentOverPrivateFunction:QuotaSnapshotMonitor.kt$QuotaSnapshotMonitor$private fun noteNearFull(snapshot: QuotaSnapshot?)</ID>
-    <ID>CommentOverPrivateFunction:RelocateCommand.kt$RelocateCommand$private fun finishRun( provider: CloudProvider, manifest: MigrationManifest, outcome: MigrationOutcome, sourcePath: String, )</ID>
-    <ID>CommentOverPrivateFunction:RelocateCommand.kt$RelocateCommand$private suspend fun deleteSourceAfterMigration( provider: CloudProvider, manifest: MigrationManifest, completedEvent: MigrateEvent.Completed?, errorEvents: List&lt;MigrateEvent.Error&gt;, sourcePath: String, )</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$@Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound, anything else is rethrown unchanged private suspend fun metadataOrNull( provider: CloudProvider, path: String, ): CloudItem?</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun askDaemonToDelete( endpoint: IpcEndpoint, verb: String, path: String, recursive: Boolean, permanent: Boolean = false, ): DaemonRefusal?</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun daemonRefusal( refusal: DaemonRefusal, path: String, recursive: Boolean, ): LifecycleError</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun modeRefusal( profileName: String, mode: ProfileMode?, ): LifecycleError?</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun removeViaDaemon( endpoint: IpcEndpoint, path: String, request: RmRequest, deletedAs: String, ): RmResult</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun removeViaProvider( main: Main, target: ProfileTarget, path: String, request: RmRequest, deletedAs: String, ): RmResult</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun requireFolderConsent( path: String, request: RmRequest, )</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun requireNoMountState(target: ProfileTarget)</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private fun rmExitCode(e: LifecycleError): Int</ID>
-    <ID>CommentOverPrivateFunction:RmCommand.kt$private suspend fun deleteWithProvider( provider: CloudProvider, path: String, request: RmRequest, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:SignIn.kt$private suspend fun CloudProvider.signInAfter( refusal: AuthenticationException, console: SignInConsole, )</ID>
-    <ID>CommentOverPrivateFunction:StatusCommand.kt$StatusCommand$private fun buildOrphanAccountRow( label: String, stateDbPath: Path, hasDb: Boolean, ): AccountRow</ID>
-    <ID>CommentOverPrivateFunction:StatusCommand.kt$StatusCommand$private fun buildTrackingSetAccountRow( label: String, counts: TrackingDbCounts, health: CredentialHealth, ): AccountRow</ID>
-    <ID>CommentOverPrivateFunction:StatusCommand.kt$StatusCommand$private fun discoverProfiles(baseDir: Path): List&lt;ProfileInfo&gt;</ID>
-    <ID>CommentOverPrivateFunction:StatusCommand.kt$StatusCommand$private fun fetchQuotaUsedIfSupported( profile: ProfileInfo, configDir: Path, ): Long?</ID>
-    <ID>CommentOverPrivateFunction:StatusCommand.kt$StatusCommand$private fun showPendingReport()</ID>
-    <ID>CommentOverPrivateFunction:SweepCommand.kt$SweepCommand$private fun isAllNullSampled( file: Path, size: Long, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$@Suppress("TooGenericExceptionCaught") private fun jsonReply(block: () -&gt; JsonObject): Int</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashPurgeCommand$private fun byId(items: List&lt;TrashItem&gt;, id: String): TrashItem</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashPurgeCommand$private fun byName(items: List&lt;TrashItem&gt;, name: String): TrashItem</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashPurgeCommand$private fun purgeRemote(): RemotePurgeResult</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashPurgeCommand$private fun requireConsent(question: String)</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashPurgeCommand$private fun select(items: List&lt;TrashItem&gt;): List&lt;TrashItem&gt;</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$TrashRestoreCommand$private fun restoreRemote(): TrashRestoreOutcome.Restored</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$private fun &lt;T&gt; withRemoteTrashProvider( main: Main, // A JSON caller gets the profile's refusals typed (config_not_found, profile_not_found, ...) instead of the // console's exit; the console path keeps its wording. resolveFirst: Boolean = false, // #664: a restore needs no listing of the trash where the provider restores by id (Capability.RemoteTrashRestore alone). restoring: Boolean = false, block: suspend (CloudProvider) -&gt; T, ): T</ID>
-    <ID>CommentOverPrivateFunction:TrashCommand.kt$private fun requireRemoteTrash(provider: CloudProvider)</ID>
-    <ID>CommentOverPrivateFunction:VaultCommand.kt$VaultEncryptCommand$private fun secretCreds(rp: org.krost.unidrive.sync.RawProvider): Map&lt;String, String&gt;</ID>
-    <ID>CommentOverPrivateFunction:VaultCommand.kt$private fun linesSettingKey( configLines: List&lt;String&gt;, range: IntRange, key: String, ): List&lt;Int&gt;</ID>
-    <ID>CommentOverPrivateFunction:VaultInternxtPasswordCommand.kt$private fun internxtVaultTarget( main: Main, profile: String?, ): Pair&lt;ProfileTarget, Vault&gt;</ID>
-    <ID>CommentOverPrivateFunction:VaultInternxtPasswordCommand.kt$private fun requireStdinWhenJson( json: Boolean, given: Boolean, token: String, flag: String, )</ID>
-    <ID>CommentOverPrivateFunction:VaultJson.kt$private fun stdinLineOrNull(): CharArray?</ID>
-    <ID>CommentOverPrivateFunction:VaultRpcHandler.kt$VaultRpcHandler$private suspend fun unlockWithGate( gate: VaultGate, passphrase: CharArray, ): String</ID>
-    <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private fun auditMount( profileName: String, dbPath: Path, excludes: List&lt;String&gt;, scope: List&lt;String&gt;, ): Int</ID>
-    <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private fun checkReportWritable(reportPath: Path)</ID>
-    <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private fun effectiveScope(configured: List&lt;String&gt;): List&lt;String&gt;</ID>
-    <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private fun listRemoteOrReport( provider: CloudProvider, excludes: List&lt;String&gt;, scope: List&lt;String&gt;, ): Map&lt;String, CloudItem&gt;?</ID>
-    <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private fun walkLocalFiles( syncRoot: Path, excludes: List&lt;String&gt;, ): Map&lt;String, Long&gt;</ID>
-    <ID>CommentOverPrivateFunction:VerifyCommand.kt$VerifyCommand$private suspend fun listRemoteFiles( provider: CloudProvider, excludes: List&lt;String&gt;, scope: List&lt;String&gt;, ): Map&lt;String, CloudItem&gt;</ID>
-    <ID>CommentOverPrivateFunction:XtraCommand.kt$private fun exportExclusively( dest: java.nio.file.Path, bytes: ByteArray, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:XtraCommand.kt$private fun nameAlgorithmCommand( configDir: java.nio.file.Path, profile: String, algorithm: XtraAlgorithm, ): String</ID>
-    <ID>CommentOverPrivateFunction:XtraCommand.kt$private inline fun refusesLostRace(install: () -&gt; Unit): Boolean</ID>
-    <ID>CommentOverPrivateFunction:XtraProviderWiring.kt$private fun Main.loadVaultForXtra(sources: PassphraseSources)</ID>
-    <ID>CommentOverPrivateProperty:CliExtensionRegistrarImpl.kt$CliExtensionRegistrarImpl.Companion$/** Shared ownership map across all extension registrars. */ private val ownership = mutableMapOf&lt;String, String&gt;()</ID>
-    <ID>CommentOverPrivateProperty:CoroutineDebug.kt$CoroutineDebug$/** How long the arming self-check waits for its probe coroutine to be captured. */ private const val ARMING_CHECK_MS = 500L</ID>
-    <ID>CommentOverPrivateProperty:DaemonAutospawn.kt$/** How far back from the end of the spawn log [logTail] looks. The log is appended to by every spawn and never * rotated, so reading it whole would make the error path cost as much as the log has grown. */ private const val LOG_TAIL_WINDOW_BYTES = 64 * 1024</ID>
-    <ID>CommentOverPrivateProperty:DaemonAutospawn.kt$/** The longest line [logTail] shows; a longer one (a minified stack, a binary dump) keeps its end. */ private const val LOG_TAIL_LINE_MAX_CHARS = 500</ID>
-    <ID>CommentOverPrivateProperty:DaemonAutospawn.kt$/** The profile-name rule of the diagnostics file names: letters, digits, `-` and `_`, which is file-safe. */ private val FILE_SAFE_PROFILE = Regex("[A-Za-z0-9_-]+")</ID>
-    <ID>CommentOverPrivateProperty:DaemonRuntime.kt$DaemonRuntime$/** archive#813: when a sign-in through this daemon last loaded new credentials; a credential rejection before it is history. */ @Volatile private var signedInAtMs: Long? = null</ID>
-    <ID>CommentOverPrivateProperty:DaemonRuntime.kt$DaemonRuntime$/** gkrost/unidrive-cli#581: set when a mount-mode start found state.db corrupt and moved it aside; reported by daemon.status. */ @Volatile private var stateRecovery: StateDbRecovery? = null</ID>
-    <ID>CommentOverPrivateProperty:DaemonRuntime.kt$DaemonRuntime$/** issue#796: the delegating daemon.status renderer — the locked shape while null, the full tail shape after. */ @Volatile private var statusHandler: (suspend () -&gt; String)? = null</ID>
-    <ID>CommentOverPrivateProperty:GlyphRenderer.kt$GlyphRenderer$/** Text-presentation variation selector (VS15). Forces narrow / 1-cell rendering. */ private const val VS15 = "\uFE0E"</ID>
-    <ID>CommentOverPrivateProperty:ProfileSettings.kt$ProfileSettings$/** Every key a profile section can carry, from the config model itself. */ private val knownKeys: Set&lt;String&gt; = RawProvider.serializer().descriptor.let { d -&gt; (0 until d.elementsCount).map { d.getElementName(it) }.toSet() }</ID>
-    <ID>CommentOverPrivateProperty:RefreshCommand.kt$RefreshCommand$/** 1 when a `--reset` was refused, declined or could not copy state.db aside (#100); the other failures exit the JVM. */ private var refusedExitCode: Int = 0</ID>
-    <ID>CommentOverPrivateProperty:SealAtWrite.kt$/** The pending sign-in files the providers keep in the profile folder (OneDrive's device flow, Dropbox's PKCE flow). */ private val PENDING_FLOW_FILES = listOf("device-flow.json", "pending_dropbox_flow.json")</ID>
-    <ID>CommentOverPrivateProperty:StaleMountDetector.kt$StaleMountDetector$/** * Production liveness probe: scans `/proc/&lt;pid&gt;/cmdline` for a live * `unidrive-mount` co-daemon whose `--mount &lt;mountpoint&gt;` argument matches. * MountCommand spawns the co-daemon as * `unidrive-mount --mount &lt;mountPath&gt; --ipc &lt;socket&gt; --cache &lt;root&gt;`, so a * NUL-separated cmdline containing both the `unidrive-mount` binary token * and the `--mount &lt;mountpoint&gt;` pair identifies the serving process. */ private val procCoDaemonLivenessProbe = CoDaemonLivenessProbe { mountpoint -&gt; if (!Files.isReadable(procRoot)) return@CoDaemonLivenessProbe false Files.newDirectoryStream(procRoot).use { stream -&gt; stream.any { entry -&gt; val name = entry.fileName.toString() if (name.isEmpty() || !name.all { it.isDigit() }) return@any false val cmdline = entry.resolve("cmdline") if (!Files.isReadable(cmdline)) return@any false val args = runCatching { parseCmdline(String(Files.readAllBytes(cmdline))) }.getOrDefault(emptyList()) cmdlineServesMount(args, mountpoint) } } }</ID>
-    <ID>CommentOverPrivateProperty:StaleMountDetector.kt$StaleMountDetector$/** * Production socket probe: scans `/proc/&lt;pid&gt;/cmdline` for a live * `unidrive-mount` co-daemon whose `--ipc &lt;socket&gt;` argument matches the * supplied socket path. MountCommand spawns the co-daemon as * `unidrive-mount --mount &lt;mountPath&gt; --ipc &lt;socket&gt; --cache &lt;root&gt;`, so the * `--ipc &lt;socket&gt;` pair identifies which daemon a mount is bound to. */ private val procCoDaemonSocketProbe = CoDaemonSocketProbe { socketPath -&gt; if (!Files.isReadable(procRoot)) return@CoDaemonSocketProbe false Files.newDirectoryStream(procRoot).use { stream -&gt; stream.any { entry -&gt; val name = entry.fileName.toString() if (name.isEmpty() || !name.all { it.isDigit() }) return@any false val cmdline = entry.resolve("cmdline") if (!Files.isReadable(cmdline)) return@any false val args = runCatching { parseCmdline(String(Files.readAllBytes(cmdline))) }.getOrDefault(emptyList()) cmdlineServesSocket(args, socketPath) } } }</ID>
-    <ID>CommentOverPrivateProperty:StaleMountDetector.kt$StaleMountDetector$/** NUL byte that separates argv tokens in `/proc/&lt;pid&gt;/cmdline`. */ private const val CMDLINE_SEP: Char = '\u0000'</ID>
-    <ID>CommentOverPrivateProperty:SyncCommand.kt$SyncCommand$/** * The exit code of a run that ends without a throw. 0 unless `--watch` stopped on an authentication * error (archive#1082): a supervisor must see that the watch ended because the sign-in is gone; or a * `--reset` was refused, declined or could not copy state.db aside (#100), and nothing ran. */ private var runExitCode: Int = 0</ID>
-    <ID>CyclomaticComplexMethod:DaemonRuntime.kt$DaemonRuntime$private suspend fun lifecycle()</ID>
-    <ID>CyclomaticComplexMethod:LegacyInventory.kt$LegacyInventory$private fun classify( inputs: Inputs, lockFacts: LockFacts, state: State?, ): Report</ID>
-    <ID>CyclomaticComplexMethod:MigrateConvertCommand.kt$LegacyConversion$internal fun execute( setup: Setup, rawMode: String, rawDisposition: String?, restart: Boolean, verbose: Boolean, ): Int</ID>
-    <ID>CyclomaticComplexMethod:ProfileCommand.kt$ProfileAddCommand$private fun run(): Int</ID>
-    <ID>CyclomaticComplexMethod:SyncCommand.kt$SyncCommand$private fun runSync()</ID>
-    <ID>EmptyElseBlock:TrashRestoreRpcHandlerTest.kt$TrashRestoreRpcHandlerTest$if (passes == 1) gate.await()</ID>
-    <ID>FunctionOnlyReturningConstant:GlyphRenderer.kt$GlyphRenderer$fun orphanLabel(): String</ID>
-    <ID>FunctionOnlyReturningConstant:GlyphRenderer.kt$GlyphRenderer$fun trackingSetLabel(): String</ID>
-    <ID>InstanceOfCheckForException:QuotaCommand.kt$QuotaCommand$e is IpcAuthException</ID>
-    <ID>InstanceOfCheckForException:RefreshRpcHandler.kt$RefreshRpcHandler$e is IllegalStateException</ID>
-    <ID>LargeClass:DaemonRuntimeTest.kt$DaemonRuntimeTest</ID>
-    <ID>LargeClass:IpcContractCorpusTest.kt$IpcContractCorpusTest</ID>
-    <ID>LongMethod:DaemonRuntime.kt$DaemonRuntime$private suspend fun lifecycle()</ID>
-    <ID>LongMethod:GetCommand.kt$GetCommand$override fun call(): Int</ID>
-    <ID>LongMethod:LegacyInventory.kt$LegacyInventory$private fun classify( inputs: Inputs, lockFacts: LockFacts, state: State?, ): Report</ID>
-    <ID>LongMethod:MigrateConvertCommand.kt$LegacyConversion$internal fun execute( setup: Setup, rawMode: String, rawDisposition: String?, restart: Boolean, verbose: Boolean, ): Int</ID>
-    <ID>LongMethod:RelocateCommand.kt$RelocateCommand$private fun runRelocate()</ID>
-    <ID>LongMethod:SyncCommand.kt$SyncCommand$private fun runSync()</ID>
-    <ID>LongParameterList:LegacyInventory.kt$LegacyInventory.Row$( val remoteId: String, val path: String, val isFolder: Boolean, val isHydrated: Boolean, val status: String, val remoteHash: String?, val localHash: String?, val cacheBacked: Boolean?, val uploadRefused: String?, val lastErrorAt: String?, val downloadQuarantined: Boolean, )</ID>
-    <ID>NestedBlockDepth:CoroutineDebug.kt$CoroutineDebug$fun dumpCoroutines(dir: Path)</ID>
-    <ID>NestedBlockDepth:DaemonRuntime.kt$DaemonRuntime$private suspend fun lifecycle()</ID>
-    <ID>NestedBlockDepth:DaemonStatusJsonEscapeTest.kt$DaemonStatusJsonEscapeTest$private fun statusLine(): String</ID>
-    <ID>NestedBlockDepth:DoctorCommand.kt$DoctorCommand$internal fun checkHydrationCache( cacheDir: Path, budgetBytes: Long, ): CheckResult</ID>
-    <ID>NestedBlockDepth:DoctorCommand.kt$DoctorCommand$internal fun checkLocalOrphans( db: StateDatabase, syncRoot: Path, full: Boolean, excludePatterns: List&lt;String&gt; = emptyList(), ): CheckResult</ID>
-    <ID>NestedBlockDepth:LegacyInventory.kt$LegacyInventory$private fun readRows(c: Connection): List&lt;Row&gt;</ID>
-    <ID>NestedBlockDepth:LegacyInventory.kt$LegacyInventory$private fun readState(inputs: Inputs): State?</ID>
-    <ID>NestedBlockDepth:MigrateConvertCommand.kt$LegacyConversion$internal fun execute( setup: Setup, rawMode: String, rawDisposition: String?, restart: Boolean, verbose: Boolean, ): Int</ID>
-    <ID>NestedBlockDepth:StatusCommand.kt$StatusCommand$private fun renderTable( groups: List&lt;ProviderGroup&gt;, ansi: Boolean, )</ID>
-    <ID>NestedBlockDepth:StatusCommand.kt$internal fun discoverProfilesFromRaw( raw: RawSyncConfig, baseDir: Path, ): List&lt;ProfileInfo&gt;</ID>
-    <ID>NestedBlockDepth:StatusCommand.kt$internal fun readTrackingDbCounts(dbPath: Path): TrackingDbCounts?</ID>
-    <ID>NestedBlockDepth:SweepCommand.kt$SweepCommand$private fun isAllNullSampled( file: Path, size: Long, ): Boolean</ID>
-    <ID>NestedBlockDepth:TrashRestoreRpcHandler.kt$internal fun trashRestoreFollowUp( publish: (HydrationEvent) -&gt; Unit, enumerate: (suspend () -&gt; Boolean)?, retryMs: Long = RESTORE_REFRESH_RETRY_MS, ): suspend (String?) -&gt; Unit</ID>
-    <ID>SpreadOperator:AutostartCommand.kt$AutostartCommand$( *autostartArguments(mode, profile.name, parent.configDir, parent.verbose).toTypedArray(), )</ID>
-    <ID>SpreadOperator:Main.kt$(*args)</ID>
-    <ID>SwallowedException:LifecycleJson.kt$e: java.io.IOException</ID>
-    <ID>SwallowedException:LsCommand.kt$LsCommand$e: java.io.IOException</ID>
-    <ID>SwallowedException:Main.kt$Main$e: javax.crypto.AEADBadTagException</ID>
-    <ID>SwallowedException:ProfileCreate.kt$ProfileCreator$e: Exception</ID>
-    <ID>SwallowedException:ProfileCreate.kt$ProfileCreator$e: IOException</ID>
-    <ID>SwallowedException:ProfileDefaultCommand.kt$ProfileDefaultCommand$e: IOException</ID>
-    <ID>SwallowedException:ProfileSettings.kt$ProfileSetCommand$e: IOException</ID>
-    <ID>SwallowedException:ProfileSettings.kt$ProfileSettings$e: IllegalArgumentException</ID>
-    <ID>SwallowedException:RelocateCommandTest.kt$RelocateCommandTest$e: RuntimeException</ID>
-    <ID>SwallowedException:WindowsArgv.kt$WindowsArgv$e: Throwable</ID>
-    <ID>ThrowsCount:AuthLifecycleTest.kt$AuthLifecycleTest$@Test fun `login maps the provider's failures to tokens without echoing their messages`()</ID>
-    <ID>ThrowsCount:DaemonRuntime.kt$DaemonRuntime$private suspend fun lifecycle()</ID>
-    <ID>ThrowsCount:EnumeratePoller.kt$EnumeratePoller.Companion$fun parseIntervalMs(raw: String): Long</ID>
-    <ID>ThrowsCount:LifecycleJson.kt$internal fun resolveProfileTarget( main: Main, profileOption: String?, ): ProfileTarget</ID>
-    <ID>ThrowsCount:Main.kt$Main$private fun loadVaultData(): Map&lt;String, Map&lt;String, String&gt;&gt;</ID>
-    <ID>ThrowsCount:ProfileCreate.kt$ProfileCreator$private fun parseOptions( prompts: List&lt;org.krost.unidrive.PromptSpec&gt;, options: List&lt;String&gt;, ): Map&lt;String, String&gt;</ID>
-    <ID>ThrowsCount:ProfileSettings.kt$ProfileSetCommand$private fun applyChange(): JsonObject</ID>
-    <ID>ThrowsCount:ProfileSettings.kt$ProfileSettings$private fun syncPathToml( profile: String, raw: String, ): String</ID>
-    <ID>ThrowsCount:RelocateCommand.kt$RelocateCommand$private fun runRelocate()</ID>
-    <ID>ThrowsCount:SyncCommand.kt$SyncCommand$private fun runSync()</ID>
-    <ID>TooGenericExceptionCaught:AuthLifecycle.kt$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:CliExtensionLoader.kt$CliExtensionLoader$t: Throwable</ID>
-    <ID>TooGenericExceptionCaught:CoroutineDebug.kt$CoroutineDebug$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:DaemonAutospawn.kt$DaemonAutospawn$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:DaemonRuntime.kt$DaemonRuntime$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:DoctorCommand.kt$DoctorCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:EnumeratePoller.kt$EnumeratePoller$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:EnumerateRpcHandler.kt$EnumerateRpcHandler$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:GetCommand.kt$GetCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:LegacyInventory.kt$LegacyInventory$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:Main.kt$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:ProfileCommand.kt$ProfileListCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:ProfileCreate.kt$ProfileCreator$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:QuotaCommand.kt$QuotaCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:QuotaSnapshotMonitor.kt$QuotaSnapshotMonitor$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:RefreshRpcHandler.kt$RefreshRpcHandler$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:RefreshRpcHandler.kt$RefreshRpcHandler$t: Throwable</ID>
-    <ID>TooGenericExceptionCaught:ShareCommand.kt$ShareCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:StoragePermissions.kt$StoragePermissions$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SyncCommand.kt$SyncCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SyncCommand.kt$SyncCommand$e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:VerifyCommand.kt$VerifyCommand$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:WindowsArgv.kt$WindowsArgv$e: Throwable</ID>
-    <ID>TooGenericExceptionThrown:CliExtensionLoaderTest.kt$CliExtensionLoaderTest.&lt;no name provided&gt;$throw RuntimeException("intentional")</ID>
-    <ID>TooGenericExceptionThrown:RelocateCommandTest.kt$RelocateCommandTest$throw RuntimeException("boom")</ID>
-    <ID>TooManyFunctions:CliProgressReporter.kt$CliProgressReporter : ProgressReporter</ID>
-    <ID>TooManyFunctions:DaemonCommand.kt$org.krost.unidrive.cli.DaemonCommand.kt</ID>
-    <ID>TooManyFunctions:GlyphRenderer.kt$GlyphRenderer</ID>
-    <ID>TooManyFunctions:LegacyInventory.kt$LegacyInventory</ID>
-    <ID>TooManyFunctions:Main.kt$Main : Runnable</ID>
-    <ID>TooManyFunctions:StatusCommand.kt$StatusCommand : Callable</ID>
-    <ID>UnusedPrivateClass:MigrateConvertCommand.kt$LegacyConversion$Refusal</ID>
-    <ID>UnusedPrivateProperty:IpcContractCorpusTest.kt$IpcContractCorpusTest$attempt</ID>
-    <ID>UseCheckOrError:CliExtensionRegistrarImpl.kt$CliExtensionRegistrarImpl$throw IllegalStateException( "Extension '$extensionId': unknown parent command '$parentCommandName'", )</ID>
-    <ID>UseCheckOrError:Main.kt$Main$throw IllegalStateException("Profile '${profile.name}' has no provider configuration")</ID>
-    <ID>UseCheckOrError:Main.kt$Main$throw IllegalStateException("unreachable")</ID>
-    <ID>UseCheckOrError:RelocateCommand.kt$RelocateCommand$throw IllegalStateException("Insufficient target quota")</ID>
-    <ID>UseCheckOrError:RelocateCommand.kt$RelocateCommand$throw IllegalStateException("Run 'unidrive -p $fromProvider auth' first")</ID>
-    <ID>UseCheckOrError:RelocateCommand.kt$RelocateCommand$throw IllegalStateException("Run 'unidrive -p $toProvider auth' first")</ID>
-    <ID>UseCheckOrError:TrashRestoreRpcHandlerTest.kt$TrashRestoreRpcHandlerTest$throw IllegalStateException("boom")</ID>
-    <ID>VariableNaming:Main.kt$Main$/** Exit code of a hosting-contract refusal (archive#603): config-shaped, like [MountCommand.EX_CONFIG]. */ val MODE_REFUSAL_EXIT: Int = 78</ID>
-    <ID>VariableNaming:StatusAuditTest.kt$StatusAuditTest$// Byte sizes picked to match the 2026-04-19 MCP probe numbers quoted in the // UD-316 ticket. UD-238 relabelled the formatter from GB to GiB (the math was // always binary); numbers are unchanged, only the suffix flips. private val GiB = 1024L * 1024 * 1024</ID>
+    <ID>CyclomaticComplexMethod:DaemonRuntime.kt:DaemonRuntime$private suspend fun lifecycle</ID>
+    <ID>CyclomaticComplexMethod:LegacyInventory.kt:LegacyInventory$private fun classify: Report</ID>
+    <ID>CyclomaticComplexMethod:MigrateConvertCommand.kt:LegacyConversion$internal fun execute: Int</ID>
+    <ID>CyclomaticComplexMethod:ProfileCommand.kt:ProfileAddCommand$private fun run: Int</ID>
+    <ID>CyclomaticComplexMethod:SyncCommand.kt:SyncCommand$private fun runSync</ID>
+    <ID>DocumentationOverPrivateFunction:AuthLifecycle.kt:AuthCompleteCommand$private inline fun pollUntilDone: JsonObject</ID>
+    <ID>DocumentationOverPrivateFunction:AuthLifecycle.kt:AuthLoginCommand$private fun readPasswordLine: String</ID>
+    <ID>DocumentationOverPrivateFunction:AuthSteps.kt:@Suppress("TooGenericExceptionCaught") private suspend fun &lt;T> providerStep: T</ID>
+    <ID>DocumentationOverPrivateFunction:AuthSteps.kt:@Suppress("TooGenericExceptionCaught", "ThrowsCount") private suspend fun callInternxtLogin</ID>
+    <ID>DocumentationOverPrivateFunction:CliServicesImpl.kt:CliServicesImpl$private inline fun &lt;T> withProfile: T</ID>
+    <ID>DocumentationOverPrivateFunction:CoroutineDebug.kt:CoroutineDebug$private suspend fun captureArmed: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonAutospawn.kt:DaemonAutospawn$private fun defaultSpawn: SpawnedChild</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonAutospawn.kt:DaemonAutospawn$private fun localeArgs: List&lt;String></ID>
+    <ID>DocumentationOverPrivateFunction:DaemonAutospawn.kt:DaemonAutospawn$private fun staticJvmFlags: List&lt;String></ID>
+    <ID>DocumentationOverPrivateFunction:DaemonCommand.kt:private fun credentialHealthGate</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonCommand.kt:private fun protectConfigAtStart</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonCommand.kt:private fun resolveStartVault: Pair&lt;SyncConfig, DaemonVaultStart></ID>
+    <ID>DocumentationOverPrivateFunction:DaemonCommand.kt:private fun runDaemonOrExit</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonRunRecord.kt:DaemonRunRecord$@Synchronized private fun stop</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonRuntime.kt:DaemonRuntime$@Suppress("TooGenericExceptionCaught") private fun closeTransferHistory</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonRuntime.kt:DaemonRuntime$@Suppress("TooGenericExceptionCaught") private fun openTransferHistory: TransferHistory?</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonRuntime.kt:DaemonRuntime$private fun openStateDatabase: StateDatabase</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonVaultStart.kt:private fun Main.profileNeedsVaultedXtraPassphrase: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:DaemonVaultStart.kt:private fun Main.readVaultForDaemon: Map&lt;String, Map&lt;String, String>></ID>
+    <ID>DocumentationOverPrivateFunction:DedupeApply.kt:@Suppress("TooGenericExceptionCaught") // one failed set or member is reported and the others go on private suspend fun trashSet: List&lt;MemberOutcome></ID>
+    <ID>DocumentationOverPrivateFunction:DedupeApply.kt:private fun applyRefusal: LifecycleError?</ID>
+    <ID>DocumentationOverPrivateFunction:DedupeApply.kt:private fun holderRefusal: LifecycleError?</ID>
+    <ID>DocumentationOverPrivateFunction:DedupeApply.kt:private fun modeRefusal: LifecycleError?</ID>
+    <ID>DocumentationOverPrivateFunction:DedupeApply.kt:private fun trashPlanned: Map&lt;DedupePlan, List&lt;MemberOutcome>></ID>
+    <ID>DocumentationOverPrivateFunction:DedupeApply.kt:private fun trashRefusal: LifecycleError?</ID>
+    <ID>DocumentationOverPrivateFunction:DedupeCommand.kt:private fun readAliveRows: List&lt;SyncEntry></ID>
+    <ID>DocumentationOverPrivateFunction:DedupePlan.kt:DuplicateSets$private fun contentOf: Content</ID>
+    <ID>DocumentationOverPrivateFunction:DedupePlan.kt:DuplicateSets$private fun memberKey: Pair&lt;String, String></ID>
+    <ID>DocumentationOverPrivateFunction:DedupePlan.kt:DuplicateSets$private fun memberOrNull: Member?</ID>
+    <ID>DocumentationOverPrivateFunction:DetachedSpawn.kt:private fun setsidOnPath: Path?</ID>
+    <ID>DocumentationOverPrivateFunction:GlyphRenderer.kt:GlyphRenderer$private fun hasEmojiFallback: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:GlyphRenderer.kt:GlyphRenderer$private fun isLegacyConsole: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:GlyphRenderer.kt:GlyphRenderer$private fun isStdoutUtf8: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:HistoryListRequest.kt:HistoryListRequest.Companion$private fun parseOrder: HistoryOrder?</ID>
+    <ID>DocumentationOverPrivateFunction:LegacyInventory.kt:LegacyInventory$private fun copyConsistent</ID>
+    <ID>DocumentationOverPrivateFunction:LegacyInventory.kt:LegacyInventory$private fun readState: State?</ID>
+    <ID>DocumentationOverPrivateFunction:LegacyInventory.kt:LegacyInventory$private fun walk: Walk</ID>
+    <ID>DocumentationOverPrivateFunction:LifecycleJson.kt:private fun systemTerminalInput: TerminalInput?</ID>
+    <ID>DocumentationOverPrivateFunction:LogOwnership.kt:LogOwnership$private fun sharedEncoder: ch.qos.logback.core.encoder.Encoder&lt;ILoggingEvent></ID>
+    <ID>DocumentationOverPrivateFunction:LogoutCommand.kt:private fun askRunningDaemon: LogoutResult?</ID>
+    <ID>DocumentationOverPrivateFunction:LogoutCommand.kt:private fun daemonRefusal: LifecycleError</ID>
+    <ID>DocumentationOverPrivateFunction:LogoutCommand.kt:private fun logoutStoppedProfile: LogoutResult</ID>
+    <ID>DocumentationOverPrivateFunction:LogoutCommand.kt:private fun providerToSignOut: CloudProvider?</ID>
+    <ID>DocumentationOverPrivateFunction:Main.kt:private fun forceExitAfterGracePeriod</ID>
+    <ID>DocumentationOverPrivateFunction:MigrateConvertCommand.kt:LegacyConversion$private fun deleteEmptyDirs</ID>
+    <ID>DocumentationOverPrivateFunction:MigrateConvertCommand.kt:LegacyConversion$private fun deleteMovedSource</ID>
+    <ID>DocumentationOverPrivateFunction:MigrateConvertCommand.kt:LegacyConversion$private fun moveAside</ID>
+    <ID>DocumentationOverPrivateFunction:MigrateConvertCommand.kt:LegacyConversion$private fun reconcilePendingMoves</ID>
+    <ID>DocumentationOverPrivateFunction:MigrateConvertCommand.kt:LegacyConversion$private fun releaseOf: List&lt;Int></ID>
+    <ID>DocumentationOverPrivateFunction:PendingCommand.kt:PendingCommand.PendingEnv$private fun openReadOnly: StateDatabase?</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCommand.kt:ProfileAddCommand$private fun promptMirrorSyncRoot: String</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCommand.kt:ProfileAddCommand$private fun promptProfileMode: org.krost.unidrive.sync.ProfileMode</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCommand.kt:ProfileListCommand$private fun authState: String</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCreate.kt:ProfileCreator$private fun credentialsFromOptions: ResolvedCredentials</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCreate.kt:ProfileCreator$private fun parseOptions: Map&lt;String, String></ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCreate.kt:ProfileCreator$private fun resolveMirrorSyncRoot: String</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileCreate.kt:ProfileCreator$private fun secretFromStdin: String</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileDefaultCommand.kt:ProfileDefaultCommand$private fun requestedTarget: String?</ID>
+    <ID>DocumentationOverPrivateFunction:ProfilePurge.kt:ProfilePurge$private fun deleteLeaf: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfilePurge.kt:ProfilePurge$private fun isReparsePoint: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:ProfileRemover$private fun readConfig: Pair&lt;String, org.krost.unidrive.sync.RawSyncConfig></ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:ProfileRemover$private fun refuseIfHeld</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:ProfileRemover$private fun socketAnswers: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:ProfileRemover$private fun stopDaemon</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun cacheHoldsUnsentEdits: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun deleteEmptiedProfileDir</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun dropVaultEntry: VaultDrop</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun removeCaches: CacheResult</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun removeIpcTokens: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun removeSocket: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileRemove.kt:private fun vaultPassphraseFor: PassphraseResolution?</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileSettings.kt:ProfileSettings$private fun authorityUrlToml: String</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileStateResetter.kt:ProfileStateResetter$private fun checkProfile</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileStateResetter.kt:ProfileStateResetter$private fun deleteFile: FileReport</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileStateResetter.kt:ProfileStateResetter$private fun deleteTombstones: Long</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileStateResetter.kt:ProfileStateResetter$private fun refuseIfBusy</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileStateResetter.kt:ProfileStateResetter$private fun vacuum: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:ProfileStateResetter.kt:ProfileStateResetter$private fun wipeAll</ID>
+    <ID>DocumentationOverPrivateFunction:QuotaCommand.kt:QuotaCommand$private fun queryDaemonStatus: String?</ID>
+    <ID>DocumentationOverPrivateFunction:QuotaSnapshotMonitor.kt:QuotaSnapshotMonitor$private fun noteNearFull</ID>
+    <ID>DocumentationOverPrivateFunction:RelocateCommand.kt:RelocateCommand$private fun finishRun</ID>
+    <ID>DocumentationOverPrivateFunction:RelocateCommand.kt:RelocateCommand$private suspend fun deleteSourceAfterMigration</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:@Suppress("TooGenericExceptionCaught") // classified by RemoteErrors.isNotFound, anything else is rethrown unchanged private suspend fun metadataOrNull: CloudItem?</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun askDaemonToDelete: DaemonRefusal?</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun daemonRefusal: LifecycleError</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun modeRefusal: LifecycleError?</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun removeViaDaemon: RmResult</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun removeViaProvider: RmResult</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun requireFolderConsent</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun requireNoMountState</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private fun rmExitCode: Int</ID>
+    <ID>DocumentationOverPrivateFunction:RmCommand.kt:private suspend fun deleteWithProvider: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:SignIn.kt:private suspend fun CloudProvider.signInAfter</ID>
+    <ID>DocumentationOverPrivateFunction:StatusCommand.kt:StatusCommand$private fun buildOrphanAccountRow: AccountRow</ID>
+    <ID>DocumentationOverPrivateFunction:StatusCommand.kt:StatusCommand$private fun buildTrackingSetAccountRow: AccountRow</ID>
+    <ID>DocumentationOverPrivateFunction:StatusCommand.kt:StatusCommand$private fun discoverProfiles: List&lt;ProfileInfo></ID>
+    <ID>DocumentationOverPrivateFunction:StatusCommand.kt:StatusCommand$private fun fetchQuotaUsedIfSupported: Long?</ID>
+    <ID>DocumentationOverPrivateFunction:StatusCommand.kt:StatusCommand$private fun showPendingReport</ID>
+    <ID>DocumentationOverPrivateFunction:SweepCommand.kt:SweepCommand$private fun isAllNullSampled: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:@Suppress("TooGenericExceptionCaught") private fun jsonReply: Int</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:TrashPurgeCommand$private fun byId: TrashItem</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:TrashPurgeCommand$private fun byName: TrashItem</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:TrashPurgeCommand$private fun purgeRemote: RemotePurgeResult</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:TrashPurgeCommand$private fun requireConsent</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:TrashPurgeCommand$private fun select: List&lt;TrashItem></ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:TrashRestoreCommand$private fun restoreRemote: TrashRestoreOutcome.Restored</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:private fun &lt;T> withRemoteTrashProvider: T</ID>
+    <ID>DocumentationOverPrivateFunction:TrashCommand.kt:private fun requireRemoteTrash</ID>
+    <ID>DocumentationOverPrivateFunction:VaultCommand.kt:VaultEncryptCommand$private fun secretCreds: Map&lt;String, String></ID>
+    <ID>DocumentationOverPrivateFunction:VaultCommand.kt:private fun linesSettingKey: List&lt;Int></ID>
+    <ID>DocumentationOverPrivateFunction:VaultInternxtPasswordCommand.kt:private fun internxtVaultTarget: Pair&lt;ProfileTarget, Vault></ID>
+    <ID>DocumentationOverPrivateFunction:VaultInternxtPasswordCommand.kt:private fun requireStdinWhenJson</ID>
+    <ID>DocumentationOverPrivateFunction:VaultJson.kt:private fun stdinLineOrNull: CharArray?</ID>
+    <ID>DocumentationOverPrivateFunction:VaultRpcHandler.kt:VaultRpcHandler$private suspend fun unlockWithGate: String</ID>
+    <ID>DocumentationOverPrivateFunction:VerifyCommand.kt:VerifyCommand$private fun auditMount: Int</ID>
+    <ID>DocumentationOverPrivateFunction:VerifyCommand.kt:VerifyCommand$private fun checkReportWritable</ID>
+    <ID>DocumentationOverPrivateFunction:VerifyCommand.kt:VerifyCommand$private fun effectiveScope: List&lt;String></ID>
+    <ID>DocumentationOverPrivateFunction:VerifyCommand.kt:VerifyCommand$private fun listRemoteOrReport: Map&lt;String, CloudItem>?</ID>
+    <ID>DocumentationOverPrivateFunction:VerifyCommand.kt:VerifyCommand$private fun walkLocalFiles: Map&lt;String, Long></ID>
+    <ID>DocumentationOverPrivateFunction:VerifyCommand.kt:VerifyCommand$private suspend fun listRemoteFiles: Map&lt;String, CloudItem></ID>
+    <ID>DocumentationOverPrivateFunction:XtraCommand.kt:private fun exportExclusively: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:XtraCommand.kt:private fun nameAlgorithmCommand: String</ID>
+    <ID>DocumentationOverPrivateFunction:XtraCommand.kt:private inline fun refusesLostRace: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:XtraProviderWiring.kt:private fun Main.loadVaultForXtra</ID>
+    <ID>DocumentationOverPrivateProperty:CliExtensionRegistrarImpl.kt:CliExtensionRegistrarImpl.Companion$/** Shared ownership map across all extension registrars. */ private val ownership = mutableMapOf&lt;String, String>()</ID>
+    <ID>DocumentationOverPrivateProperty:CoroutineDebug.kt:CoroutineDebug$/** How long the arming self-check waits for its probe coroutine to be captured. */ private const val ARMING_CHECK_MS = 500L</ID>
+    <ID>DocumentationOverPrivateProperty:ProfileSettings.kt:ProfileSettings$/** Every key a profile section can carry, from the config model itself. */ private val knownKeys: Set&lt;String> = RawProvider.serializer().descriptor.let { d -> (0 until d.elementsCount).map { d.getElementName(it) }.toSet() }</ID>
+    <ID>DocumentationOverPrivateProperty:RefreshCommand.kt:RefreshCommand$/** 1 when a `--reset` was refused, declined or could not copy state.db aside (#100); the other failures exit the JVM. */ private var refusedExitCode: Int = 0</ID>
+    <ID>DocumentationOverPrivateProperty:SealAtWrite.kt:/** The pending sign-in files the providers keep in the profile folder (OneDrive's device flow, Dropbox's PKCE flow). */ private val PENDING_FLOW_FILES = listOf("device-flow.json", "pending_dropbox_flow.json")</ID>
+    <ID>DocumentationOverPrivateProperty:StaleMountDetector.kt:StaleMountDetector$/** * Production liveness probe: scans `/proc/&lt;pid>/cmdline` for a live * `unidrive-mount` co-daemon whose `--mount &lt;mountpoint>` argument matches. * MountCommand spawns the co-daemon as * `unidrive-mount --mount &lt;mountPath> --ipc &lt;socket> --cache &lt;root>`, so a * NUL-separated cmdline containing both the `unidrive-mount` binary token * and the `--mount &lt;mountpoint>` pair identifies the serving process. */ private val procCoDaemonLivenessProbe = CoDaemonLivenessProbe { mountpoint -> if (!Files.isReadable(procRoot)) return@CoDaemonLivenessProbe false Files.newDirectoryStream(procRoot).use { stream -> stream.any { entry -> val name = entry.fileName.toString() if (name.isEmpty() || !name.all { it.isDigit() }) return@any false val cmdline = entry.resolve("cmdline") if (!Files.isReadable(cmdline)) return@any false val args = runCatching { parseCmdline(String(Files.readAllBytes(cmdline))) }.getOrDefault(emptyList()) cmdlineServesMount(args, mountpoint) } } }</ID>
+    <ID>DocumentationOverPrivateProperty:StaleMountDetector.kt:StaleMountDetector$/** * Production socket probe: scans `/proc/&lt;pid>/cmdline` for a live * `unidrive-mount` co-daemon whose `--ipc &lt;socket>` argument matches the * supplied socket path. MountCommand spawns the co-daemon as * `unidrive-mount --mount &lt;mountPath> --ipc &lt;socket> --cache &lt;root>`, so the * `--ipc &lt;socket>` pair identifies which daemon a mount is bound to. */ private val procCoDaemonSocketProbe = CoDaemonSocketProbe { socketPath -> if (!Files.isReadable(procRoot)) return@CoDaemonSocketProbe false Files.newDirectoryStream(procRoot).use { stream -> stream.any { entry -> val name = entry.fileName.toString() if (name.isEmpty() || !name.all { it.isDigit() }) return@any false val cmdline = entry.resolve("cmdline") if (!Files.isReadable(cmdline)) return@any false val args = runCatching { parseCmdline(String(Files.readAllBytes(cmdline))) }.getOrDefault(emptyList()) cmdlineServesSocket(args, socketPath) } } }</ID>
+    <ID>DocumentationOverPrivateProperty:StaleMountDetector.kt:StaleMountDetector$/** NUL byte that separates argv tokens in `/proc/&lt;pid>/cmdline`. */ private const val CMDLINE_SEP: Char = '\u0000'</ID>
+    <ID>EmptyElseBlock:TrashRestoreRpcHandlerTest.kt:TrashRestoreRpcHandlerTest$if (passes == 1) gate.await()</ID>
+    <ID>FunctionOnlyReturningConstant:GlyphRenderer.kt:GlyphRenderer$fun orphanLabel: String</ID>
+    <ID>FunctionOnlyReturningConstant:GlyphRenderer.kt:GlyphRenderer$fun trackingSetLabel: String</ID>
+    <ID>LargeClass:DaemonRuntimeTest.kt:DaemonRuntimeTest</ID>
+    <ID>LargeClass:IpcContractCorpusTest.kt:IpcContractCorpusTest</ID>
+    <ID>LongMethod:DaemonRuntime.kt:DaemonRuntime$private suspend fun lifecycle</ID>
+    <ID>LongMethod:GetCommand.kt:GetCommand$override fun call: Int</ID>
+    <ID>LongMethod:LegacyInventory.kt:LegacyInventory$private fun classify: Report</ID>
+    <ID>LongMethod:MigrateConvertCommand.kt:LegacyConversion$internal fun execute: Int</ID>
+    <ID>LongMethod:RelocateCommand.kt:RelocateCommand$private fun runRelocate</ID>
+    <ID>LongMethod:SyncCommand.kt:SyncCommand$private fun runSync</ID>
+    <ID>NestedBlockDepth:DaemonRuntime.kt:DaemonRuntime$private suspend fun lifecycle</ID>
+    <ID>NestedBlockDepth:LegacyInventory.kt:LegacyInventory$private fun readRows: List&lt;Row></ID>
+    <ID>NestedBlockDepth:MigrateConvertCommand.kt:LegacyConversion$internal fun execute: Int</ID>
+    <ID>NestedBlockDepth:StatusCommand.kt:internal fun readTrackingDbCounts: TrackingDbCounts?</ID>
+    <ID>SwallowedException:LifecycleJson.kt:e: java.io.IOException</ID>
+    <ID>SwallowedException:LsCommand.kt:LsCommand$e: java.io.IOException</ID>
+    <ID>SwallowedException:Main.kt:Main$e: javax.crypto.AEADBadTagException</ID>
+    <ID>SwallowedException:ProfileCreate.kt:ProfileCreator$e: Exception</ID>
+    <ID>SwallowedException:ProfileCreate.kt:ProfileCreator$e: IOException</ID>
+    <ID>SwallowedException:ProfileDefaultCommand.kt:ProfileDefaultCommand$e: IOException</ID>
+    <ID>SwallowedException:ProfileSettings.kt:ProfileSetCommand$e: IOException</ID>
+    <ID>SwallowedException:ProfileSettings.kt:ProfileSettings$e: IllegalArgumentException</ID>
+    <ID>SwallowedException:RelocateCommandTest.kt:RelocateCommandTest$e: RuntimeException</ID>
+    <ID>SwallowedException:WindowsArgv.kt:WindowsArgv$e: Throwable</ID>
+    <ID>ThrowsCount:AuthLifecycleTest.kt:AuthLifecycleTest$@Test fun `login maps the provider's failures to tokens without echoing their messages`</ID>
+    <ID>ThrowsCount:BackupCommand.kt:BackupAddCommand$override fun run</ID>
+    <ID>ThrowsCount:DaemonRuntime.kt:DaemonRuntime$private suspend fun lifecycle</ID>
+    <ID>ThrowsCount:EnumeratePoller.kt:EnumeratePoller.Companion$fun parseIntervalMs: Long</ID>
+    <ID>ThrowsCount:LifecycleJson.kt:internal fun resolveProfileTarget: ProfileTarget</ID>
+    <ID>ThrowsCount:Main.kt:Main$private fun loadVaultData: Map&lt;String, Map&lt;String, String>></ID>
+    <ID>ThrowsCount:ProfileCreate.kt:ProfileCreator$private fun parseOptions: Map&lt;String, String></ID>
+    <ID>ThrowsCount:ProfileSettings.kt:ProfileSetCommand$private fun applyChange: JsonObject</ID>
+    <ID>ThrowsCount:ProfileSettings.kt:ProfileSettings$private fun syncPathToml: String</ID>
+    <ID>ThrowsCount:RelocateCommand.kt:RelocateCommand$private fun runRelocate</ID>
+    <ID>ThrowsCount:RemoteVersionsCommands.kt:VersionsPruneCommand$override fun call: Int</ID>
+    <ID>ThrowsCount:SyncCommand.kt:SyncCommand$private fun runSync</ID>
+    <ID>ThrowsCount:TrashCommand.kt:TrashPurgeCommand$override fun call: Int</ID>
+    <ID>TooGenericExceptionCaught:AuthLifecycle.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:CliExtensionLoader.kt:CliExtensionLoader$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:CoroutineDebug.kt:CoroutineDebug$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:DaemonAutospawn.kt:DaemonAutospawn$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:DaemonRuntime.kt:DaemonRuntime$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:DoctorCommand.kt:DoctorCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:EnumeratePoller.kt:EnumeratePoller$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:EnumerateRpcHandler.kt:EnumerateRpcHandler$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:GetCommand.kt:GetCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:LegacyInventory.kt:LegacyInventory$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:Main.kt:e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ProfileCommand.kt:ProfileListCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:ProfileCreate.kt:ProfileCreator$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:QuotaCommand.kt:QuotaCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:QuotaSnapshotMonitor.kt:QuotaSnapshotMonitor$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:RefreshRpcHandler.kt:RefreshRpcHandler$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:RefreshRpcHandler.kt:RefreshRpcHandler$t: Throwable</ID>
+    <ID>TooGenericExceptionCaught:ShareCommand.kt:ShareCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:StoragePermissions.kt:StoragePermissions$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncCommand.kt:SyncCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncCommand.kt:SyncCommand$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:VerifyCommand.kt:VerifyCommand$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:WindowsArgv.kt:WindowsArgv$e: Throwable</ID>
+    <ID>TooGenericExceptionThrown:CliExtensionLoaderTest.kt:CliExtensionLoaderTest.&lt;no name provided>$throw RuntimeException("intentional")</ID>
+    <ID>TooGenericExceptionThrown:RelocateCommandTest.kt:RelocateCommandTest$throw RuntimeException("boom")</ID>
+    <ID>TooManyFunctions:CliProgressReporter.kt:CliProgressReporter : ProgressReporter</ID>
+    <ID>TooManyFunctions:DaemonCommand.kt:org.krost.unidrive.cli.DaemonCommand.kt</ID>
+    <ID>TooManyFunctions:GlyphRenderer.kt:GlyphRenderer</ID>
+    <ID>TooManyFunctions:LegacyInventory.kt:LegacyInventory</ID>
+    <ID>TooManyFunctions:Main.kt:Main : Runnable</ID>
+    <ID>TooManyFunctions:StatusCommand.kt:StatusCommand : Callable</ID>
+    <ID>UnusedPrivateClass:MigrateConvertCommand.kt:LegacyConversion$Refusal</ID>
+    <ID>VariableNaming:Main.kt:Main$/** Exit code of a hosting-contract refusal (archive#603): config-shaped, like [MountCommand.EX_CONFIG]. */ val MODE_REFUSAL_EXIT: Int = 78</ID>
+    <ID>VariableNaming:StatusAuditTest.kt:StatusAuditTest$// Byte sizes picked to match the 2026-04-19 MCP probe numbers quoted in the // UD-316 ticket. UD-238 relabelled the formatter from GB to GiB (the math was // always binary); numbers are unchanged, only the suffix flips. private val GiB = 1024L * 1024 * 1024</ID>
   </CurrentIssues>
 </SmellBaseline>

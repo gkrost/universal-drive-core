@@ -1,41 +1,33 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:IpcAuthClient.kt$IpcAuthClient$private fun readKeyOrNull(tokenFile: Path): ByteArray?</ID>
-    <ID>CommentOverPrivateFunction:IpcLineClient.kt$IpcLineClient$private fun awaitReady( interestOps: Int, deadlineNanos: Long, )</ID>
-    <ID>CommentOverPrivateFunction:IpcServer.kt$IpcServer$private fun installListener( next: ServerSocketChannel, startAcceptLoop: (ServerSocketChannel) -&gt; Job, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:IpcSocketWatcher.kt$IpcSocketWatcher$private fun rebind(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:IpcSocketWatcher.kt$IpcSocketWatcher$private fun rebindOrFailure(): Exception?</ID>
-    <ID>CommentOverPrivateFunction:SubscriptionRenewalScheduler.kt$SubscriptionRenewalScheduler$@Synchronized private fun removeSelf( profileName: String, job: Job, )</ID>
-    <ID>CommentOverPrivateProperty:IpcSocketWatcher.kt$IpcSocketWatcher.Companion$/** `unix:dev` and `unix:ino` of [path] (not following a link); null where the file system has no `unix` view (Windows). */ private const val NANOS_PER_MS = 1_000_000L</ID>
-    <ID>CommentOverPrivateProperty:ProcessLock.kt$/** A process whose start is later than the lock's write by more than this cannot have written it. */ private const val START_SLACK_MS = 2_000L</ID>
-    <ID>ComplexCondition:IpcAuth.kt$IpcAuth.Companion$text.isEmpty() || text.any { !(it.isLetterOrDigit() &amp;&amp; it.code &lt; 128) &amp;&amp; it != '-' &amp;&amp; it != '_' }</ID>
-    <ID>ComplexCondition:IpcAuthClient.kt$IpcAuthClient$step1.isOk() &amp;&amp; step1.int("step") == 1 &amp;&amp; serverNonce != null &amp;&amp; IpcAuth.decode(serverNonce)?.size == IpcAuth.NONCE_BYTES</ID>
-    <ID>CyclomaticComplexMethod:IpcServer.kt$IpcServer$fun start(scope: CoroutineScope)</ID>
-    <ID>InstanceOfCheckForException:IpcAuthClient.kt$IpcAuthClient$e !is IpcAuthException</ID>
-    <ID>InstanceOfCheckForException:IpcAuthClient.kt$IpcAuthClient$e is IOException</ID>
-    <ID>LongParameterList:IpcAuthClient.kt$IpcAuthClient$( channel: SocketChannel, key: ByteArray, scope: IpcAuth.Scope, profile: String, client: String, clientNonce: String, tokenFile: Path, deadline: Long, )</ID>
-    <ID>NestedBlockDepth:IpcAuth.kt$IpcAuth.Companion$private fun topLevelNames(line: String): List&lt;String&gt;</ID>
-    <ID>NestedBlockDepth:IpcAuthServerTest.kt$IpcAuthServerTest.ReferenceServer$private fun serve(ch: SocketChannel)</ID>
-    <ID>NestedBlockDepth:IpcReadSelector.kt$IpcReadSelector$private fun run()</ID>
-    <ID>NestedBlockDepth:IpcServerTest.kt$IpcServerTest$private suspend fun waitForSocket(path: Path, timeoutMs: Long = 3000)</ID>
-    <ID>NestedBlockDepth:SubscriptionStoreWalTest.kt$SubscriptionStoreWalTest$@Test fun `a store on a fresh file runs it in WAL`()</ID>
-    <ID>SwallowedException:IpcAuth.kt$IpcAuth.Companion$e: IOException</ID>
-    <ID>SwallowedException:IpcAuthClient.kt$IpcAuthClient$e: IOException</ID>
-    <ID>SwallowedException:IpcAuthClient.kt$IpcAuthClient$e: Throwable</ID>
-    <ID>ThrowsCount:IpcAuth.kt$IpcAuth.Companion$fun issue( profileDir: Path, profileName: String, engineVersion: String, random: SecureRandom = secureRandom, grantProblem: (Path) -&gt; String? = { OwnerOnly.grantProblem(it) }, ownerProblem: (Path) -&gt; String? = { OwnerOnly.ownerProblem(it) }, ): IpcAuth</ID>
-    <ID>ThrowsCount:IpcAuth.kt$IpcAuth.Companion$private fun writeToken( target: Path, token: ByteArray, grantProblem: (Path) -&gt; String?, )</ID>
-    <ID>ThrowsCount:IpcAuthClient.kt$IpcAuthClient$private fun handshake( channel: SocketChannel, key: ByteArray, scope: IpcAuth.Scope, profile: String, client: String, clientNonce: String, tokenFile: Path, deadline: Long, )</ID>
-    <ID>ThrowsCount:IpcAuthClient.kt$IpcAuthClient$private fun request( channel: SocketChannel, line: String, deadline: Long, ): JsonObject</ID>
-    <ID>TooGenericExceptionCaught:IpcAuthClient.kt$IpcAuthClient$e: Throwable</ID>
-    <ID>TooGenericExceptionCaught:IpcReadSelector.kt$IpcReadSelector$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:IpcServer.kt$IpcServer$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:SubscriptionRenewalScheduler.kt$SubscriptionRenewalScheduler$e: Exception</ID>
-    <ID>TooGenericExceptionThrown:IpcServerTest.kt$IpcServerTest$throw RuntimeException("kaboom")</ID>
-    <ID>TooManyFunctions:IpcAuth.kt$IpcAuth$Companion</ID>
-    <ID>TooManyFunctions:IpcServer.kt$IpcServer</ID>
-    <ID>TooManyFunctions:IpcServer.kt$IpcServer$Companion</ID>
-    <ID>UseCheckOrError:ProcessLock.kt$ProcessLock$throw IllegalStateException("Could not acquire lock on $lockFile within $timeout")</ID>
+    <ID>ComplexCondition:IpcAuth.kt:IpcAuth.Companion$text.isEmpty() || text.any { !(it.isLetterOrDigit() &amp;&amp; it.code &lt; 128) &amp;&amp; it != '-' &amp;&amp; it != '_' }</ID>
+    <ID>ComplexCondition:IpcAuthClient.kt:IpcAuthClient$step1.isOk() &amp;&amp; step1.int("step") == 1 &amp;&amp; serverNonce != null &amp;&amp; IpcAuth.decode(serverNonce)?.size == IpcAuth.NONCE_BYTES</ID>
+    <ID>CyclomaticComplexMethod:IpcServer.kt:IpcServer$fun start</ID>
+    <ID>DocumentationOverPrivateFunction:IpcAuthClient.kt:IpcAuthClient$private fun readKeyOrNull: ByteArray?</ID>
+    <ID>DocumentationOverPrivateFunction:IpcLineClient.kt:IpcLineClient$private fun awaitReady</ID>
+    <ID>DocumentationOverPrivateFunction:IpcServer.kt:IpcServer$private fun installListener: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:IpcSocketWatcher.kt:IpcSocketWatcher$private fun rebind: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:IpcSocketWatcher.kt:IpcSocketWatcher$private fun rebindOrFailure: Exception?</ID>
+    <ID>DocumentationOverPrivateFunction:SubscriptionRenewalScheduler.kt:SubscriptionRenewalScheduler$@Synchronized private fun removeSelf</ID>
+    <ID>DocumentationOverPrivateProperty:IpcSocketWatcher.kt:IpcSocketWatcher.Companion$/** `unix:dev` and `unix:ino` of [path] (not following a link); null where the file system has no `unix` view (Windows). */ private const val NANOS_PER_MS = 1_000_000L</ID>
+    <ID>DocumentationOverPrivateProperty:ProcessLock.kt:/** A process whose start is later than the lock's write by more than this cannot have written it. */ private const val START_SLACK_MS = 2_000L</ID>
+    <ID>NestedBlockDepth:IpcReadSelector.kt:IpcReadSelector$private fun run</ID>
+    <ID>SwallowedException:IpcAuth.kt:IpcAuth.Companion$e: IOException</ID>
+    <ID>SwallowedException:IpcAuthClient.kt:IpcAuthClient$e: IOException</ID>
+    <ID>SwallowedException:IpcAuthClient.kt:IpcAuthClient$e: Throwable</ID>
+    <ID>ThrowsCount:IpcAuth.kt:IpcAuth.Companion$fun issue: IpcAuth</ID>
+    <ID>ThrowsCount:IpcAuth.kt:IpcAuth.Companion$private fun writeToken</ID>
+    <ID>ThrowsCount:IpcAuthClient.kt:IpcAuthClient$private fun handshake</ID>
+    <ID>ThrowsCount:IpcAuthClient.kt:IpcAuthClient$private fun request: JsonObject</ID>
+    <ID>TooGenericExceptionCaught:IpcAuthClient.kt:IpcAuthClient$e: Throwable</ID>
+    <ID>TooGenericExceptionCaught:IpcReadSelector.kt:IpcReadSelector$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:IpcServer.kt:IpcServer$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SubscriptionRenewalScheduler.kt:SubscriptionRenewalScheduler$e: Exception</ID>
+    <ID>TooGenericExceptionThrown:IpcServerTest.kt:IpcServerTest$throw RuntimeException("kaboom")</ID>
+    <ID>TooManyFunctions:IpcAuth.kt:IpcAuth$Companion</ID>
+    <ID>TooManyFunctions:IpcServer.kt:IpcServer</ID>
+    <ID>TooManyFunctions:IpcServer.kt:IpcServer$Companion</ID>
   </CurrentIssues>
 </SmellBaseline>

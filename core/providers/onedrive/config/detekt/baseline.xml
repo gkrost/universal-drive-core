@@ -1,40 +1,39 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private suspend fun resolveUploadSession( source: org.krost.unidrive.UploadSource, target: UploadTarget, fileSize: Long, fileSystemInfo: FileSystemInfo? = null, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): Pair&lt;String, Long&gt;</ID>
-    <ID>CommentOverPrivateFunction:GraphApiService.kt$GraphApiService$private suspend fun uploadChunkWithRetry( uploadUrl: String, source: org.krost.unidrive.UploadSource, offset: Long, endByte: Long, fileSize: Long, ): ChunkUploadResult</ID>
-    <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$@Suppress("TooGenericExceptionCaught") // any failure of the GET is one more attempt in the back-off; the poll covers it private fun openEndpoint(expected: Long)</ID>
-    <ID>CommentOverPrivateFunction:OneDriveChangeChannel.kt$OneDriveChangeChannel$private fun post( from: ChangeSocket, task: () -&gt; Unit, )</ID>
-    <ID>CommentOverPrivateFunction:OneDriveProvider.kt$private fun usableTime(vararg candidates: String?): Instant?</ID>
-    <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun beginConfig( profileDir: Path, properties: Map&lt;String, String?&gt;, ): OneDriveConfig</ID>
-    <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun keepSlowerInterval( profileDir: Path, handle: String, state: OneDriveDeviceFlowState, intervalSeconds: Long, )</ID>
-    <ID>CommentOverPrivateFunction:OneDriveProviderFactory.kt$OneDriveProviderFactory$private fun restorePendingFlow( profileDir: Path, handle: String, ): OneDriveDeviceFlowState?</ID>
-    <ID>CommentOverPrivateFunction:OneDriveResume.kt$private fun prefixHash(partial: ResumableStaging): QuickXorHash</ID>
-    <ID>CommentOverPrivateFunction:TokenManager.kt$TokenManager$private suspend fun retryDirtySave( current: Token, seenGeneration: Long, )</ID>
-    <ID>CommentOverPrivateFunction:TokenManager.kt$TokenManager$private suspend fun storeSignIn(fresh: Token): Token</ID>
-    <ID>CommentOverPrivateProperty:OneDriveConfig.kt$OneDriveConfig.Companion$/** Tenant segments of an authority that have no tenant admin to ask: personal accounts, and the one Microsoft says not to use for admin consent. */ private val TENANTS_WITHOUT_ADMIN = setOf("consumers", "common")</ID>
-    <ID>CyclomaticComplexMethod:GraphApiService.kt$GraphApiService$suspend fun downloadFileReading( itemId: String, destPath: Path, ): DownloadedFile</ID>
-    <ID>LargeClass:GraphApiService.kt$GraphApiService : AutoCloseable</ID>
-    <ID>LongMethod:GraphApiService.kt$GraphApiService$suspend fun downloadFileReading( itemId: String, destPath: Path, ): DownloadedFile</ID>
-    <ID>NestedBlockDepth:GraphApiService.kt$GraphApiService$suspend fun downloadFileReading( itemId: String, destPath: Path, ): DownloadedFile</ID>
-    <ID>RethrowCaughtException:CancellationPropagationTest.kt$CancellationPropagationTest$throw e</ID>
-    <ID>SwallowedException:CancellationPropagationTest.kt$CancellationPropagationTest$e: CancellationException</ID>
-    <ID>SwallowedException:CancellationPropagationTest.kt$CancellationPropagationTest$e: Exception</ID>
-    <ID>SwallowedException:DeltaDiagnosticTest.kt$DeltaDiagnosticTest$e: Exception</ID>
-    <ID>SwallowedException:OneDriveDeltaIntegrationTest.kt$OneDriveDeltaIntegrationTest$e: Exception</ID>
-    <ID>SwallowedException:OneDriveIntegrationTest.kt$OneDriveIntegrationTest$e: Exception</ID>
-    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$private suspend fun uploadLargeFileOnce( source: org.krost.unidrive.UploadSource, target: UploadTarget, fileSize: Long, onProgress: ((Long, Long) -&gt; Unit)?, fileSystemInfo: FileSystemInfo?, conflictBehavior: String = "replace", ifMatchETag: String? = null, ): DriveItem</ID>
-    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun downloadFileReading( itemId: String, destPath: Path, ): DownloadedFile</ID>
-    <ID>ThrowsCount:GraphApiService.kt$GraphApiService$suspend fun getDelta( link: String? = null, fromLatest: Boolean = false, // A preview must not reset the delta-cursor age clock. readOnly: Boolean = false, ): DeltaResult</ID>
-    <ID>ThrowsCount:OAuthService.kt$OAuthService$suspend fun getDeviceCode(): DeviceCodeResponse</ID>
-    <ID>ThrowsCount:OAuthService.kt$OAuthService$suspend fun pollForToken( deviceCode: String, interval: Long, ): Token</ID>
-    <ID>ThrowsCount:TokenManager.kt$TokenManager$suspend fun getValidToken( forceRefresh: Boolean = false, // The token the rejected request carried: if the stored one already differs, another caller's refresh answered the 401 // and this one must not rotate again. Without it, the token observed at entry decides. rejectedToken: String? = null, ): Token</ID>
-    <ID>TooGenericExceptionCaught:GraphApiService.kt$GraphApiService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:OAuthService.kt$OAuthService$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:OneDriveProviderFactory.kt$OneDriveProviderFactory$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:TokenManager.kt$TokenManager$e: Exception</ID>
-    <ID>TooManyFunctions:GraphApiService.kt$GraphApiService : AutoCloseable</ID>
-    <ID>UseCheckOrError:CancellationPropagationTest.kt$CancellationPropagationTest$throw IllegalStateException("sibling-1 failed — cancelling scope")</ID>
+    <ID>CyclomaticComplexMethod:GraphApiService.kt:GraphApiService$suspend fun downloadFileReading: DownloadedFile</ID>
+    <ID>DocumentationOverPrivateFunction:GraphApiService.kt:GraphApiService$private suspend fun resolveUploadSession: Pair&lt;String, Long></ID>
+    <ID>DocumentationOverPrivateFunction:GraphApiService.kt:GraphApiService$private suspend fun uploadChunkWithRetry: ChunkUploadResult</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveChangeChannel.kt:OneDriveChangeChannel$@Suppress("TooGenericExceptionCaught") // any failure of the GET is one more attempt in the back-off; the poll covers it private fun openEndpoint</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveChangeChannel.kt:OneDriveChangeChannel$private fun post</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveProvider.kt:private fun usableTime: Instant?</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveProviderFactory.kt:OneDriveProviderFactory$private fun beginConfig: OneDriveConfig</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveProviderFactory.kt:OneDriveProviderFactory$private fun keepSlowerInterval</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveProviderFactory.kt:OneDriveProviderFactory$private fun restorePendingFlow: OneDriveDeviceFlowState?</ID>
+    <ID>DocumentationOverPrivateFunction:OneDriveResume.kt:private fun prefixHash: QuickXorHash</ID>
+    <ID>DocumentationOverPrivateFunction:TokenManager.kt:TokenManager$private suspend fun retryDirtySave</ID>
+    <ID>DocumentationOverPrivateFunction:TokenManager.kt:TokenManager$private suspend fun storeSignIn: Token</ID>
+    <ID>DocumentationOverPrivateProperty:OneDriveConfig.kt:OneDriveConfig.Companion$/** Tenant segments of an authority that have no tenant admin to ask: personal accounts, and the one Microsoft says not to use for admin consent. */ private val TENANTS_WITHOUT_ADMIN = setOf("consumers", "common")</ID>
+    <ID>LargeClass:GraphApiService.kt:GraphApiService : AutoCloseable</ID>
+    <ID>LongMethod:GraphApiService.kt:GraphApiService$suspend fun downloadFileReading: DownloadedFile</ID>
+    <ID>RethrowCaughtException:CancellationPropagationTest.kt:CancellationPropagationTest$throw e</ID>
+    <ID>SwallowedException:CancellationPropagationTest.kt:CancellationPropagationTest$e: CancellationException</ID>
+    <ID>SwallowedException:CancellationPropagationTest.kt:CancellationPropagationTest$e: Exception</ID>
+    <ID>SwallowedException:DeltaDiagnosticTest.kt:DeltaDiagnosticTest$e: Exception</ID>
+    <ID>SwallowedException:OneDriveDeltaIntegrationTest.kt:OneDriveDeltaIntegrationTest$e: Exception</ID>
+    <ID>SwallowedException:OneDriveIntegrationTest.kt:OneDriveIntegrationTest$e: Exception</ID>
+    <ID>ThrowsCount:GraphApiService.kt:GraphApiService$private suspend fun uploadLargeFileOnce: DriveItem</ID>
+    <ID>ThrowsCount:GraphApiService.kt:GraphApiService$suspend fun downloadFileReading: DownloadedFile</ID>
+    <ID>ThrowsCount:GraphApiService.kt:GraphApiService$suspend fun getDelta: DeltaResult</ID>
+    <ID>ThrowsCount:OAuthService.kt:OAuthService$suspend fun getDeviceCode: DeviceCodeResponse</ID>
+    <ID>ThrowsCount:OAuthService.kt:OAuthService$suspend fun pollForToken: Token</ID>
+    <ID>ThrowsCount:OneDriveProvider.kt:OneDriveProvider$override suspend fun upload: CloudItem</ID>
+    <ID>ThrowsCount:TokenManager.kt:TokenManager$suspend fun getValidToken: Token</ID>
+    <ID>TooGenericExceptionCaught:GraphApiService.kt:GraphApiService$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:OAuthService.kt:OAuthService$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:OneDriveProviderFactory.kt:OneDriveProviderFactory$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:TokenManager.kt:TokenManager$e: Exception</ID>
+    <ID>TooManyFunctions:GraphApiService.kt:GraphApiService : AutoCloseable</ID>
   </CurrentIssues>
 </SmellBaseline>

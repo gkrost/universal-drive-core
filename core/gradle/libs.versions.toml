@@ -12,11 +12,9 @@ picocli = "4.7.7"
 ktor = "3.6.3"
 shadow = "9.6.1"
 cyclonedx = "3.6.1"
-# 1.23.x line: detekt 2.0 is a config-format rewrite and still alpha. Invoked
-# directly as detekt-cli on the toolchain JVM (see core/build.gradle.kts) — the
-# 1.x Gradle plugin analyzes in-process on the daemon JVM, which breaks on
-# JDKs its embedded compiler cannot parse.
-detekt = "1.23.8"
+# 2.0 alpha: invoked directly as detekt-cli on the toolchain JVM (see
+# core/build.gradle.kts). Config uses the 2.0 schema in config/detekt/detekt.yml.
+detekt = "2.0.0-alpha.8"
 socket-io-client = "2.1.2"
 # Test only: the S3 provider's MinIO suite (:providers:s3:minioTest).
 testcontainers = "2.0.5"
@@ -51,7 +49,7 @@ ktor-client-logging = { module = "io.ktor:ktor-client-logging", version.ref = "k
 ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
 socket-io-client = { module = "io.socket:socket.io-client", version.ref = "socket-io-client" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
-detekt-cli = { module = "io.gitlab.arturbosch.detekt:detekt-cli", version.ref = "detekt" }
+detekt-cli = { module = "dev.detekt:detekt-cli", version.ref = "detekt" }
 kage = { module = "com.github.android-password-store:kage", version.ref = "kage" }
 tink = { module = "com.google.crypto.tink:tink", version.ref = "tink" }
 bouncycastle-bcprov = { module = "org.bouncycastle:bcprov-jdk15to18", version.ref = "bouncycastle-bcprov" }

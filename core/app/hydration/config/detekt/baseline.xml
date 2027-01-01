@@ -1,65 +1,68 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$DeleteSweepAuthorizations$@Throws(SweepStoreUnavailable::class) private fun persistLocked()</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$DeleteSweepAuthorizations$private fun live(sweepId: String): Sweep?</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$DeleteSweepAuthorizations$private fun load(): Sweep?</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$DeleteSweepAuthorizations$private fun tryPersist(current: Sweep): Boolean</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$DeleteSweepAuthorizations.Companion$private fun JsonObject.items(): List&lt;Pair&lt;JsonElement, SweepItem&gt;&gt;?</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$DeleteSweepAuthorizations.Companion$private fun decodeHash(text: String): ByteArray?</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepAuthorizations.kt$private fun validPath(path: String): Boolean</ID>
-    <ID>CommentOverPrivateFunction:DeleteSweepProgress.kt$DeleteSweepProgress$private fun live(now: Long): Sweep?</ID>
-    <ID>CommentOverPrivateFunction:HistoryRetryRounds.kt$HistoryRetryRounds$private fun admit( path: String, cachePath: java.nio.file.Path, ): String?</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$@Suppress("TooGenericExceptionCaught") // whatever stops one, its record stays and the next start tries again private suspend fun settleReplaces(): List&lt;ReplaceIntent&gt;</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$@Suppress("TooGenericExceptionCaught") // whatever the probe or the delete meets, the upload that ended stays ended private suspend fun settleStaleSpelling( path: String, landedId: String?, )</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun cacheCopy(pass: CachePaths.Pass, path: String): Path?</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun followRename( slot: UploadSlot, path: String, ): Pair&lt;String, Path&gt;?</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun followsRenames( slot: UploadSlot, path: String, baseEtag: String?, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun holdsUnsyncedBytes(entry: org.krost.unidrive.sync.model.SyncEntry): Boolean</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun isTransientFolderCreateFailure(e: Throwable): Boolean</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun offerExhaustedUploadAgain(failedPath: String)</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private fun reportedSize( e: org.krost.unidrive.sync.model.SyncEntry, pendingUpload: Boolean, pass: CachePaths.Pass?, ): Long</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun &lt;T&gt; drainableTransfer(block: suspend () -&gt; T): T</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun adoptGhostChildren(oldFolder: String, newFolder: String)</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun adoptedAfterRename( slot: UploadSlot, path: String, outcome: UploadOutcome?, retrying: Boolean, ): String?</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun cacheFileCandidates(): List&lt;CacheFile&gt;</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun completeKeptBoth( path: String, handleId: String, outcome: UploadOutcome, tx: TransferHandle?, ): HydrationEvent.Completed</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun completeRefused( path: String, handleId: String, cachePath: Path, e: org.krost.unidrive.PermanentUploadFailureException, tx: TransferHandle?, ): HydrationEvent.Completed</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun createFolderRetryingTransient(path: String): org.krost.unidrive.CloudItem</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun evictCacheIfDue(): CacheEvictionReport?</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun reclaimOnLastClose(path: String)</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun recordForDrain(): Boolean</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun replaceOver( oldNorm: String, newNorm: String, sourceEntry: org.krost.unidrive.sync.model.SyncEntry, destEntry: org.krost.unidrive.sync.model.SyncEntry, ): RenameResult</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun runTrackedTransferAttempt( path: String, cachePath: Path, baseEtag: String?, progress: (Long, Long) -&gt; Unit, tx: TransferHandle?, onPermitAcquired: () -&gt; Unit, transfer: PauseGate.Transfer, ): UploadOutcome</ID>
-    <ID>CommentOverPrivateFunction:HydrationImpl.kt$HydrationImpl$private suspend fun runWatchedTransferAttempt( path: String, cachePath: Path, baseEtag: String?, onProgress: (Long, Long) -&gt; Unit, tx: TransferHandle?, onPermitAcquired: () -&gt; Unit, ): UploadOutcome</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private fun failUpload( e: Exception, path: String, size: Long, startedNanos: Long, prevHash: String?, tally: FileEventTally, ): Nothing</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private suspend fun adoptedOrFailed( e: RemoteConflictException, create: Boolean, path: String, cachePath: Path, size: Long, startedNanos: Long, prevHash: String?, tally: FileEventTally, ): CloudItem</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private suspend fun settleKeptBoth( path: String, cachePath: Path, remotePath: String, copy: CloudItem, sent: Pair&lt;Long, Long&gt;?, prevHash: String?, ): UploadOutcome</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$@Suppress("TooGenericExceptionCaught") // whatever the probe throws, the refusal stands private suspend fun identicalItemAtOrNull( path: String, cachePath: Path, ): CloudItem?</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private fun blockedAncestorOf(path: String): String?</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private fun writeIfRowStays( path: String, read: SyncEntry, row: SyncEntry, ): Boolean</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private suspend fun confirmedDownloadSize( path: String, entry: SyncEntry, fetched: Fetched, ): Long</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private suspend fun downloadByIdOrLiveItem( path: String, entry: SyncEntry, item: CloudItem, staged: Path, tally: FileEventTally, ): Fetched</ID>
-    <ID>CommentOverPrivateFunction:MountEngine.kt$MountEngine$private suspend fun unchangedCloudVersionOrNull( entry: SyncEntry, remotePath: String, cachePath: Path, size: Long, ): CloudItem?</ID>
-    <ID>CyclomaticComplexMethod:HydrationImpl.kt$HydrationImpl$suspend fun replayPendingUploads(): Int</ID>
-    <ID>CyclomaticComplexMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, line: String, ): String</ID>
-    <ID>LongMethod:HydrationIpcHandler.kt$HydrationIpcHandler$private suspend fun dispatch( connectionId: String, verb: String, request: HydrationRequest, line: String, ): String</ID>
-    <ID>NestedBlockDepth:HydrationEventTest.kt$HydrationEventTest$@Test fun `every event kind serialises with balanced braces and brackets`()</ID>
-    <ID>NestedBlockDepth:HydrationImpl.kt$HydrationImpl$private fun listCacheFiles(checkCancelled: () -&gt; Unit = {}): List&lt;CacheFile&gt;</ID>
-    <ID>NestedBlockDepth:HydrationImpl.kt$HydrationImpl$suspend fun sweepCache(): CacheEvictionReport</ID>
-    <ID>NestedBlockDepth:HydrationImplTest.kt$MinimalFakeProvider$override suspend fun upload( localPath: Path, remotePath: String, existingRemoteId: String?, ifMatchETag: String?, onProgress: ((Long, Long) -&gt; Unit)?, ): CloudItem</ID>
-    <ID>SwallowedException:HydrationImpl.kt$HydrationImpl$e: TimeoutCancellationException</ID>
-    <ID>SwallowedException:MountEngine.kt$MountEngine$e: java.io.IOException</ID>
-    <ID>TooGenericExceptionCaught:HydrationImpl.kt$HydrationImpl$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:MountEngine.kt$MountEngine$e: Exception</ID>
-    <ID>TooManyFunctions:Hydration.kt$Hydration</ID>
-    <ID>TooManyFunctions:HydrationImpl.kt$HydrationImpl : Hydration</ID>
-    <ID>TooManyFunctions:HydrationIpcHandler.kt$HydrationIpcHandler</ID>
-    <ID>TooManyFunctions:MountEngine.kt$MountEngine : EnumerationEntryPoint</ID>
-    <ID>UseCheckOrError:HydrationImpl.kt$HydrationImpl$throw IllegalStateException( "incomplete hydration for $path: cached $bytes of ${current.remoteSize} bytes", )</ID>
-    <ID>UseCheckOrError:HydrationImplTest.kt$MinimalFakeProvider$throw IllegalStateException("injected upload failure")</ID>
-    <ID>UseCheckOrError:MountEngine.kt$MountEngine$throw IllegalStateException( "uploadFromCache: row for $path vanished while the upload was queued; refusing to recreate it", )</ID>
-    <ID>VariableNaming:HydrationScopeAndExclusionTest.kt$HydrationScopeAndExclusionTest$private val SCOPE = "/_INBOX"</ID>
+    <ID>CyclomaticComplexMethod:HydrationImpl.kt:HydrationImpl$private suspend fun openForWriteAdmitted: OpenResult</ID>
+    <ID>CyclomaticComplexMethod:HydrationImpl.kt:HydrationImpl$suspend fun replayPendingUploads: Int</ID>
+    <ID>CyclomaticComplexMethod:HydrationIpcHandler.kt:HydrationIpcHandler$private suspend fun dispatch: String</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:DeleteSweepAuthorizations$@Throws(SweepStoreUnavailable::class) private fun persistLocked</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:DeleteSweepAuthorizations$private fun live: Sweep?</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:DeleteSweepAuthorizations$private fun load: Sweep?</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:DeleteSweepAuthorizations$private fun tryPersist: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:DeleteSweepAuthorizations.Companion$private fun JsonObject.items: List&lt;Pair&lt;JsonElement, SweepItem>>?</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:DeleteSweepAuthorizations.Companion$private fun decodeHash: ByteArray?</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepAuthorizations.kt:private fun validPath: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:DeleteSweepProgress.kt:DeleteSweepProgress$private fun live: Sweep?</ID>
+    <ID>DocumentationOverPrivateFunction:HistoryRetryRounds.kt:HistoryRetryRounds$private fun admit: String?</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$@Suppress("TooGenericExceptionCaught") // whatever stops one, its record stays and the next start tries again private suspend fun settleReplaces: List&lt;ReplaceIntent></ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$@Suppress("TooGenericExceptionCaught") // whatever the probe or the delete meets, the upload that ended stays ended private suspend fun settleStaleSpelling</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun cacheCopy: Path?</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun followRename: Pair&lt;String, Path>?</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun followsRenames: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun holdsUnsyncedBytes: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun isTransientFolderCreateFailure: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun offerExhaustedUploadAgain</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private fun reportedSize: Long</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun &lt;T> drainableTransfer: T</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun adoptGhostChildren</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun adoptedAfterRename: String?</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun cacheFileCandidates: List&lt;CacheFile></ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun completeKeptBoth: HydrationEvent.Completed</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun completeRefused: HydrationEvent.Completed</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun createFolderRetryingTransient: org.krost.unidrive.CloudItem</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun evictCacheIfDue: CacheEvictionReport?</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun reclaimOnLastClose</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun recordForDrain: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun replaceOver: RenameResult</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun runTrackedTransferAttempt: UploadOutcome</ID>
+    <ID>DocumentationOverPrivateFunction:HydrationImpl.kt:HydrationImpl$private suspend fun runWatchedTransferAttempt: UploadOutcome</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private fun failUpload: Nothing</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private suspend fun adoptedOrFailed: CloudItem</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$@Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list private suspend fun settleKeptBoth: UploadOutcome</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$@Suppress("TooGenericExceptionCaught") // whatever the probe throws, the refusal stands private suspend fun identicalItemAtOrNull: CloudItem?</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$private fun blockedAncestorOf: String?</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$private fun writeIfRowStays: Boolean</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$private suspend fun confirmedDownloadSize: Long</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$private suspend fun downloadByIdOrLiveItem: Fetched</ID>
+    <ID>DocumentationOverPrivateFunction:MountEngine.kt:MountEngine$private suspend fun unchangedCloudVersionOrNull: CloudItem?</ID>
+    <ID>LongMethod:HydrationIpcHandler.kt:HydrationIpcHandler$private suspend fun dispatch: String</ID>
+    <ID>NestedBlockDepth:HydrationImpl.kt:HydrationImpl$private fun listCacheFiles: List&lt;CacheFile></ID>
+    <ID>NestedBlockDepth:HydrationImpl.kt:HydrationImpl$suspend fun sweepCache: CacheEvictionReport</ID>
+    <ID>SwallowedException:HydrationImpl.kt:HydrationImpl$e: TimeoutCancellationException</ID>
+    <ID>SwallowedException:MountEngine.kt:MountEngine$e: java.io.IOException</ID>
+    <ID>ThrowsCount:HydrationImplTest.kt:MinimalFakeProvider$override suspend fun downloadById: Long</ID>
+    <ID>ThrowsCount:HydrationImplTest.kt:MinimalFakeProvider$override suspend fun upload: CloudItem</ID>
+    <ID>ThrowsCount:HydrationRenameRollForwardTest.kt:HydrationRenameRollForwardTest.MovingDrive$override suspend fun move: CloudItem</ID>
+    <ID>ThrowsCount:MemProvider.kt:MemProvider$override suspend fun move: CloudItem</ID>
+    <ID>ThrowsCount:MemProvider.kt:MemProvider$override suspend fun upload: CloudItem</ID>
+    <ID>ThrowsCount:MountEngine.kt:MountEngine$private suspend fun ensureHydratedLocked: HydratedCache</ID>
+    <ID>TooGenericExceptionCaught:HydrationImpl.kt:HydrationImpl$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:MountEngine.kt:MountEngine$e: Exception</ID>
+    <ID>TooManyFunctions:Hydration.kt:Hydration</ID>
+    <ID>TooManyFunctions:HydrationImpl.kt:HydrationImpl : Hydration</ID>
+    <ID>TooManyFunctions:HydrationIpcHandler.kt:HydrationIpcHandler</ID>
+    <ID>TooManyFunctions:MountEngine.kt:MountEngine : EnumerationEntryPoint</ID>
+    <ID>TooManyFunctions:StagedWrites.kt:StagedWrites</ID>
+    <ID>VariableNaming:HydrationScopeAndExclusionTest.kt:HydrationScopeAndExclusionTest$private val SCOPE = "/_INBOX"</ID>
   </CurrentIssues>
 </SmellBaseline>

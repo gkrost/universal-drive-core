@@ -4,45 +4,40 @@
 # Not on the gate: `check` does not run detekt; `./gradlew detekt` does, on demand.
 # Findings accepted in a module's config/detekt/baseline.xml do not count; any
 # other finding fails that task (see the detekt block in core/build.gradle.kts).
-build:
-  maxIssues: 0
-
 config:
   warningsAsErrors: false
 
 # The `formatting` ruleset (detekt-formatting, a ktlint wrapper that rewrites code) is
 # deliberately not on the classpath, so there is nothing to configure here. Do not
-# add the `io.gitlab.arturbosch.detekt:detekt-formatting` plugin dependency.
+# add the `dev.detekt:detekt-formatting` plugin dependency.
 # Verify: `git grep detekt-formatting` stays empty.
 
 complexity:
   LongMethod:
     active: true
-    threshold: 120
+    allowedLines: 120
   CyclomaticComplexMethod:
     active: true
-    threshold: 30
+    allowedComplexity: 30
   NestedBlockDepth:
     active: true
   TooManyFunctions:
     active: true
-    thresholdInFiles: 20
-    thresholdInClasses: 15
+    allowedFunctionsPerFile: 20
+    allowedFunctionsPerClass: 15
   LargeClass:
     active: true
-    threshold: 1000
+    allowedLines: 1000
   LongParameterList:
     active: true
-    functionThreshold: 8
-    constructorThreshold: 10
+    allowedFunctionParameters: 8
+    allowedConstructorParameters: 10
 
 coroutines:
   # Syntax-only, so it works without type resolution. The rules that would catch a
   # swallowed CancellationException (SuspendFunSwallowedCancellation,
-  # SleepInsteadOfDelay) need it, and detekt 1.x's embedded compiler cannot read
-  # this project's Kotlin metadata: with --classpath they stay silent on real
-  # violations and report false RedundantSuspendModifier/UnreachableCode instead.
-  # Revisit with detekt 2.0, whose analysis tracks the current compiler.
+  # SleepInsteadOfDelay) need it; revisit enabling --classpath once detekt 2.0
+  # stabilizes.
   GlobalCoroutineUsage:
     active: true
 
@@ -73,25 +68,25 @@ style:
     active: false # formatting only
   NewLineAtEndOfFile:
     active: false # formatting only
+  StringShouldBeRawString:
+    active: false # formatting only; new default-on in detekt 2.0
   WildcardImport:
     active: false # deliberate in tests
   ReturnCount:
     active: false
   LoopWithTooManyJumpStatements:
     active: false
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
     active: true
   UnusedPrivateProperty:
     active: true
   UnusedParameter:
     active: true
+
+standard-library:
   UseCheckOrError:
     active: true
   UseRequire:
-    active: true
-
-performance:
-  ForEachOnRange:
     active: true
 
 # Comment policy (docs/audits/comment-density.md): KDoc on a private function or property in main code is reported.
@@ -99,9 +94,9 @@ performance:
 # neither `check` nor CI runs. The module baselines accept the existing findings; a baseline entry pins the member's
 # signature (and a property's comment text), so changing one needs `<module>:detektBaseline` and a look at its diff.
 comments:
-  CommentOverPrivateFunction:
+  DocumentationOverPrivateFunction:
     active: true
     excludes: ['**/test/**', '**/testFixtures/**']
-  CommentOverPrivateProperty:
+  DocumentationOverPrivateProperty:
     active: true
     excludes: ['**/test/**', '**/testFixtures/**']

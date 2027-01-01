@@ -1,43 +1,37 @@
-<?xml version="1.0" ?>
+<?xml version='1.0' encoding='UTF-8'?>
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
-    <ID>ClassNaming:InternxtProvider_DeltaPathResolutionTest.kt$InternxtProvider_DeltaPathResolutionTest</ID>
-    <ID>CommentOverPrivateProperty:InternxtCursorListing.kt$/** The statuses by which a server says it has no such endpoint. Only on the first page of a stream. */ private val ENDPOINT_MISSING_STATUSES = setOf(404, 405, 501)</ID>
-    <ID>ComplexCondition:InternxtProvider.kt$InternxtProvider.Companion$!plainName.isNullOrBlank() || encryptedName.isNullOrEmpty() || mnemonic.isNullOrEmpty() || parentUuid.isNullOrEmpty()</ID>
-    <ID>ComplexCondition:NotificationsClient.kt$NotificationsClient.Companion$status != null &amp;&amp; (status in 200..399 || status == 404 || status == 410)</ID>
-    <ID>CyclomaticComplexMethod:InternxtProvider.kt$InternxtProvider$private suspend fun uploadUnclassified( upSource: org.krost.unidrive.UploadSource, tombKey: String, remotePath: String, existingRemoteId: String?, // Internxt has no If-Match-style conditional PUT: replace-in-place keys on the file uuid. The token // ([internxtVersionToken]) is compared with fresh metadata before anything is sent and again before the replace. ifMatchETag: String?, onProgress: ((Long, Long) -&gt; Unit)?, // Set to the plaintext SHA-256 when this call's encrypt pass read the whole source (not on a resume that reuses // the ciphertext). sourceSha256: java.util.concurrent.atomic.AtomicReference&lt;String?&gt;, ): CloudItem</ID>
-    <ID>LargeClass:InternxtApiService.kt$InternxtApiService : AutoCloseable</ID>
-    <ID>LargeClass:InternxtApiServiceTest.kt$InternxtApiServiceTest</ID>
-    <ID>LongMethod:InternxtCreateCollisionTest.kt$InternxtCreateCollisionTest$@Test fun `create_collision_with_differing_remote_keeps_both_does_not_overwrite`()</ID>
-    <ID>LongMethod:InternxtProvider.kt$InternxtProvider$private suspend fun uploadUnclassified( upSource: org.krost.unidrive.UploadSource, tombKey: String, remotePath: String, existingRemoteId: String?, // Internxt has no If-Match-style conditional PUT: replace-in-place keys on the file uuid. The token // ([internxtVersionToken]) is compared with fresh metadata before anything is sent and again before the replace. ifMatchETag: String?, onProgress: ((Long, Long) -&gt; Unit)?, // Set to the plaintext SHA-256 when this call's encrypt pass read the whole source (not on a resume that reuses // the ciphertext). sourceSha256: java.util.concurrent.atomic.AtomicReference&lt;String?&gt;, ): CloudItem</ID>
-    <ID>LongMethod:InternxtProvider.kt$InternxtProvider$suspend fun multipartUploadEntry( remotePath: String, bucket: String, parentUuid: String, plainName: String, ext: String?, fileSize: Long, encryptedSize: Long, indexHex: String, hashHex: String, startedAt: Instant, ): org.krost.unidrive.internxt.model.BucketEntry</ID>
-    <ID>LongParameterList:InternxtProvider.kt$( api: InternxtApiService, bucket: String, folderUuid: String, plainName: String, ext: String?, fileSize: Long, @Suppress("UNUSED_PARAMETER") encryptedSize: Long, indexHex: String, hashHex: String, shardUuid: String, startedAt: java.time.Instant, clock: () -&gt; java.time.Instant = { java.time.Instant.now() }, // The finish call, so the multipart session reuses the same lost-response / 409 reconcile. finishBlock: suspend () -&gt; org.krost.unidrive.internxt.model.BucketEntry = { // The wire hash is RIPEMD-160(SHA-256(ciphertext)) like the official clients'; [hashHex] stays the SHA-256. api.finishUpload(bucket, indexHex, ShardHashWire.forFinish(hashHex), shardUuid) }, )</ID>
-    <ID>LongParameterList:InternxtProvider.kt$InternxtProvider$( limit: Int, runningCount: AtomicInteger, heartbeat: ScanHeartbeat?, combinedTotal: () -&gt; Int, reportProgress: (() -&gt; Unit)?, label: String, startOffset: Int = 0, fetchPage: suspend (offset: Int) -&gt; List&lt;T&gt;, onPage: (suspend (page: List&lt;T&gt;, nextOffset: Int) -&gt; Unit)? = null, )</ID>
-    <ID>LongParameterList:InternxtProvider.kt$InternxtProvider.Companion$( getContents: suspend (String) -&gt; FolderContentResponse, folderUuid: String, accumulator: MutableList&lt;InternxtFile&gt;, folderAccumulator: MutableList&lt;InternxtFolder&gt;, depth: Int, scanned: java.util.concurrent.atomic.AtomicInteger, skipped: java.util.concurrent.atomic.AtomicInteger, log: org.slf4j.Logger, onProgress: (() -&gt; Unit)? = null, )</ID>
-    <ID>NestedBlockDepth:AuthService.kt$AuthService$suspend fun authenticateInteractive(console: SignInConsole): InternxtCredentials</ID>
-    <ID>NestedBlockDepth:InternxtApiService.kt$InternxtApiService$private suspend fun authenticatedGetReply( url: String, params: Map&lt;String, String&gt; = emptyMap(), socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS, ): GetReply</ID>
-    <ID>NestedBlockDepth:InternxtProvider.kt$InternxtProvider$override suspend fun createFolders(paths: List&lt;String&gt;): List&lt;CloudItem&gt;</ID>
-    <ID>NestedBlockDepth:InternxtProvider.kt$InternxtProvider$private suspend fun uploadEmpty( segments: List&lt;String&gt;, parentPath: String, existingRemoteId: String?, ifMatchETag: String?, remotePath: String, localMtime: Instant, tombKey: String, ): CloudItem</ID>
-    <ID>NestedBlockDepth:InternxtProvider.kt$InternxtProvider$private suspend fun uploadUnclassified( upSource: org.krost.unidrive.UploadSource, tombKey: String, remotePath: String, existingRemoteId: String?, // Internxt has no If-Match-style conditional PUT: replace-in-place keys on the file uuid. The token // ([internxtVersionToken]) is compared with fresh metadata before anything is sent and again before the replace. ifMatchETag: String?, onProgress: ((Long, Long) -&gt; Unit)?, // Set to the plaintext SHA-256 when this call's encrypt pass read the whole source (not on a resume that reuses // the ciphertext). sourceSha256: java.util.concurrent.atomic.AtomicReference&lt;String?&gt;, ): CloudItem</ID>
-    <ID>SwallowedException:InternxtProvider.kt$e: InternxtApiException</ID>
-    <ID>ThrowsCount:AuthService.kt$AuthService$protected open suspend fun postLoginAccess( body: JsonObject, ): String</ID>
-    <ID>ThrowsCount:AuthService.kt$AuthService$suspend fun authenticateInteractive(console: SignInConsole): InternxtCredentials</ID>
-    <ID>ThrowsCount:AuthService.kt$AuthService$suspend fun refreshToken(rejectedJwt: String? = null): InternxtCredentials</ID>
-    <ID>ThrowsCount:InternxtApiService.kt$InternxtApiService$private suspend fun authenticatedGetReply( url: String, params: Map&lt;String, String&gt; = emptyMap(), socketTimeoutMs: Long = HttpDefaults.SOCKET_TIMEOUT_MS, ): GetReply</ID>
-    <ID>ThrowsCount:InternxtApiService.kt$InternxtApiService$private suspend fun watchedShardPut( url: String, sizeBytes: Long, onBytesSent: ((Long) -&gt; Unit)? = null, progressIntervalMs: Long = SHARD_PROGRESS_INTERVAL_MS, body: (UploadProgress) -&gt; io.ktor.http.content.OutgoingContent, ): String?</ID>
-    <ID>ThrowsCount:InternxtProvider.kt$InternxtProvider$private suspend fun uploadEmpty( segments: List&lt;String&gt;, parentPath: String, existingRemoteId: String?, ifMatchETag: String?, remotePath: String, localMtime: Instant, tombKey: String, ): CloudItem</ID>
-    <ID>ThrowsCount:InternxtProvider.kt$InternxtProvider$private suspend fun uploadUnclassified( upSource: org.krost.unidrive.UploadSource, tombKey: String, remotePath: String, existingRemoteId: String?, // Internxt has no If-Match-style conditional PUT: replace-in-place keys on the file uuid. The token // ([internxtVersionToken]) is compared with fresh metadata before anything is sent and again before the replace. ifMatchETag: String?, onProgress: ((Long, Long) -&gt; Unit)?, // Set to the plaintext SHA-256 when this call's encrypt pass read the whole source (not on a resume that reuses // the ciphertext). sourceSha256: java.util.concurrent.atomic.AtomicReference&lt;String?&gt;, ): CloudItem</ID>
-    <ID>ThrowsCount:InternxtProvider.kt$internal suspend fun commitWithRetry( api: InternxtApiService, bucket: String, folderUuid: String, plainName: String, ext: String?, fileSize: Long, @Suppress("UNUSED_PARAMETER") encryptedSize: Long, indexHex: String, hashHex: String, shardUuid: String, startedAt: java.time.Instant, clock: () -&gt; java.time.Instant = { java.time.Instant.now() }, // The finish call, so the multipart session reuses the same lost-response / 409 reconcile. finishBlock: suspend () -&gt; org.krost.unidrive.internxt.model.BucketEntry = { // The wire hash is RIPEMD-160(SHA-256(ciphertext)) like the official clients'; [hashHex] stays the SHA-256. api.finishUpload(bucket, indexHex, ShardHashWire.forFinish(hashHex), shardUuid) }, ): org.krost.unidrive.internxt.model.BucketEntry</ID>
-    <ID>TooGenericExceptionCaught:InternxtProvider.kt$InternxtProvider$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:InternxtProvider.kt$listingErr: Exception</ID>
-    <ID>TooGenericExceptionCaught:InternxtProviderFactory.kt$InternxtProviderFactory$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:NotificationsClient.kt$NotificationsClient$e: Exception</ID>
-    <ID>TooGenericExceptionCaught:NotificationsSocket.kt$SocketIoNotificationsSocket$e: Exception</ID>
-    <ID>TooGenericExceptionThrown:NotificationsClientTest.kt$NotificationsClientTest$throw RuntimeException("simulated downstream failure")</ID>
-    <ID>TooManyFunctions:AuthService.kt$AuthService : AutoCloseable</ID>
-    <ID>TooManyFunctions:InternxtApiService.kt$InternxtApiService : AutoCloseable</ID>
-    <ID>TooManyFunctions:InternxtCrypto.kt$InternxtCrypto</ID>
-    <ID>VariableNaming:InternxtCrypto.kt$InternxtCrypto$private val SALTED_PREFIX = "Salted__".toByteArray(Charsets.US_ASCII)</ID>
+    <ID>ClassNaming:InternxtProvider_DeltaPathResolutionTest.kt:InternxtProvider_DeltaPathResolutionTest</ID>
+    <ID>ComplexCondition:InternxtProvider.kt:InternxtProvider.Companion$!plainName.isNullOrBlank() || encryptedName.isNullOrEmpty() || mnemonic.isNullOrEmpty() || parentUuid.isNullOrEmpty()</ID>
+    <ID>ComplexCondition:NotificationsClient.kt:NotificationsClient.Companion$status != null &amp;&amp; (status in 200..399 || status == 404 || status == 410)</ID>
+    <ID>CyclomaticComplexMethod:InternxtProvider.kt:InternxtProvider$private suspend fun uploadUnclassified: CloudItem</ID>
+    <ID>DocumentationOverPrivateProperty:InternxtCursorListing.kt:/** The statuses by which a server says it has no such endpoint. Only on the first page of a stream. */ private val ENDPOINT_MISSING_STATUSES = setOf(404, 405, 501)</ID>
+    <ID>LargeClass:InternxtApiService.kt:InternxtApiService : AutoCloseable</ID>
+    <ID>LargeClass:InternxtApiServiceTest.kt:InternxtApiServiceTest</ID>
+    <ID>LongMethod:InternxtCreateCollisionTest.kt:InternxtCreateCollisionTest$@Test fun `create_collision_with_differing_remote_keeps_both_does_not_overwrite`</ID>
+    <ID>LongMethod:InternxtProvider.kt:InternxtProvider$private suspend fun uploadUnclassified: CloudItem</ID>
+    <ID>LongMethod:InternxtProvider.kt:InternxtProvider$suspend fun multipartUploadEntry: org.krost.unidrive.internxt.model.BucketEntry</ID>
+    <ID>NestedBlockDepth:InternxtProvider.kt:InternxtProvider$private suspend fun uploadEmpty: CloudItem</ID>
+    <ID>SwallowedException:InternxtProvider.kt:e: InternxtApiException</ID>
+    <ID>ThrowsCount:AuthService.kt:AuthService$protected open suspend fun postLoginAccess: String</ID>
+    <ID>ThrowsCount:AuthService.kt:AuthService$suspend fun authenticateInteractive: InternxtCredentials</ID>
+    <ID>ThrowsCount:AuthService.kt:AuthService$suspend fun refreshToken: InternxtCredentials</ID>
+    <ID>ThrowsCount:InternxtApiService.kt:InternxtApiService$private suspend fun authenticatedGetReply: GetReply</ID>
+    <ID>ThrowsCount:InternxtApiService.kt:InternxtApiService$private suspend fun watchedShardPut: String?</ID>
+    <ID>ThrowsCount:InternxtProvider.kt:InternxtProvider$override suspend fun upload: CloudItem</ID>
+    <ID>ThrowsCount:InternxtProvider.kt:InternxtProvider$private suspend fun uploadEmpty: CloudItem</ID>
+    <ID>ThrowsCount:InternxtProvider.kt:InternxtProvider$private suspend fun uploadUnclassified: CloudItem</ID>
+    <ID>ThrowsCount:InternxtProvider.kt:internal suspend fun commitWithRetry: org.krost.unidrive.internxt.model.BucketEntry</ID>
+    <ID>TooGenericExceptionCaught:InternxtProvider.kt:InternxtProvider$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:InternxtProvider.kt:listingErr: Exception</ID>
+    <ID>TooGenericExceptionCaught:InternxtProviderFactory.kt:InternxtProviderFactory$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:NotificationsClient.kt:NotificationsClient$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:NotificationsSocket.kt:SocketIoNotificationsSocket$e: Exception</ID>
+    <ID>TooGenericExceptionThrown:NotificationsClientTest.kt:NotificationsClientTest$throw RuntimeException("simulated downstream failure")</ID>
+    <ID>TooManyFunctions:AuthService.kt:AuthService : AutoCloseable</ID>
+    <ID>TooManyFunctions:InternxtApiService.kt:InternxtApiService : AutoCloseable</ID>
+    <ID>TooManyFunctions:InternxtCrypto.kt:InternxtCrypto</ID>
+    <ID>VariableNaming:InternxtCrypto.kt:InternxtCrypto$private val SALTED_PREFIX = "Salted__".toByteArray(Charsets.US_ASCII)</ID>
   </CurrentIssues>
 </SmellBaseline>
