@@ -387,11 +387,11 @@ class NameRefusalTest {
         assertTrue(provider.callsOf("upload").isEmpty(), "a replay before the retry time asks nothing")
 
         val warns = lines.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
-        val guard = warns.single { it.contains("not blocked, the edit stays owed") }
+        val guard = warns.single { it.contains("not blocked: recorded as a refused upload") }
         assertTrue(guard.contains(LogPath.of("/dir/f.txt")), guard)
         assertFalse(guard.contains("/dir/f.txt"), guard)
         assertFalse(warns.any { it.contains("refused by the drive by its name, blocked") }, "the log says blocked only for a blocked row: $warns")
-        assertTrue(lines.list.any { it.level.levelStr == "DEBUG" && it.formattedMessage.contains("not blocked, the edit stays owed") && it.formattedMessage.contains("/dir/f.txt") }, "the guard's clear path is on a DEBUG line beside it")
+        assertTrue(lines.list.any { it.level.levelStr == "DEBUG" && it.formattedMessage.contains("not blocked: recorded as a refused upload") && it.formattedMessage.contains("/dir/f.txt") }, "the guard's clear path is on a DEBUG line beside it")
     }
 
     @Test

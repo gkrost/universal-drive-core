@@ -1196,7 +1196,7 @@ class HydrationImpl(
             refusalStamp(cachePath)?.let { stamp ->
                 runCatching { stateDb.markUploadRefused(path, "$stamp|${System.currentTimeMillis() + UPLOAD_REFUSAL_RETRY_AFTER_MS}|${err.message}", keepCloudBaseline = true) }
             }
-            LogPath.warn(log, "upload of {} refused by name ({}) but its row has a remote id; not blocked, the edit stays owed and is asked again after the refusal's retry time", LogPath.hashed(path), e.reason)
+            LogPath.warn(log, "upload of {} refused by name ({}) but its row has a remote id; not blocked: recorded as a refused upload, the same bytes are not sent again before the retry time", LogPath.hashed(path), e.reason)
         }
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         val state = if (blocked) ", blocked" else ", refused"
