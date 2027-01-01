@@ -13,45 +13,90 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 import java.time.Instant
 
-// Every not_empty answer logs why; the wire token stays not_empty, the reason and a child ride along.
+// Every not_empty answer logs why; the wire token stays not_empty, the reason, child and changed_fields ride along.
 internal fun refusedNotEmpty(
     log: Logger,
     path: String,
     recursive: Boolean,
     reason: String,
     child: String? = null,
+    changedFields: List<String> = emptyList(),
+    diffDetail: String? = null,
 ): RmdirResult {
     if (child == null) {
         LogPath.info(log, "rmdir of {} refused: not_empty reason={} recursive={}", LogPath.hashed(path), reason, recursive)
+    } else if (changedFields.isNotEmpty()) {
+        val detail = diffDetail?.let { " $it" }.orEmpty()
+        LogPath.info(
+            log,
+            "rmdir of {} refused: not_empty reason={} recursive={} child={} changed_fields={}{}",
+            LogPath.hashed(path),
+            reason,
+            recursive,
+            LogPath.hashed(child),
+            changedFields,
+            detail,
+        )
     } else {
         LogPath.info(log, "rmdir of {} refused: not_empty reason={} recursive={} child={}", LogPath.hashed(path), reason, recursive, LogPath.hashed(child))
     }
-    return RmdirResult.NotEmpty(reason, child)
+    return RmdirResult.NotEmpty(reason, child, changedFields)
 }
 
-// Whether a live child differs from the row the mount observed: no row, file and folder swapped, or a file whose size,
-// time or identity moved; folder metadata never counts. A listing without a content hash (S3's ETag is no proven MD5)
-// says nothing about the hash and is no change.
+// Returns the field names where a live child differs from the row the mount observed (empty when unchanged): no row,
+// file and folder swapped, or a file whose size, time or identity moved; folder metadata never counts. Fields omitted
+// from a listing (e.g. S3's ETag carries no proven content hash) are skipped rather than read as a move. A version/eTag
+// change alone is not a change when size, modified (if present) and hash or content id prove the bytes equal.
 internal fun differsFromObserved(
     child: CloudItem,
     row: SyncEntry?,
-): Boolean {
-    if (row == null || row.isFolder != child.isFolder) return true
-    if (child.isFolder) return false
-    val identityMoved =
-        (row.remoteHash != null && child.hash != null && child.hash != row.remoteHash) ||
-            (row.remoteVersion != null && child.version != row.remoteVersion) ||
-            (row.remoteContentId != null && child.contentId != row.remoteContentId)
-    val timeMoved = row.remoteModified != null && child.modified != row.remoteModified
-    return child.size != row.remoteSize || timeMoved || identityMoved
+): List<String> {
+    if (row == null) return listOf("unobserved")
+    if (row.isFolder != child.isFolder) return listOf("kind")
+    if (child.isFolder) return emptyList()
+    val changed = mutableListOf<String>()
+    if (child.size != row.remoteSize) changed += "size"
+    if (row.remoteModified != null && child.modified != null && child.modified != row.remoteModified) changed += "modified"
+    if (row.remoteHash != null && child.hash != null && child.hash != row.remoteHash) changed += "hash"
+    if (row.remoteContentId != null && child.contentId != null && child.contentId != row.remoteContentId) changed += "content_id"
+    if (row.remoteVersion != null && child.version != null && child.version != row.remoteVersion) changed += "version"
+    val contentProvenEqual =
+        (row.remoteHash != null && child.hash != null && child.hash == row.remoteHash) ||
+            (row.remoteContentId != null && child.contentId != null && child.contentId == row.remoteContentId)
+    if (changed.size == 1 && changed[0] == "version" && contentProvenEqual) return emptyList()
+    return changed
+}
+
+private fun valueShape(value: String?): String = if (value == null) "null" else "present:len=${value.length}"
+
+private fun describeChangedFields(
+    child: CloudItem,
+    row: SyncEntry?,
+    changedFields: List<String>,
+): String? {
+    if (row == null || changedFields.isEmpty()) return null
+    return changedFields.joinToString(" ") { field ->
+        when (field) {
+            "kind" -> "kind(row=${if (row.isFolder) "folder" else "file"},live=${if (child.isFolder) "folder" else "file"})"
+            "size" -> "size(row=${row.remoteSize},live=${child.size})"
+            "modified" -> "modified(row=${row.remoteModified},live=${child.modified})"
+            "hash" -> "hash(row=${valueShape(row.remoteHash)},live=${valueShape(child.hash)})"
+            "content_id" -> "content_id(row=${valueShape(row.remoteContentId)},live=${valueShape(child.contentId)})"
+            "version" -> "version(row=${valueShape(row.remoteVersion)},live=${valueShape(child.version)})"
+            else -> field
+        }
+    }
 }
 
 internal fun unobservedChild(
     child: CloudItem,
     row: SyncEntry?,
+    changedFields: List<String> = emptyList(),
 ) = UnobservedChildException(
-    if (row == null) UnobservedChildException.UNOBSERVED else UnobservedChildException.CHANGED,
-    child.path,
+    reason = if (row == null) UnobservedChildException.UNOBSERVED else UnobservedChildException.CHANGED,
+    childPath = child.path,
+    changedFields = if (row == null) emptyList() else changedFields,
+    diffDetail = if (row == null) null else describeChangedFields(child, row, changedFields),
 )
 
 // The refusal of a listed [child] the rows do not account for. A child with no row under any status would refuse for
@@ -60,6 +105,7 @@ internal fun unobservedChild(
 internal fun refusedChild(
     child: CloudItem,
     row: SyncEntry?,
+    changedFields: List<String>,
     siblings: List<CloudItem>,
     folderPath: String,
     db: StateDatabase,
@@ -73,7 +119,7 @@ internal fun refusedChild(
         log.info(line, LogPath.of(child.path), LogPath.of(folderPath))
         log.debug(line, child.path, folderPath)
     }
-    return unobservedChild(child, row)
+    return unobservedChild(child, row, changedFields)
 }
 
 // A row a delta indexed after [listedAt], when a client was last told the folder whole, is a child the client's
@@ -157,6 +203,8 @@ internal suspend fun listedGhostIsGone(
 class UnobservedChildException(
     val reason: String,
     val childPath: String,
+    val changedFields: List<String> = emptyList(),
+    val diffDetail: String? = null,
 ) : FolderNotEmptyException("Remote folder contains an unobserved or changed child") {
     companion object {
         const val UNOBSERVED = "remote_unobserved"

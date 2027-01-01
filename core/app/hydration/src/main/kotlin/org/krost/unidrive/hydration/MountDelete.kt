@@ -152,15 +152,38 @@ internal class MountDelete(
             val path = pending.removeFirst()
             // A listing that repeats a folder cannot be compared.
             if (!visited.add(path)) throw UnobservedChildException(UnobservedChildException.REPEATED_LISTING, path)
-            val children = snapshotListing(path, root) ?: return
-            val (lagging, live) = children.filter { !it.deleted && !it.trashed }.partition { child ->
-                listedChildPassesOver(child, observed[child.id], ownDeletes, db) { listedGhostIsGone(provider, it, log) }
-            }
-            passedOver += lagging.size
-            for (child in live) {
-                val row = observed[child.id]
-                if (differsFromObserved(child, row)) throw refusedChild(child, row, children, folder.path, db, folders, log)
-                if (child.isFolder) pending.add(child.path)
+            var children = snapshotListing(path, root) ?: return
+            var retried = false
+            while (true) {
+                val (lagging, live) = children.filter { !it.deleted && !it.trashed }.partition { child ->
+                    listedChildPassesOver(child, observed[child.id], ownDeletes, db) { listedGhostIsGone(provider, it, log) }
+                }
+                val firstChanged = live.firstNotNullOfOrNull { child ->
+                    val row = observed[child.id]
+                    val changed = differsFromObserved(child, row)
+                    if (changed.isNotEmpty()) Triple(child, row, changed) else null
+                }
+                if (firstChanged != null) {
+                    val (child, row, changed) = firstChanged
+                    if (row != null && !retried) {
+                        retried = true
+                        LogPath.info(
+                            log,
+                            "rmdir snapshot guard retrying listing of {} after change on {} changed_fields={}",
+                            LogPath.hashed(path),
+                            LogPath.hashed(child.path),
+                            changed,
+                        )
+                        children = snapshotListing(path, root) ?: return
+                        continue
+                    }
+                    throw refusedChild(child, row, changed, children, folder.path, db, folders, log)
+                }
+                passedOver += lagging.size
+                for (child in live) {
+                    if (child.isFolder) pending.add(child.path)
+                }
+                break
             }
         }
         if (passedOver > 0) {
