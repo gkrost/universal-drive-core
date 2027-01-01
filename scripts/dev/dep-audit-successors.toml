@@ -15,7 +15,7 @@ kind = "maven"
 match = "io.gitlab.arturbosch.detekt"
 to = "dev.detekt:detekt-cli"
 level = "moved"
-note = "1.23.8 (Feb 2025) is the last release under the old group id; development continues as dev.detekt (2.0 alphas, config-format rewrite). Trial on spike/dep-successors-1857 ran on all 14 modules after main-class, --input, and detekt.yml updates; 1.x baselines no longer match (680 new StringShouldBeRawString findings) and JDK 27 runtime is still unverified. Wait for final release."
+note = "1.23.8 (Feb 2025) is the last release under the old group id; development continues as dev.detekt (2.0 alphas, config-format rewrite). Migration to dev.detekt:detekt-cli:2.0.0-alpha.8 is open in PR #1859 and under review; without --classpath it silently drops UseCheckOrError, UseRequire, InstanceOfCheckForException, and SpreadOperator, ForEachOnRange moved to standard-library, and JDK 27 runtime is still unverified."
 
 [[successor]]
 kind = "maven"
