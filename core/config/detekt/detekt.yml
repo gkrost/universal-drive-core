@@ -4,8 +4,6 @@
 # Not on the gate: `check` does not run detekt; `./gradlew detekt` does, on demand.
 # Findings accepted in a module's config/detekt/baseline.xml do not count; any
 # other finding fails that task (see the detekt block in core/build.gradle.kts).
-build:
-  maxIssues: 0
 
 config:
   warningsAsErrors: false
@@ -18,23 +16,23 @@ config:
 complexity:
   LongMethod:
     active: true
-    threshold: 120
+    allowedLines: 120
   CyclomaticComplexMethod:
     active: true
-    threshold: 30
+    allowedComplexity: 30
   NestedBlockDepth:
     active: true
   TooManyFunctions:
     active: true
-    thresholdInFiles: 20
-    thresholdInClasses: 15
+    allowedFunctionsPerFile: 20
+    allowedFunctionsPerClass: 15
   LargeClass:
     active: true
-    threshold: 1000
+    allowedLines: 1000
   LongParameterList:
     active: true
-    functionThreshold: 8
-    constructorThreshold: 10
+    allowedFunctionParameters: 8
+    allowedConstructorParameters: 10
 
 coroutines:
   # Syntax-only, so it works without type resolution. The rules that would catch a
@@ -79,19 +77,17 @@ style:
     active: false
   LoopWithTooManyJumpStatements:
     active: false
-  UnusedPrivateMember:
+  UnusedPrivateFunction:
     active: true
   UnusedPrivateProperty:
     active: true
   UnusedParameter:
     active: true
+
+standard-library:
   UseCheckOrError:
     active: true
   UseRequire:
-    active: true
-
-performance:
-  ForEachOnRange:
     active: true
 
 # Comment policy (docs/audits/comment-density.md): KDoc on a private function or property in main code is reported.
@@ -99,9 +95,9 @@ performance:
 # neither `check` nor CI runs. The module baselines accept the existing findings; a baseline entry pins the member's
 # signature (and a property's comment text), so changing one needs `<module>:detektBaseline` and a look at its diff.
 comments:
-  CommentOverPrivateFunction:
+  DocumentationOverPrivateFunction:
     active: true
     excludes: ['**/test/**', '**/testFixtures/**']
-  CommentOverPrivateProperty:
+  DocumentationOverPrivateProperty:
     active: true
     excludes: ['**/test/**', '**/testFixtures/**']

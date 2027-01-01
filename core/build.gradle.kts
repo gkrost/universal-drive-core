@@ -182,7 +182,7 @@ abstract class DetektTask : DefaultTask() {
     fun analyze() {
         val result = execOperations.javaexec {
             classpath(detektClasspath)
-            mainClass.set("io.gitlab.arturbosch.detekt.cli.Main")
+            mainClass.set("dev.detekt.cli.Main")
             javaLauncher.set(this@DetektTask.javaLauncher)
             isIgnoreExitValue = true
             args(
@@ -191,8 +191,8 @@ abstract class DetektTask : DefaultTask() {
                 "--parallel",
                 "--report", "txt:${txtReport.get().asFile.absolutePath}",
                 "--report", "html:${htmlReport.get().asFile.absolutePath}",
-                "--input", sources.files.joinToString(",") { it.absolutePath },
             )
+            sources.files.forEach { args("--input", it.absolutePath) }
             val file = baselineFile.get().asFile
             if (createBaseline.get()) {
                 file.parentFile.mkdirs()
