@@ -55,6 +55,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The mount front-end: what [HydrationImpl] and the daemon run against the cloud and state.db for a mount (hydrate,
@@ -554,6 +555,15 @@ class MountEngine private constructor(
         block: () -> T,
     ): T = cacheSwapLocks.withLock(PathNormalizer.nfc(path), block)
 
+    internal fun writeStagingRoot(): Path = wiring.writeStagingRoot
+
+    // The edits a staged write installed at a path since its current download began; a path is in it only while that runs.
+    private val publications = ConcurrentHashMap<String, Long>()
+
+    internal fun notePublication(path: String) {
+        publications.computeIfPresent(PathNormalizer.nfc(path)) { _, n -> n + 1 }
+    }
+
     /** Test seam: paths the hydrate and swap locks hold. */
     internal val heldPathLocks: Int get() = hydrateLocks.size + cacheSwapLocks.size
 
@@ -736,6 +746,8 @@ class MountEngine private constructor(
         // stages short, but short enough that the provider's own staging name keeps it.
         val staged = cachePath.resolveSibling(HydrationStaging.stagingName(cachePath.fileName.toString()))
         val download = StagedDownload(staged) // one measure for the pacer, the meter and the watchdog; charges every attempt
+        val begun = PathNormalizer.nfc(path)
+        publications[begun] = 0L
         try {
             // A download starts only while not paused, and with a budget permit sized by the row (after the byte-rate cap).
             val fetched =
@@ -761,11 +773,9 @@ class MountEngine private constructor(
                 val verified = HashVerifier.verify(staged, expectedHash, algorithm = provider.hashAlgorithm())
                 if (!verified) {
                     // The old copy may be corrupt but right-sized: removed, so the next open downloads cleanly. Under the
-                    // swap lock, and never when an edit began meanwhile (open_write_begin does not take the hydrate
-                    // lock) or the row was removed or replaced, whose bytes these may be.
+                    // swap lock, and never over an edit begun or committed meanwhile ([supplanted]) or another row's bytes.
                     withCacheSwapLock(path) {
-                        val rowNow = requireRowUnchanged(path, entry)
-                        if (rowNow.editBase != null && entry.editBase == null) {
+                        if (supplanted(path, entry)) {
                             LogPath.info(log, "integrity failure of {} leaves the cache copy: an edit began while the download ran", LogPath.hashed(path))
                         } else {
                             Files.deleteIfExists(cachePath)
@@ -787,11 +797,10 @@ class MountEngine private constructor(
             val prehashed = stagedHashIfOwed(staged, entry, fetched)
             // One step against a truncate: seen below if before, empties the new copy if after.
             val written = withCacheSwapLock(path) {
-                val rowNow = requireRowUnchanged(path, entry)
-                // open_write_begin does not take the hydrate lock, so an edit may have begun meanwhile: its truncated copy
-                // is the only one. The download is dropped and the copy is what is read.
-                if (rowNow.editBase != null && entry.editBase == null) {
-                    LogPath.info(log, "download of {} dropped: an edit began while it ran; the cache copy is kept", LogPath.hashed(path))
+                // An edit begun or committed meanwhile owns the copy: the download is dropped and that copy is what is read.
+                if (supplanted(path, entry)) {
+                    LogPath.info(log, "download of {} dropped: an edit began or was committed while it ran; the cache copy is kept", LogPath.hashed(path))
+                    if (!Files.exists(cachePath)) throw PermanentDownloadFailureException("$path has no readable copy: its edit's copy is gone")
                     return HydratedCache(cachePath, fetched = true)
                 }
                 try {
@@ -830,8 +839,19 @@ class MountEngine private constructor(
             // The token of the version that came down.
             return HydratedCache(cachePath, fetched = true, contentId = fetched.contentId, etag = written.copyEtag())
         } finally {
+            publications.remove(begun)
             runCatching { Files.deleteIfExists(staged) }
         }
+    }
+
+    // Whether a download of [entry] gives way at its end: a write was installed at the path while it ran, or the row
+    // was noted as edited since the snapshot (a begin of an older version, which took no publication).
+    private fun supplanted(
+        path: String,
+        entry: SyncEntry,
+    ): Boolean {
+        val rowNow = requireRowUnchanged(path, entry)
+        return publications[PathNormalizer.nfc(path)] != 0L || (rowNow.editBase != null && entry.editBase == null)
     }
 
     // unlink and rename do not take the hydrate lock. If the row went or moved during the download, writing it back

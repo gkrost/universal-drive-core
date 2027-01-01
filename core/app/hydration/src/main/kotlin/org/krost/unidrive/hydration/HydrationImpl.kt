@@ -279,6 +279,7 @@ class HydrationImpl(
     internal val handles = ConnectionHandles()
     internal val openSets = handles.paths
     internal val deletedOpen = DeletedWhileOpen(this)
+    internal val stagedWrites = StagedWrites(this)
 
     override fun hasRegisteredWriteHandle(connectionId: String, handleId: String, path: String): Boolean =
         handles.hasWrite(connectionId, handleId, path)
@@ -398,6 +399,8 @@ class HydrationImpl(
     companion object {
         // A refused upload of unchanged bytes is offered again after this: the provider-side state may have expired.
         private const val UPLOAD_REFUSAL_RETRY_AFTER_MS = 6L * 60 * 60 * 1000
+
+        private const val STAGED_BYTES_KEY = "\u0000staged"
 
         /**
          * How long a stop waits for uploads that are transferring. The daemon's stop deadline is this plus its cleanup.
@@ -647,8 +650,8 @@ class HydrationImpl(
         mtimeMillis: Long?,
     ): OpenResult =
         handles.admit(connectionId, handleId, { OpenResult.Failed(it) }) {
-            deletedOpen.writing(connectionId, handleId, path, cachePath, baseEtag) { at, copy, base -> openForWriteAdmitted(connectionId, handleId, at, copy, base, mtimeMillis) }
-        }
+            deletedOpen.writing(connectionId, handleId, path, cachePath, baseEtag) { at, copy, base, returned -> openForWriteAdmitted(connectionId, handleId, at, copy, base, mtimeMillis, returned) }
+    }
 
     private suspend fun openForWriteAdmitted(
         connectionId: String,
@@ -657,6 +660,7 @@ class HydrationImpl(
         cachePath: Path,
         baseEtag: String?,
         mtimeMillis: Long?,
+        returned: Boolean = false,
     ): OpenResult {
         if (!resolvesInsideCache(path)) return OpenResult.Failed(HydrationError.InvalidPath)
         if (renames.blocks(path)) return OpenResult.Failed(HydrationError.Busy) // see openForReadAt
@@ -664,11 +668,35 @@ class HydrationImpl(
         if (mount.isReadOnlyPath(path)) return OpenResult.Failed(HydrationError.ReadOnly)
         val entry = stateDb.getEntry(path)
             ?: return OpenResult.Failed(HydrationError.UnknownPath)
-        // Only a file inside the profile's cache folder is uploaded (compared on real paths, so a link cannot lead out);
-        // anything else is refused before any state is touched.
-        if (!isInsideCacheFolder(mount.hydrationCacheDir(), cachePath)) return refusedOutsideCache(path, cachePath, log)
-        // The client's set time is stamped on the copy before any upload is queued.
-        mtimeMillis?.let { carryClientSetTime(path, cachePath, it, log) }
+        val handover = stagedWrites.handover(path, entry, cachePath, returned)
+        when (handover) {
+            is StagedWrites.Handover.Refused -> return OpenResult.Failed(handover.error)
+            StagedWrites.Handover.Direct ->
+                // Only a file inside the profile's cache folder is uploaded (compared on real paths, so a link cannot lead out);
+                // anything else is refused before any state is touched.
+                if (!isInsideCacheFolder(mount.hydrationCacheDir(), cachePath)) return refusedOutsideCache(path, cachePath, log)
+            is StagedWrites.Handover.Live ->
+                if (handover.sameBytes) { // the same hand-over again (a lost reply): the upload it queued stands
+                    handles.register(connectionId, handleId, path)
+                    rememberClientHandle(path, handleId)
+                    return OpenResult.Ok(handover.path, excluded = mount.isExcludedPath(path))
+                }
+            else -> Unit
+        }
+        // A staged write is published under the swap lock: its bytes take the cache path, and the row the base they began from.
+        var live = cachePath
+        if (handover is StagedWrites.Handover.Staged) {
+            // A file deleted in the cloud while it was open comes back as a new one: nothing to base it on.
+            val attempt = if (returned && handover.attempt.remoteId != null) handover.attempt.copy(remoteId = null, base = null) else handover.attempt
+            when (val landing = mount.withCacheSwapLock(path) { stagedWrites.publish(attempt, baseEtag?.takeIf { attempt.remoteId != null } ?: attempt.base, mtimeMillis) }) {
+                is StagedWrites.Landing.Done -> live = landing.path
+                is StagedWrites.Landing.Refused -> return OpenResult.Failed(landing.error)
+                StagedWrites.Landing.Failed -> return OpenResult.Failed(HydrationError.Generic("the staged write could not be published"))
+            }
+        } else {
+            // The client's set time is stamped on the copy before any upload is queued.
+            mtimeMillis?.let { carryClientSetTime(path, cachePath, it, log) }
+        }
         touch(path)
         exhaustedRounds.remove(path) // new bytes get the full retry rounds again
         // A rule file takes effect for the next decision, this file's own included.
@@ -679,7 +707,7 @@ class HydrationImpl(
         if (mount.isExcludedPath(path)) {
             // Uploads nothing but advances the row's last_synced; without it the co-daemon's recovery scanner replays
             // this open_write on every mount.
-            runCatching { mount.uploadFromCache(path, cachePath) }
+            runCatching { mount.uploadFromCache(path, live) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
                     log.warn("keep-local watermark update failed for {}: {}", LogPath.of(path), e.javaClass.simpleName)
@@ -695,25 +723,26 @@ class HydrationImpl(
                     error = HydrationError.Excluded,
                 ),
             )
-            return OpenResult.Ok(cachePath, excluded = true)
+            return OpenResult.Ok(live, excluded = true)
         }
 
         // Refuse a write whose base etag no longer matches the row's writeToken before any upload runs, so a newer
         // remote version is not silently overwritten: a stale client gets `conflict` and keeps both copies. A row
         // without a token cannot be guarded. SyncEntry.isBasedOn also accepts an older content-hash base for the same
         // content. The upload passes the base on as If-Match where the provider takes it, closing the gap between this
-        // check and the transfer.
-        val writeToken = entry.writeToken
-        if (baseEtag != null && writeToken != null && !entry.isBasedOn(baseEtag)) {
-            return OpenResult.Failed(HydrationError.Conflict)
+        // check and the transfer. A staged write met this check at its publication.
+        if (handover !is StagedWrites.Handover.Staged) {
+            if (baseEtag != null && entry.writeToken != null && !entry.isBasedOn(baseEtag)) {
+                if (handover is StagedWrites.Handover.Direct) mount.withCacheSwapLock(path) { stagedWrites.detachRefused(path, entry, baseEtag) }
+                return OpenResult.Failed(HydrationError.Conflict)
+            }
+            // From here the cache copy holds an edit the cloud has not seen, and the upload may fail or be cut by a stop:
+            // the row keeps the version the edit started from, so the replay sends it from that base and nothing
+            // downloads over it.
+            if (entry.remoteId != null) stateDb.markEdited(path, baseEtag ?: entry.writeToken.orEmpty())
         }
-
-        // From here the cache copy holds an edit the cloud has not seen, and the upload may fail or be cut by a stop:
-        // the row keeps the version the edit started from, so the replay sends it from that base and nothing
-        // downloads over it.
-        if (entry.remoteId != null) stateDb.markEdited(path, baseEtag ?: writeToken.orEmpty())
         // A never-uploaded file takes its copy's size now, so `status` counts the bytes as pending.
-        if (entry.remoteId == null) runCatching { Files.size(cachePath) }.getOrNull()?.let { stateDb.recordPendingWriteSize(path, it) }
+        if (entry.remoteId == null) runCatching { Files.size(live) }.getOrNull()?.let { stateDb.recordPendingWriteSize(path, it) }
         val precondition = baseEtag ?: stateDb.getEntry(path)?.editBase?.ifEmpty { null } // never unconditional
 
         // Recovery replay: the co-daemon sends open_write "recovery-<n>" for unsynced cache files BEFORE the mount goes
@@ -721,8 +750,8 @@ class HydrationImpl(
         // the handle is registered so the paired close_handle cleans it up.
         if (handleId.startsWith("recovery-")) {
             handles.register(connectionId, handleId, path)
-            launchSerializedUpload(path, cachePath, handleId, precondition)
-            return OpenResult.Ok(cachePath)
+            launchSerializedUpload(path, live, handleId, precondition)
+            return OpenResult.Ok(live)
         }
 
         // A normal dirty close arrives after close() already returned to the user; uploading synchronously would block
@@ -730,8 +759,8 @@ class HydrationImpl(
         // (ipc-write-protocol.md section 6). Crash durability is the co-daemon's recovery replay.
         handles.register(connectionId, handleId, path)
         rememberClientHandle(path, handleId)
-        launchSerializedUpload(path, cachePath, handleId, precondition)
-        return OpenResult.Ok(cachePath)
+        launchSerializedUpload(path, live, handleId, precondition)
+        return OpenResult.Ok(live)
     }
 
     // Kept across a daemon stop so the replay reports, and handle_status answers, under the client's handle.
@@ -1363,10 +1392,15 @@ class HydrationImpl(
      * A row whose last attempt failed is replayed [failedReplayDelayMs] later (failing uploads held both slots after
      * every start), and then only if still pending, replayable and not already uploading.
      */
+    /** What a start owes the staged writes (ipc-write-protocol.md 3.3), before anything reads or replays a copy; once a run. */
+    suspend fun settleStagedWrites() = stagedWrites.atStart()
+
     suspend fun replayPendingUploads(): Int {
         var queued = 0
         var deferred = 0
         var refused = 0
+        // The writes a stopped daemon left half committed go first: what they installed is what the replay sends.
+        settleStagedWrites()
         // One containment pass for the whole replay: shared ancestors and missing copies are not walked again.
         val pass = CachePaths.Pass(mount.hydrationCacheDir())
         // Owed cache-copy moves first: the replay looks for a copy at its row's path and drops a pending row without one.
@@ -1674,6 +1708,7 @@ class HydrationImpl(
     private suspend fun afterClose(path: String?) {
         path?.let {
             accountCacheFileOnDisk(it)
+            if (!handles.isOpen(it)) stagedWrites.forgetPublished(it)
             if (cacheReclaims) reclaimOnLastClose(it)
             releasedCopies.release(it)
             deletedOpen.closed(it)
@@ -1789,7 +1824,7 @@ class HydrationImpl(
     }
 
     /** Bytes of every regular file in the cache directory. */
-    fun cacheSizeBytes(): Long = listCacheFiles().sumOf { it.size }
+    fun cacheSizeBytes(): Long = listCacheFiles().sumOf { it.size } + stagedWrites.stagedBytes()
 
     private class CacheFile(val path: String, val file: Path, val size: Long, val lastUsed: Long)
 
@@ -1834,7 +1869,7 @@ class HydrationImpl(
         }
     }
 
-    private fun forgetCacheFile(path: String) {
+    internal fun forgetCacheFile(path: String) {
         lastAccess.remove(path)
         accountedBytes.compute(path) { _, previous ->
             if (previous != null) cacheBytes.addAndGet(-previous)
@@ -1891,7 +1926,7 @@ class HydrationImpl(
     private suspend fun walkAndEvictPass(): CacheEvictionReport {
         val job = coroutineContext[Job]
         val files = listCacheFiles { job?.ensureActive() }
-        val before = files.sumOf { it.size }
+        val before = files.sumOf { it.size } + stagedWrites.stagedBytes()
         var total = before
         val evicted = HashSet<String>()
         if (cacheReclaims && before > cacheMaxBytes) {
@@ -1952,13 +1987,14 @@ class HydrationImpl(
             if (f.path in evicted) forgetCacheFile(f.path) else accountCacheFile(f.path, f.size)
         }
         for (path in accountedBytes.keys) {
-            if (path in seen) continue
+            if (path in seen || path == STAGED_BYTES_KEY) continue
             val stillThere = runCatching { Files.exists(mount.resolveCachePath(path)) }.getOrDefault(false)
             if (!stillThere) forgetCacheFile(path)
         }
         // A path with no copy leaves the access map once its grace window has passed.
         val now = clock()
         lastAccess.entries.removeIf { (path, at) -> path !in seen && now - at >= cacheAccessGraceMs }
+        accountCacheFile(STAGED_BYTES_KEY, stagedWrites.stagedBytes()) // never evicted, but the budget counts them
     }
 
     // ── health numbers for daemon.status ───────────────────────────────────────────────────
@@ -2898,6 +2934,7 @@ class HydrationImpl(
     }
 
     private fun moveCopy(oldNorm: String, newNorm: String, oldCache: Path, newCache: Path) {
+        stagedWrites.repath(oldNorm, newNorm)
         try {
             org.krost.unidrive.io.ensureDirectory(newCache.parent)
             // A case-only rename needs a name in between on a case-insensitive file system.
@@ -2974,19 +3011,9 @@ class HydrationImpl(
         val entry = stateDb.getEntry(normalised)
             ?: return OpenResult.Failed(HydrationError.UnknownPath)
         if (entry.isFolder) return OpenResult.Failed(HydrationError.PathIsFolder)
-        // A bare truncate registers no handle: only the access grace keeps the file from a concurrent eviction.
         touch(normalised)
         return try {
-            // The edit is noted before the truncation, so a stop in between cannot lose it (a never-hydrated row has no
-            // baseline). Both wait for a download swapping its bytes in (withCacheSwapLock): it sees the mark and drops
-            // them, or has finished and its copy is emptied here.
-            val cachePath =
-                mount.withCacheSwapLock(normalised) {
-                    if (!stateDb.markEditedForWrite(entry)) return OpenResult.Failed(HydrationError.UnknownPath)
-                    prepareEmptyCache(normalised)
-                }
-            // A truncate frees bytes.
-            accountCacheFileOnDisk(normalised)
+            val cachePath = stagedWrites.begin(normalised, entry)
             // An O_TRUNC open registers its handle so dehydrate sees it open; a one-shot truncate has no close_handle.
             if (handleId != null) {
                 handles.register(connectionId, handleId, normalised)
@@ -3682,6 +3709,7 @@ class HydrationImpl(
             for (path in paths.toSet()) {
                 ensureActive()
                 accountCacheFileOnDisk(path)
+                if (!handles.isOpen(path)) stagedWrites.forgetPublished(path)
                 releasedCopies.release(path)
                 deletedOpen.closed(path)
             }

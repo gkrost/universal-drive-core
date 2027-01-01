@@ -5,7 +5,6 @@ import java.sql.PreparedStatement
 import java.sql.ResultSet
 import java.sql.Statement
 import java.sql.Types
-import org.krost.unidrive.sync.model.SyncEntry
 
 enum class WriteAttemptState { OPEN, ACCEPTED, PUBLISHED, DETACHED }
 
@@ -165,6 +164,30 @@ fun StateDatabase.deleteWriteAttempt(
     ifRev: Int? = null,
 ): Boolean = withWriter("deleteWriteAttempt") { it.delete(id, ifRev) }
 
+/** The published attempts of [path], once nothing holds their staged paths any more. */
+fun StateDatabase.forgetPublishedWriteAttempts(path: String): Int =
+    withWriter("forgetPublishedWriteAttempts") {
+        it.prepareStatement("DELETE FROM write_attempts WHERE path=? AND state=?").use { stmt ->
+            stmt.setString(1, path)
+            stmt.setString(2, WriteAttemptState.PUBLISHED.name)
+            stmt.executeUpdate()
+        }
+    }
+
+/** The attempts still standing at [from] name [to], as their row does after a rename. */
+fun StateDatabase.repathWriteAttempts(
+    from: String,
+    to: String,
+): Unit =
+    withWriter("repathWriteAttempts") {
+        it.prepareStatement("UPDATE write_attempts SET path=?, changed_ms=? WHERE path=? AND state<>?").use { stmt ->
+            stmt.setString(1, to)
+            stmt.setLong(2, System.currentTimeMillis())
+            stmt.setString(3, from)
+            stmt.setString(4, WriteAttemptState.DETACHED.name)
+        }
+    }
+
 /** The alive rows whose cache copy carried an edit noted before staged writes existed. */
 fun StateDatabase.legacyEditedPaths(): List<String> =
     readTable("legacyEditedPaths") { it.query("SELECT path FROM sync_entries WHERE edit_base IS NOT NULL AND status='EXISTS' AND is_folder=0", {}) { rows { getString("path") } } }
@@ -180,15 +203,14 @@ fun StateDatabase.markLegacyEditsMoved() = setSyncState(LEGACY_EDITS_MOVED, "1")
 fun StateDatabase.acceptWriteAttempt(
     a: WriteAttempt,
     base: String?,
-): SyncEntry? =
+): WriteAttempt? =
     withWriter("acceptWriteAttempt") { c ->
         val row = getEntry(a.path)
         val stale = row != null && row.remoteId != null && !base.isNullOrEmpty() && row.writeToken != null && !row.isBasedOn(base)
         if (row == null || row.isFolder || row.remoteId != a.remoteId || stale) {
             null
         } else {
-            c.save(a.copy(state = WriteAttemptState.ACCEPTED, base = base, changedMs = System.currentTimeMillis(), rev = a.rev + 1))
-            row
+            a.copy(state = WriteAttemptState.ACCEPTED, base = base, changedMs = System.currentTimeMillis(), rev = a.rev + 1).also { c.save(it) }
         }
     }
 
