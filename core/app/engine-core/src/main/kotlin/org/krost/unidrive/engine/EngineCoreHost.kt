@@ -169,6 +169,9 @@ class EngineCoreHost(
     private fun ignoreRuleFilesRoot(): Path =
         HydrationCacheLayout.ignoreRuleFilesRoot(cacheRoot ?: HydrationCacheLayout.defaultHydrationCacheRoot(), cacheKey)
 
+    fun writeStagingRoot(): Path =
+        HydrationCacheLayout.writeStagingRoot(cacheRoot ?: HydrationCacheLayout.defaultHydrationCacheRoot(), cacheKey)
+
     // The effective exclude patterns: the built-in defaults plus the configured ones, accepted or dropped by the caller's
     // rule (one implementation, one warn stream).
     private val effectiveExcludePatterns: List<String> =
@@ -305,6 +308,7 @@ class EngineCoreHost(
             gather = gather,
             enumeration = enumeration,
             cachePathOf = { resolveCachePath(it) },
+            writeStagingRoot = writeStagingRoot(),
             options = MountWiring.Options(syncPaths = syncPaths, verifyIntegrity = verifyIntegrity, localRoot = localRoot),
             auditLog = auditLog,
             onTransferProgress = onTransferProgress,

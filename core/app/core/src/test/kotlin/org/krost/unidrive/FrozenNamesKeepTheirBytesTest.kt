@@ -174,6 +174,9 @@ class FrozenNamesKeepTheirBytesTest {
     fun `IGNORE_RULES_CACHE_DIR keeps its bytes`() = pinned("unidrive/ignore-rules", "756e6964726976652f69676e6f72652d72756c6573", FrozenNames.IGNORE_RULES_CACHE_DIR)
 
     @Test
+    fun `HYDRATION_WRITES_DIR keeps its bytes`() = pinned("unidrive/hydration-writes", "756e6964726976652f687964726174696f6e2d777269746573", FrozenNames.HYDRATION_WRITES_DIR)
+
+    @Test
     fun `CLIENT_VERSION_PROPERTY keeps its bytes`() = pinned("unidrive.client.version", "756e6964726976652e636c69656e742e76657273696f6e", FrozenNames.CLIENT_VERSION_PROPERTY)
 
     @Test

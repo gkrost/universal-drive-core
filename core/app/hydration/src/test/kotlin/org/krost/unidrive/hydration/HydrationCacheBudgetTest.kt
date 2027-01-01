@@ -703,6 +703,7 @@ class HydrationCacheBudgetTest {
                         }
                         original.cachePathOf(path)
                     },
+                    writeStagingRoot = original.writeStagingRoot,
                     options = original.options,
                     auditLog = original.auditLog,
                     onTransferProgress = original.onTransferProgress,
