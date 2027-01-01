@@ -5,11 +5,7 @@ import java.text.Normalizer
 import java.util.HexFormat
 
 /**
- * OneDrive stores a name exactly but judges the uniqueness of siblings on a key that ignores some
- * characters (N'Ko, Tifinagh, Vai, Ethiopic, Adlam, Syriac, Canadian Syllabics, emoji; the full set is not
- * documented). Two siblings whose names differ only in such characters are "similar", and the second create
- * is refused with 409 nameAlreadyExists. The way round is a server name that carries an ASCII discriminator
- * the key cannot ignore.
+ * Disambiguates names that collide under OneDrive's undocumented uniqueness key by appending an ASCII SHA-256 tag.
  */
 internal object OneDriveServerNames {
     private const val MAX_NAME_UTF16 = 255
@@ -17,11 +13,7 @@ internal object OneDriveServerNames {
     private const val TAG = "~ud"
     private const val DIGEST_BYTES = 4
 
-    /**
-     * The server name for [name]: `~ud` plus eight hex digits of the SHA-256 of its NFC form, before the extension
-     * (`name.txt` becomes `name~ud3f9a1c2.txt`). A function of the name alone, so a retry, a second run or a lost mapping
-     * lands on the same name. The base is cut to keep the 255 character limit.
-     */
+    /** Inserts `~ud<8 hex>` (SHA-256 of NFC [name]) before the extension, keeping the 255 UTF-16 unit limit. */
     fun disambiguate(name: String): String {
         val nfc = Normalizer.normalize(name, Normalizer.Form.NFC)
         val digest = MessageDigest.getInstance("SHA-256").digest(nfc.toByteArray(Charsets.UTF_8))
@@ -40,14 +32,9 @@ internal object OneDriveServerNames {
         return base.substring(0, end)
     }
 
-    /**
-     * The ASCII part of [name], lower-cased: what survives in the drive's comparison key whatever else it
-     * ignores. Two names with the same skeleton are the candidates for a similar-name conflict; it names a
-     * sibling for a message, it never decides anything.
-     */
+    /** Lower-cased ASCII skeleton used only to label similar-name conflict candidates. */
     fun skeleton(name: String): String = name.filter { it.code < 0x80 }.lowercase()
 
-    /** Whether two names are the same name to the drive's exact comparison: NFC, case-insensitive. */
     fun sameName(a: String, b: String): Boolean =
         Normalizer.normalize(a, Normalizer.Form.NFC).equals(Normalizer.normalize(b, Normalizer.Form.NFC), ignoreCase = true)
 }

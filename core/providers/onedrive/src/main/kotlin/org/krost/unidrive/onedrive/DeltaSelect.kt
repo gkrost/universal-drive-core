@@ -1,11 +1,6 @@
 package org.krost.unidrive.onedrive
 
-/**
- * The `$select` of the full enumeration (the delta call without a token): exactly the top-level fields
- * [org.krost.unidrive.onedrive.model.DriveItem] decodes. A nested facet comes whole. Graph documents
- * `@microsoft.graph.downloadUrl` as selectable. Incremental deltas and `?token=latest` stay unselected: they are small, and
- * a facet missing from them would go unnoticed.
- */
+/** Top-level fields selected on full delta enumeration; incremental deltas and `?token=latest` stay unselected. */
 internal val DELTA_FULL_ENUMERATION_SELECT: List<String> =
     listOf(
         "id",
@@ -30,11 +25,7 @@ internal val DELTA_FULL_ENUMERATION_SELECT: List<String> =
 
 internal fun deltaFullEnumerationUrl(driveBase: String): String = "$driveBase/root/delta?\$select=${DELTA_FULL_ENUMERATION_SELECT.joinToString(",")}"
 
-/**
- * The delta cursor without the bootstrap `$select`. Graph hands the first request's query options back in the nextLink and
- * deltaLink, so a kept one would project every incremental delta. The nextLink keeps it; the saved deltaLink does not.
- * Unverified: whether Graph folds it into an opaque token instead, where this cannot remove it (archive#11).
- */
+/** Strips `$select` from a saved deltaLink so incremental deltas do not inherit the bootstrap projection. */
 internal fun withoutDeltaSelect(link: String): String {
     val queryStart = link.indexOf('?')
     if (queryStart < 0) return link

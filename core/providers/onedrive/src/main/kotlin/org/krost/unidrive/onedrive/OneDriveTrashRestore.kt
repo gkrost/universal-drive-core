@@ -16,13 +16,9 @@ import org.krost.unidrive.UnidriveJson
 import org.krost.unidrive.onedrive.model.DriveItem
 
 /**
- * `POST /me/drive/items/{id}/restore` with an empty body (no `parentReference`, no `name`), so Graph restores to the original
- * place only. Graph documents it for OneDrive Personal only: other drive types (read per restore) and shared ids, whose
- * recycle bin is not the caller's, answer [TrashRestoreOutcome.Unsupported].
- *
- * Graph lists no recycle bin, so [id] is one the caller recorded. 404 means it is not in the bin (never was, restored or
- * emptied), 409 that a live item holds the name. A gone parent is told by the error code alone: a message that merely
- * mentions the parent (403 "access to the parent folder was denied") is not one.
+ * `POST /me/drive/items/{id}/restore` with `{}` (original path only). Documented for OneDrive Personal only;
+ * other drive types and shared ids return [TrashRestoreOutcome.Unsupported].
+ * Missing parent is matched by error code only, not message text.
  */
 internal suspend fun restoreOneDriveTrashItem(
     api: GraphApiService,
@@ -45,8 +41,7 @@ internal suspend fun restoreOneDriveTrashItem(
     }
 }
 
-// Null when the answer does not say.
-@Suppress("TooGenericExceptionCaught", "SwallowedException") // an unreadable answer only costs the path: the restore has landed
+@Suppress("TooGenericExceptionCaught", "SwallowedException")
 private suspend fun restoredPath(response: HttpResponse): String? =
     try {
         val item = UnidriveJson.decodeFromString<DriveItem>(response.bodyAsText())
@@ -59,8 +54,6 @@ private suspend fun restoredPath(response: HttpResponse): String? =
         null
     }
 
-// The body is Graph's {"error":{"code":"...","message":"..."}}. Only the code counts: a message that mentions the parent
-// proves nothing. Read from the text, as this error shape is no documented contract.
 private fun namesMissingParent(body: String): Boolean {
     val error =
         try {
