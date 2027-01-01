@@ -142,6 +142,50 @@ class HydrationRmdirChangedFieldTest {
         }
 
     @Test
+    fun rmdir_passes_when_the_listing_omits_the_modified_time() =
+        runTest(timeout = 5.minutes) {
+            val env = seededFolder()
+            val item = env.provider.items.getValue("/dir/sample.tif")
+            env.listResponses += listOf(item.copy(modified = null))
+
+            val result = env.hydration.rmdir("/dir", recursive = true)
+
+            assertIs<RmdirResult.Ok>(result)
+            assertEquals(listOf("/dir"), env.provider.deleted)
+            assertNull(env.db.getEntry("/dir/sample.tif"))
+        }
+
+    // The eTag moved and nothing came with it: equal bytes are no change, but a version alone proves nothing.
+    @Test
+    fun rmdir_refuses_when_only_the_version_moved_and_nothing_proves_the_bytes() =
+        runTest(timeout = 5.minutes) {
+            val env = seededFolder()
+            val item = env.provider.items.getValue("/dir/sample.tif")
+            env.listResponses += listOf(item.copy(version = "etag-v2", hash = null, contentId = null))
+
+            val refused = assertIs<RmdirResult.NotEmpty>(env.hydration.rmdir("/dir", recursive = true))
+
+            assertEquals(UnobservedChildException.CHANGED, refused.reason)
+            assertEquals(listOf("version"), refused.changedFields)
+            assertEquals(listOf("/dir", "/dir"), env.provider.listCalls, "one retry from a fresh listing, then the refusal")
+            assertTrue(env.provider.deleted.isEmpty(), "nothing may be deleted in the cloud")
+        }
+
+    // A hash that still matches covers a moved version, not a moved time.
+    @Test
+    fun rmdir_refuses_when_the_time_moved_however_the_hash_matches() =
+        runTest(timeout = 5.minutes) {
+            val env = seededFolder()
+            val item = env.provider.items.getValue("/dir/sample.tif")
+            env.listResponses += listOf(item.copy(version = "etag-v2", modified = Instant.parse("2027-01-02T10:13:34Z")))
+
+            val refused = assertIs<RmdirResult.NotEmpty>(env.hydration.rmdir("/dir", recursive = true))
+
+            assertEquals(listOf("modified", "version"), refused.changedFields)
+            assertTrue(env.provider.deleted.isEmpty(), "nothing may be deleted in the cloud")
+        }
+
+    @Test
     fun rmdir_refusal_is_observable() =
         runTest(timeout = 5.minutes) {
             val logger = LoggerFactory.getLogger(HydrationImpl::class.java) as Logger

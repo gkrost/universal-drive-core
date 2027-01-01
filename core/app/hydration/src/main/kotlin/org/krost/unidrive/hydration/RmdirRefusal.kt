@@ -43,10 +43,8 @@ internal fun refusedNotEmpty(
     return RmdirResult.NotEmpty(reason, child, changedFields)
 }
 
-// Returns the field names where a live child differs from the row the mount observed (empty when unchanged): no row,
-// file and folder swapped, or a file whose size, time or identity moved; folder metadata never counts. Fields omitted
-// from a listing (e.g. S3's ETag carries no proven content hash) are skipped rather than read as a move. A version/eTag
-// change alone is not a change when size, modified (if present) and hash or content id prove the bytes equal.
+// The fields where a live child differs from its row: no row, kind swapped, or a file whose size, time or identity
+// moved. An omitted field says nothing; a version that moved alone is no change while the bytes prove the same.
 internal fun differsFromObserved(
     child: CloudItem,
     row: SyncEntry?,
@@ -102,16 +100,21 @@ internal fun unobservedChild(
 // The refusal of a listed [child] the rows do not account for. A child with no row under any status would refuse for
 // ever (no delta delivers it again), so it gets its row here and the delete still refuses until the client has listed
 // the folder. Only where a whole listing of the folder is on record: otherwise the next delete would take it unseen.
+internal data class ChangedChild(
+    val child: CloudItem,
+    val row: SyncEntry?,
+    val fields: List<String>,
+)
+
 internal fun refusedChild(
-    child: CloudItem,
-    row: SyncEntry?,
-    changedFields: List<String>,
+    changed: ChangedChild,
     siblings: List<CloudItem>,
     folderPath: String,
     db: StateDatabase,
     folders: LiveFolderList,
     log: Logger,
 ): UnobservedChildException {
+    val (child, row) = changed
     val rowless = row == null && db.recovery.getEntryByRemoteIdAnyStatus(child.id) == null
     val windowArmed = folders.lastWholeListing(PathNormalizer.nfc(folderPath)) != null
     if (rowless && windowArmed && folders.indexUnobserved(child, siblings)) {
@@ -119,7 +122,7 @@ internal fun refusedChild(
         log.info(line, LogPath.of(child.path), LogPath.of(folderPath))
         log.debug(line, child.path, folderPath)
     }
-    return unobservedChild(child, row, changedFields)
+    return unobservedChild(child, row, changed.fields)
 }
 
 // A row a delta indexed after [listedAt], when a client was last told the folder whole, is a child the client's

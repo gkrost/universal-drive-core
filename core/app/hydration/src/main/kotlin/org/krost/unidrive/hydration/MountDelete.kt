@@ -123,6 +123,38 @@ internal class MountDelete(
         }
     }
 
+    // (Lagging, live) children once no row-backed child differs; a second listing decides a difference once. Null: no listing.
+    private suspend fun settledListing(
+        path: String,
+        root: String,
+        observed: Map<String?, SyncEntry>,
+        ownDeletes: Set<String>,
+        folderPath: String,
+        db: StateDatabase,
+        folders: LiveFolderList,
+    ): Pair<List<CloudItem>, List<CloudItem>>? {
+        var children = snapshotListing(path, root) ?: return null
+        repeat(2) { attempt ->
+            val (lagging, live) = children.filter { !it.deleted && !it.trashed }.partition { child ->
+                listedChildPassesOver(child, observed[child.id], ownDeletes, db) { listedGhostIsGone(provider, it, log) }
+            }
+            val changed = live.firstNotNullOfOrNull { child ->
+                val row = observed[child.id]
+                differsFromObserved(child, row).takeIf { it.isNotEmpty() }?.let { ChangedChild(child, row, it) }
+            } ?: return lagging to live
+            if (changed.row == null || attempt == 1) throw refusedChild(changed, children, folderPath, db, folders, log)
+            LogPath.info(
+                log,
+                "rmdir snapshot guard retrying listing of {} after change on {} changed_fields={}",
+                LogPath.hashed(path),
+                LogPath.hashed(changed.child.path),
+                changed.fields,
+            )
+            children = snapshotListing(path, root) ?: return null
+        }
+        return null
+    }
+
     private suspend fun finishFileDelete(path: String, onFileDeleted: (suspend () -> Unit)?) {
         db.markDeleted(path, mountDelete = true)
         onFileDeleted?.invoke()
@@ -152,38 +184,10 @@ internal class MountDelete(
             val path = pending.removeFirst()
             // A listing that repeats a folder cannot be compared.
             if (!visited.add(path)) throw UnobservedChildException(UnobservedChildException.REPEATED_LISTING, path)
-            var children = snapshotListing(path, root) ?: return
-            var retried = false
-            while (true) {
-                val (lagging, live) = children.filter { !it.deleted && !it.trashed }.partition { child ->
-                    listedChildPassesOver(child, observed[child.id], ownDeletes, db) { listedGhostIsGone(provider, it, log) }
-                }
-                val firstChanged = live.firstNotNullOfOrNull { child ->
-                    val row = observed[child.id]
-                    val changed = differsFromObserved(child, row)
-                    if (changed.isNotEmpty()) Triple(child, row, changed) else null
-                }
-                if (firstChanged != null) {
-                    val (child, row, changed) = firstChanged
-                    if (row != null && !retried) {
-                        retried = true
-                        LogPath.info(
-                            log,
-                            "rmdir snapshot guard retrying listing of {} after change on {} changed_fields={}",
-                            LogPath.hashed(path),
-                            LogPath.hashed(child.path),
-                            changed,
-                        )
-                        children = snapshotListing(path, root) ?: return
-                        continue
-                    }
-                    throw refusedChild(child, row, changed, children, folder.path, db, folders, log)
-                }
-                passedOver += lagging.size
-                for (child in live) {
-                    if (child.isFolder) pending.add(child.path)
-                }
-                break
+            val (lagging, live) = settledListing(path, root, observed, ownDeletes, folder.path, db, folders) ?: return
+            passedOver += lagging.size
+            for (child in live) {
+                if (child.isFolder) pending.add(child.path)
             }
         }
         if (passedOver > 0) {
