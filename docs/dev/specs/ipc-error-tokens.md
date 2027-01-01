@@ -58,6 +58,10 @@ A client matches the text before the first `: `; a bare token never gains a suff
 | `missing_handle_id` | bare |
 | `missing_path` | bare |
 | `missing_cache_path` | bare |
+| `missing_attempt_id` | bare |
+| `unknown_attempt` | bare |
+| `stale_attempt` | bare |
+| `invalid_rev` | bare |
 | `missing_old_path` | bare |
 | `missing_new_path` | bare |
 | `missing_local_path` | bare |

@@ -438,6 +438,8 @@ class DaemonRuntime(
                         null
                     }
 
+                // A stopped daemon's half-committed writes are settled before a client, a sweep or the replay sees a copy.
+                hydration?.let { h -> withContext(startupIoDispatcher) { h.settleStagedWrites() } }
                 db?.let { serveScope.launch(startupIoDispatcher) { it.purgeTombstonesEvery(tombstoneRetentionDays) } } // #607: not at start only
                 if (hydration != null && hydrationIpc != null) {
                     launchCacheStart(serveScope, startupIoDispatcher, { hydration.sweepCache() }, hydrationLink.pins) // archive#450, #1450
@@ -990,7 +992,7 @@ class DaemonRuntime(
 
         // Raised by one with every additive IPC change (verb, capability or field), so a client can order engine builds.
         // IpcContractLevelTest pins the surface of each level and fails on a change without a raise.
-        const val IPC_CONTRACT_LEVEL: Int = 42
+        const val IPC_CONTRACT_LEVEL: Int = 43
 
         /**
          * Only a full-scope connection, or a server without IPC authentication, triggers the enumerate; with

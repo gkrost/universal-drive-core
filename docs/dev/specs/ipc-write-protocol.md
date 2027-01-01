@@ -276,11 +276,19 @@ the scope are refused (§7).
 ### 3.2 Overwrite (save of an existing file)
 
 Same sequence as 3.1 minus `create`: the client writes the full new content
-to the cache path the engine returned (from `open_write_begin`, `create`, or
-`open_read` for 3.4) and issues `open_write` with that path. Clients must send
-the path the engine returned; a cache path outside the profile's hydration
-cache folder is refused with `invalid_path` before anything is queued (§7).
+to the path the engine returned (the staged file of `open_write_begin`, 3.3; the
+cache file of `create`; or the cache copy of `open_read` for 3.4) and issues
+`open_write` with that path. Clients must send the path the engine returned: a
+path outside the profile's hydration cache folder that no `open_write_begin`
+staged is refused with `invalid_path` before anything is queued (§7).
 
+- **Only an accepted `open_write` commits an edit** (gkrost/universal-drive-core#1850; `contract_level` 43,
+  capability `uploads.attempts`). For a file that exists already, `open_write_begin` changes nothing the engine
+  owes: the cache copy, its row and the cloud stay as they were until the hand-over below. A begin whose
+  hand-over never comes (the client died, the daemon was stopped or killed) is therefore never uploaded, never
+  read as the file's content and never lost: it stays where its writer left it and `uploads.attempts` lists it
+  (3.3). An engine before level 43 emptied the cache copy at the begin and sent whatever stood there at its
+  next start.
 - Base-etag guard: if the client observed an `etag` for the file (via
   `hydration.list`) it SHOULD send it as `base_etag`. The guard runs twice:
   when the row's token no longer matches — someone changed the cloud copy
@@ -289,30 +297,92 @@ cache folder is refused with `invalid_path` before anything is queued (§7).
   the provider supports conditional writes, the token is forwarded so a
   change that lands between the guard and the transfer fails the upload with
   `conflict` as well (upload-time convergence). Either way both copies
-  survive. Absent `base_etag` (or a row with no token) the write is
-  unconditional. A conflicted upload is terminal — it is not retried; the
-  row stays visibly failed until the client re-sends with a fresh etag.
+  survive. Absent `base_etag` the write of a begun edit is based on the token
+  the row had at its `open_write_begin`, which the engine kept with the staged
+  file: a poll that moved the row to another version since refuses the write
+  with `conflict` as well, and nothing newer is substituted on a retry. A row
+  with no token cannot be guarded: the write is unconditional. A conflicted
+  upload is terminal — it is not retried; the row stays visibly failed until
+  the client re-sends with a fresh etag.
+- **What a refusal leaves.** A write refused before its acceptance (`conflict` from a stale base, a row that is
+  another file now) puts nothing at the cache path. Its bytes are kept outside the cache, listed by
+  `uploads.attempts` as `recoverable` with `reason` `conflict`, and a later read of the path serves the cloud's
+  version. A conflict the *provider* raises after the acceptance keeps the conflict-copy handling (the edit lands
+  as `<stem>.conflict-local-<stamp>.<ext>`), as before.
 
-### 3.3 Truncate / fresh empty file
+### 3.3 Truncate / fresh empty file — staged writes
 
-- `hydration.open_write_begin {path[, handle_id]}` prepares an empty cache
-  file (O_TRUNC shape) and answers `{"ok":true,"cache_path":...}`. With
-  `handle_id` the open is registered (dehydrate refuses while it is open);
-  without one it is a one-shot truncate that registers nothing. On a file
-  that exists in the cloud it also notes, in the row, that the cache copy
-  now holds an edit the cloud has not seen, together with the cloud version
-  (the row's `etag`) the edit starts from. `open_write` notes it too if it is
-  not noted yet (a `base_etag` the client sent is that version). The note
-  ends when an upload of the file lands. While it stands the cache copy is
-  the copy of record: `open_read` and `hydrate` serve it as it is (whatever
-  its size) instead of downloading over it, the enumeration's reap leaves it,
-  and the start-up replay (section 6) sends it.
+- `hydration.open_write_begin {path[, handle_id]}` answers an **empty staged file**
+  `{"ok":true,"cache_path":"<cache root>/unidrive/hydration-writes/<profile>/<id>"}`. With `handle_id` the open
+  is registered (dehydrate refuses while it is open); without one it is a one-shot truncate that registers
+  nothing. The staged file lies beside the hydration cache folder, on its volume, outside every scan of the
+  cache: the engine's budget walk and replay and a client's recovery scanner never see it. The cache copy of the
+  path and its row are not touched; nothing is noted and nothing is queued. The writer relinquishes the file by
+  closing it before the hand-over (3.2); until then it may read back what it wrote through the handle, while
+  other readers of the path get the cloud's copy (a read of a not-hydrated row downloads it as usual — the
+  download cannot touch the staged file).
+- `hydration.open_write {path, cache_path}` with a staged path **publishes** the edit: under the path's swap lock
+  the engine re-reads the row and accepts the write only if it is still the file the begin opened and the base
+  (above) still names its version; the staged bytes are made durable, the acceptance is recorded, the file is
+  moved onto the cache path in one atomic step, and the row takes the base in the same transaction. Only then is
+  the upload queued and `{"ok":true,"cache_path":"<the cache path>"}` answered. The reply names the cache path:
+  the bytes are there now. From here the copy is the copy of record as before: `open_read` and `hydrate` serve it
+  as it is, the enumeration's reap leaves it, the start-up replay sends it from its base, and the note ends when
+  an upload of the file lands. An explicitly accepted empty file is an edit like any other and replays normally.
+- **A repeat of the hand-over** (a reply the client never got) finds the same attempt: while the bytes at the
+  cache path are still those the first hand-over published, the verb answers ok and queues nothing more; a later
+  write through the same open handle (its fd followed the file onto the cache path) is a new edit of that copy.
+  A client may keep handing over the staged path for as long as its handle is open, across a daemon stop.
+- **A stop in the middle of a publication** (accepted, file not yet moved, or moved with the row not yet
+  written) is finished by the next start before anything reads, sweeps or replays a copy; when the row is
+  another file by then, or the file at the cache path is not the one accepted, the bytes are kept for recovery
+  instead and the path owes nothing. A staged file whose hand-over never came is left as it is: a client that
+  still holds it may hand it over after the restart, and nothing infers an acceptance from its presence, size
+  or time.
+- **Listing and dropping (`uploads.attempts`).** `daemon.status` lists the capability `uploads.attempts`.
+
+  ```
+  {"verb":"uploads.attempts"}
+  {"ok":true,"accepted":[...],"accepted_more":N,"recoverable":[...],"recoverable_more":N}
+  ```
+
+  Each item is `{"attempt_id","rev","path","state","started_at_ms","bytes"}` with `base` where one was
+  observed, `reason` where it was refused or never handed over, and (recoverable only) `file`, the absolute path
+  of the kept bytes. `accepted` are the handed-over writes the daemon still holds (`state` `published`: their
+  upload is the daemon's own, queued, failing or waiting); `recoverable` are those nothing will ever send —
+  `state` `detached` with `reason` `conflict`, `target_gone` or `uncertain`, and `state` `open` with reason
+  `unsubmitted` (a begin whose writer is gone). Each list holds the oldest 50 of its kind; `*_more` counts the
+  rest. A begun write with its handle still open is in neither list. Paths are user data: authenticated local
+  IPC only.
+
+  ```
+  {"verb":"uploads.attempts.drop","attempt_id":"...","rev":N}   -> {"ok":true} | {"ok":false,"error":"unknown_attempt" | "stale_attempt" | "busy"}
+  ```
+
+  Write class. `rev` is the revision the listing gave the attempt; one that changed since (it was handed over or
+  dropped meanwhile) is `stale_attempt` and nothing is touched; an attempt in flight (a publication under way, an
+  upload queued or running, a begin with its handle open) is `busy`. A dropped attempt's kept bytes are deleted
+  — for an accepted one the cache copy goes, and the row owes nothing more, only while that copy is still the
+  edit the attempt published (a copy written since stays). A recovery is the user's: copy the bytes from `file`
+  before the drop; no verb resubmits them. There is no drop by path.
+
+- **Upgrade.** An engine before level 43 noted an edit at the begin and kept it in the cache copy, so its rows
+  cannot say whether such a copy is a whole save or an abandoned begin. At its first start the new engine moves
+  every such copy out of the cache (state `detached`, reason `legacy`, listed as recoverable) and clears the
+  note; nothing is uploaded from it and the next read of the path downloads the cloud's version. The log says
+  how many. From then on a noted copy is always one the engine accepted.
 
 ### 3.4 Append
 
 No dedicated verb: the client reads the cache copy (after `open_read` if the
 content is not local), appends, and issues `open_write` with the full new
-content. The upload always replaces the remote object.
+content. The upload always replaces the remote object. This is an in-place
+edit of the cache copy (the path `open_read` returned is inside the cache), so
+the copy is the writer's from the first appended byte: a read meanwhile serves
+it, and the start-up replay sends it when the daemon stopped before the
+`open_write` (section 6). A write of that copy refused with `conflict` has its
+bytes moved out of the cache as in 3.2, unless an upload of the path is in
+flight.
 
 ### 3.5 Rename / move (POSIX safe-save is 3.6)
 
@@ -1339,7 +1409,8 @@ the cancel came keeps no handle and still ends `cancelled`.
 - **A daemon stop loses no data:** stopping the daemon cancels the upload scope, and the cancellation is rethrown
   before the failure handler, so a stopped upload stamps no failure on its row. A never-uploaded row stays in the
   pending set and is replayed at the next start; an overwrite is found by the dirty replay (the cache copy differs
-  from the row's baseline, or an edit base is noted). An upload that was cut restarts from byte 0 (multipart per-part
+  from the row's baseline, or an edit base is noted). A begun write nobody handed over is in neither (3.3): a
+  stop replays nothing from a staged file. An upload that was cut restarts from byte 0 (multipart per-part
   resume across a restart is not built; #72 closed without it).
 - **Limits:** the transfer budget, the queue depth and the cache access grace are profile keys
   (`max_concurrent_transfers`, clamped to `ProviderMetadata.maxConcurrentTransfers`; `upload_queue_depth`, default 256;
@@ -1350,7 +1421,11 @@ the cancel came keeps no handle and still ends `cancelled`.
   unlinked, reaped), a name the drive refuses (`similar_name`, `blocked_by_parent`, below), and an upload whose folder
   the provider proved gone in the cloud (`parent_gone`, below): nothing a later
   attempt can change, and waiting would keep the path busy to `dehydrate` and replace-`rename`.
-- **Replay:** state.db rows are the durable queue. At daemon start every
+- **Replay:** state.db rows are the durable queue. Before the pass, a start
+  settles the begun writes (3.3): it finishes a publication a stop cut short,
+  moves the copies noted by an engine before contract level 43 out of the
+  cache, and leaves every staged file that was never handed over where it is.
+  Then every
   hydrated file row whose content never reached the cloud is re-enqueued once
   through the same queue — a restart alone drains the backlog with no client
   connected. Excluded and out-of-scope rows are skipped. The same pass
@@ -1391,12 +1466,12 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `path_is_file` | mkdir with `parents`, create and rename with `create_parents` | a file is at the path or above it (mkdir), or at or above the parent of the new path (create, rename); nothing was made below it (section 3.8) |
 | `not_empty` | rmdir | folder still has children (plain), or a file below holds bytes only this computer has (recursive, archive#1035) |
 | `permanent_unsupported` | unlink, rmdir | `"permanent":true` was asked (section 3.7) and the provider cannot delete for good (no permanent-delete capability); nothing was touched |
-| `conflict` | open_write; set_times | base_etag no longer matches the row; for set_times the cloud holds another version than the row records (section 3.1) |
-| `invalid_path` | open_write (`cache_path`) | the cache path lies outside the profile's hydration cache folder, or is not a valid local path; refused before anything is queued |
+| `conflict` | open_write; set_times | `base_etag` no longer matches the row, or — a handed-over begun write without one — the row's version moved since its `open_write_begin` (section 3.2); for set_times the cloud holds another version than the row records (section 3.1) |
+| `invalid_path` | open_write (`cache_path`) | the cache path lies outside the profile's hydration cache folder, or is not a valid local path; refused before anything is queued. A path inside the staging folder that no `open_write_begin` made, or whose attempt was already refused, is refused the same way: staged paths are reserved and never fall through to an ordinary upload (section 3.3) |
 | `invalid_mtime_ms` | open_write, set_times | `mtime_ms` is present but not a whole number, or lies outside the years 0001 to 9999 UTC (`-62135596800000` to `253402300799999`; section 3.1); refused before anything is changed or queued |
 | `outside_scope` | create, mkdir, rename (both ends), open_write_begin | path outside the profile's sync_path set |
 | `read_only` | create, mkdir, unlink, rmdir, rename (either end), open_write_begin, open_write, set_times | the path is the trash or the backups root or lies below it (section 4.1), or is the root of a view or lies below it (section 4.2); nothing was touched or queued |
-| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read; set_times (section 3.1) | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending on that connection: retry after its `completed` |
+| `busy` | dehydrate, replace-rename, unlink, rmdir; async open_read; set_times (section 3.1); open_write and uploads.attempts.drop of an attempt in flight (section 3.3) | an upload is in flight on that path (unlink, dehydrate), below it (rmdir), or on the source or destination of a replace-rename; nothing was touched, retry once the upload's `completed` event has arrived. An `open_read` with `"async":true` answers it when an async read under the same handle id is still pending on that connection: retry after its `completed` |
 | `invalid_async` | open_read | the `async` member is there but is not a flag (`true`, `false`, or those words quoted; `hydration.open_read_async`); nothing was read |
 | `invalid_stream` | open_read | the `stream` member is there but is not a flag, or is true without `"async":true` (`hydration.open_read_stream`); nothing was read |
 | `name_clash` | create, mkdir, open_write, open_write_begin, rename, unlink, rmdir | the path names a name, or a folder above it, by another Unicode spelling (composed / decomposed) than the one a client used for it first (kept in state.db across restarts, section 3.9); both are one row and one cloud path, so the second would overwrite or delete the first. Nothing was touched or queued. The reply names the other spelling (`sibling`) and, when the NFC spelling is refused because the decomposed twin holds unsynced bytes, `"reason":"unsynced_bytes"`. `sibling` and `reason` are contract level 18 (`field:hydration.name_clash.sibling`, `field:hydration.name_clash.reason`); pinned by `hydration.create.ndjson`. Section 3.9 |
@@ -1440,6 +1515,7 @@ The token list, with each token's wire form, is generated from the engine's regi
 | `sweep_unspend_failed` | a delete that carries a `sweep_id` | the engine refused the delete — it did not complete, and a retry continues it (the reply's `refused` member is the refusal's token: `busy`, `not_empty`, `path_is_folder`, `path_is_file`, `name_clash`; one `busy` path, the recursive rmdir of a rowless folder, has already unlinked earlier child rows) — but giving its item back could not be written to the sweep record: the item stays spent (fail safe), so a retry with the same `sweep_id` is refused `sweep_item_not_landed` and deletes nothing; the delete needs a new sweep. The reply's `reply` member is the refusal this reply replaced, as an object, so its detail is not lost. `contract_level` 35, shared with gkrost/unidrive-cli#1329 (gkrost/unidrive-cli#1330) |
 | `missing_sweep_id` | `deletes.sweep_add`, `deletes.sweep_cancel` | the member is absent; nothing was touched |
 | `missing_handle_id` / `missing_path` / `missing_cache_path` / `missing_old_path` / `missing_new_path` / `missing_local_path` / `missing_prefix` | the hydration verbs that take the member | the member is absent (or, for `cache_path` and `local_path`, empty); nothing was touched. A path that is present but unusable answers `invalid_path` |
+| `missing_attempt_id` / `unknown_attempt` / `stale_attempt` / `invalid_rev` | uploads.attempts.drop (section 3.3) | no `attempt_id` member; no attempt has that id; the `rev` sent is not the attempt's revision now, so it changed since the listing and nothing was touched; `rev` is present but not a positive whole number |
 | `wrong_mode` | every hydration verb, `sync.enumerate`, `ignore.explain` | the daemon serves a mirror profile and has no hydration layer (section 1) |
 | `auth_required` / `auth_failed` / `forbidden` | any | not authenticated yet, a refused handshake step, a verb outside the connection's scope ([ipc-authentication.md](ipc-authentication.md)) |
 | `auth_failed` | auth.complete, auth.login | its second meaning: a refused sign-in step. The provider refused the sign-in without a more specific reason (no `flow_expired`, `access_denied`, `bad_credentials`, ...); nothing was stored and the connection stays authenticated ([ipc-authentication.md](ipc-authentication.md) section 6) |

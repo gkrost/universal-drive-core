@@ -18,6 +18,8 @@ import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.ipc.ParentGoneResolvedReply
 import org.krost.unidrive.ipc.SpentReply
 import org.krost.unidrive.ipc.StatReply
+import org.krost.unidrive.ipc.WriteAttemptItem
+import org.krost.unidrive.ipc.WriteAttemptsReply
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -168,10 +170,16 @@ class HydrationIpcHandler(
             REFUSE_NAME,
             VIEW_PAGE,
             PARENT_GONE_RESOLVE,
+            ATTEMPTS,
+            ATTEMPTS_DROP,
         )
 
         /** Also the daemon.status capability, as are [REFUSE_NAME], [PARENT_GONE_RESOLVE] and [LOCATE]. */
         const val HANDLE_STATUS = "hydration.handle_status"
+
+        /** The begun writes the daemon still holds, and the drop of one by its id and revision (ipc-write-protocol.md 3.3). */
+        const val ATTEMPTS = "uploads.attempts"
+        const val ATTEMPTS_DROP = "uploads.attempts.drop"
 
         /** A file the client does not upload because of its twin, recorded and cleared. */
         const val REFUSE_NAME = "hydration.refuse_name"
@@ -322,6 +330,8 @@ class HydrationIpcHandler(
             }
             "hydration.list" -> listReply(request)
             PARENT_GONE_RESOLVE -> parentGoneResolveReply(request)
+            ATTEMPTS -> writeAttemptsReply()
+            ATTEMPTS_DROP -> dropAttemptReply(request)
             "hydration.stat" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 when (val r = hydration.stat(path)) {
@@ -464,6 +474,25 @@ class HydrationIpcHandler(
             ParentGoneResolution.FolderUnknown -> reply(ok = false, error = "folder_unknown")
             ParentGoneResolution.NotParentGone -> reply(ok = false, error = "not_parent_gone")
             is ParentGoneResolution.CreateFailed -> ErrorReply(error = "create_failed", message = UrlRedaction.redact(r.reason)).encode()
+        }
+    }
+
+    private fun writeAttemptsReply(): String {
+        val report = hydration.writeAttempts()
+        fun List<WriteAttemptReport.Attempt>.wire() = map { WriteAttemptItem(it.id, it.rev, it.path, it.state, it.reason, it.base, it.startedAtMs, it.bytes, it.file) }
+        return WriteAttemptsReply(accepted = report.accepted.wire(), acceptedMore = report.acceptedMore, recoverable = report.recoverable.wire(), recoverableMore = report.recoverableMore).encode()
+    }
+
+    // {attempt_id, rev}: the revision the listing gave; an attempt changed since then is stale, an in-flight one is busy.
+    private suspend fun dropAttemptReply(request: HydrationRequest): String {
+        val id = request.string("attempt_id")?.takeIf { it.isNotEmpty() } ?: return reply(ok = false, error = "missing_attempt_id")
+        val rev = request.wholeNumber("rev")
+        if (request.has("rev") && (rev == null || rev !in 1..Int.MAX_VALUE.toLong())) return reply(ok = false, error = "invalid_rev")
+        return when (hydration.dropWriteAttempt(id, rev?.toInt())) {
+            DropAttemptResult.Dropped -> reply(ok = true)
+            DropAttemptResult.Unknown -> reply(ok = false, error = "unknown_attempt")
+            DropAttemptResult.Stale -> reply(ok = false, error = "stale_attempt")
+            DropAttemptResult.Busy -> reply(ok = false, error = "busy")
         }
     }
 

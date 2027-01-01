@@ -1,0 +1,14 @@
+{"verb":"uploads.attempts.drop","attempt_id":"wa-bbbb","rev":2}
+{"ok":true}
+{"verb":"uploads.attempts.drop","attempt_id":"wa-bbbb"}
+{"ok":true}
+{"verb":"uploads.attempts.drop","attempt_id":"wa-bbbb","rev":1}
+{"ok":false,"error":"stale_attempt"}
+{"verb":"uploads.attempts.drop","attempt_id":"wa-eeee","rev":3}
+{"ok":false,"error":"busy"}
+{"verb":"uploads.attempts.drop","attempt_id":"unknown"}
+{"ok":false,"error":"unknown_attempt"}
+{"verb":"uploads.attempts.drop"}
+{"ok":false,"error":"missing_attempt_id"}
+{"verb":"uploads.attempts.drop","attempt_id":"wa-bbbb","rev":"soon"}
+{"ok":false,"error":"invalid_rev"}

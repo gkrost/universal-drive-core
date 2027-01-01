@@ -205,6 +205,45 @@ interface Hydration {
         payloadOperationId: String,
         requestId: String,
     ): HistoryRetryOutcome = HistoryRetryOutcome.Refused("retry_unavailable")
+
+    /** The begun writes the daemon still holds (`uploads.attempts`, ipc-write-protocol.md 3.3); none where nothing stages writes. */
+    fun writeAttempts(): WriteAttemptReport = WriteAttemptReport()
+
+    /** `uploads.attempts.drop`: drops the attempt [attemptId] as it stood at revision [rev]. */
+    suspend fun dropWriteAttempt(
+        attemptId: String,
+        rev: Int?,
+    ): DropAttemptResult = DropAttemptResult.Unknown
+}
+
+/** What `uploads.attempts` lists: the writes the daemon accepted, and those kept for recovery. */
+data class WriteAttemptReport(
+    val accepted: List<Attempt> = emptyList(),
+    val acceptedMore: Int = 0,
+    val recoverable: List<Attempt> = emptyList(),
+    val recoverableMore: Int = 0,
+) {
+    data class Attempt(
+        val id: String,
+        val rev: Int,
+        val path: String,
+        val state: String,
+        val reason: String?,
+        val base: String?,
+        val startedAtMs: Long,
+        val bytes: Long,
+        val file: String?,
+    )
+}
+
+sealed class DropAttemptResult {
+    object Dropped : DropAttemptResult()
+
+    object Unknown : DropAttemptResult()
+
+    object Stale : DropAttemptResult()
+
+    object Busy : DropAttemptResult()
 }
 
 /** The answer of [Hydration.retryUpload]; [Refused] carries one of the verb's error tokens verbatim. */

@@ -1395,6 +1395,13 @@ class HydrationImpl(
     /** What a start owes the staged writes (ipc-write-protocol.md 3.3), before anything reads or replays a copy; blocking. */
     fun settleStagedWrites() = stagedWrites.atStart()
 
+    override fun writeAttempts(): WriteAttemptReport = stagedWrites.report()
+
+    override suspend fun dropWriteAttempt(
+        attemptId: String,
+        rev: Int?,
+    ): DropAttemptResult = stagedWrites.drop(attemptId, rev)
+
     suspend fun replayPendingUploads(): Int {
         var queued = 0
         var deferred = 0

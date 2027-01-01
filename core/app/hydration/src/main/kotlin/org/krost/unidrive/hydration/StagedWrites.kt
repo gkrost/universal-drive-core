@@ -279,6 +279,58 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         db.repathWriteAttempts(from, to)
     }
 
+    /** What `uploads.attempts` lists: the accepted writes, and those kept for recovery with nobody writing them. */
+    fun report(): WriteAttemptReport {
+        val accepted = db.writeAttempts(WriteAttemptState.PUBLISHED)
+        val kept = db.writeAttempts(WriteAttemptState.DETACHED) + db.writeAttempts(WriteAttemptState.OPEN).filterNot { impl.handles.isOpen(it.path) }
+        return WriteAttemptReport(
+            accepted = accepted.take(LIST_CAP).map { it.item() },
+            acceptedMore = (accepted.size - LIST_CAP).coerceAtLeast(0),
+            recoverable = kept.take(LIST_CAP).map { it.item(withFile = true) },
+            recoverableMore = (kept.size - LIST_CAP).coerceAtLeast(0),
+        )
+    }
+
+    /** `uploads.attempts.drop`: the kept bytes go, and a published copy only while it is still that edit. */
+    suspend fun drop(
+        id: String,
+        rev: Int?,
+    ): DropAttemptResult {
+        val attempt = db.writeAttempt(id) ?: return DropAttemptResult.Unknown
+        if (rev != null && rev != attempt.rev) return DropAttemptResult.Stale
+        val inFlight =
+            attempt.state == WriteAttemptState.ACCEPTED ||
+                attempt.state == WriteAttemptState.PUBLISHED && impl.hasUploadSlot(attempt.path) ||
+                attempt.state == WriteAttemptState.OPEN && impl.handles.isOpen(attempt.path)
+        if (inFlight) return DropAttemptResult.Busy
+        if (attempt.state == WriteAttemptState.PUBLISHED) {
+            mount.withCacheSwapLock(attempt.path) {
+                val live = runCatching { mount.resolveCachePath(attempt.path) }.getOrNull()
+                if (live != null && stampOf(live) == attempt.fileKey) {
+                    runCatching { Files.deleteIfExists(live) }
+                    db.getEntry(attempt.path)?.takeIf { it.editBase != null }?.let { db.upsertEntry(it.copy(editBase = null), keepMarks = true) }
+                    impl.forgetCacheFile(attempt.path)
+                }
+            }
+        } else {
+            runCatching { Files.deleteIfExists(Path.of(attempt.stage)) }
+        }
+        return if (db.deleteWriteAttempt(id, ifRev = rev)) DropAttemptResult.Dropped else DropAttemptResult.Stale
+    }
+
+    private fun WriteAttempt.item(withFile: Boolean = false) =
+        WriteAttemptReport.Attempt(
+            id = id,
+            rev = rev,
+            path = path,
+            state = state.name.lowercase(),
+            reason = reason ?: if (state == WriteAttemptState.OPEN) UNSUBMITTED else null,
+            base = base,
+            startedAtMs = createdMs,
+            bytes = runCatching { Files.size(Path.of(stage)) }.getOrDefault(0L),
+            file = stage.takeIf { withFile },
+        )
+
     fun stagedBytes(): Long {
         val folder = root()
         if (!Files.isDirectory(folder)) return 0L
@@ -346,5 +398,9 @@ internal class StagedWrites(private val impl: HydrationImpl) {
     private companion object {
         // A published attempt outlives a daemon stop by this long: a client may still hand over its path again.
         const val PUBLISHED_KEEP_MS = 24 * 60 * 60 * 1000L
+
+        const val LIST_CAP = 50
+
+        const val UNSUBMITTED = "unsubmitted"
     }
 }

@@ -107,6 +107,31 @@ data class SpentReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
+/** uploads.attempts: the begun writes the daemon accepted, and those it keeps for recovery; each the first of its kind by age. */
+@Serializable
+data class WriteAttemptsReply(
+    @EncodeDefault val ok: Boolean = true,
+    val accepted: List<WriteAttemptItem>,
+    val acceptedMore: Int,
+    val recoverable: List<WriteAttemptItem>,
+    val recoverableMore: Int,
+) : IpcLine {
+    override fun encode(): String = IpcWire.encode(serializer(), this)
+}
+
+@Serializable
+data class WriteAttemptItem(
+    @SerialName("attempt_id") val attemptId: String,
+    val rev: Int,
+    val path: String,
+    val state: String,
+    val reason: String? = null,
+    val base: String? = null,
+    @SerialName("started_at_ms") val startedAtMs: Long,
+    val bytes: Long,
+    val file: String? = null,
+)
+
 /**
  * gkrost/unidrive-cli#1330: a delete under a `sweep_id` was refused (the delete did not complete; a retry continues
  * it), but giving its item back could not be written: the item stays spent (a retry with the same `sweep_id` is

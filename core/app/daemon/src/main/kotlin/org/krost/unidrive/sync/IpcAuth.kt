@@ -265,7 +265,7 @@ class IpcAuth(
                 listOf(
                     "daemon.status", "hydration.list", "hydration.stat", "hydration.locate", "hydration.handle_status", "hydration.last_synced", "hydration.subscribe",
                     "sync.subscribe", "hydration.close_read", "hydration.open_read", "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page", "trash.list",
-                    "versions.list",
+                    "versions.list", "uploads.attempts",
                 ).forEach { put(it, VerbClass.READ) }
                 // gkrost/unidrive-cli#860: scope.get answers from memory (and, asked, one bounded listing of the cloud root).
                 put("scope.get", VerbClass.READ)
@@ -290,7 +290,7 @@ class IpcAuth(
                     // trash.restore (gkrost/unidrive-cli#664): moves an item out of the provider's trash on the caller's say-so.
                     "trash.restore",
                     // uploads.parent_gone.resolve (gkrost/unidrive-cli#1104): creates a cloud folder and re-offers uploads, or records an acknowledgement.
-                    "uploads.parent_gone.resolve",
+                    "uploads.parent_gone.resolve", "uploads.attempts.drop",
                     // hydration.pin / hydration.unpin (gkrost/universal-drive-core#1450): store or drop a pin rule, set is_pinned and
                     // download what it matches: writes to state.db and the cache on the owner's say-so.
                     "hydration.pin", "hydration.unpin",
