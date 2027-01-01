@@ -63,7 +63,7 @@ pluginManagement {
 // the runtime legs). CI installs both with setup-java and never downloads; a developer machine without them does, once.
 // It stays above rootProject.name and include: a settings `plugins {}` block may only be preceded by pluginManagement.
 plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+    id("dev.lukebemish.jvmfinder-convention") version "0.1.3"
 }
 
 rootProject.name = "unidrive"
