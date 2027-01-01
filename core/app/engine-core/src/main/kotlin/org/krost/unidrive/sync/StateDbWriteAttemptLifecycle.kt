@@ -1,7 +1,6 @@
 package org.krost.unidrive.sync
 
 import java.sql.Connection
-import java.sql.PreparedStatement
 import org.krost.unidrive.sync.model.SyncEntry
 
 private const val COLUMNS_A =
@@ -12,7 +11,6 @@ private const val LEGACY_EDITS_MOVED = "write_attempts_legacy_edits_moved"
 private const val OWED =
     "EXISTS (SELECT 1 FROM sync_entries s WHERE s.path = a.path AND (s.edit_base IS NOT NULL OR s.pending_upload = 1))"
 
-
 internal fun Connection.noteEdit(a: WriteAttempt): Boolean =
     a.remoteId == null ||
         prepareStatement("UPDATE sync_entries SET edit_base=? WHERE path=? AND status='EXISTS' AND is_folder=0 AND remote_id=?").use { stmt ->
@@ -21,7 +19,6 @@ internal fun Connection.noteEdit(a: WriteAttempt): Boolean =
             stmt.setString(3, a.remoteId)
             stmt.executeUpdate() == 1
         }
-
 
 fun StateDatabase.forgetPublishedWriteAttempts(path: String): Int =
     withWriter("forgetPublishedWriteAttempts") {
@@ -83,7 +80,6 @@ private fun staleVersion(
     if (base.isNullOrEmpty() || row.remoteId == null || row.writeToken == null) return false
     return !row.isBasedOn(base)
 }
-
 
 fun StateDatabase.landWriteAttempt(a: WriteAttempt): WriteAttempt? =
     withWriter("landWriteAttempt") { c ->

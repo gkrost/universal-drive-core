@@ -1,11 +1,9 @@
 package org.krost.unidrive.hydration
 
-import java.nio.file.Files
 import java.nio.file.Path
 import java.util.UUID
 import org.krost.unidrive.engine.CachePaths
 import org.krost.unidrive.io.LogPath
-import org.krost.unidrive.io.ensureDirectory
 import org.krost.unidrive.sync.WriteAttempt
 import org.krost.unidrive.sync.WriteAttemptState
 import org.krost.unidrive.sync.saveWriteAttempt

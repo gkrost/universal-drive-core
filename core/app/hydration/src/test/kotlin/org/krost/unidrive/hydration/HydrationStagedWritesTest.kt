@@ -139,15 +139,10 @@ class HydrationStagedWritesTest {
     ) = withTimeout(10_000) { while (cloud(path) != bytes) delay(10) }
 
     // The cloud holds the bytes before the engine has written the row and emitted the event: wait for the event itself.
-    private suspend fun Daemon.awaitCompleted(handle: String): HydrationEvent.Completed =
-        withTimeout(10_000) {
-            var seen = completed.firstOrNull { it.handleId == handle }
-            while (seen == null) {
-                delay(10)
-                seen = completed.firstOrNull { it.handleId == handle }
-            }
-            seen
-        }
+    private suspend fun Daemon.awaitCompleted(handle: String): HydrationEvent.Completed {
+        withTimeout(10_000) { while (completed.none { it.handleId == handle }) delay(10) }
+        return completed.single { it.handleId == handle }
+    }
 
     // Reproduction 1: the row is at version B, the client edits from A and is refused. Nothing replays the refused edit.
     @Test
