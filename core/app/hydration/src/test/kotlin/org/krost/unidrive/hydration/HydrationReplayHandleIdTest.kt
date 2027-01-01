@@ -70,6 +70,9 @@ class HydrationReplayHandleIdTest {
         suspend fun handleStatus(handleId: String): String =
             handler.handle("conn", """{"verb":"hydration.handle_status","handle_id":"$handleId"}""").trim()
 
+        // What the daemon's start does before it serves: settles the staged writes of the state.db it found.
+        suspend fun started() = hydration.settleStagedWrites()
+
         suspend fun stop() {
             withTimeout(10_000) { hydration.shutdownUploads(200) }
             collector.cancel()
@@ -110,6 +113,7 @@ class HydrationReplayHandleIdTest {
         val provider = MinimalFakeProvider()
 
         val first = Daemon(dirs, provider)
+        first.started()
         first.write("/doc.txt", "version one", "h1")
         assertTrue(first.awaitCompleted("h1").ok)
         assertNull(first.db.uploadHandleOf("/doc.txt"), "a landed upload leaves no record")

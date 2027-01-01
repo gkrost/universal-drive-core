@@ -1,5 +1,6 @@
 package org.krost.unidrive.hydration
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -150,12 +151,35 @@ class HydrationOpenReadEtagTest {
             drive.seed("/a.txt", "hello".toByteArray())
             scan()
             openRead("/a.txt")
-            assertOk(call("""{"verb":"hydration.open_write_begin","path":"/a.txt","handle_id":"w-1"}"""))
+            // The edit is handed over while its upload waits at the gate: the cache copy holds it, the cloud does not.
+            val gate = CompletableDeferred<Unit>()
+            drive.uploadGate = gate
+            val staged = Path.of(call("""{"verb":"hydration.open_write_begin","path":"/a.txt","handle_id":"w-1"}""").getValue("cache_path").jsonPrimitive.content)
+            Files.write(staged, "hello, edited".toByteArray())
+            assertOk(call("""{"verb":"hydration.open_write","handle_id":"w-1","path":"/a.txt","cache_path":"$staged"}"""))
 
             val served = openRead("/a.txt")
 
             assertFalse("etag" in served, "the served bytes are the edit's: $served")
             assertTrue(listedEtag("/a.txt") != null, "the list still names the cloud's version")
+            assertTrue(gate.complete(Unit), "the parked upload is let go")
+        }
+
+    // A begin alone commits nothing: the read serves the readable copy, still the cloud's version, and names its etag.
+    @Test
+    fun `a read while a write is only begun answers the readable copy's etag`() =
+        runBlocking {
+            drive.seed("/a.txt", "hello".toByteArray())
+            scan()
+            openRead("/a.txt")
+            val staged = Path.of(call("""{"verb":"hydration.open_write_begin","path":"/a.txt","handle_id":"w-1"}""").getValue("cache_path").jsonPrimitive.content)
+            Files.write(staged, "hello, edited".toByteArray())
+
+            val served = openRead("/a.txt")
+
+            assertEquals("h-/a.txt", served.etag(), "the served bytes are the cloud's: $served")
+            assertEquals("hello", Files.readString(Path.of(served.getValue("cache_path").jsonPrimitive.content)))
+            assertEquals("hello, edited", Files.readString(staged), "the edit stays where its writer put it")
         }
 
     // An edit no running daemon noted (one made while it was stopped, or killed before it could note it): the copy is not the

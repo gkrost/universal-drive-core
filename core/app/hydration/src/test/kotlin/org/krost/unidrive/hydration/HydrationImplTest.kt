@@ -752,7 +752,12 @@ internal class HydrationTestEnv(
             history = history,
         )
         hydration.downloadProgressIntervalMs = downloadProgressIntervalMs
+        // As the daemon's start does before it serves.
+        hydration.settleStagedWrites()
     }
+
+    /** The next start of the daemon over the same state and cache, with [scope] for its uploads. */
+    fun reopened(scope: CoroutineScope): HydrationImpl = HydrationImpl(engine, engine.mountWiring.db, recoveryUploadScope = scope).also { it.settleStagedWrites() }
 
     /**
      * A clean, synced cache copy as a hydrate leaves it: [content] written, then the row's baseline and last sync taken
@@ -2388,7 +2393,7 @@ class HydrationImplTest {
     }
 
     @Test
-    fun `open_write_begin on non-hydrated file returns Ok with empty cache file and no download`() = runTest {
+    fun `open_write_begin on non-hydrated file returns Ok with an empty staged file and no download`() = runTest {
         val env = HydrationTestEnv()
         env.stateDb.insertUnhydratedEntry("/big.bin", remoteSize = 1024)
         val expectedCachePath = env.syncEngine.resolveCachePath("/big.bin")
@@ -2396,9 +2401,10 @@ class HydrationImplTest {
         val result = env.hydration.openWriteBegin("conn1", "/big.bin")
 
         assertTrue(result is OpenResult.Ok)
-        assertEquals(expectedCachePath, result.cachePath)
-        assertTrue(java.nio.file.Files.exists(expectedCachePath), "cache file must exist")
-        assertEquals(0L, java.nio.file.Files.size(expectedCachePath), "cache file must be 0 bytes")
+        assertTrue(!result.cachePath.startsWith(env.engine.resolveCachePath("/")), "a begin stages its file beside the cache, not in it: ${result.cachePath}")
+        assertTrue(java.nio.file.Files.exists(result.cachePath), "staged file must exist")
+        assertEquals(0L, java.nio.file.Files.size(result.cachePath), "staged file must be 0 bytes")
+        assertTrue(!java.nio.file.Files.exists(expectedCachePath), "the begin made no cache copy")
         assertEquals(0, env.syncEngine.downloadCount(), "no download must have occurred")
     }
 

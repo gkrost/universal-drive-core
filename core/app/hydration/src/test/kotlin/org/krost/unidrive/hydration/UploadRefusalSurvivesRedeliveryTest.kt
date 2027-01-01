@@ -80,6 +80,7 @@ class UploadRefusalSurvivesRedeliveryTest {
                 evictionMinIntervalMs = 0,
                 failedReplayDelayMs = 0,
             )
+        hydration.settleStagedWrites() // as the daemon's start does, before anything notes an edit
         Files.writeString(cache, "an edit the cloud refuses")
         Files.setLastModifiedTime(cache, FileTime.from(Instant.now().plusSeconds(5)))
         return Env(provider, db, engine, cache, baseline.localMtime!!, baseline.localSize!!) to hydration

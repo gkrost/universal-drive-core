@@ -689,7 +689,7 @@ class HydrationImpl(
             // A file deleted in the cloud while it was open comes back as a new one: nothing to base it on.
             val attempt = if (returned && handover.attempt.remoteId != null) handover.attempt.copy(remoteId = null, base = null) else handover.attempt
             when (val landing = mount.withCacheSwapLock(path) { stagedWrites.publish(attempt, baseEtag?.takeIf { attempt.remoteId != null } ?: attempt.base, mtimeMillis) }) {
-                is StagedWrites.Landing.Done -> live = landing.path
+                is StagedWrites.Landing.Done -> live = landing.path.also { accountCacheFileOnDisk(path) }
                 is StagedWrites.Landing.Refused -> return OpenResult.Failed(landing.error)
                 StagedWrites.Landing.Failed -> return OpenResult.Failed(HydrationError.Generic("the staged write could not be published"))
             }
@@ -1392,8 +1392,8 @@ class HydrationImpl(
      * A row whose last attempt failed is replayed [failedReplayDelayMs] later (failing uploads held both slots after
      * every start), and then only if still pending, replayable and not already uploading.
      */
-    /** What a start owes the staged writes (ipc-write-protocol.md 3.3), before anything reads or replays a copy; once a run. */
-    suspend fun settleStagedWrites() = stagedWrites.atStart()
+    /** What a start owes the staged writes (ipc-write-protocol.md 3.3), before anything reads or replays a copy; blocking. */
+    fun settleStagedWrites() = stagedWrites.atStart()
 
     suspend fun replayPendingUploads(): Int {
         var queued = 0
