@@ -1186,15 +1186,17 @@ class HydrationImpl(
         e: org.krost.unidrive.NameRefusedException,
     ): HydrationEvent.Completed {
         val existingRemoteId = runCatching { stateDb.getEntry(path)?.remoteId }.getOrNull()
-        if (existingRemoteId == null || existingRemoteId.startsWith("local:")) {
+        val blocked = existingRemoteId == null || existingRemoteId.startsWith("local:")
+        if (blocked) {
             runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling, requireNoRemoteId = true) }
         } else {
-            log.warn("upload of {} refused by name ({}) but row already has remote_id; not setting name_block", LogPath.of(path), e.reason)
+            LogPath.warn(log, "upload of {} refused by name ({}) but its row already has a remote id; name_block is not set", LogPath.hashed(path), e.reason)
         }
         val err = HydrationError.NameRefused(e.reason, e.sibling)
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
-        log.warn("upload of {} refused by the drive by its name, blocked ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)
-        log.debug("upload of {} refused by the drive by its name, blocked ({}): {}", path, err.message, e.message ?: "name refused")
+        val state = if (blocked) ", blocked" else ""
+        log.warn("upload of {} refused by the drive by its name$state ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)
+        log.debug("upload of {} refused by the drive by its name$state ({}): {}", path, err.message, e.message ?: "name refused")
         return HydrationEvent.Completed(path = path, handleId = handleId, direction = HydrationEvent.Completed.Direction.UPLOAD, ok = false, error = err)
     }
 

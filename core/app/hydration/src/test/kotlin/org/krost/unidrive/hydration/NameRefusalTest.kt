@@ -109,6 +109,7 @@ class NameRefusalTest {
             onProgress: ((Long, Long) -> Unit)?,
         ): CloudItem {
             calls += "upload $remotePath"
+            refuse[remotePath]?.let { throw NameRefusedException("refused: $remotePath", sibling = it.takeIf { s -> s.isNotEmpty() }) }
             val content = Files.readAllBytes(localPath)
             if (existingRemoteId != null && items.containsKey(remotePath)) {
                 val old = items.getValue(remotePath)
@@ -343,6 +344,25 @@ class NameRefusalTest {
         assertEquals(1, health.failed, "still a failed pending upload as well")
         val listed = assertIs<ListResult.Ok>(runBlocking { hydration.list("/dir") }).entries.single()
         assertEquals("similar_name", listed.blocked)
+    }
+
+    @Test
+    fun `an edit of a synced file refused by name is not blocked and the local edit stays`() {
+        mkdir("/dir")
+        assertTrue(write("/dir/f.txt", "v1").ok)
+        assertNotNull(row("/dir/f.txt").remoteId)
+        provider.refuse["/dir/f.txt"] = "sibling.txt"
+        provider.calls.clear()
+
+        val done = write("/dir/f.txt", "v2")
+
+        assertEquals(false, done.ok)
+        assertEquals("similar_name: sibling.txt", done.error?.message)
+        assertEquals(1, provider.callsOf("upload").size, "the refused edit was asked once, no retry ladder")
+        assertNull(db.nameBlock("/dir/f.txt"), "a row the cloud holds under an id is not blocked by name")
+        assertEquals(0, hydration.uploadHealth().blocked.count)
+        assertNotNull(row("/dir/f.txt").remoteId, "the row keeps its remote id")
+        assertEquals("v2", cacheText("/dir/f.txt"), "the local edit is untouched")
     }
 
     @Test
