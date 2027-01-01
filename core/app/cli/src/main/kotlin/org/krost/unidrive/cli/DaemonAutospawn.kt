@@ -13,12 +13,7 @@ import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 
-/**
- * Spawns `unidrive daemon run` when a client finds nothing at the socket (either profile mode; the profile lock
- * refuses a double spawn). The child is detached ([startDetached]): it outlives the client and logs to a file in
- * the profile folder. The daemon binds the socket LAST, so the file appearing is the ready signal; after
- * [DEFAULT_WAIT_TIMEOUT_MS] the client's own error path takes over.
- */
+/** Spawns a detached `unidrive daemon run` when no daemon answers at the socket. */
 object DaemonAutospawn {
     private val log = LoggerFactory.getLogger(DaemonAutospawn::class.java)
 
@@ -26,40 +21,23 @@ object DaemonAutospawn {
 
     const val DEFAULT_WAIT_TIMEOUT_MS: Long = 60_000
 
-    /**
-     * Adds `*pass*` to JFR's redaction patterns, so passphrase env vars stay out of recordings. The option takes ONE
-     * glob (a comma or a repeat is rejected; a space-separated second pattern silently disables redaction). Java 25
-     * and 26 reject `redact-key` and fail to start, hence the version gate.
-     */
+    // Takes one glob only (comma/repeat rejected; space silently disables redaction); rejected on Java < 27.
     internal const val JFR_REDACT_FLAG = "-XX:FlightRecorderOptions=redact-key=+*pass*"
     internal const val JFR_REDACT_MIN_JAVA = 27
 
-    /**
-     * Daemon-only: an idle-time G1 collection every 5 minutes, which also uncommits what an upload burst grew (an
-     * idle daemon allocates too little to trigger one). No load threshold: a busy machine is the one short of
-     * memory. A JVM that picks Serial ignores the flag. The launcher templates carry the same literal.
-     */
+    // Idle G1 GC every 5m to uncommit burst memory; launcher templates carry the same literal.
     internal const val G1_PERIODIC_GC_FLAG = "-XX:G1PeriodicGCInterval=300000"
 
-    /**
-     * Daemon-only: trims glibc's malloc arenas every 60 s (~0.9 GB of freed native memory on one daemon). Linux
-     * only: elsewhere the JVM warns on every start. The sh launcher carries the same literal.
-     */
+    // Trims glibc malloc arenas every 60s (Linux only; warns elsewhere).
     internal const val TRIM_NATIVE_HEAP_FLAG = "-XX:TrimNativeHeapInterval=60000"
 
-    /** Test seam for the sidecar and the process table. */
     @Volatile internal var lockCheck: (String, Path) -> DaemonLockCheck = { name, dir -> checkDaemonLock(name, dir.resolve(".lock.pid")) }
 
     /**
-     * Makes sure a daemon serves the profile. null = one does. Else the exit code of the daemon this call started
-     * and saw end ([DAEMON_REFUSAL_EXIT] for good), or 1 without one; the caller falls through to its own error.
-     * Never throws.
-     *
-     * [keyringWaitMs] > 0 waits out a locked user keyring: once the started daemon's log says it waits
-     * ([daemonKeyringWaitLine]), the deadline becomes that plus [waitTimeoutMs]. Only the daemon knows what its
-     * start reads. [probe], [spawn] and [locateJar] are test seams.
+     * Ensures a daemon serves the profile. Returns null when running, or the exit code of a spawned
+     * daemon that exited early (1 on failure). Never throws.
      */
-    @Suppress("LongParameterList") // the last three are the tests' seams
+    @Suppress("LongParameterList")
     fun ensureDaemonRunning(
         profileName: String,
         configDir: Path,
@@ -71,10 +49,8 @@ object DaemonAutospawn {
         spawn: (List<String>, Path) -> SpawnedChild? = ::defaultSpawn,
     ): Int? {
         if (probe(profileName, socketPath)) return null
-        // A live holder of the profile lock is not "no daemon": a second JVM would only lose the lock. A daemon holding
-        // it is busy or starting: wait. Any other holder (a `sync --watch`) is named; nothing is spawned over it.
         when (val lock = lockCheck(profileName, configDir)) {
-            // No keyring wait: only the log of a daemon this call started is read, and this file may hold an earlier line.
+            // No keyring wait: the existing log may hold an earlier daemon's line.
             is DaemonLockCheck.Running -> return waitForDaemon(profileName, socketPath, Wait(waitTimeoutMs), probe, configDir)
             is DaemonLockCheck.Refused -> {
                 System.err.println("unidrive: the daemon for profile '$profileName' cannot be started: ${lock.message}")
@@ -119,11 +95,7 @@ object DaemonAutospawn {
         return waitForDaemon(profileName, socketPath, Wait(waitTimeoutMs, keyringWaitMs), probe, configDir, child)
     }
 
-    /**
-     * The socket file alone lies (a killed daemon leaves it), so one authenticated read-scope round trip decides: a
-     * whole line with `ok:true` and a `protocol_version` (a `sync --watch` answers `unknown_verb`). A locked daemon
-     * is serving; [err] gets how to unlock it. Any failure reads as not serving.
-     */
+    /** Probes the socket with a read-scope `daemon.status` request; locked daemons count as serving. */
     fun daemonAnswers(
         profileName: String,
         socketPath: Path,
@@ -136,7 +108,6 @@ object DaemonAutospawn {
             val endpoint = IpcEndpoint(socketPath, configDir, profileName)
             val line = ipcRequest(endpoint, IpcAuth.Scope.READ, """{"verb":"daemon.status"}""", replyTimeoutMs) as? IpcReply.Line
             val reply = line?.text?.asJsonObjectOrNull()
-            // A locked daemon answers vault_locked until unlocked: say so where every client that starts it passes.
             if (reply?.isOkReply() == true && reply["locked"] == kotlinx.serialization.json.JsonPrimitive(true)) err("unidrive: ${lockedDaemonMessage(profileName)}")
             reply?.isOkReply() == true && reply.containsKey("protocol_version")
         } catch (_: IOException) {
@@ -144,11 +115,6 @@ object DaemonAutospawn {
         }
     }
 
-    /**
-     * The command of the daemon child, with the flags every launcher passes (heap cap, `jvm-flags.txt`, locale,
-     * Windows trust store, the parent's temp dir the socket name is measured against, coroutine agent, startup
-     * cache, diagnostics). [env], [props] and [windows] are test seams.
-     */
     internal fun spawnCommand(
         javaBin: Path,
         jar: Path,
@@ -163,7 +129,6 @@ object DaemonAutospawn {
             add("-Xmx" + (env("UNIDRIVE_XMX")?.takeIf { it.isNotBlank() } ?: "2g"))
             addAll(staticJvmFlags(jar.resolveSibling("jvm-flags.txt")))
             addAll(TrustStorePolicy.flags(windows, env))
-            // JFR redaction of the vault passphrase.
             if ((props("java.specification.version")?.toIntOrNull() ?: 0) >= JFR_REDACT_MIN_JAVA) add(JFR_REDACT_FLAG)
             addAll(localeArgs(env, props))
             props("java.io.tmpdir")?.takeIf { it.isNotBlank() }?.let { addAll(listOf("-Djava.io.tmpdir=$it", "-Djdk.net.unixdomain.tmpdir=$it")) }
@@ -180,14 +145,12 @@ object DaemonAutospawn {
             add(profileName)
         }
 
-    /** The launchers' static flags from beside the jar; a missing or unreadable file means none. */
     private fun staticJvmFlags(flagsFile: Path): List<String> =
         runCatching { Files.readAllLines(flagsFile) }.getOrNull()
             ?.map { it.substringBefore('#').trim() }
             ?.filter { it.isNotEmpty() }
             ?: emptyList()
 
-    /** UNIDRIVE_LOCALE wins, else the parent's own user.language/user.country. */
     private fun localeArgs(
         env: (String) -> String?,
         props: (String) -> String?,
@@ -206,7 +169,7 @@ object DaemonAutospawn {
         }
     }
 
-    /** UNIDRIVE_DIAG_DIR, else under the OS data root: dumps are multi-GB, never roaming profile data. */
+    // Dumps are multi-GB, so keep them under the OS data root rather than roaming profile data.
     internal fun diagDir(
         env: (String) -> String?,
         props: (String) -> String?,
@@ -223,12 +186,7 @@ object DaemonAutospawn {
         }
     }
 
-    /**
-     * The child's post-mortem flags into [dir] (hs_err, bounded GC log); an uncreatable dir never fails the spawn.
-     * The OOM heap dump is OFF unless [heapDump]: it holds decrypted tokens, the vault passphrase and the X-tra
-     * master key. Asked for, [dir] must pass [OwnerOnly.requireDirectory] and the dump goes to one fixed file per
-     * profile; dumps older than seven days are pruned at every spawn. The launcher templates do the same.
-     */
+    // OOM heap dumps are off by default because they hold decrypted secrets; launcher templates match these flags.
     internal fun diagArgs(
         dir: Path,
         profileName: String,
@@ -252,17 +210,13 @@ object DaemonAutospawn {
     }
 
 
-    /**
-     * `gc-<profile>.log`: two daemons sharing one file cannot rotate it. A name outside letters, digits, `-` and
-     * `_` gives `gc-default.log`, as in the launcher templates, which build the same name.
-     */
     internal fun gcLogFileName(profileName: String): String =
         if (FILE_SAFE_PROFILE.matches(profileName)) "gc-$profileName.log" else "gc-default.log"
 
     private val isWindows: Boolean
         get() = Os.isWindows()
 
-    /** null when running from loose classes (tests, IDE). */
+    /** Returns the running jar path, or null when running from loose classes. */
     fun thisJar(): Path? {
         val location = DaemonAutospawn::class.java.protectionDomain.codeSource.location ?: return null
         val path =
@@ -271,7 +225,6 @@ object DaemonAutospawn {
         return if (path.toString().endsWith(".jar")) path else null
     }
 
-    /** Detached: the child outlives this client; output goes to [logFile]. */
     private fun defaultSpawn(
         command: List<String>,
         logFile: Path,
@@ -281,25 +234,17 @@ object DaemonAutospawn {
     }
 }
 
-/** Exit code once ended, null while running. */
 internal typealias SpawnedChild = () -> Int?
 
-/**
- * A start refused for good (credentials, IPC setup, vault). The shipped units list the code under
- * SuccessExitStatus: a clean stop, no restart.
- */
+/** Clean-stop refusal exit code (listed in shipped unit SuccessExitStatus). */
 internal const val DAEMON_REFUSAL_EXIT: Int = 78
 
-// Each spawn begins a fresh log, but one start's output can be long: read the end of the file only.
 private const val LOG_TAIL_WINDOW_BYTES = 64 * 1024
 
-// The keyring line is among a start's first; lines searched.
 private const val KEYRING_LINE_LOOKBACK = 50
 
-// A longer line keeps its end.
 private const val LOG_TAIL_LINE_MAX_CHARS = 500
 
-/** The last [lines] lines of [logFile], indented; empty when unreadable. Reads at most [LOG_TAIL_WINDOW_BYTES]. */
 internal fun logTail(
     logFile: Path,
     lines: Int = 5,
@@ -311,32 +256,21 @@ internal fun logTail(
             file.seek(start)
             file.readFully(bytes)
             val text = String(bytes, Charsets.UTF_8)
-            // A window starting mid-file begins inside a line: drop it.
+            // Drop partial leading line when window starts mid-file.
             val whole = if (start > 0) text.substringAfter('\n', "") else text
             whole.lines().dropLastWhile { it.isEmpty() }.takeLast(lines)
         }
     }.getOrDefault(emptyList())
         .joinToString("") { "\n    ${it.takeLast(LOG_TAIL_LINE_MAX_CHARS)}" }
 
-// Profile names that are file-safe.
 private val FILE_SAFE_PROFILE = Regex("[A-Za-z0-9_-]+")
 
-/**
- * One fixed `heap-<profile>.hprof`: HotSpot never overwrites a dump, so an OOM restart loop cannot stack ~2 GB
- * files with decrypted tokens. The launcher templates build the same name. Outside [DaemonAutospawn] for
- * detekt's TooManyFunctions.
- */
+// Fixed name because HotSpot never overwrites dumps; prevents OOM loops from filling disk.
 internal fun heapDumpFileName(profileName: String): String =
     if (FILE_SAFE_PROFILE.matches(profileName)) "heap-$profileName.hprof" else "heap-default.hprof"
 
-/**
- * The launcher templates' choice: the bundled AOT cache when it lies beside the jar and no coroutine agent is
- * armed (the agent disables it with an error), else dynamic CDS, only when the jar's folder is writable (an
- * unwritable archive path makes the JVM exit 127, seen on JDK 27). The -Xlog switches keep cache messages off
- * the stdout the client parses; the cds one needs the wildcard to cover `cds,dynamic`. A deploy deletes stale
- * caches (the JVM never regenerates a rejected one). JDK 27 refuses both caches in one JVM. Outside
- * [DaemonAutospawn] for TooManyFunctions.
- */
+// Prefers bundled AOT cache (unless coroutine agent is armed); else dynamic CDS only if jar dir is writable
+// (unwritable archive exits 127 on JDK 27). -Xlog flags keep stdout clean for callers parsing it.
 internal fun startupCacheFlags(
     jar: Path,
     agentArmed: Boolean,
@@ -361,7 +295,6 @@ private class Wait(
     val keyringMs: Long = 0,
 )
 
-// null once a daemon serves; else the ended daemon's exit code, or 1.
 private fun waitForDaemon(
     profileName: String,
     socketPath: Path,
@@ -384,10 +317,8 @@ private fun waitForDaemon(
                     "waiting up to ${wait.keyringMs / 60_000} min with it ...",
             )
         }
-        // A daemon that exited at once will never bind: report its code and log tail now.
         val exitCode = child?.invoke()
         if (exitCode != null) {
-            // It may have bound just before ending: look once more.
             if (probe(profileName, socketPath)) return null
             System.err.println(daemonEndedMessage(profileName, exitCode, logFile))
             return exitCode
@@ -404,8 +335,6 @@ private fun waitForDaemon(
     return 1
 }
 
-// A refusal for good ends with the daemon's own lines; only a missing sign-in names a remedy there, which must
-// stay the last line a unit's journal keeps. After other refusals and exit codes the advice follows the tail.
 private fun daemonEndedMessage(
     profileName: String,
     exitCode: Int,
@@ -419,7 +348,6 @@ private fun daemonEndedMessage(
     return "$name refused to start (exit code $exitCode); restarting cannot fix it. Its output: $logFile" + tail + if (remedyLast) "" else advice
 }
 
-// Read once more: a daemon alive but not serving is still starting or stopping, not absent.
 private fun liveHolderNote(
     profileName: String,
     configDir: Path,

@@ -41,16 +41,8 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.Callable
 
 /**
- * Independent convergence audit across the three sources of truth: the local
- * sync_root walk, the `state.db` rows, and a live provider listing. `status`
- * trusts `state.db`; this command exists precisely because the DB can lie, so
- * none of the three views is trusted over the others — each divergence class
- * in [VerifyReport] is one source contradicting another. Strictly read-only:
- * no row is written, no remote call mutates anything.
- *
- * Exit codes are the machine contract for soak crons: 0 converged, 1
- * divergence found, 2 could not audit (missing state.db / sync root,
- * authentication failure, provider listing error).
+ * Read-only convergence audit across local `sync_root`, `state.db`, and a live remote listing.
+ * Exit codes: 0 converged, 1 divergence found, 2 could not audit.
  */
 @Command(
     name = "verify",
@@ -110,16 +102,9 @@ class VerifyCommand : Callable<Int> {
             System.err.println("verify: no state.db for profile '${profile.name}' — run a sync first, then audit it.")
             return EXIT_UNAUDITABLE
         }
-        // The same exclude set the engine syncs with: anything the engine would
-        // never transfer (sidecars, OS junk, user patterns) must not count as
-        // divergence in any of the three views.
         val config = parent.loadSyncConfig()
         val excludes = config.effectiveExcludePatterns(profile.name)
-        // archive#532: all three views must be cut to the same boundary, or the audit reports
-        // out-of-scope rows as db-only/remote-only divergences instead of ignoring them.
-        // The boundary is the one sync works within: --sync-path, else the profile's sync_path (archive#1083).
         val scope = effectiveScope(config.syncPaths)
-        // #825: a mount profile has no sync_root; its audit holds state.db against the live listing alone.
         val mount = profile.mode == ProfileMode.MOUNT
         val syncRoot = profile.syncRoot
         if (!mount && !Files.isDirectory(syncRoot)) {
@@ -132,9 +117,6 @@ class VerifyCommand : Callable<Int> {
         }
         if (mount) return auditMount(profile.name, dbPath, excludes, scope)
 
-        // Read-only snapshot of the rows; closed before any other source is walked. The open itself is
-        // read-only (#100): the existence check above keeps a missing state.db from being created, and
-        // a schema stamp or migration of an existing one is not an audit's business.
         val db = StateDatabase(dbPath, readOnly = true)
         db.initialize()
         val dbEntries =
@@ -173,10 +155,6 @@ class VerifyCommand : Callable<Int> {
         return if (report.converged) EXIT_CONVERGED else EXIT_DIVERGED
     }
 
-    /**
-     * The live remote listing within [scope], or null after the reason is printed (authentication or listing failure).
-     * Closes [provider] either way.
-     */
     private fun listRemoteOrReport(
         provider: CloudProvider,
         excludes: List<String>,
@@ -205,11 +183,6 @@ class VerifyCommand : Callable<Int> {
             provider.close()
         }
 
-    /**
-     * #825: the mount-mode audit. No local walk (a mount profile has no sync_root): the state.db rows against the live
-     * remote listing, and each hydrated row against its hydration cache copy. Read-only like the three-way audit: the
-     * database is opened read-only and closed before the provider is asked, the cache is only stat'ed.
-     */
     private fun auditMount(
         profileName: String,
         dbPath: Path,
@@ -219,8 +192,6 @@ class VerifyCommand : Callable<Int> {
         if (deep) System.err.println("verify: --deep has no local content to hash on a mount profile; comparing sizes and etags.")
         val db = StateDatabase(dbPath, readOnly = true)
         db.initialize()
-        // The trash and backups folders are rows under a root the daemon places (found by its stable key, whatever it is
-        // called); the views are never rows, but a key of theirs is skipped all the same.
         val virtualRoots = listOf(TrashNamespace(), BackupsNamespace())
         val dbEntries =
             try {
@@ -235,9 +206,7 @@ class VerifyCommand : Callable<Int> {
         }
         val remoteFiles = listRemoteOrReport(parent.createProvider(), excludes, scope) ?: return EXIT_UNAUDITABLE
         val cacheDir = SyncEngine.hydrationCacheRoot(cacheRoot(), profileName)
-        // One pass over the cache folder for every row: the folders the rows share are probed once, not once per
-        // row (#585 measured the real-path walk of a per-row resolve at ~8 ms a file; CachePaths.Pass exists for
-        // passes over rows). A row the pass cannot answer throws — a copy that is not there — and reads as null.
+        // Use CachePaths.Pass so shared parent folders are probed once across all rows.
         val cachePass = CachePaths.Pass(cacheDir)
         val report =
             VerifyAudit.auditMount(
@@ -374,10 +343,7 @@ class VerifyCommand : Callable<Int> {
                     }
                 }
             }
-        // The report lists remote paths and sizes, which the engine keeps owner-only everywhere else
-        // (StoragePermissions), so it is restricted before it holds anything. This is the one writer that opts into the
-        // warning instead of the refusal (OwnerOnlyAtomicWrite): the destination is a path the user named, possibly on a
-        // volume with neither POSIX modes nor ACLs, and the audit that produced the report has already run.
+        // Warn instead of failing if the user-chosen volume cannot enforce owner-only permissions.
         OwnerOnlyAtomicWrite.replace(
             destination,
             json.encodeToString(JsonObject.serializer(), body).toByteArray(Charsets.UTF_8),
@@ -390,18 +356,7 @@ class VerifyCommand : Callable<Int> {
         excludes: List<String>,
     ): Boolean = excludes.any { Reconciler.matchesGlob(path, it) }
 
-    /**
-     * Full remote enumeration via the provider's list API — a breadth-first
-     * walk over [CloudProvider.listChildren], one call per
-     * folder (each call returns that folder's complete child list; providers
-     * paginate internally). Deliberately NOT the delta feed: the audit wants
-     * the provider's *current* answer, independent of any cursor state the
-     * engine maintains.
-     *
-     * With a non-empty [scope] the walk starts at the scope roots instead of
-     * the drive root, so the call count follows the audited subtree rather
-     * than the whole drive (archive#532).
-     */
+    // Breadth-first listChildren walk (never delta) so results reflect current remote state.
     private suspend fun listRemoteFiles(
         provider: CloudProvider,
         excludes: List<String>,
@@ -451,8 +406,7 @@ class VerifyCommand : Callable<Int> {
                     return if (isExcluded(relativePath, excludes)) FileVisitResult.SKIP_SUBTREE else FileVisitResult.CONTINUE
                 }
 
-                // Unreadable entries must not abort the audit; the path simply
-                // isn't in the local view (same stance as LocalScanner UD-736).
+                // Unreadable entries must not abort the audit.
                 override fun visitFileFailed(
                     file: Path,
                     exc: IOException,

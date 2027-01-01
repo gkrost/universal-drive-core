@@ -13,17 +13,6 @@ import java.nio.file.Path
 
 private val vaultStartLog = LoggerFactory.getLogger("org.krost.unidrive.cli.DaemonVaultStart")
 
-/**
- * The daemon-start vault resolution and the vault seam behind the `vault.unlock` / `vault.lock`
- * verbs (issue#796), as extensions of [Main] so the command layer keeps calling them on the
- * instance: the chain runs once per start ([Main.resolveDaemonVaultStart]), a locked daemon's
- * re-resolution throws [VaultLockedException] instead of exiting, and [Main.daemonVault] carries
- * the gate the lifecycle serves. The passphrase-chain members live in PassphraseChain.kt; the
- * vault data and the locked flag stay on [Main] (`vaultDataCache`, `daemonVaultLocked`) because the
- * CLI commands read them through [Main.loadVaultData] and [Main.mergeVaultCreds].
- */
-
-/** The vault passphrase through the chain (env → systemd credential → unlock helper → console, issue#796). */
 internal fun Main.vaultPassphraseResolution(): PassphraseResolution =
     resolvePassphrase(
         secret = PassphraseSecret.VAULT,
@@ -33,13 +22,8 @@ internal fun Main.vaultPassphraseResolution(): PassphraseResolution =
         sources = effectivePassphraseSources(),
     )
 
-/**
- * One vault resolution for a daemon start (issue#796, decision D6): the chain runs here, once,
- * before the credential health reads the vault. A headless run with `vault.enc` and no
- * answering source starts locked when the profile reads vaulted fields — or exits 78 when
- * `[general] require_vault` keeps the systemd semantics — and runs normally when the profile
- * needs no vaulted fields at all.
- */
+// Runs once before credential health checks. Headless runs with vault.enc and no passphrase
+// start locked (or exit 78 when require_vault is set) if the profile reads vaulted fields.
 internal fun Main.resolveDaemonVaultStart(
     profile: ProfileInfo,
     general: org.krost.unidrive.sync.RawGeneral,
@@ -56,14 +40,10 @@ internal fun Main.resolveDaemonVaultStart(
                 System.err.println("Error: could not read passphrase.")
                 kotlin.system.exitProcess(1)
             } else if (general.require_vault == true) {
-                // The operator keeps the shipped systemd semantics: a start without a
-                // passphrase is a clean-stop refusal (exit 78), not a locked daemon.
                 System.err.println("Error: vault.enc exists but no passphrase is available (${resolution.detail}).")
                 System.err.println("[general] require_vault is set: refusing to run locked (exit 78).")
                 kotlin.system.exitProcess(MODE_REFUSAL_EXIT)
             } else if (!vault.sealingMarked && !profileNeedsVaultedFields(profile)) {
-                // Nothing of this profile comes out of the vault: it runs normally while the
-                // vault itself waits for its unlock (the fields of other profiles stay sealed).
                 DaemonVaultStart.Ready(emptyMap<String, Map<String, String>>().also { vaultDataCache = it })
             } else {
                 daemonVaultLocked = true
@@ -73,9 +53,6 @@ internal fun Main.resolveDaemonVaultStart(
     }
 }
 
-// vaultPassphraseResolution with the start's own [general]; the sources come from passphraseSourcesFactory, which a
-// test replaces to show that a headless start never reads a console. The start has a profile in hand, so the unlock
-// request names it and its origin (#1544); the name goes on the wire only when it is a valid profile name.
 private fun Main.vaultPassphraseResolutionFor(
     general: org.krost.unidrive.sync.RawGeneral,
     sealingMarked: Boolean,
@@ -90,11 +67,9 @@ private fun Main.vaultPassphraseResolutionFor(
         sources = if (sealingMarked) passphraseSourcesFactory().withoutConsole() else passphraseSourcesFactory(),
     )
 
-// A marked start never waits on a prompt: it takes the locked start and waits for vault.unlock.
 private fun PassphraseSources.withoutConsole() =
     PassphraseSources(env = env, consolePresent = { false }, consoleRead = { null }, helper = helper, vaultSecret = vaultSecret, readCredential = readCredential)
 
-/** The vault read of a daemon start: the same verdicts as [loadVaultData]'s, with the data returned instead of cached. */
 private fun Main.readVaultForDaemon(
     vault: Vault,
     passphrase: CharArray,
@@ -112,11 +87,7 @@ private fun Main.readVaultForDaemon(
         kotlin.system.exitProcess(1)
     }
 
-/**
- * #1046 item 4: [Vault.read], with the IllegalStateException of a truncated vault.enc turned into a failed decryption
- * that each caller's GeneralSecurityException branch answers. An IllegalStateException thrown after the read (the
- * seal install, a rewrite's change) is not caught as one.
- */
+// Converts only IllegalStateException from a truncated vault.enc read into GeneralSecurityException.
 internal fun Vault.readTruncatedAsFailed(passphrase: CharArray): Map<String, Map<String, String>> =
     try {
         read(passphrase)
@@ -124,10 +95,6 @@ internal fun Vault.readTruncatedAsFailed(passphrase: CharArray): Map<String, Map
         throw java.security.GeneralSecurityException(e.message, e)
     }
 
-/**
- * The `vault.unlock` attempt behind the IPC verb (issue#796): the passphrase is checked against
- * the vault file; on success the data is cached and the daemon's locked state ends.
- */
 internal fun Main.daemonUnlockVault(passphrase: CharArray): VaultUnlockOutcome {
     val vault = Vault(baseConfigDir.resolve("vault.enc"))
     return try {
@@ -135,8 +102,6 @@ internal fun Main.daemonUnlockVault(passphrase: CharArray): VaultUnlockOutcome {
             installCredentialSeal(data)
             vaultDataCache = data
             daemonVaultLocked = false
-            // #859: with the seal key now in memory, config.toml's secret fields are (re)sealed, or rewritten
-            // platform-only after `seal-credentials off`, as a start with the vault already open does.
             ConfigSecretMigration.migrateAtStart(baseConfigDir.resolve("config.toml"))
         })
     } catch (_: javax.crypto.AEADBadTagException) {
@@ -146,22 +111,13 @@ internal fun Main.daemonUnlockVault(passphrase: CharArray): VaultUnlockOutcome {
     }
 }
 
-/**
- * The `vault.lock` side (issue#796): the data — and the credential seal key (#797) — is gone from memory until the
- * next unlock. The key and the locked policy leave in one transition (issue#1326): a writer already running against
- * this process must never see the no-key, no-requirement state in between and write an entry platform-only.
- */
+// Clear the key and locked policy in one publish so concurrent writers never observe a no-key, unlocked state.
 internal fun Main.dropVaultData() {
     vaultDataCache = null
     CredentialSeal.publish(key = null, keyRequired = Vault(baseConfigDir.resolve("vault.enc")).sealingMarked)
     daemonVaultLocked = true
 }
 
-/**
- * The vault seam a daemon runs with (issue#796): non-null when `vault.enc` exists — the verbs
- * are registered and the `vault-unlock:v1` capability advertised — with the gate starting
- * locked exactly on a [DaemonVaultStart.Locked] start.
- */
 internal fun Main.daemonVault(
     start: DaemonVaultStart,
     internxtProfile: String? = null,
@@ -182,11 +138,6 @@ internal fun Main.daemonVault(
     )
 }
 
-/**
- * gkrost/unidrive-cli#861: one rewrite of vault.enc by the running daemon. [passphrase] opens it, [change] applies to
- * what it holds, the result is written under the config lock every vault writer takes, and it becomes the in-memory
- * vault data (the passphrase itself is not kept). A wrong passphrase writes nothing.
- */
 internal fun Main.rewriteDaemonVault(
     passphrase: CharArray,
     change: (Map<String, Map<String, String>>) -> Map<String, Map<String, String>>,
@@ -195,8 +146,7 @@ internal fun Main.rewriteDaemonVault(
     return try {
         ConfigFileTransaction.withLock(baseConfigDir.resolve("config.toml")) {
             val data = change(vault.readTruncatedAsFailed(passphrase))
-            // #1386: the new vault is installed even when its stale sealing marker stays; the rewrite answers ok, and
-            // says so in the outcome so the verb's reply carries the warning (#1494).
+            // Keep the new vault even if its stale sealing marker could not be removed; report via staleMarker.
             val stale = vault.writeReporting(passphrase, data).markerStale
             if (stale) {
                 vaultStartLog.warn("Vault rewritten, but the stale sealing marker beside it could not be removed; the next vault read repairs it")
@@ -213,7 +163,6 @@ internal fun Main.rewriteDaemonVault(
     }
 }
 
-/** gkrost/unidrive-cli#798: whether [passphrase] opens vault.enc; the data read is dropped at once. */
 internal fun Main.vaultPassphraseMatches(passphrase: CharArray): Boolean =
     try {
         Vault(baseConfigDir.resolve("vault.enc")).readTruncatedAsFailed(passphrase)
@@ -222,23 +171,11 @@ internal fun Main.vaultPassphraseMatches(passphrase: CharArray): Boolean =
         false
     }
 
-/**
- * Whether [profile]'s provider type has required vault fields that neither config.toml nor the
- * environment provides — the fields only the vault can supply once it is unlocked (issue#796).
- * The daemon of a profile that needs nothing from the vault runs normally while locked.
- *
- * The vault's field set is [Vault.SENSITIVE_FIELDS], not the prompt's presentation: an unmasked
- * required prompt (S3's `access_key_id`) is still a field the vault stores and can supply
- * (issue#796 review). The environment mappings are read in their declared direction — env var →
- * config field — so a credential the provider takes from the environment counts as available.
- * A profile whose credentials.json is sealed under the vault key (#797) needs the vault too: it stays locked until
- * vault.unlock brings the seal key.
- */
+// Uses Vault.SENSITIVE_FIELDS (not prompt masking) so unmasked required fields like S3 access_key_id still count.
 internal fun Main.profileNeedsVaultedFields(profile: ProfileInfo): Boolean {
     if (profileNeedsVaultedXtraPassphrase(profile)) return true
     val factory = ProviderRegistry.get(profile.type) ?: return false
     if (factory.needsCredentialSeal(baseConfigDir.resolve(profile.name))) return true
-    // #859: a provider secret field of config.toml sealed under the vault key opens only after vault.unlock.
     if (profile.rawProvider.hasSealedSecretField()) return true
     val vaultFields = factory.credentialPrompts().filter { it.required && it.key in Vault.SENSITIVE_FIELDS }
     if (vaultFields.isEmpty()) return false
@@ -255,7 +192,6 @@ internal fun Main.profileNeedsVaultedFields(profile: ProfileInfo): Boolean {
     }
 }
 
-/** The `[general]` section of config.toml, read tolerantly: a missing or broken file is the defaults. */
 internal fun Main.rawGeneral(): org.krost.unidrive.sync.RawGeneral {
     val configFile = baseConfigDir.resolve("config.toml")
     if (!Files.exists(configFile)) return org.krost.unidrive.sync.RawGeneral()
@@ -264,14 +200,7 @@ internal fun Main.rawGeneral(): org.krost.unidrive.sync.RawGeneral {
     }.getOrDefault(org.krost.unidrive.sync.RawGeneral())
 }
 
-/**
- * Whether [profile] sets `xtra_encryption` and neither the environment nor a systemd credential supplies its
- * passphrase, and the vault is known to carry the `.xtra` entry: then the vault is the way in, so a vault that waits
- * for its unlock keeps the profile's daemon waiting too (issue#796). Whether the vault holds `.xtra` is readable only
- * after an unlock, so it is known from the marker beside `vault.enc` ([Vault.carriesXtra]), kept by every vault
- * write and read. Without the marker (a helper-only install, a vault never unlocked since the entry was set) the
- * profile starts unlocked and the helper answers at the first content operation, as before.
- */
+// Vault contents are unreadable while locked, so Vault.carriesXtra is a sidecar marker kept by vault reads/writes.
 private fun Main.profileNeedsVaultedXtraPassphrase(profile: ProfileInfo): Boolean {
     if (profile.rawProvider?.xtra_encryption != true) return false
     if (!Vault(baseConfigDir.resolve("vault.enc")).carriesXtra) return false
