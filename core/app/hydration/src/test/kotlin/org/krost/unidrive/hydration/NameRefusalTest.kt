@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import kotlinx.coroutines.runBlocking
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
@@ -14,8 +17,10 @@ import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.ProviderException
 import org.krost.unidrive.QuotaInfo
 import org.krost.unidrive.engine.MountHost
+import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.sync.StateDatabase
 import org.krost.unidrive.sync.model.SyncEntry
+import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -23,6 +28,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -353,8 +359,15 @@ class NameRefusalTest {
         assertNotNull(row("/dir/f.txt").remoteId)
         provider.refuse["/dir/f.txt"] = "sibling.txt"
         provider.calls.clear()
-
-        val done = write("/dir/f.txt", "v2")
+        val logger = LoggerFactory.getLogger(HydrationImpl::class.java) as Logger
+        val lines = ListAppender<ILoggingEvent>().also { it.start() }
+        logger.addAppender(lines)
+        val done =
+            try {
+                write("/dir/f.txt", "v2")
+            } finally {
+                logger.detachAppender(lines)
+            }
 
         assertEquals(false, done.ok)
         assertEquals("similar_name: sibling.txt", done.error?.message)
@@ -363,6 +376,12 @@ class NameRefusalTest {
         assertEquals(0, hydration.uploadHealth().blocked.count)
         assertNotNull(row("/dir/f.txt").remoteId, "the row keeps its remote id")
         assertEquals("v2", cacheText("/dir/f.txt"), "the local edit is untouched")
+        val warns = lines.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
+        val guard = warns.single { it.contains("name_block is not set") }
+        assertTrue(guard.contains(LogPath.of("/dir/f.txt")), guard)
+        assertFalse(guard.contains("/dir/f.txt"), guard)
+        assertFalse(warns.any { it.contains("refused by the drive by its name, blocked") }, "the log says blocked only for a blocked row: $warns")
+        assertTrue(lines.list.any { it.level.levelStr == "DEBUG" && it.formattedMessage.contains("name_block is not set") && it.formattedMessage.contains("/dir/f.txt") }, "the guard's clear path is on a DEBUG line beside it")
     }
 
     @Test
