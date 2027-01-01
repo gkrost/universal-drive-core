@@ -184,6 +184,7 @@ class DoctorCommand : Runnable {
                         results += checkStateRows(db, tombstoneRetentionDays, now)
                         results += checkQuotaFreshness(db, now)
                         results += checkWriteUploadFailures(db, mode, full)
+                        results += checkBlockedRowsWithRemoteId(db, full)
                         results += checkUnresolvableRows(db, mode, full)
                     }
                 if (outcome.isFailure) {
@@ -502,6 +503,30 @@ class DoctorCommand : Runnable {
                 )
         }
         return results
+    }
+
+    /**
+     * Alive rows blocked by name (other than strict-name `name_incompatible` checks) that also carry a real cloud
+     * `remote_id`: the item exists on the drive, yet the row is marked refused by name.
+     */
+    internal fun checkBlockedRowsWithRemoteId(
+        db: StateDatabase,
+        full: Boolean = false,
+    ): CheckResult {
+        val name = "blocked-rows-with-remote-id"
+        val rows = db.blockedRowsWithRemoteId()
+        if (rows.isEmpty()) {
+            return CheckResult(name, Severity.OK, "no name-blocked rows carry a cloud remote_id", emptyList())
+        }
+        val lines = rows.map { "  ${it.path} — blocked by name: ${it.block.reason}" }
+        val detail = if (full || lines.size <= SAMPLE_DETAIL) lines else lines.take(SAMPLE_DETAIL)
+        val pointer = if (!full && lines.size > SAMPLE_DETAIL) "; `unidrive doctor --full --verbose` lists every path" else ""
+        return CheckResult(
+            name,
+            Severity.WARN,
+            "${rows.size} row(s) blocked by name yet carrying a cloud remote_id$pointer",
+            listOf(if (full) "all name-blocked rows with a cloud remote_id:" else "sample name-blocked rows with a cloud remote_id:") + detail,
+        )
     }
 
     /**

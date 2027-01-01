@@ -441,8 +441,10 @@ class OneDriveProvider(
             if (e.isSimilarName()) {
                 landUnderServerName(e)
             } else if (e.isNameAlreadyExists()) {
-                graphApi.refuseFoldedName(remotePath, e) ?: identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
+                // Before refusing as a folded name, check whether the item at this path is already our own upload or reservation.
+                identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
+                graphApi.refuseFoldedName(remotePath, e)
                 val collisionMessage = "UD-366: create-collision on '{}' — a different remote already exists at this path; preserving it untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) rather than overwriting it."
                 log.warn(collisionMessage, LogPath.of(remotePath))
                 log.debug(collisionMessage, remotePath)

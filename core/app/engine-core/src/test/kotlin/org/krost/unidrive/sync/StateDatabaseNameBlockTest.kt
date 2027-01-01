@@ -192,4 +192,35 @@ class StateDatabaseNameBlockTest {
             db.close()
         }
     }
+
+    @Test
+    fun `blocked_row_has_no_remote_id`() {
+        val db = open()
+        try {
+            db.upsertEntry(entry("/synced.txt", remoteId = "cloud-123"))
+            db.upsertEntry(entry("/pending.txt", remoteId = null))
+
+            val failure =
+                kotlin.test.assertFailsWith<IllegalStateException> {
+                    db.markNameBlocked("/synced.txt", "similar_name", "OTHER.txt", requireNoRemoteId = true)
+                }
+            assertTrue(failure.message.orEmpty().contains("cloud-123"), "names the existing remote_id: ${failure.message}")
+            assertNull(db.nameBlock("/synced.txt"), "row with cloud remote_id stays unblocked")
+
+            assertTrue(db.markNameBlocked("/pending.txt", "similar_name", "OTHER.txt", requireNoRemoteId = true))
+            assertEquals(StateDatabase.NameBlock("similar_name", "OTHER.txt"), db.nameBlock("/pending.txt"))
+            assertEquals(emptyList(), db.blockedRowsWithRemoteId())
+
+            // Legacy/corrupt row: if a row already has both a cloud remote_id and a non-strict name_block, blockedRowsWithRemoteId lists it.
+            assertTrue(db.markNameBlocked("/synced.txt", "similar_name", "OTHER.txt"))
+            assertEquals(listOf("/synced.txt"), db.blockedRowsWithRemoteId().map { it.path })
+
+            // Strict-name `name_incompatible` rows on cloud items are excluded from blockedRowsWithRemoteId.
+            db.upsertEntry(entry("/strict.txt", remoteId = "cloud-456"))
+            assertTrue(db.markNameBlocked("/strict.txt", "name_incompatible: trailing_dot", null))
+            assertEquals(listOf("/synced.txt"), db.blockedRowsWithRemoteId().map { it.path })
+        } finally {
+            db.close()
+        }
+    }
 }

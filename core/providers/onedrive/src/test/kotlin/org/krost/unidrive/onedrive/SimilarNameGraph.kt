@@ -119,7 +119,13 @@ class SimilarNameGraph(
 
     private fun itemJson(node: Node): String {
         val parentPath = node.parent?.let { if (it === root) "/drive/root:" else "/drive/root:" + pathOf(it) } ?: ""
-        val facet = if (node.isFolder) """"folder":{"childCount":${node.children.size}}""" else """"file":{"mimeType":"application/octet-stream"}"""
+        val facet =
+            if (node.isFolder) {
+                """"folder":{"childCount":${node.children.size}}"""
+            } else {
+                val hash = org.krost.unidrive.QuickXorHash.of(node.bytes.inputStream())
+                """"file":{"mimeType":"application/octet-stream","hashes":{"quickXorHash":"$hash"}}"""
+            }
         return """{"id":"${node.id}","name":${quote(node.name)},"size":${node.bytes.size},"eTag":"etag-${node.id}",$facet,"parentReference":{"path":"$parentPath"}}"""
     }
 

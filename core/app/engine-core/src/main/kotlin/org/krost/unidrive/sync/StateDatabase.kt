@@ -2134,10 +2134,26 @@ class StateDatabase(
         reason: String,
         sibling: String?,
         at: Instant = Instant.now(),
+        requireNoRemoteId: Boolean = false,
     ): Boolean =
         locked("markNameBlocked") {
             beginWrite()
             val path = PathNormalizer.nfc(pathRaw)
+            if (requireNoRemoteId) {
+                conn
+                    .prepareStatement("SELECT remote_id FROM sync_entries WHERE path=? AND status='EXISTS'")
+                    .use { stmt ->
+                        stmt.setString(1, path)
+                        stmt.executeQuery().use { rs ->
+                            if (rs.next()) {
+                                val remoteId = rs.getString(1)
+                                check(remoteId == null || remoteId.startsWith("local:")) {
+                                    "Refusing to mark name_block on '$path': row already has remote_id '$remoteId'"
+                                }
+                            }
+                        }
+                    }
+            }
             conn
                 .prepareStatement(
                     "UPDATE sync_entries SET name_block=?, last_error_at=? WHERE path=? AND status='EXISTS'",
@@ -2300,6 +2316,19 @@ class StateDatabase(
                 .createStatement()
                 .use { stmt ->
                     val rs = stmt.executeQuery(BLOCKED_ROWS_SQL)
+                    while (rs.next()) out += BlockedRow(rs.getString(1), rs.getInt(2) == 1, parseNameBlock(rs.getString(3)))
+                }
+            return out
+        }
+
+    /** Alive rows blocked by name (excluding strict-name `name_incompatible` checks) that carry a real cloud `remote_id`. */
+    fun blockedRowsWithRemoteId(): List<BlockedRow> =
+        read("blockedRowsWithRemoteId") { c ->
+            val out = mutableListOf<BlockedRow>()
+            c
+                .createStatement()
+                .use { stmt ->
+                    val rs = stmt.executeQuery(BLOCKED_ROWS_WITH_REMOTE_ID_SQL)
                     while (rs.next()) out += BlockedRow(rs.getString(1), rs.getInt(2) == 1, parseNameBlock(rs.getString(3)))
                 }
             return out
@@ -3495,6 +3524,11 @@ class StateDatabase(
          */
         internal const val BLOCKED_ROWS_SQL =
             "SELECT path, is_folder, name_block FROM alive_entries WHERE name_block IS NOT NULL ORDER BY +path"
+
+        internal const val BLOCKED_ROWS_WITH_REMOTE_ID_SQL =
+            "SELECT path, is_folder, name_block FROM alive_entries " +
+                "WHERE name_block IS NOT NULL AND remote_id IS NOT NULL AND remote_id NOT LIKE 'local:%' " +
+                "AND name_block NOT LIKE 'name_incompatible%' ORDER BY +path"
 
         /** [StateDatabase.aliveCount] before the alive rows have been counted. */
         private const val ALIVE_COUNT_UNKNOWN = -1

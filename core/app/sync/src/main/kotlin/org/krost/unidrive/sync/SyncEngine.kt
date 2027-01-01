@@ -4854,7 +4854,12 @@ open class SyncEngine(
         // A refusal by the name itself (strict names, a too-similar sibling) is also a name block: the folder list
         // and `uploads.blocked` report the row, and the local file is not sent again until its name or the mode changes.
         if (e is org.krost.unidrive.NameRefusedException) {
-            db.markNameBlocked(action.path, e.reason, e.sibling)
+            val existingRemoteId = db.getEntry(action.path)?.remoteId
+            if (existingRemoteId == null || existingRemoteId.startsWith("local:")) {
+                db.markNameBlocked(action.path, e.reason, e.sibling, requireNoRemoteId = true)
+            } else {
+                log.warn("Name refusal for {} ({}) not recorded as name_block because row already has remote_id", LogPath.of(action.path), e.reason)
+            }
         }
         val warnReason = if (e is org.krost.unidrive.NameRefusedException) e.reason else e.javaClass.simpleName
         val suffix = if (recorded) " — will skip unchanged content" else " — could not persist refusal"

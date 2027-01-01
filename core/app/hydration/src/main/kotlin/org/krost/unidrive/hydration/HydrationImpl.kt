@@ -1185,7 +1185,12 @@ class HydrationImpl(
         handleId: String,
         e: org.krost.unidrive.NameRefusedException,
     ): HydrationEvent.Completed {
-        runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling) }
+        val existingRemoteId = runCatching { stateDb.getEntry(path)?.remoteId }.getOrNull()
+        if (existingRemoteId == null || existingRemoteId.startsWith("local:")) {
+            runCatching { stateDb.markNameBlocked(path, e.reason, e.sibling, requireNoRemoteId = true) }
+        } else {
+            log.warn("upload of {} refused by name ({}) but row already has remote_id; not setting name_block", LogPath.of(path), e.reason)
+        }
         val err = HydrationError.NameRefused(e.reason, e.sibling)
         stampingEvents.emit(HydrationEvent.Failed(path, err, retryScheduled = false))
         log.warn("upload of {} refused by the drive by its name, blocked ({}): {}", LogPath.of(path), err.javaClass.simpleName, e.javaClass.simpleName)

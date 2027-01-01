@@ -277,4 +277,27 @@ class OneDriveNameFoldTest {
             assertEquals(409, exact.statusCode)
             provider.close()
         }
+
+    @Test
+    fun `upload_409_with_own_remote_id_adopts_the_item`() =
+        runTest {
+            // The create already succeeded (same bytes under the same name), so the retry hits 409 nameAlreadyExists.
+            // Even when the parent listing fails or cannot show the sibling, identicalRemoteAt must run BEFORE refuseFoldedName
+            // and adopt the existing item with no NameRefusedException and no second item.
+            val bytes = "already landed".toByteArray()
+            val graph = drive()
+            val existing = graph.seed("/fold/file.txt", bytes = bytes)
+            graph.failedListings = -1
+            val provider = providerWith(graph)
+            val src = TestScratch.file(tmp, "own", ".txt").also { Files.write(it, bytes) }
+
+            val item = provider.upload(src, "/fold/file.txt", existingRemoteId = null)
+
+            assertEquals(existing.id, item.id, "adopted the existing item")
+            assertEquals("file.txt", item.name)
+            assertEquals(listOf("file.txt"), graph.find("/fold")!!.children.keys.toList(), "no second item created")
+            assertTrue(graph.requests.none { it.contains("conflictBehavior=rename") }, "never retried as keep-both: ${graph.requests}")
+            assertTrue(graph.requests.none { it.endsWith("/children") }, "did not need to list the parent before adopting: ${graph.requests}")
+            provider.close()
+        }
 }
