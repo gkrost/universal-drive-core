@@ -151,7 +151,7 @@ class OneDriveIdAddressingTest {
     fun `move_into_known_destination_folder_uses_parent_id`() =
         runTest {
             val graph = SimilarNameGraph()
-            val src = graph.seed("/src", isFolder = true)
+            graph.seed("/src", isFolder = true)
             val file = graph.seed("/src/a.txt", bytes = "data".toByteArray())
             val dest = graph.seed("/dest", isFolder = true)
             val provider = providerWith(graph)

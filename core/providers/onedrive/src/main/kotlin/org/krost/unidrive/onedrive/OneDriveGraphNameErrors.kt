@@ -13,8 +13,6 @@ internal fun GraphApiException.isNameAlreadyExists(): Boolean =
 internal fun GraphApiException.isSimilarName(): Boolean =
     isNameAlreadyExists() && message?.contains("similar name", ignoreCase = true) == true
 
-// Path lookup or listing into a folder containing names OneDrive folds together answers
-// 404 itemNotFound with "incompatible with a similar name".
 internal fun GraphApiException.isPathIncompatibleWithSimilarName(): Boolean =
     statusCode == 404 && message?.contains("similar name", ignoreCase = true) == true
 

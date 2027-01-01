@@ -12,8 +12,7 @@ class UploadSessionGoneException(
 
 internal const val UPLOAD_SESSION_CANCEL_TIMEOUT_MS = 30_000L
 
-// Where an upload lands: [remotePath] names the file, [itemId] (when set) is the existing item it replaces in place,
-// and [parentId] (when set) addresses the parent folder by id instead of path.
+// Where an upload lands: [remotePath] names the file, [itemId] (when set) is the existing item it replaces in place.
 internal class UploadTarget(
     val remotePath: String,
     val itemId: String?,

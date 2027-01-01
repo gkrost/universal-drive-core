@@ -755,7 +755,6 @@ class GraphApiService(
         ifMatchETag: String? = null,
         // The existing item to replace in place, when the upload is an update addressed by id (see [SharedItemId]).
         itemId: String? = null,
-        // The parent folder id to address by id instead of path when creating a new file.
         parentId: String? = null,
     ): DriveItem {
         log.debug("Upload (simple): {} ({} bytes, conflictBehavior={})", remotePath, size, conflictBehavior)

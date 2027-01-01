@@ -381,30 +381,7 @@ class SimilarNameGraph(
     }
 
     private fun MockRequestHandleScope.byIdRequest(request: HttpRequestData, id: String): HttpResponseData {
-        // ID-addressed child lookup: GET items/{parentId}:/{name}
-        if (request.method == HttpMethod.Get && id.contains(":/")) {
-            val parentId = id.substringBefore(":/")
-            val name = URLDecoder.decode(id.substringAfter(":/"), "UTF-8")
-            val parent = byId[parentId] ?: return itemNotFound()
-            val node = lookupChild(parent, name) ?: return itemNotFound()
-            return json(itemJson(node))
-        }
-        // ID-addressed child PUT: items/{parentId}:/{name}:/content
-        if (request.method == HttpMethod.Put && id.contains(":/") && id.endsWith(":/content")) {
-            val parentId = id.substringBefore(":/")
-            val name = URLDecoder.decode(id.substringAfter(":/").removeSuffix(":/content"), "UTF-8")
-            val parent = byId[parentId] ?: return itemNotFound()
-            return putContentIn(request, parent, name)
-        }
-        // ID-addressed children listing / create: items/{parentId}/children
-        if (id.endsWith("/children")) {
-            val parent = byId[id.removeSuffix("/children")] ?: return itemNotFound()
-            return when (request.method) {
-                HttpMethod.Get -> listChildrenOfNode(parent)
-                HttpMethod.Post -> createChildIn(request, parent)
-                else -> error(HttpStatusCode.BadRequest, "invalidRequest", "unhandled ${request.method} items/$id")
-            }
-        }
+        byFolderId(request, id)?.let { return it }
         // archive#1178: POST items/{id}/permanentDelete removes the node outright, bypassing the recycle bin.
         if (request.method == HttpMethod.Post && id.endsWith("/permanentDelete")) {
             val target = byId[id.removeSuffix("/permanentDelete")] ?: return itemNotFound()
@@ -448,6 +425,38 @@ class SimilarNameGraph(
             }
             else -> error(HttpStatusCode.BadRequest, "invalidRequest", "unhandled ${request.method}")
         }
+    }
+
+    // The calls addressed to a folder's id: its child by name, that child's content, its children.
+    private fun MockRequestHandleScope.byFolderId(
+        request: HttpRequestData,
+        id: String,
+    ): HttpResponseData? {
+        // ID-addressed child lookup: GET items/{parentId}:/{name}
+        if (request.method == HttpMethod.Get && id.contains(":/")) {
+            val parentId = id.substringBefore(":/")
+            val name = URLDecoder.decode(id.substringAfter(":/"), "UTF-8")
+            val parent = byId[parentId] ?: return itemNotFound()
+            val node = lookupChild(parent, name) ?: return itemNotFound()
+            return json(itemJson(node))
+        }
+        // ID-addressed child PUT: items/{parentId}:/{name}:/content
+        if (request.method == HttpMethod.Put && id.contains(":/") && id.endsWith(":/content")) {
+            val parentId = id.substringBefore(":/")
+            val name = URLDecoder.decode(id.substringAfter(":/").removeSuffix(":/content"), "UTF-8")
+            val parent = byId[parentId] ?: return itemNotFound()
+            return putContentIn(request, parent, name)
+        }
+        // ID-addressed children listing / create: items/{parentId}/children
+        if (id.endsWith("/children")) {
+            val parent = byId[id.removeSuffix("/children")] ?: return itemNotFound()
+            return when (request.method) {
+                HttpMethod.Get -> listChildrenOfNode(parent)
+                HttpMethod.Post -> createChildIn(request, parent)
+                else -> error(HttpStatusCode.BadRequest, "invalidRequest", "unhandled ${request.method} items/$id")
+            }
+        }
+        return null
     }
 
     private fun removeTree(node: Node) {
