@@ -468,6 +468,9 @@ hydration.rmdir   {path[,recursive[,discard_local]][,permanent][,sweep_total]} -
   `remote_listing_repeats`) and one path the engine names, where the refusal knows them. A client that reads
   `remote_unobserved` re-lists and reconciles instead of retrying the delete; one that reads a provider lag
   (`provider_not_empty`) may retry. An engine without the capability answers `not_empty` alone, as before.
+  With `hydration.rmdir_changed_fields` (gkrost/universal-drive-core#1853; `contract_level` 44) a
+  `remote_changed` refusal also carries `changed_fields`, the members that differ between the live item
+  and the observed row (`size`, `modified`, `hash`, `content_id`, `version`); omitted when none is named.
 - `"sweep_total":N` (gkrost/unidrive-cli#851; `contract_level` 8; `daemon.status` lists
   `hydration.sweep_progress`): the client's mark that this delete is one item of a released hold's drain of N items.
   The engine tracks the sweep and reports it while it is under way as the `delete_sweep` object of `daemon.status` —

@@ -2764,6 +2764,8 @@ class IpcContractCorpusTest {
             // child names its reason and the child in the reply.
             path == "/docs/nonempty" -> RmdirResult.NotEmpty()
             path == "/docs/unobserved" -> RmdirResult.NotEmpty("remote_unobserved", "/docs/unobserved/x4.txt")
+            // gkrost/universal-drive-core#1853: a changed child names the fields that differ.
+            path == "/docs/changed" -> RmdirResult.NotEmpty("remote_changed", "/docs/changed/sample.tif", listOf("version"))
             path == "/docs/uploading" -> RmdirResult.Busy
             else -> RmdirResult.Ok
         }

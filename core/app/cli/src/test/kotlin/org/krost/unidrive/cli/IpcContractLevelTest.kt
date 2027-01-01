@@ -305,6 +305,8 @@ class IpcContractLevelTest {
                 // commits it (the staged path the reply names is what the hand-over takes); `uploads.attempts` lists the accepted
                 // and the recoverable begun writes, and `uploads.attempts.drop` drops one by id and revision (write class).
                 setOf("verb:uploads.attempts", "verb:uploads.attempts.drop", "capability:uploads.attempts"),
+                // 44 (gkrost/universal-drive-core#1853): a `not_empty` refusal names the fields that differ in `changed_fields`.
+                setOf("capability:hydration.rmdir_changed_fields"),
             )
     }
 }

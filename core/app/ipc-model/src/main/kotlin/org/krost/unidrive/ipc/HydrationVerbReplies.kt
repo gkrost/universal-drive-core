@@ -148,13 +148,14 @@ data class SweepUnspendFailedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** hydration.rmdir's `not_empty` refusal; `reason` and `child` ride on it where the refusal knows them. */
+/** hydration.rmdir's `not_empty` refusal; `reason`, `child` and `changed_fields` ride on it where the refusal knows them. */
 @Serializable
 data class NotEmptyReply(
     @EncodeDefault val ok: Boolean = false,
     @EncodeDefault val error: String = "not_empty",
     val reason: String? = null,
     val child: String? = null,
+    @SerialName("changed_fields") val changedFields: List<String>? = null,
 ) : IpcLine {
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }

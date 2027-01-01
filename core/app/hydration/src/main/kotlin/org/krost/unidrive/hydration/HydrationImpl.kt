@@ -2862,7 +2862,7 @@ class HydrationImpl(
             // The typed FolderNotEmptyException first; the message substring covers providers that do not throw it
             // (pinned by rmdir_detects_provider_not_empty_substring).
             (e as? UnobservedChildException ?: e.cause as? UnobservedChildException)?.let {
-                return@getOrElse refusedNotEmpty(log, normalised, recursive, it.reason, it.childPath)
+                return@getOrElse refusedNotEmpty(log, normalised, recursive, it.reason, it.childPath, it.changedFields, it.diffDetail)
             }
             if (e is FolderNotEmptyException || e.cause is FolderNotEmptyException) {
                 return@getOrElse refusedNotEmpty(log, normalised, recursive, "provider_not_empty")
