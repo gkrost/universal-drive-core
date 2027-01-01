@@ -138,6 +138,17 @@ class HydrationStagedWritesTest {
         bytes: String,
     ) = withTimeout(10_000) { while (cloud(path) != bytes) delay(10) }
 
+    // The cloud holds the bytes before the engine has written the row and emitted the event: wait for the event itself.
+    private suspend fun Daemon.awaitCompleted(handle: String): HydrationEvent.Completed =
+        withTimeout(10_000) {
+            var seen = completed.firstOrNull { it.handleId == handle }
+            while (seen == null) {
+                delay(10)
+                seen = completed.firstOrNull { it.handleId == handle }
+            }
+            seen
+        }
+
     // Reproduction 1: the row is at version B, the client edits from A and is refused. Nothing replays the refused edit.
     @Test
     fun `a refused edit is not sent over the newer version at the next start`() {
@@ -265,7 +276,7 @@ class HydrationStagedWritesTest {
             assertEquals(daemon.cache("/f.txt"), handed.cachePath)
             daemon.awaitCloud("/f.txt", "the edit")
             assertEquals("the edit", Files.readString(daemon.cache("/f.txt")))
-            val done = daemon.completed.single { it.handleId == "w" }
+            val done = daemon.awaitCompleted("w")
             assertTrue(done.ok)
             assertFalse(done.skipped == true, "the edit was sent, not skipped as bytes the cloud already holds")
             assertEquals(listOf("h-/f.txt"), provider.uploadIfMatch.toList(), "conditional on the version the edit began from")
@@ -308,7 +319,7 @@ class HydrationStagedWritesTest {
             uploadGate.complete(Unit)
             daemon.awaitCloud("/f.txt", "the edit")
             assertEquals(listOf("h-/f.txt"), provider.uploadIfMatch.toList())
-            assertTrue(daemon.completed.single { it.handleId == "w" }.ok)
+            assertTrue(daemon.awaitCompleted("w").ok)
         } finally {
             daemon.stop()
         }
