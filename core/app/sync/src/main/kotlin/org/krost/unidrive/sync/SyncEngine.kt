@@ -4858,7 +4858,7 @@ open class SyncEngine(
             if (existingRemoteId == null || existingRemoteId.startsWith("local:")) {
                 db.markNameBlocked(action.path, e.reason, e.sibling, requireNoRemoteId = true)
             } else {
-                log.warn("Name refusal for {} ({}) not recorded as name_block because row already has remote_id", LogPath.of(action.path), e.reason)
+                LogPath.warn(log, "Name refusal for {} ({}) not recorded as name_block because the row already has a remote id", LogPath.hashed(action.path), e.reason)
             }
         }
         val warnReason = if (e is org.krost.unidrive.NameRefusedException) e.reason else e.javaClass.simpleName
