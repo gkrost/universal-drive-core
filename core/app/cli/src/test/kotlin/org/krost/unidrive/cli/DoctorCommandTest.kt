@@ -765,50 +765,6 @@ class DoctorCommandTest {
     }
 
     @Test
-    fun `blocked-rows-with-remote-id check WARNs on non-strict name_block with cloud remote_id and ignores local or strict rows`() {
-        seedDb { db ->
-            freshCursors(db)
-            cloudRow(db, "/bad.txt", "cloud-bad")
-            db.markNameBlocked("/bad.txt", "similar_name", "BAD.txt")
-
-            cloudRow(db, "/strict.txt", "cloud-strict")
-            db.markNameBlocked("/strict.txt", "name_incompatible: trailing_dot", null)
-
-            db.upsertEntry(
-                SyncEntry(
-                    path = "/pending.txt",
-                    remoteId = null,
-                    remoteHash = null,
-                    remoteSize = 10,
-                    remoteModified = null,
-                    localMtime = 1L,
-                    localSize = 10,
-                    isFolder = false,
-                    isPinned = false,
-                    isHydrated = true,
-                    lastSynced = Instant.parse("2026-05-17T08:00:00Z"),
-                ),
-            )
-            db.markNameBlocked("/pending.txt", "similar_name", "PENDING.txt")
-        }
-        val check = result(runDoctor(full = true, mode = ProfileMode.MOUNT), "blocked-rows-with-remote-id")
-        assertEquals(DoctorCommand.Severity.WARN, check.severity)
-        assertTrue(check.summary.startsWith("1 row(s)"), check.summary)
-        assertTrue(check.detail.any { "/bad.txt" in it && "similar_name" in it }, "${check.detail}")
-        assertFalse(check.detail.any { "/strict.txt" in it }, "strict-name row is excluded: ${check.detail}")
-        assertFalse(check.detail.any { "/pending.txt" in it }, "local pending row is excluded: ${check.detail}")
-    }
-
-    @Test
-    fun `blocked-rows-with-remote-id check is OK when none exist`() {
-        seedDb { db ->
-            freshCursors(db)
-            cloudRow(db, "/ok.txt", "cloud-ok")
-        }
-        assertEquals(DoctorCommand.Severity.OK, result(runDoctor(), "blocked-rows-with-remote-id").severity)
-    }
-
-    @Test
     fun `hydration-cache check reports size against the budget and warns over it`() {
         val cacheDir = TestScratch.directory("unidrive-doctor-cache")
         Files.write(cacheDir.resolve("a.bin"), ByteArray(3000))

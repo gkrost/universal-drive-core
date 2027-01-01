@@ -441,7 +441,6 @@ class OneDriveProvider(
             if (e.isSimilarName()) {
                 landUnderServerName(e)
             } else if (e.isNameAlreadyExists()) {
-                // Before refusing as a folded name, check whether the item at this path is already our own upload or reservation.
                 identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
                 graphApi.refuseFoldedName(remotePath, e)

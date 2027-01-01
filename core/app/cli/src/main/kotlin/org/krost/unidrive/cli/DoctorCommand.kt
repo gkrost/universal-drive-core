@@ -505,10 +505,6 @@ class DoctorCommand : Runnable {
         return results
     }
 
-    /**
-     * Alive rows blocked by name (other than strict-name `name_incompatible` checks) that also carry a real cloud
-     * `remote_id`: the item exists on the drive, yet the row is marked refused by name.
-     */
     internal fun checkBlockedRowsWithRemoteId(
         db: StateDatabase,
         full: Boolean = false,
