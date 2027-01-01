@@ -34,6 +34,18 @@ class EventLinesTest {
     }
 
     @Test
+    fun a_completed_upload_writes_landed_etag_and_content_id_only_when_set() {
+        assertEquals(
+            """{"event":"completed","path":"/a","handle_id":"h","direction":"upload","ok":true,"content_id":"c-up","landed_etag":"v-up"}""",
+            CompletedEvent(path = "/a", handleId = "h", direction = "upload", ok = true, contentId = "c-up", landedEtag = "v-up").encode(),
+        )
+        assertEquals(
+            """{"event":"completed","path":"/a","handle_id":"h","direction":"upload","ok":true}""",
+            CompletedEvent(path = "/a", handleId = "h", direction = "upload", ok = true).encode(),
+        )
+    }
+
+    @Test
     fun a_failed_event_writes_its_message_and_retry_flag_only_when_set() {
         assertEquals(
             """{"event":"failed","path":"/a","error":"provider_error","message":"m","retry_scheduled":true}""",

@@ -81,6 +81,9 @@ internal class MinimalFakeProvider(
     // proof it offers; [proofAsks] records which remote ids the engine asked it about.
     @Volatile var hashAlgorithmValue: org.krost.unidrive.HashAlgorithm? = null
     @Volatile var metadataVersion: String? = null
+    @Volatile var metadataHash: String? = null
+    @Volatile var metadataContentId: String? = null
+    @Volatile var uploadAnswerOverride: ((remotePath: String, bytes: ByteArray) -> CloudItem)? = null
     @Volatile var contentProof: ((remoteId: String, local: Path) -> org.krost.unidrive.ContentProof?)? = null
     val proofAsks = java.util.concurrent.CopyOnWriteArrayList<String>()
 
@@ -286,9 +289,10 @@ internal class MinimalFakeProvider(
             isFolder = false,
             modified = Instant.parse("2026-03-28T12:00:00Z"),
             created = Instant.parse("2026-03-28T12:00:00Z"),
-            hash = null,
+            hash = metadataHash,
             mimeType = null,
             version = metadataVersion,
+            contentId = metadataContentId,
         )
     }
 
@@ -481,6 +485,7 @@ internal class MinimalFakeProvider(
             }
             uploadedFiles[remotePath] = bytes
             completedUploads.incrementAndGet()
+            uploadAnswerOverride?.let { return it(remotePath, bytes) }
             return CloudItem(
                 id = "uploaded-$remotePath",
                 name = remotePath.substringAfterLast('/'),

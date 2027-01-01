@@ -1075,6 +1075,8 @@ class HydrationImpl(
                     ok = true,
                     skipped = !outcome.sent,
                     wantsEntry = true,
+                    landedEtag = outcome.landedEtag,
+                    landedContentId = outcome.landedContentId,
                 )
             } catch (e: CancellationException) {
                 throw e
