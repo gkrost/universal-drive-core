@@ -356,4 +356,20 @@ class SyncCommandTest {
             "error should mention both flags, got: $stderr",
         )
     }
+
+    @Test
+    fun `--ignore-top-level-guard help states default off, profile key, and skipped-ops contents without internal refs`() {
+        val option = cmd.subcommands["sync"]!!.commandSpec.findOption("--ignore-top-level-guard")
+        assertNotNull(option, "--ignore-top-level-guard option should be registered")
+        val description = option.description().joinToString(" ")
+        assertTrue(description.contains("top_level_guard = true"), "help must name profile key top_level_guard = true; got: $description")
+        assertTrue(description.contains("off by default"), "help must state the guard is off by default; got: $description")
+        assertTrue(description.contains("only has an effect then"), "help must state flag only matters when guard is on; got: $description")
+        assertTrue(
+            description.contains("skipped-ops.jsonl") && description.contains("sent"),
+            "help must clarify skipped-ops.jsonl also records sent deletes; got: $description",
+        )
+        assertFalse(description.contains("UD-264"), "help must not contain internal ticket UD-264; got: $description")
+        assertFalse(description.contains("2026-05-16"), "help must not contain incident date 2026-05-16; got: $description")
+    }
 }

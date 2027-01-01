@@ -149,9 +149,10 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     @Option(
         names = ["--ignore-top-level-guard"],
         description = [
-            "UD-264: bypass the top-level-never-hydrated del-remote guard. DANGER: this re-enables",
-            "the 2026-05-16 incident pattern — only use when you've audited skipped-ops.jsonl and",
-            "consciously want to purge a cloud subtree that has never been hydrated locally.",
+            "Bypass the guard that skips remote deletes inside a top-level cloud folder from which",
+            "nothing was ever downloaded here. The guard is off by default unless the profile sets",
+            "top_level_guard = true, so this flag only has an effect then. skipped-ops.jsonl",
+            "records both skipped deletes and deletes that were sent; check it before overriding.",
         ],
     )
     var ignoreTopLevelGuard: Boolean = false
