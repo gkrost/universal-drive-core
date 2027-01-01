@@ -465,7 +465,8 @@ class HydrationReleasedCopiesTest {
             Files.setLastModifiedTime(env.copyOf("/b.txt"), FileTime.from(Instant.now().plusSeconds(60)))
             advance(3 * GRACE)
 
-            assertEquals("an edit", Files.readString(env.copyOf("/a.txt")))
+            // The edit sits in its staged file, outside the cache the sweep and the budget walk.
+            assertEquals("an edit", Files.readString(opened.cachePath))
             assertEquals("bytes no verb announced", Files.readString(env.copyOf("/b.txt")))
         }
 

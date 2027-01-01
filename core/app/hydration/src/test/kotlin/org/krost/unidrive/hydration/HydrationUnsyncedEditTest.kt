@@ -1,5 +1,8 @@
 package org.krost.unidrive.hydration
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -16,6 +19,9 @@ import kotlin.test.assertTrue
  * An edit in the cache copy of a cloud-backed file that the cloud has not seen yet (archive#1070, archive#1069, and the
  * candidate M1 of archive#1040): the mount remembers it, with the cloud version it started from, until an upload
  * lands, so that no replay or read loses it and no replay overwrites a newer cloud version.
+ *
+ * A begun write is staged beside the cache and only `open_write` puts it at the cache path (gkrost/universal-drive-core#1850):
+ * an edit is owed from its hand-over, never from its begin.
  */
 class HydrationUnsyncedEditTest {
     private fun writeCache(env: HydrationTestEnv, path: String, content: String) {
@@ -24,27 +30,50 @@ class HydrationUnsyncedEditTest {
         Files.writeString(cache, content)
     }
 
-    // The client's O_TRUNC open of [path] and the bytes it writes through the handle; the handle is closed, but the
-    // dirty-close open_write (which would queue the upload) never arrives: the daemon stopped, or the client died.
-    private suspend fun beginAndWrite(env: HydrationTestEnv, path: String, content: String) {
+    // The client's O_TRUNC open of [path], the bytes it writes through the handle, and their hand-over, whose upload
+    // never ran: the daemon stopped, or the client died.
+    private suspend fun writeAndHandOver(env: HydrationTestEnv, path: String, content: String, baseEtag: String? = null) {
         val begin = env.hydration.openWriteBegin("conn1", path, handleId = "h1")
         assertIs<OpenResult.Ok>(begin)
         Files.writeString(begin.cachePath, content)
+        assertIs<OpenResult.Ok>(env.hydration.openForWrite("conn1", "h1", path, begin.cachePath, baseEtag))
         env.hydration.closeHandle("conn1", "h1")
     }
 
-    // archive#1070: openWriteBegin leaves the row of a cloud-only file unhydrated, so neither replay loop saw the bytes.
+    // archive#1070: open_write_begin leaves the row of a cloud-only file unhydrated; the handed-over edit is what the replay sends.
     @Test
-    fun `an edit begun on a never-hydrated cloud row is replayed after a restart`() = runTest {
-        val env = HydrationTestEnv(recoveryUploadScope = this)
+    fun `an edit handed over on a never-hydrated cloud row is replayed after a restart`() = runTest {
+        val first = CoroutineScope(coroutineContext + Job())
+        val env = HydrationTestEnv(recoveryUploadScope = first)
         env.stateDb.insertUnhydratedEntry("/q/f.txt", remoteSize = 5)
         env.syncEngine.seedRemoteContent("/q/f.txt", "cloud")
-        beginAndWrite(env, "/q/f.txt", "my edit")
+        writeAndHandOver(env, "/q/f.txt", "my edit")
+        first.cancel()
 
-        assertEquals(1, env.hydration.replayPendingUploads(), "the written bytes are owed to the cloud")
+        val second = env.reopened(this)
+        assertEquals(1, second.replayPendingUploads(), "the handed-over bytes are owed to the cloud")
         advanceUntilIdle()
 
         assertEquals("my edit", env.syncEngine.remoteContentSeen("/q/f.txt"))
+    }
+
+    // gkrost/universal-drive-core#1850: a begin whose hand-over never came is nobody's save. Nothing sends it, and the
+    // cloud's version stands; the bytes stay where its writer left them, for recovery.
+    @Test
+    fun `a begun write nobody handed over is not replayed after a restart`() = runTest {
+        val env = HydrationTestEnv(recoveryUploadScope = this)
+        env.stateDb.insertUnhydratedEntry("/q/f.txt", remoteSize = 5)
+        env.syncEngine.seedRemoteContent("/q/f.txt", "cloud")
+        val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
+        assertIs<OpenResult.Ok>(begin)
+        Files.writeString(begin.cachePath, "")
+        env.hydration.closeHandle("conn1", "h1")
+
+        assertEquals(0, env.hydration.replayPendingUploads(), "nothing was handed over")
+        advanceUntilIdle()
+
+        assertNull(env.syncEngine.remoteContentSeen("/q/f.txt"), "the cloud's file is not emptied")
+        assertEquals("", Files.readString(begin.cachePath), "the bytes stay staged")
     }
 
     // archive#1070: after a failed ladder the cache copy is the only copy of the edit; a read must not download over it.
@@ -83,17 +112,19 @@ class HydrationUnsyncedEditTest {
         env.hydration.closeHandle("conn1", "h1")
         assertNotNull(env.stateDb.lastErrorAt("/q/f.txt"))
         assertNotNull(env.stateDb.editBaseOf("/q/f.txt"))
+        val cache = env.syncEngine.resolveCachePath("/q/f.txt")
 
         assertEquals(DehydrateResult.Busy, env.hydration.dehydrate("/q/f.txt"))
-        assertEquals("my edit", Files.readString(begin.cachePath), "dehydrate must not delete the only copy")
+        assertEquals("my edit", Files.readString(cache), "dehydrate must not delete the only copy")
         assertNotNull(env.stateDb.editBaseOf("/q/f.txt"), "the edit remains marked for replay")
     }
 
     // archive#1069: the replay used the row's CURRENT remote hash as the write token. A poll that delivered another
-    // device's version after the edit began moves it, and the replay then overwrote that version.
+    // device's version after the edit was handed over moves it, and the replay then overwrote that version.
     @Test
-    fun `the replay does not send an edit over a cloud version that arrived after the edit began`() = runTest {
-        val env = HydrationTestEnv(recoveryUploadScope = this)
+    fun `the replay does not send an edit over a cloud version that arrived after the edit was handed over`() = runTest {
+        val first = CoroutineScope(coroutineContext + Job())
+        val env = HydrationTestEnv(recoveryUploadScope = first)
         writeCache(env, "/q/f.txt", "v1 bytes")
         val cache = env.syncEngine.resolveCachePath("/q/f.txt")
         env.stateDb.insertUploadedRow(
@@ -102,13 +133,15 @@ class HydrationUnsyncedEditTest {
             size = Files.size(cache),
             remoteHash = "v1",
         )
+        writeAndHandOver(env, "/q/f.txt", "my edit")
+        first.cancel() // the daemon stopped with the upload owed
+        val second = env.reopened(this)
         val events = mutableListOf<HydrationEvent>()
-        val collector = launch { env.hydration.events.collect { events.add(it) } }
+        val collector = launch { second.events.collect { events.add(it) } }
         yield()
-        beginAndWrite(env, "/q/f.txt", "my edit")
         env.stateDb.mergeRemoteVersion("/q/f.txt", "v2") // the poll: another device wrote v2
 
-        assertEquals(0, env.hydration.replayPendingUploads(), "the edit started from v1, the cloud holds v2")
+        assertEquals(0, second.replayPendingUploads(), "the edit started from v1, the cloud holds v2")
         advanceUntilIdle()
 
         assertNull(env.syncEngine.remoteContentSeen("/q/f.txt"), "the newer cloud version is not overwritten")
@@ -121,8 +154,10 @@ class HydrationUnsyncedEditTest {
         collector.cancel()
     }
 
+    // The same poll before the hand-over: the row's token moved since the begin, and the write is refused before it
+    // touches the cache; its bytes are kept beside it, and nothing is owed.
     @Test
-    fun `the replay sends an edit with the version it started from when the cloud has not moved`() = runTest {
+    fun `a hand-over after a poll moved the row's version is refused and nothing of it reaches the cache`() = runTest {
         val env = HydrationTestEnv(recoveryUploadScope = this)
         writeCache(env, "/q/f.txt", "v1 bytes")
         val cache = env.syncEngine.resolveCachePath("/q/f.txt")
@@ -132,20 +167,50 @@ class HydrationUnsyncedEditTest {
             size = Files.size(cache),
             remoteHash = "v1",
         )
-        beginAndWrite(env, "/q/f.txt", "my edit")
+        val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
+        assertIs<OpenResult.Ok>(begin)
+        Files.writeString(begin.cachePath, "my edit")
+        env.stateDb.mergeRemoteVersion("/q/f.txt", "v2") // the poll: another device wrote v2
 
-        assertEquals(1, env.hydration.replayPendingUploads())
+        assertEquals(OpenResult.Failed(HydrationError.Conflict), env.hydration.openForWrite("conn1", "h1", "/q/f.txt", begin.cachePath))
+        advanceUntilIdle()
+
+        assertNull(env.syncEngine.remoteContentSeen("/q/f.txt"), "the newer cloud version is not overwritten")
+        assertEquals("v1 bytes", Files.readString(cache), "the cache copy was not replaced by a refused edit")
+        assertEquals("my edit", Files.readString(begin.cachePath), "the refused bytes are kept for recovery")
+        assertNull(env.stateDb.editBaseOf("/q/f.txt"), "nothing is owed")
+        assertEquals(0, env.hydration.replayPendingUploads(), "and nothing is replayed at a start")
+    }
+
+    @Test
+    fun `the replay sends an edit with the version it started from when the cloud has not moved`() = runTest {
+        val first = CoroutineScope(coroutineContext + Job())
+        val env = HydrationTestEnv(recoveryUploadScope = first)
+        writeCache(env, "/q/f.txt", "v1 bytes")
+        val cache = env.syncEngine.resolveCachePath("/q/f.txt")
+        env.stateDb.insertUploadedRow(
+            "/q/f.txt",
+            mtime = Files.getLastModifiedTime(cache).toMillis(),
+            size = Files.size(cache),
+            remoteHash = "v1",
+        )
+        writeAndHandOver(env, "/q/f.txt", "my edit")
+        first.cancel()
+
+        val second = env.reopened(this)
+        assertEquals(1, second.replayPendingUploads())
         advanceUntilIdle()
 
         assertEquals("my edit", env.syncEngine.remoteContentSeen("/q/f.txt"))
         assertEquals("v1", env.syncEngine.lastUploadIfMatch(), "the write token is the version the edit started from")
     }
 
-    // archive#511: for a provider with write tokens of its own (OneDrive's eTag) the edit is noted with the row's version, and
-    // the replay hands exactly that version to the provider as If-Match.
+    // archive#511: for a provider with write tokens of its own (OneDrive's eTag) the edit is noted with the row's version at
+    // its hand-over, and the replay hands exactly that version to the provider as If-Match.
     @Test
     fun `the replay sends an edit with the provider version it started from`() = runTest {
-        val env = HydrationTestEnv(recoveryUploadScope = this, providerId = "onedrive", reportsItemVersions = true)
+        val first = CoroutineScope(coroutineContext + Job())
+        val env = HydrationTestEnv(recoveryUploadScope = first, providerId = "onedrive", reportsItemVersions = true)
         writeCache(env, "/q/f.txt", "v1 bytes")
         val cache = env.syncEngine.resolveCachePath("/q/f.txt")
         env.stateDb.insertUploadedRow(
@@ -155,10 +220,16 @@ class HydrationUnsyncedEditTest {
             remoteHash = "v1",
             remoteVersion = "\"{F},1\"",
         )
-        beginAndWrite(env, "/q/f.txt", "my edit")
-        assertEquals("\"{F},1\"", env.stateDb.editBaseOf("/q/f.txt"), "the edit starts from the row's write token")
+        val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
+        assertIs<OpenResult.Ok>(begin)
+        Files.writeString(begin.cachePath, "my edit")
+        assertNull(env.stateDb.editBaseOf("/q/f.txt"), "a begin notes nothing")
+        env.hydration.openForWrite("conn1", "h1", "/q/f.txt", begin.cachePath)
+        assertEquals("\"{F},1\"", env.stateDb.editBaseOf("/q/f.txt"), "the edit is noted at its hand-over, from the row's write token")
+        first.cancel()
 
-        assertEquals(1, env.hydration.replayPendingUploads())
+        val second = env.reopened(this)
+        assertEquals(1, second.replayPendingUploads())
         advanceUntilIdle()
 
         assertEquals("my edit", env.syncEngine.remoteContentSeen("/q/f.txt"))
@@ -167,7 +238,8 @@ class HydrationUnsyncedEditTest {
 
     @Test
     fun `the replay does not send an edit over a provider version that arrived after the edit began`() = runTest {
-        val env = HydrationTestEnv(recoveryUploadScope = this, providerId = "onedrive", reportsItemVersions = true)
+        val first = CoroutineScope(coroutineContext + Job())
+        val env = HydrationTestEnv(recoveryUploadScope = first, providerId = "onedrive", reportsItemVersions = true)
         writeCache(env, "/q/f.txt", "v1 bytes")
         val cache = env.syncEngine.resolveCachePath("/q/f.txt")
         env.stateDb.insertUploadedRow(
@@ -177,11 +249,13 @@ class HydrationUnsyncedEditTest {
             remoteHash = "v1",
             remoteVersion = "\"{F},1\"",
         )
-        beginAndWrite(env, "/q/f.txt", "my edit")
+        writeAndHandOver(env, "/q/f.txt", "my edit")
+        first.cancel()
+        val second = env.reopened(this)
         // The poll: the item has a new version; its content hash happens to read the same.
         env.stateDb.mergeRemoteVersion("/q/f.txt", "v1", "\"{F},2\"")
 
-        assertEquals(0, env.hydration.replayPendingUploads(), "the edit started from version 1, the cloud holds version 2")
+        assertEquals(0, second.replayPendingUploads(), "the edit started from version 1, the cloud holds version 2")
         advanceUntilIdle()
 
         assertNull(env.syncEngine.remoteContentSeen("/q/f.txt"), "the newer cloud version is not overwritten")
@@ -190,7 +264,8 @@ class HydrationUnsyncedEditTest {
 
     @Test
     fun `an edit noted with the content hash before the row had a version is still replayed, unconditionally`() = runTest {
-        val env = HydrationTestEnv(recoveryUploadScope = this, providerId = "onedrive", reportsItemVersions = true)
+        val first = CoroutineScope(coroutineContext + Job())
+        val env = HydrationTestEnv(recoveryUploadScope = first, providerId = "onedrive", reportsItemVersions = true)
         writeCache(env, "/q/f.txt", "v1 bytes")
         val cache = env.syncEngine.resolveCachePath("/q/f.txt")
         env.stateDb.insertUploadedRow(
@@ -199,10 +274,12 @@ class HydrationUnsyncedEditTest {
             size = Files.size(cache),
             remoteHash = "v1",
         )
-        beginAndWrite(env, "/q/f.txt", "my edit") // noted as "v1", the hash: the row has no version yet
+        writeAndHandOver(env, "/q/f.txt", "my edit") // noted as "v1", the hash: the row has no version yet
+        first.cancel()
+        val second = env.reopened(this)
         env.stateDb.mergeRemoteVersion("/q/f.txt", "v1", "\"{F},1\"") // a delivery brings the version, same content
 
-        assertEquals(1, env.hydration.replayPendingUploads(), "the cloud still holds the content the edit started from")
+        assertEquals(1, second.replayPendingUploads(), "the cloud still holds the content the edit started from")
         advanceUntilIdle()
 
         assertEquals("my edit", env.syncEngine.remoteContentSeen("/q/f.txt"))
@@ -223,7 +300,10 @@ class HydrationUnsyncedEditTest {
             remoteHash = "v1",
         )
         env.syncEngine.seedRemoteContent("/q/f.txt", "12345")
-        beginAndWrite(env, "/q/f.txt", "8 bytes!")
+        val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
+        assertIs<OpenResult.Ok>(begin)
+        Files.writeString(begin.cachePath, "8 bytes!")
+        env.hydration.openForWrite("conn1", "h1", "/q/f.txt", begin.cachePath) // queued behind this test's scheduler
 
         val read = env.hydration.openForRead("conn1", "h2", "/q/f.txt")
 
@@ -232,23 +312,49 @@ class HydrationUnsyncedEditTest {
         assertEquals(0, env.syncEngine.downloadAttempts(), "the edit is the copy of record")
     }
 
+    // A begin while the readable copy is clean: the read serves that copy, whatever the staged edit's size.
     @Test
-    fun `an edit is noted with the version it started from, whatever a poll delivers after`() = runTest {
+    fun `a read while an edit of another size is only begun serves the readable copy`() = runTest {
         val env = HydrationTestEnv(recoveryUploadScope = this)
-        env.stateDb.insertUnhydratedEntry("/q/f.txt", remoteSize = 5, remoteHash = "v1")
+        writeCache(env, "/q/f.txt", "12345")
+        val cache = env.syncEngine.resolveCachePath("/q/f.txt")
+        env.stateDb.insertUploadedRow(
+            "/q/f.txt",
+            mtime = Files.getLastModifiedTime(cache).toMillis(),
+            size = 5L,
+            remoteHash = "v1",
+        )
         val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
         assertIs<OpenResult.Ok>(begin)
-        assertEquals("v1", env.stateDb.editBaseOf("/q/f.txt"), "noted at the truncation")
+        Files.writeString(begin.cachePath, "8 bytes!")
+
+        val read = env.hydration.openForRead("conn1", "h2", "/q/f.txt")
+
+        assertIs<OpenResult.Ok>(read)
+        assertEquals("12345", Files.readString(read.cachePath), "the cloud's copy, not the staged edit")
+        assertEquals(0, env.syncEngine.downloadAttempts())
+    }
+
+    @Test
+    fun `a handed-over edit with a stale client base is refused and keeps its bytes out of the cache`() = runTest {
+        val env = HydrationTestEnv(recoveryUploadScope = this)
+        env.stateDb.insertUnhydratedEntry("/q/f.txt", remoteSize = 5, remoteHash = "v1")
+        env.syncEngine.seedRemoteContent("/q/f.txt", "cloud")
+        val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
+        assertIs<OpenResult.Ok>(begin)
         env.stateDb.mergeRemoteVersion("/q/f.txt", "v2")
         Files.writeString(begin.cachePath, "my edit")
-        assertEquals("v1", env.stateDb.editBaseOf("/q/f.txt"), "a poll does not move the version the edit started from")
 
-        // The client's dirty close, with the version it saw (v1): the cloud has v2 now.
+        // The client's hand-over, with the version it saw (v1): the cloud has v2 now.
         val close = env.hydration.openForWrite("conn1", "h1", "/q/f.txt", begin.cachePath, baseEtag = "v1")
 
         assertEquals(OpenResult.Failed(HydrationError.Conflict), close)
-        assertEquals("v1", env.stateDb.editBaseOf("/q/f.txt"), "the edit is still owed, from v1")
+        assertNull(env.stateDb.editBaseOf("/q/f.txt"), "a refused write owes nothing")
         assertNull(env.syncEngine.remoteContentSeen("/q/f.txt"))
+        assertEquals("my edit", Files.readString(begin.cachePath), "the refused edit is kept for recovery")
+        assertEquals(0, env.hydration.replayPendingUploads())
+        advanceUntilIdle()
+        assertNull(env.syncEngine.remoteContentSeen("/q/f.txt"), "and no start sends it over v2")
     }
 
     @Test
@@ -267,7 +373,8 @@ class HydrationUnsyncedEditTest {
         assertNull(env.stateDb.editBaseOf("/q/f.txt"), "the upload landed: the cache copy is the cloud's")
     }
 
-    // An upload that lands while the client writes again: what was sent is the cloud's, the new bytes are a new edit.
+    // An upload that lands while the client writes again through its open handle: what was sent is the cloud's, the new
+    // bytes are a new edit. The handle's fd followed the published file, so the write lands in the cache copy.
     @Test
     fun `a write that lands during an upload stays noted, from the version the upload stored`() = runTest {
         val env = HydrationTestEnv(recoveryUploadScope = this)
@@ -277,9 +384,12 @@ class HydrationUnsyncedEditTest {
         val begin = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")
         assertIs<OpenResult.Ok>(begin)
         Files.writeString(begin.cachePath, "first")
-        env.hydration.openForWrite("conn1", "h1", "/q/f.txt", begin.cachePath)
+        val cache = env.syncEngine.resolveCachePath("/q/f.txt")
+        val handed = env.hydration.openForWrite("conn1", "h1", "/q/f.txt", begin.cachePath)
+        assertIs<OpenResult.Ok>(handed)
+        assertEquals(cache, handed.cachePath, "the bytes are at the cache path now")
         advanceUntilIdle() // parked inside the provider, the stats of "first" taken
-        Files.writeString(begin.cachePath, "first, and more")
+        Files.write(cache, "first, and more".toByteArray())
         gate.complete(Unit)
         advanceUntilIdle()
 

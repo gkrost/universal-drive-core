@@ -51,6 +51,8 @@ import org.krost.unidrive.hydration.RenameResult
 import org.krost.unidrive.hydration.RmdirResult
 import org.krost.unidrive.hydration.StatResult
 import org.krost.unidrive.hydration.UnlinkResult
+import org.krost.unidrive.hydration.DropAttemptResult
+import org.krost.unidrive.hydration.WriteAttemptReport
 import org.krost.unidrive.hydration.ViewPageResult
 import org.krost.unidrive.hydration.serialiseHydrationEvent
 import org.krost.unidrive.ipc.DaemonStatusReply
@@ -214,7 +216,7 @@ class IpcContractCorpusTest {
         listOf(
             "hydration.mkdir", "hydration.stat", "hydration.locate", "hydration.list", "view.page", "hydration.rmdir", "hydration.last_synced",
             "hydration.matches_local", "hydration.hydrate", "hydration.cancel", "hydration.handle_status", "hydration.refuse_name",
-            "hydration.subscribe", "uploads.parent_gone.resolve",
+            "hydration.subscribe", "uploads.parent_gone.resolve", "uploads.attempts", "uploads.attempts.drop",
         )
 
     private fun assertRepliesByteIdentical(verbs: List<String>) = runBlocking {
@@ -2502,6 +2504,28 @@ class IpcContractCorpusTest {
             }
 
         override suspend fun closeHandle(connectionId: String, handleId: String) {}
+
+        // uploads.attempts: one accepted write; a refused edit and one nobody handed over, both kept for recovery.
+        override fun writeAttempts(): WriteAttemptReport =
+            WriteAttemptReport(
+                accepted = listOf(WriteAttemptReport.Attempt("wa-aaaa", 4, "/docs/report.txt", "published", null, "etag-report", 1_767_268_800_000, 42, null)),
+                acceptedMore = 0,
+                recoverable =
+                    listOf(
+                        WriteAttemptReport.Attempt("wa-bbbb", 2, "/notes/todo.txt", "detached", "conflict", "etag-todo", 1_767_268_801_000, 17, "/cache/unidrive/hydration-writes/default/wa-bbbb"),
+                        WriteAttemptReport.Attempt("wa-cccc", 1, "/notes/draft.txt", "open", "unsubmitted", null, 1_767_268_802_000, 0, "/cache/unidrive/hydration-writes/default/wa-cccc"),
+                    ),
+                recoverableMore = 1,
+            )
+
+        // uploads.attempts.drop: by id, and by the revision the listing gave.
+        override suspend fun dropWriteAttempt(attemptId: String, rev: Int?): DropAttemptResult =
+            when {
+                attemptId.startsWith("unknown") -> DropAttemptResult.Unknown
+                attemptId == "wa-eeee" -> DropAttemptResult.Busy
+                rev != null && rev != 2 -> DropAttemptResult.Stale
+                else -> DropAttemptResult.Dropped
+            }
 
         override suspend fun cancelUpload(path: String): Boolean = path == "/docs/open.txt"
 

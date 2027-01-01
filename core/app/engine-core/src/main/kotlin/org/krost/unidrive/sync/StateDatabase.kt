@@ -476,6 +476,11 @@ class StateDatabase(
         body: (Connection) -> T,
     ): T = locked(method) { batch { body(conn) } }
 
+    internal fun <T> readTable(
+        method: String,
+        body: (Connection) -> T,
+    ): T = read(method) { body(it.connection) }
+
     // [withWriter] for [UploadHandleBook.flush]: null when the database is not open (nothing run), true when the
     // transaction was the call's own (committed), false when [body] joined one of this thread's ([batch], [beginBatch]).
     internal fun writeUploadHandles(body: (Connection) -> Unit): Boolean? =

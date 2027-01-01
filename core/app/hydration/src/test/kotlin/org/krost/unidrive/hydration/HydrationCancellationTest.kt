@@ -24,20 +24,23 @@ import org.krost.unidrive.testing.TestScratch
 /** gkrost/unidrive-cli#438: a cancelled caller is not a failed request; no reply is made up for it. */
 class HydrationCancellationTest {
     @Test
-    fun `a cancelled open_write_begin gives no failure reply`() = runTest {
+    fun `a cancelled open_write gives no failure reply`() = runTest {
         val env = HydrationTestEnv(recoveryUploadScope = this)
         env.stateDb.insertUnhydratedEntry("/q/f.txt", remoteSize = 5, remoteHash = "v1")
+        val staged = assertIs<OpenResult.Ok>(env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1")).cachePath
+        Files.writeString(staged, "my edit")
         var reply: OpenResult? = null
         MountEngine.over(env.engine).withCacheSwapLock("/q/f.txt") {
-            val caller = launch { reply = env.hydration.openWriteBegin("conn1", "/q/f.txt", handleId = "h1") }
-            runCurrent() // the truncate waits for the swap lock
+            val caller = launch { reply = env.hydration.openForWrite("conn1", "h1", "/q/f.txt", staged) }
+            runCurrent() // the publication waits for the swap lock
             caller.cancel()
             runCurrent()
         }
         runCurrent()
 
         assertNull(reply, "the cancelled call made up a failure reply, got: $reply")
-        assertEquals(null, env.stateDb.editBaseOf("/q/f.txt"), "nothing was marked or truncated")
+        assertEquals(null, env.stateDb.editBaseOf("/q/f.txt"), "nothing was committed")
+        assertEquals("my edit", Files.readString(staged), "the staged edit is where its writer left it")
     }
 
     @Test
@@ -46,9 +49,11 @@ class HydrationCancellationTest {
         val path = "/q/f.txt"
         env.stateDb.insertUnhydratedEntry(path, remoteSize = 5, remoteHash = "v1")
         env.syncEngine.seedCacheContent(path, "retained")
+        val staged = assertIs<OpenResult.Ok>(env.hydration.openWriteBegin("conn1", path, handleId = "h1")).cachePath
+        Files.writeString(staged, "my edit")
         var reply: OpenResult? = null
         MountEngine.over(env.engine).withCacheSwapLock(path) {
-            launch { reply = env.hydration.openWriteBegin("conn1", path, handleId = "h1") }
+            launch { reply = env.hydration.openForWrite("conn1", "h1", path, staged) }
             runCurrent()
             env.engine.mountWiring.db.markDeleted(path)
         }

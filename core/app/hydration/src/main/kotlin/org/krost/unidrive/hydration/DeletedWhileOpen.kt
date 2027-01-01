@@ -79,21 +79,25 @@ internal class DeletedWhileOpen(private val impl: HydrationImpl) {
             true
         }
 
-    /** Runs an `open_write`'s [commit] on the file the handle has open, wherever its copy moved. */
+    /** Runs an `open_write`'s [commit] on the file the handle has open, wherever its copy moved; [commit]'s last word says the file came back as a new one. */
     suspend fun writing(
         connection: String,
         handle: String,
         path: String,
         cachePath: Path,
         baseEtag: String?,
-        commit: suspend (at: String, copy: Path, baseEtag: String?) -> OpenResult,
+        commit: suspend (at: String, copy: Path, baseEtag: String?, returned: Boolean) -> OpenResult,
     ): OpenResult {
         val unknown = OpenResult.Failed(HydrationError.UnknownPath)
         while (true) {
             var at = impl.handles.resolve(connection, handle, path) ?: return unknown
-            if (synchronized(this) { at in kept }) at = broughtBack(at) ?: impl.handles.resolve(connection, handle, path) ?: return unknown
+            var returned = false
+            if (synchronized(this) { at in kept }) {
+                at = broughtBack(at) ?: impl.handles.resolve(connection, handle, path) ?: return unknown
+                returned = true
+            }
             val neverInCloud = db.getEntry(at)?.remoteId == null
-            val result = commit(at, if (at == path) cachePath else fileOf(at), baseEtag.takeUnless { neverInCloud })
+            val result = commit(at, if (at == path || impl.stagedWrites.isStaged(cachePath)) cachePath else fileOf(at), baseEtag.takeUnless { neverInCloud }, returned)
             // The delete may have come after the look above.
             if (result != unknown || impl.handles.resolve(connection, handle, path).let { it == null || it == at }) return result
         }

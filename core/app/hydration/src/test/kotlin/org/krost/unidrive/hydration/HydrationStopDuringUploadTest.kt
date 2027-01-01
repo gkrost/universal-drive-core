@@ -57,6 +57,9 @@ class HydrationStopDuringUploadTest {
 
         suspend fun waitForUploadAttempts(n: Int) = withTimeout(10_000) { while (provider.uploadAttempts() < n) delay(20) }
 
+        // What the daemon's start does before it serves: settles the staged writes of the state.db it found.
+        suspend fun started() = hydration.settleStagedWrites()
+
         // A short drain unless a test asks for more: most uploads these tests hold never end on their own.
         suspend fun stop(drainMs: Long = SHORT_DRAIN_MS) {
             withTimeout(10_000) { hydration.shutdownUploads(drainMs) }
@@ -414,6 +417,7 @@ class HydrationStopDuringUploadTest {
         val provider = MinimalFakeProvider()
 
         val first = daemonOver(dbPath, cacheRoot, syncRoot, provider)
+        first.started()
         first.hydration.create("conn", "create", "/doc.txt")
         val cache = first.engine.resolveCachePath("/doc.txt")
         Files.createDirectories(cache.parent)

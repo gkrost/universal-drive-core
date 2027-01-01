@@ -1,6 +1,7 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -157,6 +158,12 @@ class HydrationRenameRollForwardTest {
         val db = StateDatabase(dbPath = dbFile).also { it.initialize() }
         val engine = testHost(provider = drive, db = db, syncRoot = TestScratch.directory("unidrive-m4-sync"), cacheRoot = cacheRoot)
         val impl = HydrationImpl(engine, db, recoveryUploadScope = scope, uploadStallTimeoutMs = 0L)
+
+        init {
+            // As the daemon does at every start before it serves: the notes of an earlier version are settled, so an edit
+            // the tests seed below is one this version accepted.
+            runBlocking { impl.settleStagedWrites() }
+        }
 
         fun cache(path: String): Path = engine.resolveCachePath(path)
 

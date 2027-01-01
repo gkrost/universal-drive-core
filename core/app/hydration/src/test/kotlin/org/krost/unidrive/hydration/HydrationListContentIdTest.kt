@@ -295,6 +295,27 @@ class HydrationListContentIdTest {
         suspend fun openRead(path: String): String =
             call("""{"verb":"hydration.open_read","handle_id":"r-$path","path":"$path"}""").also { assertTrue(it.startsWith("""{"ok":true,"cache_path":"""), it) }
 
+        /** An edit begun through the mount: the staged file its client writes into. */
+        suspend fun beginEdit(
+            path: String,
+            handle: String = "w-1",
+        ): Path =
+            call("""{"verb":"hydration.open_write_begin","path":"$path","handle_id":"$handle"}""")
+                .also { assertTrue(it.startsWith("""{"ok":true,"cache_path":"""), it) }
+                .let { Path.of(assertNotNull(it.field("cache_path"), it).removeSurrounding("\"")) }
+
+        suspend fun handOver(
+            path: String,
+            staged: Path,
+            handle: String = "w-1",
+        ): String = call("""{"verb":"hydration.open_write","handle_id":"$handle","path":"$path","cache_path":"$staged"}""")
+
+        fun pause() = MountEngine.over(engine).pause.pause("test", auto = false)
+
+        fun resume() {
+            MountEngine.over(engine).pause.resume()
+        }
+
         suspend fun rename(
             from: String,
             to: String,
@@ -572,13 +593,37 @@ class HydrationListContentIdTest {
             val mount = Mount(drive)
             mount.scan()
             mount.hydrate("/a.txt")
-            // The client starts an edit: the cache copy is now the copy of record, and not the cloud's version.
-            assertTrue(mount.call("""{"verb":"hydration.open_write_begin","path":"/a.txt","handle_id":"w-1"}""").startsWith("""{"ok":true"""))
+            // The client hands an edit over while the daemon is paused, so its upload waits: the cache copy is now the copy
+            // of record, and not the cloud's version.
+            mount.pause()
+            val staged = mount.beginEdit("/a.txt")
+            Files.write(staged, "hello, edited".toByteArray())
+            assertTrue(mount.handOver("/a.txt", staged).startsWith("""{"ok":true"""))
 
             val served = mount.openRead("/a.txt")
 
             assertNull(served.field("content_id"), "the served bytes are the edit's: $served")
             assertEquals("\"obj-1|5\"", mount.entry("/a.txt").field("content_id"), "the list still names the cloud's version")
+            mount.resume()
+        }
+
+    // A begin alone commits nothing: the readable copy is still the cloud's version, and the read names its bytes.
+    @Test
+    fun `open_read while a write is only begun serves the readable copy and names its bytes`() =
+        runBlocking {
+            val drive = ObjectNamingDrive()
+            drive.seed("/a.txt", "hello".toByteArray())
+            val mount = Mount(drive)
+            mount.scan()
+            mount.hydrate("/a.txt")
+            val staged = mount.beginEdit("/a.txt")
+            Files.write(staged, "hello, edited".toByteArray())
+
+            val served = mount.openRead("/a.txt")
+
+            assertEquals("\"obj-1|5\"", served.field("content_id"), "the served bytes are the cloud's: $served")
+            assertEquals("hello", servedBytes(served))
+            assertEquals("hello, edited", Files.readString(staged), "the edit stays where its writer put it")
         }
 
     @Test

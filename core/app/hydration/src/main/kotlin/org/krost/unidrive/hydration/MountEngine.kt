@@ -55,6 +55,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The mount front-end: what [HydrationImpl] and the daemon run against the cloud and state.db for a mount (hydrate,
@@ -542,9 +543,7 @@ class MountEngine private constructor(
     // TRUNCATE_EXISTING into a file a first handle is reading, and two cold opens download twice.
     private val hydrateLocks = PathLocks()
 
-    // Orders the truncate of open_write_begin against the END of a download of the same path (the last look at the row,
-    // move, hash and row write), without waiting for the whole download. A truncate in between lost its edit mark to
-    // the row write, or emptied a copy the move then replaced.
+    // A staged write's publication takes this lock against the END of a download of the same path: the one that comes second sees the first.
     @PublishedApi
     internal val cacheSwapLocks = PathLocks()
 
@@ -553,6 +552,14 @@ class MountEngine private constructor(
         path: String,
         block: () -> T,
     ): T = cacheSwapLocks.withLock(PathNormalizer.nfc(path), block)
+
+    internal fun writeStagingRoot(): Path = wiring.writeStagingRoot
+
+    private val publications = ConcurrentHashMap<String, Long>()
+
+    internal fun notePublication(path: String) {
+        publications.computeIfPresent(PathNormalizer.nfc(path)) { _, n -> n + 1 }
+    }
 
     /** Test seam: paths the hydrate and swap locks hold. */
     internal val heldPathLocks: Int get() = hydrateLocks.size + cacheSwapLocks.size
@@ -736,6 +743,8 @@ class MountEngine private constructor(
         // stages short, but short enough that the provider's own staging name keeps it.
         val staged = cachePath.resolveSibling(HydrationStaging.stagingName(cachePath.fileName.toString()))
         val download = StagedDownload(staged) // one measure for the pacer, the meter and the watchdog; charges every attempt
+        val begun = PathNormalizer.nfc(path)
+        publications[begun] = 0L
         try {
             // A download starts only while not paused, and with a budget permit sized by the row (after the byte-rate cap).
             val fetched =
@@ -761,11 +770,9 @@ class MountEngine private constructor(
                 val verified = HashVerifier.verify(staged, expectedHash, algorithm = provider.hashAlgorithm())
                 if (!verified) {
                     // The old copy may be corrupt but right-sized: removed, so the next open downloads cleanly. Under the
-                    // swap lock, and never when an edit began meanwhile (open_write_begin does not take the hydrate
-                    // lock) or the row was removed or replaced, whose bytes these may be.
+                    // swap lock, and never over an edit begun or committed meanwhile ([supplanted]) or another row's bytes.
                     withCacheSwapLock(path) {
-                        val rowNow = requireRowUnchanged(path, entry)
-                        if (rowNow.editBase != null && entry.editBase == null) {
+                        if (supplanted(path, entry)) {
                             LogPath.info(log, "integrity failure of {} leaves the cache copy: an edit began while the download ran", LogPath.hashed(path))
                         } else {
                             Files.deleteIfExists(cachePath)
@@ -787,11 +794,10 @@ class MountEngine private constructor(
             val prehashed = stagedHashIfOwed(staged, entry, fetched)
             // One step against a truncate: seen below if before, empties the new copy if after.
             val written = withCacheSwapLock(path) {
-                val rowNow = requireRowUnchanged(path, entry)
-                // open_write_begin does not take the hydrate lock, so an edit may have begun meanwhile: its truncated copy
-                // is the only one. The download is dropped and the copy is what is read.
-                if (rowNow.editBase != null && entry.editBase == null) {
-                    LogPath.info(log, "download of {} dropped: an edit began while it ran; the cache copy is kept", LogPath.hashed(path))
+                // An edit begun or committed meanwhile owns the copy: the download is dropped and that copy is what is read.
+                if (supplanted(path, entry)) {
+                    LogPath.info(log, "download of {} dropped: an edit began or was committed while it ran; the cache copy is kept", LogPath.hashed(path))
+                    if (!Files.exists(cachePath)) throw PermanentDownloadFailureException("$path has no readable copy: its edit's copy is gone")
                     return HydratedCache(cachePath, fetched = true)
                 }
                 try {
@@ -830,8 +836,18 @@ class MountEngine private constructor(
             // The token of the version that came down.
             return HydratedCache(cachePath, fetched = true, contentId = fetched.contentId, etag = written.copyEtag())
         } finally {
+            publications.remove(begun)
             runCatching { Files.deleteIfExists(staged) }
         }
+    }
+
+    // Whether a download of [entry] gives way at its end: a write was installed at the path while it ran, or the row was noted as edited since.
+    private fun supplanted(
+        path: String,
+        entry: SyncEntry,
+    ): Boolean {
+        val rowNow = requireRowUnchanged(path, entry)
+        return publications[PathNormalizer.nfc(path)] != 0L || (rowNow.editBase != null && entry.editBase == null)
     }
 
     // unlink and rename do not take the hydrate lock. If the row went or moved during the download, writing it back
@@ -1496,9 +1512,9 @@ class MountEngine private constructor(
     }
 
     /**
-     * [baseToken] is the row's write token the client got from `hydration.list`. It goes to the provider as If-Match
-     * only when the provider takes it ([SyncEntry.ifMatchFor]); a content hash is never sent to a provider that reports
-     * versions.
+     * The If-Match is read from the row when the transfer starts, not frozen at the submission: [SyncEntry.editBase]
+     * (the version the copy is noted from), else the row's own token, else [baseToken]; sent only where the provider
+     * takes it ([SyncEntry.ifMatchFor]).
      */
     suspend fun uploadMountWriteFromCache(
         path: String,
@@ -1509,7 +1525,7 @@ class MountEngine private constructor(
         uploadFromCache(
             path = path,
             cachePath = cachePath,
-            ifMatchETag = db.getEntry(path)?.ifMatchFor(baseToken, provider.reportsItemVersions),
+            ifMatchETag = db.getEntry(path)?.let { row -> (row.editBase?.ifEmpty { null } ?: row.writeToken ?: baseToken)?.let { row.ifMatchFor(it, provider.reportsItemVersions) } },
             onProgress = onProgress,
         )
 

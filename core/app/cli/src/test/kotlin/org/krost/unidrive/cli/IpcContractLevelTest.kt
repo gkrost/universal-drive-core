@@ -301,6 +301,10 @@ class IpcContractLevelTest {
                 // 42 (#1723): a `view.invalidated` of a small change carries `rows` (hydration.list entries) and `gone`; an older
                 // engine sends the paths alone, so the capability names them.
                 setOf("capability:hydration.invalidated_rows"),
+                // 43 (gkrost/universal-drive-core#1850): `open_write_begin` stages its file beside the cache and only `open_write`
+                // commits it (the staged path the reply names is what the hand-over takes); `uploads.attempts` lists the accepted
+                // and the recoverable begun writes, and `uploads.attempts.drop` drops one by id and revision (write class).
+                setOf("verb:uploads.attempts", "verb:uploads.attempts.drop", "capability:uploads.attempts"),
             )
     }
 }

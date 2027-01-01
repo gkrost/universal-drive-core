@@ -163,6 +163,7 @@ object FrozenNames {
     /** The cache sub-folders under `$XDG_CACHE_HOME` (HydrationCacheLayout). */
     const val HYDRATION_CACHE_DIR = "unidrive/hydration"
     const val IGNORE_RULES_CACHE_DIR = "unidrive/ignore-rules"
+    const val HYDRATION_WRITES_DIR = "unidrive/hydration-writes"
 
     /** System properties. */
     const val CLIENT_VERSION_PROPERTY = "unidrive.client.version"

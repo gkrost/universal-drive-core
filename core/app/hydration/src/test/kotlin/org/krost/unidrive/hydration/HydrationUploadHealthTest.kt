@@ -407,8 +407,10 @@ class HydrationUploadHealthTest {
 
         val opened = assertIs<OpenResult.Ok>(env.hydration.openWriteBegin("conn", "/c/a.bin", "h1"))
         Files.writeString(opened.cachePath, "y".repeat(13))
+        assertEquals(42L, env.hydration.cacheHealth().bytes, "a begun write is staged beside the cache: the copy is still the cloud's")
+        assertIs<OpenResult.Ok>(env.hydration.openForWrite("conn", "h1", "/c/a.bin", opened.cachePath))
         env.hydration.closeHandle("conn", "h1")
-        assertEquals(13L, env.hydration.cacheHealth().bytes, "a client write updates the total without a walk")
+        assertEquals(13L, env.hydration.cacheHealth().bytes, "a handed-over write updates the total without a walk")
         assertEquals(DehydrateResult.Busy, env.hydration.dehydrate("/c/a.bin"))
         assertEquals(13L, env.hydration.cacheHealth().bytes, "a protected edit stays in the cache")
         assertEquals(1, env.hydration.cacheWalkCount.get())

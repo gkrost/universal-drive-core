@@ -31,6 +31,11 @@ object HydrationCacheLayout {
             .resolve(FrozenNames.IGNORE_RULES_CACHE_DIR)
             .resolve(ProfileDiskName.canonicalDiskName(cacheKey.ifBlank { "default" }, ProfileDiskName.diskNameDirectory()))
 
+    fun writeStagingRoot(cacheRoot: Path, cacheKey: String): Path =
+        cacheRoot
+            .resolve(FrozenNames.HYDRATION_WRITES_DIR)
+            .resolve(ProfileDiskName.canonicalDiskName(cacheKey.ifBlank { "default" }, ProfileDiskName.diskNameDirectory()))
+
     /** Move a pre-canonical profile cache into the new directory before the daemon scans it. */
     fun migrateLegacyHydrationCacheRoot(cacheRoot: Path, cacheKey: String) {
         val key = cacheKey.ifBlank { "default" }

@@ -18,6 +18,8 @@ import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.ipc.ParentGoneResolvedReply
 import org.krost.unidrive.ipc.SpentReply
 import org.krost.unidrive.ipc.StatReply
+import org.krost.unidrive.ipc.WriteAttemptItem
+import org.krost.unidrive.ipc.WriteAttemptsReply
 import org.krost.unidrive.sync.PathNormalizer
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -168,10 +170,15 @@ class HydrationIpcHandler(
             REFUSE_NAME,
             VIEW_PAGE,
             PARENT_GONE_RESOLVE,
+            ATTEMPTS,
+            ATTEMPTS_DROP,
         )
 
         /** Also the daemon.status capability, as are [REFUSE_NAME], [PARENT_GONE_RESOLVE] and [LOCATE]. */
         const val HANDLE_STATUS = "hydration.handle_status"
+
+        const val ATTEMPTS = "uploads.attempts"
+        const val ATTEMPTS_DROP = "uploads.attempts.drop"
 
         /** A file the client does not upload because of its twin, recorded and cleared. */
         const val REFUSE_NAME = "hydration.refuse_name"
@@ -233,14 +240,12 @@ class HydrationIpcHandler(
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 val cache = request.string("cache_path") ?: return reply(ok = false, error = "missing_cache_path")
                 if (cache.isEmpty()) return reply(ok = false, error = "missing_cache_path")
-                // Hydration accepts it only inside the profile's hydration cache folder.
                 val cachePath =
                     try {
                         Paths.get(cache)
                     } catch (_: InvalidPathException) {
                         return reply(ok = false, error = HydrationError.INVALID_PATH_TOKEN)
                     }
-                // Without base_etag (or a row token) the upload is unconditional.
                 val baseEtag = request.string("base_etag")
                 val (mtimeMillis, mtimeRefusal) = clientSetTimeOf(request)
                 mtimeRefusal?.let { return reply(ok = false, error = it) }
@@ -262,7 +267,6 @@ class HydrationIpcHandler(
             }
             "hydration.open_write_begin" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
-                // With handle_id this is a live O_TRUNC open; without, a one-shot truncate that registers nothing.
                 val handleId = request.string("handle_id")
                 if (reservedHandleId(handleId)) return reply(ok = false, error = INVALID_HANDLE_ID)
                 val r = claimed(rawPath(request, "path"), { it is OpenResult.Failed }) {
@@ -322,6 +326,8 @@ class HydrationIpcHandler(
             }
             "hydration.list" -> listReply(request)
             PARENT_GONE_RESOLVE -> parentGoneResolveReply(request)
+            ATTEMPTS -> writeAttemptsReply()
+            ATTEMPTS_DROP -> dropAttemptReply(request)
             "hydration.stat" -> {
                 val path = pluckPath(request, "path") ?: return reply(ok = false, error = "missing_path")
                 when (val r = hydration.stat(path)) {
@@ -464,6 +470,24 @@ class HydrationIpcHandler(
             ParentGoneResolution.FolderUnknown -> reply(ok = false, error = "folder_unknown")
             ParentGoneResolution.NotParentGone -> reply(ok = false, error = "not_parent_gone")
             is ParentGoneResolution.CreateFailed -> ErrorReply(error = "create_failed", message = UrlRedaction.redact(r.reason)).encode()
+        }
+    }
+
+    private fun writeAttemptsReply(): String {
+        val report = hydration.writeAttempts()
+        fun List<WriteAttemptReport.Attempt>.wire() = map { WriteAttemptItem(it.id, it.rev, it.path, it.state, it.reason, it.base, it.startedAtMs, it.bytes, it.file) }
+        return WriteAttemptsReply(accepted = report.accepted.wire(), acceptedMore = report.acceptedMore, recoverable = report.recoverable.wire(), recoverableMore = report.recoverableMore).encode()
+    }
+
+    private suspend fun dropAttemptReply(request: HydrationRequest): String {
+        val id = request.string("attempt_id")?.takeIf { it.isNotEmpty() } ?: return reply(ok = false, error = "missing_attempt_id")
+        val rev = request.wholeNumber("rev")
+        if (request.has("rev") && (rev == null || rev !in 1..Int.MAX_VALUE.toLong())) return reply(ok = false, error = "invalid_rev")
+        return when (hydration.dropWriteAttempt(id, rev?.toInt())) {
+            DropAttemptResult.Dropped -> reply(ok = true)
+            DropAttemptResult.Unknown -> reply(ok = false, error = "unknown_attempt")
+            DropAttemptResult.Stale -> reply(ok = false, error = "stale_attempt")
+            DropAttemptResult.Busy -> reply(ok = false, error = "busy")
         }
     }
 

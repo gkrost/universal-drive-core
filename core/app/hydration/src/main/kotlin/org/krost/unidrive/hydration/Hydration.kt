@@ -12,11 +12,10 @@ interface Hydration {
     suspend fun openForRead(connectionId: String, handleId: String, path: String): OpenResult
 
     /**
-     * Registers a write handle for [path] and uploads [cachePath] in the background. [cachePath] outside the hydration
-     * cache folder is refused with [HydrationError.InvalidPath] before any state changes. [baseEtag] is the `etag` the
-     * client read from `hydration.list`: a mismatch with the row's token is refused with [HydrationError.Conflict]
-     * before anything uploads; null (or a row without a token) skips the guard. [mtimeMillis] re-stamps the cache copy
-     * before the upload is queued, so the client's time wins over the copy's own stamp.
+     * Commits [cachePath] for [path] and uploads in the background (ipc-write-protocol.md 3.3): the staged file of
+     * [openWriteBegin] is published onto the cache copy, a cache copy is an in-place edit, anything else is
+     * [HydrationError.InvalidPath] before any state changes. [baseEtag] a row moved on from is [HydrationError.Conflict];
+     * null skips the guard. [mtimeMillis] re-stamps the copy before the upload is queued.
      */
     suspend fun openForWrite(
         connectionId: String,
@@ -205,6 +204,42 @@ interface Hydration {
         payloadOperationId: String,
         requestId: String,
     ): HistoryRetryOutcome = HistoryRetryOutcome.Refused("retry_unavailable")
+
+    fun writeAttempts(): WriteAttemptReport = WriteAttemptReport()
+
+    suspend fun dropWriteAttempt(
+        attemptId: String,
+        rev: Int?,
+    ): DropAttemptResult = DropAttemptResult.Unknown
+}
+
+data class WriteAttemptReport(
+    val accepted: List<Attempt> = emptyList(),
+    val acceptedMore: Int = 0,
+    val recoverable: List<Attempt> = emptyList(),
+    val recoverableMore: Int = 0,
+) {
+    data class Attempt(
+        val id: String,
+        val rev: Int,
+        val path: String,
+        val state: String,
+        val reason: String?,
+        val base: String?,
+        val startedAtMs: Long,
+        val bytes: Long,
+        val file: String?,
+    )
+}
+
+sealed class DropAttemptResult {
+    object Dropped : DropAttemptResult()
+
+    object Unknown : DropAttemptResult()
+
+    object Stale : DropAttemptResult()
+
+    object Busy : DropAttemptResult()
 }
 
 /** The answer of [Hydration.retryUpload]; [Refused] carries one of the verb's error tokens verbatim. */

@@ -11,7 +11,7 @@ import java.nio.file.Path
 import java.time.Instant
 
 /** An in-memory remote: a flat folder whose full listing is the delta. */
-internal class MemProvider : CloudProvider {
+internal open class MemProvider : CloudProvider {
     override val allowsDuplicateNames = false
     override val id = "mem"
     override val displayName = "Mem"
