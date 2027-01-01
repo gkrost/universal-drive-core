@@ -220,18 +220,20 @@ class OneDriveNameFoldTest {
     @Test
     fun `refuse_folded_name_still_blocks_a_modelled_twin`() =
         runTest {
-            val graph = SimilarNameGraph(keyOf = { n -> n.lowercase() }, foldsAsDuplicate = true)
-            graph.seed("/fold", isFolder = true)
-            graph.seed("/fold/Report.txt", bytes = "old".toByteArray())
-            val provider = providerWith(graph)
+            for (foldsAsDuplicate in listOf(true, false)) {
+                val graph = SimilarNameGraph(keyOf = ::driveKey, foldsAsDuplicate = foldsAsDuplicate)
+                graph.seed("/fold", isFolder = true)
+                graph.seed("/fold/files.txt", bytes = "old".toByteArray())
+                val provider = providerWith(graph)
 
-            val refusal = assertFailsWith<NameRefusedException> { provider.upload(local(), "/fold/report.txt", existingRemoteId = null) }
+                val refusal = assertFailsWith<NameRefusedException> { provider.upload(local(), "/fold/ﬁles.txt", existingRemoteId = null) }
 
-            assertEquals(NameRefusedException.SIMILAR_NAME, refusal.reason)
-            assertEquals("Report.txt", refusal.sibling)
-            assertEquals(listOf("Report.txt"), graph.find("/fold")!!.children.keys.toList(), "no ' 1' copy and no server name")
-            assertTrue(graph.requests.none { it.contains("conflictBehavior=rename") }, "never retried as keep-both: ${graph.requests}")
-            provider.close()
+                assertEquals(NameRefusedException.SIMILAR_NAME, refusal.reason, "wording ${if (foldsAsDuplicate) "Name already exists" else "similar name"}")
+                assertEquals("files.txt", refusal.sibling)
+                assertEquals(listOf("files.txt"), graph.find("/fold")!!.children.keys.toList(), "no ' 1' copy and no server name")
+                assertTrue(graph.requests.none { it.contains("conflictBehavior=rename") }, "never retried as keep-both: ${graph.requests}")
+                provider.close()
+            }
         }
 
     @Test

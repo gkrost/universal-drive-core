@@ -452,9 +452,7 @@ class OneDriveProvider(
             put("fail").toCloudItem()
         } catch (e: GraphApiException) {
             e.throwIfPermanentNameRefusal(remotePath)
-            if (e.isSimilarName()) {
-                landUnderServerName(e)
-            } else if (e.isNameAlreadyExists()) {
+            if (e.isSimilarName() || e.isNameAlreadyExists()) {
                 identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
                 graphApi.unmodelledFold(remotePath, e) { graphApi.listKnownChildren(parentPath, folderIds) }?.let { fold ->
