@@ -22,15 +22,10 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Write-progress watchdog for data-plane PUTs. The engine's socket timeout is read-idle and the server is silent until
- * the whole body arrived, so it would cut slow but moving uploads (which restart at byte 0).
- * The body is sent through [progressTrackingBody] / [progressTrackingFileBody], recording into [UploadProgress].
- * [withUploadWatchdog] cuts only when no body byte was written for the idle window, or no answer came within the
- * response wait after the last one. The engine's own timeouts are raised above both
- * ([UploadTimeoutPolicy.computeWatchedOuterLimitMs]).
+ * Write-progress watchdog for data-plane PUTs; cuts only on idle write window or missing response after body completion.
+ * Engine socket timeouts are raised above both limits so slow but progressing uploads are not aborted.
  */
 public class UploadProgress(
-    /** For the failure text. */
     public val totalBytes: Long,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
@@ -84,10 +79,7 @@ public class UploadProgress(
         "${formatBytes(bytesWritten)} of ${formatBytes(totalBytes)} bytes sent in ${formatSeconds(elapsedMs())} " +
             "(average ${formatRate(averageBytesPerSecond())})"
 
-    /**
-     * Call every tick before [check]. A tick later than [PAUSE_TICKS] intervals (GC, suspended VM) is credited back, or a
-     * paused process would look like a stalled upload.
-     */
+    // Credits back GC/VM pauses exceeding PAUSE_TICKS so they do not trip the idle check.
     internal fun noteTick(tickMs: Long) {
         val now = nanoTime()
         val gap = now - lastTickAt.getAndSet(now)
