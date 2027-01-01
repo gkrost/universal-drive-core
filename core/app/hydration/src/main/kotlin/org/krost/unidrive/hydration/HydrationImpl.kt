@@ -669,6 +669,7 @@ class HydrationImpl(
         val entry = stateDb.getEntry(path)
             ?: return OpenResult.Failed(HydrationError.UnknownPath)
         val handover = stagedWrites.handover(path, entry, cachePath, returned)
+        var live = cachePath
         when (handover) {
             is StagedWrites.Handover.Refused -> return OpenResult.Failed(handover.error)
             StagedWrites.Handover.Direct ->
@@ -676,15 +677,17 @@ class HydrationImpl(
                 // anything else is refused before any state is touched.
                 if (!isInsideCacheFolder(mount.hydrationCacheDir(), cachePath)) return refusedOutsideCache(path, cachePath, log)
             is StagedWrites.Handover.Live ->
-                if (handover.sameBytes) { // the same hand-over again (a lost reply): the upload it queued stands
+                if (handover.sameBytes || !handover.sameFile) {
+                    // The same hand-over again (a lost reply): the upload it queued stands. A copy another write replaced is not the client's.
                     handles.register(connectionId, handleId, path)
                     rememberClientHandle(path, handleId)
                     return OpenResult.Ok(handover.path, excluded = mount.isExcludedPath(path))
+                } else {
+                    live = handover.path // the client wrote on since its publication: the copy is its edit
                 }
             else -> Unit
         }
         // A staged write is published under the swap lock: its bytes take the cache path, and the row the base they began from.
-        var live = cachePath
         if (handover is StagedWrites.Handover.Staged) {
             // A file deleted in the cloud while it was open comes back as a new one: nothing to base it on.
             val attempt = if (returned && handover.attempt.remoteId != null) handover.attempt.copy(remoteId = null, base = null) else handover.attempt
@@ -695,7 +698,7 @@ class HydrationImpl(
             }
         } else {
             // The client's set time is stamped on the copy before any upload is queued.
-            mtimeMillis?.let { carryClientSetTime(path, cachePath, it, log) }
+            mtimeMillis?.let { carryClientSetTime(path, live, it, log) }
         }
         touch(path)
         exhaustedRounds.remove(path) // new bytes get the full retry rounds again
@@ -730,20 +733,22 @@ class HydrationImpl(
         // remote version is not silently overwritten: a stale client gets `conflict` and keeps both copies. A row
         // without a token cannot be guarded. SyncEntry.isBasedOn also accepts an older content-hash base for the same
         // content. The upload passes the base on as If-Match where the provider takes it, closing the gap between this
-        // check and the transfer. A staged write met this check at its publication.
+        // check and the transfer. A staged write met this check at its publication; a re-hand-over of a published one
+        // continues on the version its own upload put in the cloud, so only a direct write meets the client's token.
         if (handover !is StagedWrites.Handover.Staged) {
-            if (baseEtag != null && entry.writeToken != null && !entry.isBasedOn(baseEtag)) {
-                if (handover is StagedWrites.Handover.Direct) mount.withCacheSwapLock(path) { stagedWrites.detachRefused(path, entry, baseEtag) }
+            val clientBase = baseEtag?.takeIf { handover is StagedWrites.Handover.Direct }
+            if (clientBase != null && entry.writeToken != null && !entry.isBasedOn(clientBase)) {
+                mount.withCacheSwapLock(path) { stagedWrites.detachRefused(path, entry, clientBase) }
                 return OpenResult.Failed(HydrationError.Conflict)
             }
             // From here the cache copy holds an edit the cloud has not seen, and the upload may fail or be cut by a stop:
             // the row keeps the version the edit started from, so the replay sends it from that base and nothing
             // downloads over it.
-            if (entry.remoteId != null) stateDb.markEdited(path, baseEtag ?: entry.writeToken.orEmpty())
+            if (entry.remoteId != null) stateDb.markEdited(path, clientBase ?: entry.writeToken.orEmpty())
         }
         // A never-uploaded file takes its copy's size now, so `status` counts the bytes as pending.
         if (entry.remoteId == null) runCatching { Files.size(live) }.getOrNull()?.let { stateDb.recordPendingWriteSize(path, it) }
-        val precondition = baseEtag ?: stateDb.getEntry(path)?.editBase?.ifEmpty { null } // never unconditional
+        val precondition = baseEtag?.takeIf { handover is StagedWrites.Handover.Direct } ?: stateDb.getEntry(path)?.editBase?.ifEmpty { null } // never unconditional
 
         // Recovery replay: the co-daemon sends open_write "recovery-<n>" for unsynced cache files BEFORE the mount goes
         // live, so a synchronous upload would keep the mountpoint from appearing. The upload runs in the background;

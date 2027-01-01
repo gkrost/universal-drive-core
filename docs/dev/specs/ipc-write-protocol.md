@@ -304,11 +304,13 @@ staged is refused with `invalid_path` before anything is queued (§7).
   with no token cannot be guarded: the write is unconditional. A conflicted
   upload is terminal — it is not retried; the row stays visibly failed until
   the client re-sends with a fresh etag.
-- **What a refusal leaves.** A write refused before its acceptance (`conflict` from a stale base, a row that is
-  another file now) puts nothing at the cache path. Its bytes are kept outside the cache, listed by
-  `uploads.attempts` as `recoverable` with `reason` `conflict`, and a later read of the path serves the cloud's
-  version. A conflict the *provider* raises after the acceptance keeps the conflict-copy handling (the edit lands
-  as `<stem>.conflict-local-<stamp>.<ext>`), as before.
+- **What a refusal leaves.** A write refused before its acceptance puts nothing at the cache path: `conflict` for
+  a stale base, `unknown_path` when the row is another file now. Its bytes are kept outside the cache, listed by
+  `uploads.attempts` as `recoverable` with `reason` `conflict` or `target_gone` accordingly, and a later read of the
+  path serves the cloud's version. A file deleted in the cloud while its begun write was open keeps the
+  deleted-while-open handling: the hand-over brings the edit back under the old name, or as a conflict copy when
+  another file took the name, and the staged file is consumed. A conflict the *provider* raises after the
+  acceptance keeps the conflict-copy handling (the edit lands as `<stem>.conflict-local-<stamp>.<ext>`), as before.
 
 ### 3.3 Truncate / fresh empty file — staged writes
 
@@ -331,8 +333,10 @@ staged is refused with `invalid_path` before anything is queued (§7).
   an upload of the file lands. An explicitly accepted empty file is an edit like any other and replays normally.
 - **A repeat of the hand-over** (a reply the client never got) finds the same attempt: while the bytes at the
   cache path are still those the first hand-over published, the verb answers ok and queues nothing more; a later
-  write through the same open handle (its fd followed the file onto the cache path) is a new edit of that copy.
-  A client may keep handing over the staged path for as long as its handle is open, across a daemon stop.
+  write through the same open handle (its fd followed the file onto the cache path) is a new edit of that copy,
+  noted and uploaded from the version the first upload landed. A copy another write replaced since (a download,
+  once the upload landed) is not the client's: the verb answers ok and sends nothing of it. A client may keep
+  handing over the staged path for as long as its handle is open, across a daemon stop.
 - **A stop in the middle of a publication** (accepted, file not yet moved, or moved with the row not yet
   written) is finished by the next start before anything reads, sweeps or replays a copy; when the row is
   another file by then, or the file at the cache path is not the one accepted, the bytes are kept for recovery
@@ -348,12 +352,12 @@ staged is refused with `invalid_path` before anything is queued (§7).
 
   Each item is `{"attempt_id","rev","path","state","started_at_ms","bytes"}` with `base` where one was
   observed, `reason` where it was refused or never handed over, and (recoverable only) `file`, the absolute path
-  of the kept bytes. `accepted` are the handed-over writes the daemon still holds (`state` `published`: their
-  upload is the daemon's own, queued, failing or waiting); `recoverable` are those nothing will ever send —
-  `state` `detached` with `reason` `conflict`, `target_gone` or `uncertain`, and `state` `open` with reason
-  `unsubmitted` (a begin whose writer is gone). Each list holds the oldest 50 of its kind; `*_more` counts the
-  rest. A begun write with its handle still open is in neither list. Paths are user data: authenticated local
-  IPC only.
+  of the kept bytes. `accepted` are the handed-over writes whose upload has not landed (`state` `published`: it
+  is the daemon's own, queued, failing or waiting, and the item leaves the list when it lands);
+  `recoverable` are those nothing will ever send — `state` `detached` with `reason` `conflict`, `target_gone`,
+  `uncertain` or `legacy`, and `state` `open` with reason `unsubmitted` (a begin whose writer is gone). Each list
+  holds the oldest 50 of its kind; `*_more` counts the rest. A begun write with its handle still open is in
+  neither list. Paths are user data: authenticated local IPC only.
 
   ```
   {"verb":"uploads.attempts.drop","attempt_id":"...","rev":N}   -> {"ok":true} | {"ok":false,"error":"unknown_attempt" | "stale_attempt" | "busy"}
@@ -400,6 +404,9 @@ errors: old_path_not_found / new_parent_not_found / new_path_exists /
   historic contract; userland does unlink-then-rename.
 - Both ends must lie inside the profile's scope; either end outside refuses
   with `outside_scope` and nothing is moved.
+- A begun write (3.3) follows its file's rename: its hand-over names the new
+  path and publishes there, whatever remote id the move gave the item. A
+  detached attempt stays with its old name.
 
 ### 3.6 Replace-rename (editors' safe-save: temp file + rename over target)
 

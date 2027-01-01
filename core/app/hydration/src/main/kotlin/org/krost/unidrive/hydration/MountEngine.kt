@@ -1516,9 +1516,10 @@ class MountEngine private constructor(
     }
 
     /**
-     * [baseToken] is the row's write token the client got from `hydration.list`. It goes to the provider as If-Match
-     * only when the provider takes it ([SyncEntry.ifMatchFor]); a content hash is never sent to a provider that reports
-     * versions.
+     * The If-Match of a mount write is read from the row when the transfer starts, not frozen at the submission: the
+     * version the copy is noted from ([SyncEntry.editBase]), else the row's own token (a copy without a note is the
+     * cloud's, or a write of this path that just landed); [baseToken] only where the row has neither. It goes to the
+     * provider only when the provider takes it ([SyncEntry.ifMatchFor]).
      */
     suspend fun uploadMountWriteFromCache(
         path: String,
@@ -1529,7 +1530,7 @@ class MountEngine private constructor(
         uploadFromCache(
             path = path,
             cachePath = cachePath,
-            ifMatchETag = db.getEntry(path)?.ifMatchFor(baseToken, provider.reportsItemVersions),
+            ifMatchETag = db.getEntry(path)?.let { row -> (row.editBase?.ifEmpty { null } ?: row.writeToken ?: baseToken)?.let { row.ifMatchFor(it, provider.reportsItemVersions) } },
             onProgress = onProgress,
         )
 

@@ -55,6 +55,11 @@ internal fun createWriteAttemptsTable(stmt: Statement) {
 
 private const val COLUMNS = "attempt_id, path, remote_id, base, stage, state, created_ms, changed_ms, rev, reason, file_key"
 
+private val COLUMNS_A = COLUMNS.split(", ").joinToString(", ") { "a.$it" }
+
+// A published attempt is owed while its row still waits for that upload: its note stands, or the file was never uploaded.
+private const val OWED = "EXISTS (SELECT 1 FROM sync_entries s WHERE s.path = a.path AND (s.edit_base IS NOT NULL OR s.pending_upload = 1))"
+
 private fun ResultSet.row(): WriteAttempt =
     WriteAttempt(
         id = getString("attempt_id"),
@@ -164,29 +169,41 @@ fun StateDatabase.deleteWriteAttempt(
     ifRev: Int? = null,
 ): Boolean = withWriter("deleteWriteAttempt") { it.delete(id, ifRev) }
 
-/** The published attempts of [path], once nothing holds their staged paths any more. */
+/** The published attempts of [path] nobody holds any more, once their upload is through. */
 fun StateDatabase.forgetPublishedWriteAttempts(path: String): Int =
     withWriter("forgetPublishedWriteAttempts") {
-        it.prepareStatement("DELETE FROM write_attempts WHERE path=? AND state=?").use { stmt ->
+        it.prepareStatement("DELETE FROM write_attempts AS a WHERE a.path=? AND a.state=? AND NOT $OWED").use { stmt ->
             stmt.setString(1, path)
             stmt.setString(2, WriteAttemptState.PUBLISHED.name)
             stmt.executeUpdate()
         }
     }
 
-/** The attempts still standing at [from] name [to], as their row does after a rename. */
+/** The published attempts whose row still waits for their upload: what `uploads.attempts` lists as accepted. */
+fun StateDatabase.publishedWriteAttempts(): List<WriteAttempt> =
+    readTable("publishedWriteAttempts") {
+        it.query("SELECT $COLUMNS_A FROM write_attempts a WHERE a.state=? AND $OWED ORDER BY a.created_ms, a.attempt_id", { s -> s.setString(1, WriteAttemptState.PUBLISHED.name) }) { all() }
+    }
+
+/** A begun write follows its row to [to], whatever remote id a move gives it; a detached one stays with its old name. */
 fun StateDatabase.repathWriteAttempts(
     from: String,
     to: String,
 ): Unit =
     withWriter("repathWriteAttempts") {
-        it.prepareStatement("UPDATE write_attempts SET path=?, changed_ms=? WHERE path=? AND state<>?").use { stmt ->
+        it.prepareStatement("UPDATE write_attempts SET path=?, rev=rev+1, changed_ms=?, file_key=CASE WHEN state=? AND file_key IS NULL THEN ? ELSE file_key END WHERE path=? AND state<>?").use { stmt ->
             stmt.setString(1, to)
             stmt.setLong(2, System.currentTimeMillis())
-            stmt.setString(3, from)
-            stmt.setString(4, WriteAttemptState.DETACHED.name)
+            stmt.setString(3, WriteAttemptState.OPEN.name)
+            stmt.setString(4, WRITE_ATTEMPT_RENAMED)
+            stmt.setString(5, from)
+            stmt.setString(6, WriteAttemptState.DETACHED.name)
+            stmt.executeUpdate()
         }
     }
+
+/** Marks an open attempt that followed a rename: its row's id may have changed with it. */
+const val WRITE_ATTEMPT_RENAMED = "renamed"
 
 /** The alive rows whose cache copy carried an edit noted before staged writes existed. */
 fun StateDatabase.legacyEditedPaths(): List<String> =
@@ -214,14 +231,13 @@ fun StateDatabase.acceptWriteAttempt(
         }
     }
 
-/** Ends the publication of accepted [a]: its row takes the base, while the row is still that item. False when it is not. */
-fun StateDatabase.landWriteAttempt(a: WriteAttempt): Boolean =
+/** Ends the publication of accepted [a]: its row takes the base, while the row is still that item. The published attempt, or null when it is not. */
+fun StateDatabase.landWriteAttempt(a: WriteAttempt): WriteAttempt? =
     withWriter("landWriteAttempt") { c ->
         val row = getEntry(a.path)
         if (row == null || row.isFolder || row.remoteId != a.remoteId || !c.noteEdit(a)) {
-            false
+            null
         } else {
-            c.save(a.copy(state = WriteAttemptState.PUBLISHED, changedMs = System.currentTimeMillis(), rev = a.rev + 1))
-            true
+            a.copy(state = WriteAttemptState.PUBLISHED, changedMs = System.currentTimeMillis(), rev = a.rev + 1).also { c.save(it) }
         }
     }

@@ -23,6 +23,7 @@ import org.krost.unidrive.sync.legacyEditedPaths
 import org.krost.unidrive.sync.legacyEditsMoved
 import org.krost.unidrive.sync.markLegacyEditsMoved
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.sync.publishedWriteAttempts
 import org.krost.unidrive.sync.repathWriteAttempts
 import org.krost.unidrive.sync.saveWriteAttempt
 import org.krost.unidrive.sync.writeAttempt
@@ -42,7 +43,12 @@ internal class StagedWrites(private val impl: HydrationImpl) {
     sealed class Handover {
         class Staged(val attempt: WriteAttempt) : Handover()
 
-        class Live(val path: Path, val sameBytes: Boolean) : Handover()
+        /** [sameBytes]: nothing was written since the publication; [sameFile]: the copy is still the published file. */
+        class Live(
+            val path: Path,
+            val sameBytes: Boolean,
+            val sameFile: Boolean,
+        ) : Handover()
 
         object Direct : Handover()
 
@@ -97,18 +103,27 @@ internal class StagedWrites(private val impl: HydrationImpl) {
             LogPath.warn(log, "open_write of '{}' names a staged file that no begin made: refused, nothing is uploaded", LogPath.hashed(path))
             return Handover.Refused(HydrationError.InvalidPath)
         }
-        // A file deleted in the cloud while its write was open comes back as a new one, so the row has no remote id then.
+        // A file deleted in the cloud while its write was open comes back as a new one, so the row has no remote id then;
+        // one renamed under its write follows its row, whatever id a move gave it.
+        val follows = attempt.state == WriteAttemptState.OPEN && attempt.fileKey == RENAMED
         val sameFile =
-            row != null && !row.isFolder &&
+            follows || row != null && !row.isFolder &&
                 (row.remoteId == attempt.remoteId && (attempt.remoteId != null || row.path == attempt.path) || returned && row.remoteId == null)
         return when {
             attempt.state == WriteAttemptState.DETACHED ->
                 Handover.Refused(if (attempt.reason == WriteAttemptReason.CONFLICT) HydrationError.Conflict else HydrationError.UnknownPath)
-            !sameFile -> Handover.Refused(HydrationError.UnknownPath)
             attempt.state == WriteAttemptState.ACCEPTED -> Handover.Refused(HydrationError.Busy)
-            attempt.state == WriteAttemptState.PUBLISHED ->
-                Handover.Live(mount.resolveCachePath(path), stampOf(mount.resolveCachePath(path)) == attempt.fileKey)
-            else -> Handover.Staged(attempt.copy(path = path))
+            attempt.state == WriteAttemptState.PUBLISHED -> {
+                val live = mount.resolveCachePath(path)
+                // The staged file became the copy at its publication: a hand-over of its path again finds the client's bytes there.
+                val stamp = stampOf(live)
+                Handover.Live(live, sameBytes = stamp == attempt.fileKey, sameFile = stamp.keyPart() == attempt.fileKey.keyPart())
+            }
+            !sameFile -> {
+                detach(attempt, WriteAttemptReason.TARGET_GONE)
+                Handover.Refused(HydrationError.UnknownPath)
+            }
+            else -> Handover.Staged(attempt.copy(path = path, remoteId = row?.remoteId.takeIf { follows } ?: attempt.remoteId, fileKey = null))
         }
     }
 
@@ -134,8 +149,9 @@ internal class StagedWrites(private val impl: HydrationImpl) {
             } else {
                 val target = mount.resolveCachePath(attempt.path)
                 install(stage, target)
-                if (db.landWriteAttempt(accepted)) {
-                    markInstalled(accepted, target)
+                val published = db.landWriteAttempt(accepted)
+                if (published != null) {
+                    markInstalled(published, target)
                     mount.notePublication(attempt.path)
                     Landing.Done(target)
                 } else {
@@ -199,16 +215,18 @@ internal class StagedWrites(private val impl: HydrationImpl) {
                 } else {
                     try {
                         install(stage, target)
-                        if (db.landWriteAttempt(attempt)) markInstalled(attempt, target) else putBack(target, stage, attempt)
+                        val published = db.landWriteAttempt(attempt)
+                        if (published != null) markInstalled(published, target) else putBack(target, stage, attempt)
                     } catch (e: IOException) {
                         log.debug("the accepted write of {} stays staged: {}", LogPath.of(attempt.path), e.message)
                     }
                 }
             Files.isRegularFile(target) && fileKeyOf(target)?.toString() == attempt.fileKey ->
-                if (sameFile && db.landWriteAttempt(attempt)) {
-                    markInstalled(attempt, target)
+                if (!sameFile) {
+                    moveAside(target, attempt, WriteAttemptReason.TARGET_GONE)
                 } else {
-                    moveAside(target, attempt, WriteAttemptReason.UNCERTAIN)
+                    val published = db.landWriteAttempt(attempt)
+                    if (published != null) markInstalled(published, target) else moveAside(target, attempt, WriteAttemptReason.UNCERTAIN)
                 }
             else -> detach(attempt, WriteAttemptReason.UNCERTAIN)
         }
@@ -281,7 +299,7 @@ internal class StagedWrites(private val impl: HydrationImpl) {
 
     /** What `uploads.attempts` lists: the accepted writes, and those kept for recovery with nobody writing them. */
     fun report(): WriteAttemptReport {
-        val accepted = db.writeAttempts(WriteAttemptState.PUBLISHED)
+        val accepted = db.publishedWriteAttempts()
         val kept = db.writeAttempts(WriteAttemptState.DETACHED) + db.writeAttempts(WriteAttemptState.OPEN).filterNot { impl.handles.isOpen(it.path) }
         return WriteAttemptReport(
             accepted = accepted.take(LIST_CAP).map { it.item() },
@@ -374,6 +392,8 @@ internal class StagedWrites(private val impl: HydrationImpl) {
             "${fileKeyOf(file)}|${attrs.size()}|${attrs.lastModifiedTime().toMillis()}"
         }.getOrNull()
 
+    private fun String?.keyPart(): String? = this?.substringBefore('|')
+
     private fun install(
         from: Path,
         to: Path,
@@ -402,5 +422,7 @@ internal class StagedWrites(private val impl: HydrationImpl) {
         const val LIST_CAP = 50
 
         const val UNSUBMITTED = "unsubmitted"
+
+        const val RENAMED = org.krost.unidrive.sync.WRITE_ATTEMPT_RENAMED
     }
 }
