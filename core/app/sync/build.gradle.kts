@@ -24,6 +24,7 @@ dependencies {
     implementation(libs.sqlite.jdbc)
     implementation(libs.ktoml.core)
     implementation(libs.ktoml.file)
+    implementation("tools.jackson.dataformat:jackson-dataformat-toml:3.3.1")
     implementation(libs.slf4j.api)
     testImplementation(libs.logback.classic)
 

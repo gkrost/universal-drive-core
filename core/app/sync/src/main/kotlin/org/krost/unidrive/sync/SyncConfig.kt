@@ -37,7 +37,7 @@ internal fun decodeRawSyncConfig(
     source: String = "config.toml",
 ): RawSyncConfig =
     try {
-        ktoml.decodeFromString(RawSyncConfig.serializer(), content).also { require(findInvalidTomlEscape(content)?.sequence !in setOf("\\e", "\\x")) }
+        jacksonTomlDecode(RawSyncConfig.serializer(), content).also { require(findInvalidTomlEscape(content)?.sequence !in setOf("\\e", "\\x")) }
     } catch (e: Exception) {
         val bad =
             findInvalidTomlEscape(content)?.let { invalidEscapeMessage(source, it) }
