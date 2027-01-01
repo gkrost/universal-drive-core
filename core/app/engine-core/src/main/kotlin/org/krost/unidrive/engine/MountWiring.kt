@@ -21,16 +21,14 @@ import java.util.concurrent.atomic.AtomicReference
  * CLI, `HydrationImpl`'s compatibility constructor, tests) shares its per-path hydrate locks and its
  * rescan guard.
  */
+@Suppress("LongParameterList")
 class MountWiring(
     val provider: CloudProvider,
     val db: StateDatabase,
     val guard: RemoteOperationGuard,
     val gather: RemoteGather,
     val enumeration: RemoteEnumeration,
-    // The hydration-cache file of a logical path (the layout belongs to the host: the mirror's
-    // Reconciler and the enumeration's reap read the same paths).
-    val cachePathOf: (path: String) -> Path,
-    val writeStagingRoot: Path,
+    val cache: CacheLayout,
     val options: Options,
     // UD-113: the audit log of mutations, or null when none is configured.
     val auditLog: AuditSink?,
@@ -42,6 +40,11 @@ class MountWiring(
     // The host's logger, so the moved log lines keep their logger name.
     val log: Logger,
 ) {
+    // The hydration-cache file of a logical path (the layout belongs to the host: the mirror's
+    // Reconciler and the enumeration's reap read the same paths).
+    val cachePathOf: (path: String) -> Path get() = cache.cachePathOf
+    val writeStagingRoot: Path get() = cache.writeStagingRoot
+
     /** Fixed per host. */
     data class Options(
         // The per-run --sync-path entries (the rescan's pending-row filter).
@@ -102,3 +105,8 @@ interface EnumerationEntryPoint {
      */
     suspend fun enumerateOrJoin(reset: Boolean): EnumerateResult = enumerateRemoteIntoState(reset)
 }
+
+class CacheLayout(
+    val cachePathOf: (path: String) -> Path,
+    val writeStagingRoot: Path,
+)

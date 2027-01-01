@@ -53,10 +53,6 @@ internal fun createWriteAttemptsTable(stmt: Statement) {
 
 private const val COLUMNS = "attempt_id, path, remote_id, base, stage, state, created_ms, changed_ms, rev, reason, file_key"
 
-private val COLUMNS_A = COLUMNS.split(", ").joinToString(", ") { "a.$it" }
-
-private const val OWED = "EXISTS (SELECT 1 FROM sync_entries s WHERE s.path = a.path AND (s.edit_base IS NOT NULL OR s.pending_upload = 1))"
-
 private fun ResultSet.row(): WriteAttempt =
     WriteAttempt(
         id = getString("attempt_id"),
@@ -74,11 +70,11 @@ private fun ResultSet.row(): WriteAttempt =
 
 private fun ResultSet.one(): WriteAttempt? = if (next()) row() else null
 
-private fun ResultSet.all(): List<WriteAttempt> = rows { row() }
+internal fun ResultSet.all(): List<WriteAttempt> = rows { row() }
 
-private fun <T> ResultSet.rows(of: ResultSet.() -> T): List<T> = generateSequence { if (next()) of() else null }.toList()
+internal fun <T> ResultSet.rows(of: ResultSet.() -> T): List<T> = generateSequence { if (next()) of() else null }.toList()
 
-private inline fun <T> Connection.query(
+internal inline fun <T> Connection.query(
     sql: String,
     bind: (PreparedStatement) -> Unit,
     body: ResultSet.() -> T,
@@ -105,7 +101,7 @@ private fun Connection.insert(a: WriteAttempt) {
     }
 }
 
-private fun Connection.save(a: WriteAttempt) {
+internal fun Connection.saveAttemptRow(a: WriteAttempt) {
     prepareStatement("UPDATE write_attempts SET path=?, remote_id=?, base=?, state=?, changed_ms=?, rev=?, reason=?, file_key=? WHERE attempt_id=?").use { stmt ->
         stmt.setString(1, a.path)
         stmt.setString(2, a.remoteId)
@@ -131,17 +127,6 @@ private fun Connection.delete(
         stmt.executeUpdate() == 1
     }
 
-private fun Connection.noteEdit(a: WriteAttempt): Boolean =
-    a.remoteId == null ||
-        prepareStatement("UPDATE sync_entries SET edit_base=? WHERE path=? AND status='EXISTS' AND is_folder=0 AND remote_id=?").use { stmt ->
-            stmt.setString(1, a.base)
-            stmt.setString(2, a.path)
-            stmt.setString(3, a.remoteId)
-            stmt.executeUpdate() == 1
-        }
-
-private const val LEGACY_EDITS_MOVED = "write_attempts_legacy_edits_moved"
-
 fun StateDatabase.insertWriteAttempt(a: WriteAttempt): Unit = withWriter("insertWriteAttempt") { it.insert(a) }
 
 fun StateDatabase.writeAttempt(id: String): WriteAttempt? =
@@ -158,73 +143,9 @@ fun StateDatabase.writeAttempts(vararg states: WriteAttemptState): List<WriteAtt
     }
 }
 
-fun StateDatabase.saveWriteAttempt(a: WriteAttempt): Unit = withWriter("saveWriteAttempt") { it.save(a) }
+fun StateDatabase.saveWriteAttempt(a: WriteAttempt): Unit = withWriter("saveWriteAttempt") { it.saveAttemptRow(a) }
 
 fun StateDatabase.deleteWriteAttempt(
     id: String,
     ifRev: Int? = null,
 ): Boolean = withWriter("deleteWriteAttempt") { it.delete(id, ifRev) }
-
-fun StateDatabase.forgetPublishedWriteAttempts(path: String): Int =
-    withWriter("forgetPublishedWriteAttempts") {
-        it.prepareStatement("DELETE FROM write_attempts AS a WHERE a.path=? AND a.state=? AND NOT $OWED").use { stmt ->
-            stmt.setString(1, path)
-            stmt.setString(2, WriteAttemptState.PUBLISHED.name)
-            stmt.executeUpdate()
-        }
-    }
-
-fun StateDatabase.publishedWriteAttempts(): List<WriteAttempt> =
-    readTable("publishedWriteAttempts") {
-        it.query("SELECT $COLUMNS_A FROM write_attempts a WHERE a.state=? AND $OWED ORDER BY a.created_ms, a.attempt_id", { s -> s.setString(1, WriteAttemptState.PUBLISHED.name) }) { all() }
-    }
-
-fun StateDatabase.repathWriteAttempts(
-    from: String,
-    to: String,
-): Unit =
-    withWriter("repathWriteAttempts") {
-        it.prepareStatement("UPDATE write_attempts SET path=?, rev=rev+1, changed_ms=?, file_key=CASE WHEN state=? AND file_key IS NULL THEN ? ELSE file_key END WHERE path=? AND state<>?").use { stmt ->
-            stmt.setString(1, to)
-            stmt.setLong(2, System.currentTimeMillis())
-            stmt.setString(3, WriteAttemptState.OPEN.name)
-            stmt.setString(4, WRITE_ATTEMPT_RENAMED)
-            stmt.setString(5, from)
-            stmt.setString(6, WriteAttemptState.DETACHED.name)
-            stmt.executeUpdate()
-        }
-    }
-
-/** Marks an open attempt that followed a rename: its row's id may have changed with it. */
-const val WRITE_ATTEMPT_RENAMED = "renamed"
-
-fun StateDatabase.legacyEditedPaths(): List<String> =
-    readTable("legacyEditedPaths") { it.query("SELECT path FROM sync_entries WHERE edit_base IS NOT NULL AND status='EXISTS' AND is_folder=0", {}) { rows { getString("path") } } }
-
-fun StateDatabase.legacyEditsMoved(): Boolean = getSyncState(LEGACY_EDITS_MOVED) != null
-
-fun StateDatabase.markLegacyEditsMoved() = setSyncState(LEGACY_EDITS_MOVED, "1")
-
-fun StateDatabase.acceptWriteAttempt(
-    a: WriteAttempt,
-    base: String?,
-): WriteAttempt? =
-    withWriter("acceptWriteAttempt") { c ->
-        val row = getEntry(a.path)
-        val stale = row != null && row.remoteId != null && !base.isNullOrEmpty() && row.writeToken != null && !row.isBasedOn(base)
-        if (row == null || row.isFolder || row.remoteId != a.remoteId || stale) {
-            null
-        } else {
-            a.copy(state = WriteAttemptState.ACCEPTED, base = base, changedMs = System.currentTimeMillis(), rev = a.rev + 1).also { c.save(it) }
-        }
-    }
-
-fun StateDatabase.landWriteAttempt(a: WriteAttempt): WriteAttempt? =
-    withWriter("landWriteAttempt") { c ->
-        val row = getEntry(a.path)
-        if (row == null || row.isFolder || row.remoteId != a.remoteId || !c.noteEdit(a)) {
-            null
-        } else {
-            a.copy(state = WriteAttemptState.PUBLISHED, changedMs = System.currentTimeMillis(), rev = a.rev + 1).also { c.save(it) }
-        }
-    }

@@ -797,7 +797,7 @@ class MountEngine private constructor(
                 // An edit begun or committed meanwhile owns the copy: the download is dropped and that copy is what is read.
                 if (supplanted(path, entry)) {
                     LogPath.info(log, "download of {} dropped: an edit began or was committed while it ran; the cache copy is kept", LogPath.hashed(path))
-                    if (!Files.exists(cachePath)) throw PermanentDownloadFailureException("$path has no readable copy: its edit's copy is gone")
+                    if (!Files.exists(cachePath)) noReadableCopy(path)
                     return HydratedCache(cachePath, fetched = true)
                 }
                 try {
@@ -840,6 +840,8 @@ class MountEngine private constructor(
             runCatching { Files.deleteIfExists(staged) }
         }
     }
+
+    private fun noReadableCopy(path: String): Nothing = throw PermanentDownloadFailureException("$path has no readable copy: its edit's copy is gone")
 
     // Whether a download of [entry] gives way at its end: a write was installed at the path while it ran, or the row was noted as edited since.
     private fun supplanted(
