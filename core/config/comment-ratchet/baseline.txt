@@ -5,7 +5,7 @@
 app/cli 5381
 app/cli-spi 51
 app/core 2626
-app/daemon 1103
+app/daemon 321
 app/engine-core 5662
 app/hydration 2934
 app/ipc-model 292

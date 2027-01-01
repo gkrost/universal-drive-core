@@ -26,20 +26,8 @@ class IpcAuthException(
 ) : IOException(message)
 
 /**
- * The client side of the IPC handshake (docs/dev/specs/ipc-authentication.md) for the engine's own
- * commands (`daemon status`, `daemon stop`, `ls`, `refresh`).
- *
- * [connect] reads the token file of the requested scope afresh at every call (a restarted daemon has
- * new tokens), runs `hello` / `hello.proof`, checks the daemon's proof with a constant-time comparison
- * and returns the authenticated connection in blocking mode. It fails closed with
- * [IpcAuthException]: a refused handshake is terminal (no retry), a closed connection fails at once,
- * and a daemon that cannot show the proof is not talked to.
- *
- * Without a token file nothing is sent to the daemon and the connection fails with [IpcAuthException]:
- * every unidrive daemon of this version issues its token files at start, so a missing file means the
- * socket does not belong to the daemon of this profile (or to an engine without IPC authentication).
- * There is no unauthenticated (protocol-1) fallback. A socket nobody listens on still fails as a plain
- * [IOException], as before.
+ * Client side of the IPC v2 handshake (docs/dev/specs/ipc-authentication.md).
+ * Fails closed with [IpcAuthException] if the token file is absent or the proof fails; no protocol-1 fallback.
  */
 object IpcAuthClient {
     const val CLI_CLIENT: String = FrozenNames.IPC_CLIENT_CLI
@@ -50,13 +38,11 @@ object IpcAuthClient {
         scope: IpcAuth.Scope,
         client: String = CLI_CLIENT,
         timeoutMs: Long = HANDSHAKE_TIMEOUT_MS,
-        // Test seam: the client nonce (the fixed test vectors use 00..0f).
         clientNonce: () -> ByteArray = { IpcAuth.randomBytes(IpcAuth.NONCE_BYTES) },
     ): SocketChannel {
         val tokenFile = IpcAuth.tokenFile(endpoint.tokenDir, scope)
         val key = readKeyOrNull(tokenFile)
-        // Opened first so that a daemon that is not running still reads as an unreachable socket (an
-        // IOException) to the callers; without a token nothing is sent on it.
+        // Open before requireToken so a stopped daemon surfaces as an unreachable-socket IOException.
         val channel = SocketChannel.open(UnixDomainSocketAddress.of(endpoint.socketPath))
         try {
             val token = requireToken(key, tokenFile)

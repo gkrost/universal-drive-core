@@ -11,17 +11,8 @@ import org.krost.unidrive.ipc.SyncStartedEvent
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * The `sync.subscribe` stream of an [IpcServer] up to the subscribers' queues: [emit] puts a line on the shared stage (a
- * bounded channel, [capacity] lines) without waiting, and one loop deals each line to the [IpcSyncFanOut]'s queues.
- *
- * gkrost/unidrive-cli#1333: every emitted line gets the next number, refused or not, under [lock]. A line the full stage
- * refuses is counted onto the next line it takes, and every subscriber is told with a `lost` line where that gap is. The
- * refused line is the last of a burst, so there may be no successor: the first refusal starts one flusher that puts a marker
- * without a line on the stage once it has room, and the marker is dealt as a `lost` line alone. A refusal while a flusher
- * waits is carried by that marker, for it takes the refused count at its turn; a successor takes the count first, so nothing
- * is reported twice. A subscriber starts at a number taken under the same lock as the state its dump shows ([subscribe]):
- * what was emitted before is in the dump and is not handed to it, what comes after waits in its queue until the dump is
- * written.
+ * Shared bounded stage for `sync.subscribe`. Assigns sequence numbers and tracks dropped lines under [lock]
+ * so subscribers report `lost` gaps accurately and hold live events until their initial state dump finishes.
  */
 internal class IpcSyncStream(
     private val capacity: Int = SHARED_CAPACITY,

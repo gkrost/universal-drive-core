@@ -6,10 +6,7 @@ import java.nio.channels.Selector
 import java.nio.channels.SocketChannel
 import java.util.concurrent.TimeUnit
 
-// gkrost/unidrive-cli#456: the wait for writability is a selector wait, not a sleep-poll. A peer that reads
-// nothing used to pin one of the transport threads for the whole timeout in 5 ms sleeps — a few wedged
-// connections starved the pool without any request ever being malformed. The thread now sits in select() and
-// wakes the moment the peer takes bytes (or the timeout ends).
+// Selector-based wait avoids pinning transport threads in sleep-polls when a peer stops reading.
 internal fun writeWhileWritable(
     sc: SocketChannel,
     line: ByteBuffer,

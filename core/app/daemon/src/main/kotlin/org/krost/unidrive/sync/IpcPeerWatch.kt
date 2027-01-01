@@ -13,19 +13,12 @@ import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
-/** The request's client went away and the verb is one that is cancelled for it (gkrost/unidrive-cli#760). */
+/** Thrown when a cancellable request's client disconnected mid-flight. */
 internal class IpcPeerGoneException(connId: String, cause: Throwable) : IOException("client $connId went away", cause)
 
 /**
- * gkrost/unidrive-cli#23: the connection of a request that runs on is watched for the client going away. The reader waits for
- * the handler, so without this a client that goes away during a long request (a download) is noticed only when the request
- * ends. A handler that has run for the selector's peer-watch time gets a watch that reads on: the bytes go to `readAhead`,
- * dispatched after the handler in their order; an end of stream (or a reset) fires [peerGone] at once, which ends that
- * connection's waits. The reader fires the close listeners again when it ends; every listener is idempotent.
- *
- * gkrost/unidrive-cli#1081: no timer per request. The selector starts the watch ([IpcReadSelector.watchPeerAfter]) only for
- * a request that is still running when the time is up; one that ends first takes the watch back, which costs a few map
- * operations and no coroutine, timer or exception.
+ * Watches an in-flight request's socket via [IpcReadSelector.watchPeerAfter] (no timer per request).
+ * Pipelined bytes are buffered into `readAhead`; EOF/reset invokes [peerGone] immediately.
  */
 internal class IpcPeerWatch(
     private val selector: IpcReadSelector,
@@ -34,7 +27,6 @@ internal class IpcPeerWatch(
 ) {
     private val log = LoggerFactory.getLogger(IpcPeerWatch::class.java)
 
-    /** How many watches were started: requests that ran past the peer-watch time. */
     val started = AtomicInteger()
 
     suspend fun <T> around(
