@@ -1,5 +1,11 @@
 package org.krost.unidrive.onedrive
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -8,6 +14,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -159,6 +166,181 @@ class OneDriveIdAddressingTest {
             assertEquals("/dest/a.txt", moved.path)
             assertTrue(graph.requests.none { it.contains("/root:/dest") }, "did not look up /dest by path: ${graph.requests}")
             assertEquals(dest.id, graph.find("/dest/a.txt")?.parent?.id)
+            provider.close()
+        }
+
+    @Test
+    fun `deleteById_forgets_cached_folder_and_descendants`() =
+        runTest {
+            val graph = SimilarNameGraph()
+            val folder = graph.seed("/gone", isFolder = true)
+            val child = graph.seed("/gone/sub", isFolder = true)
+            val provider = providerWith(graph)
+
+            // Cache both /gone and /gone/sub.
+            provider.listChildren("/")
+            provider.listChildren("/gone")
+            graph.requests.clear()
+
+            provider.deleteById(folder.id, "/gone")
+            // A different folder takes the same path later.
+            val replacement = graph.seed("/gone", isFolder = true)
+            graph.requests.clear()
+
+            provider.listChildren("/gone")
+
+            assertTrue(
+                graph.requests.none { it.contains("/items/${folder.id}/children") },
+                "did not list deleted folder id: ${graph.requests}",
+            )
+            assertTrue(
+                graph.requests.any { it.contains("/root:/gone:/children") || it.contains("/items/${replacement.id}/children") },
+                "fell back to path lookup after deleteById: ${graph.requests}",
+            )
+            // Descendant /gone/sub was also invalidated.
+            val replacementSub = graph.seed("/gone/sub", isFolder = true)
+            graph.requests.clear()
+            provider.listChildren("/gone/sub")
+            assertTrue(
+                graph.requests.none { it.contains("/items/${child.id}/children") },
+                "did not list deleted descendant id: ${graph.requests}",
+            )
+            assertTrue(
+                graph.requests.any { it.contains("/root:/gone/sub:/children") || it.contains("/items/${replacementSub.id}/children") },
+                "fell back to path lookup for descendant after deleteById: ${graph.requests}",
+            )
+            provider.close()
+        }
+
+    @Test
+    fun `deletePermanently_and_deletePermanentlyById_forget_cached_folder`() =
+        runTest {
+            val graph = SimilarNameGraph()
+            val first = graph.seed("/perm1", isFolder = true)
+            val second = graph.seed("/perm2", isFolder = true)
+            val provider = providerWith(graph)
+
+            provider.listChildren("/")
+            provider.deletePermanently("/perm1")
+            provider.deletePermanentlyById(second.id, "/perm2")
+
+            graph.seed("/perm1", isFolder = true)
+            graph.seed("/perm2", isFolder = true)
+            graph.requests.clear()
+
+            provider.listChildren("/perm1")
+            provider.listChildren("/perm2")
+
+            assertTrue(
+                graph.requests.none { it.contains("/items/${first.id}/children") },
+                "did not list permanently deleted /perm1 id: ${graph.requests}",
+            )
+            assertTrue(
+                graph.requests.none { it.contains("/items/${second.id}/children") },
+                "did not list permanently deleted /perm2 id: ${graph.requests}",
+            )
+            provider.close()
+        }
+
+    @Test
+    fun `moveById_forgets_actual_current_path_not_only_stale_fromPath`() =
+        runTest {
+            val graph = SimilarNameGraph()
+            val folder = graph.seed("/actual", isFolder = true)
+            graph.seed("/actual/sub", isFolder = true)
+            val provider = providerWith(graph)
+
+            // Cache /actual and /actual/sub.
+            provider.listChildren("/")
+            provider.listChildren("/actual")
+            graph.requests.clear()
+
+            // Caller passes a stale fromPath ("/stale"); current item actually lives at /actual.
+            provider.moveById(folder.id, "/stale", "/moved")
+
+            // A brand-new folder is created at /actual.
+            graph.seed("/actual", isFolder = true)
+            graph.seed("/actual/sub", isFolder = true)
+            graph.requests.clear()
+
+            provider.listChildren("/actual")
+            provider.listChildren("/actual/sub")
+
+            assertTrue(
+                graph.requests.none { it.contains("/items/${folder.id}/children") },
+                "did not reuse moved folder id for new /actual: ${graph.requests}",
+            )
+            assertTrue(
+                graph.requests.none { it.contains("/items/id-2/children") },
+                "did not reuse moved descendant id for new /actual/sub: ${graph.requests}",
+            )
+            provider.close()
+        }
+
+    @Test
+    fun `delta_tombstone_and_remote_rename_forget_stale_folder_ids`() =
+        runTest {
+            val requests = mutableListOf<String>()
+            var deltaCalls = 0
+            val engine =
+                MockEngine { request ->
+                    requests += "${request.method.value} ${request.url.encodedPath}"
+                    val path = request.url.encodedPath
+                    val body =
+                        when {
+                            path.endsWith("/root/delta") -> {
+                                deltaCalls++
+                                if (deltaCalls == 1) {
+                                    // Initial page: /del and /old exist.
+                                    """
+                                    {
+                                      "value": [
+                                        {"id":"f-del","name":"del","folder":{"childCount":0},"parentReference":{"path":"/drive/root:"}},
+                                        {"id":"f-old","name":"old","folder":{"childCount":0},"parentReference":{"path":"/drive/root:"}}
+                                      ],
+                                      "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=t1"
+                                    }
+                                    """.trimIndent()
+                                } else {
+                                    // Second page: /del is a tombstone, and f-old was remotely renamed to /new.
+                                    """
+                                    {
+                                      "value": [
+                                        {"id":"f-del","name":"del","deleted":{"state":"deleted"},"parentReference":{"path":"/drive/root:"}},
+                                        {"id":"f-old","name":"new","folder":{"childCount":0},"parentReference":{"path":"/drive/root:"}}
+                                      ],
+                                      "@odata.deltaLink": "https://graph.microsoft.com/v1.0/me/drive/root/delta?token=t2"
+                                    }
+                                    """.trimIndent()
+                                }
+                            }
+                            path.endsWith("/children") -> """{"value":[]}"""
+                            else -> """{"id":"other","name":"other","folder":{"childCount":0},"parentReference":{"path":"/drive/root:"}}"""
+                        }
+                    respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                }
+            val config = OneDriveConfig(tokenPath = tmp.resolve("token"))
+            val api = GraphApiService(config = config, httpClient = HttpClient(engine), tokenProvider = { _, _ -> "test-token" })
+            val provider = OneDriveProvider(config, graphApi = api)
+
+            val first = provider.delta(cursor = null)
+            provider.delta(cursor = first.cursor)
+            requests.clear()
+
+            provider.listChildren("/del")
+            provider.listChildren("/old")
+            provider.listChildren("/new")
+
+            assertFalse(
+                requests.any { it.contains("/items/f-del/children") },
+                "tombstoned folder id must be forgotten: $requests",
+            )
+            assertTrue(requests.any { it.contains("/root:/del:/children") }, "tombstoned /del fell back to path: $requests")
+            assertTrue(requests.any { it.contains("/root:/old:/children") }, "renamed /old fell back to path: $requests")
+            assertTrue(
+                requests.any { it.contains("/items/f-old/children") },
+                "new path of renamed folder should use f-old: $requests",
+            )
             provider.close()
         }
 }

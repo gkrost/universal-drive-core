@@ -68,10 +68,14 @@ class OneDriveProvider(
         val key = normalizeFolderKey(path)
         if (key == "/") return
         if (knownFolderIds.size > MAX_KNOWN_FOLDERS) knownFolderIds.clear()
+        val stalePaths = knownFolderIds.entries.filter { it.value == item.id && it.key != key }.map { it.key }
+        for (stale in stalePaths) {
+            forgetFolderPath(stale)
+        }
         knownFolderIds[key] = item.id
     }
 
-    private fun forgetFolderId(path: String) {
+    private fun forgetFolderPath(path: String) {
         val key = normalizeFolderKey(path)
         if (key == "/") {
             knownFolderIds.clear()
@@ -82,6 +86,14 @@ class OneDriveProvider(
         knownFolderIds.keys.removeIf { it.startsWith(prefix) }
     }
 
+    private fun forgetFolderId(id: String) {
+        if (id.isBlank()) return
+        val paths = knownFolderIds.entries.filter { it.value == id }.map { it.key }
+        for (path in paths) {
+            forgetFolderPath(path)
+        }
+    }
+
     private suspend fun listChildrenItems(path: String): List<DriveItem> {
         val folderId = knownFolderId(path)
         val items =
@@ -90,7 +102,7 @@ class OneDriveProvider(
                     graphApi.listChildrenById(folderId)
                 } catch (e: GraphApiException) {
                     if (e.statusCode != 404 || e.isPathIncompatibleWithSimilarName()) throw e
-                    forgetFolderId(path)
+                    forgetFolderPath(path)
                     graphApi.listChildren(path)
                 }
             } else {
@@ -631,7 +643,10 @@ class OneDriveProvider(
             }
         // Without [ifMatchETag] the delete is unconditional.
         graphApi.deleteItem(item.id, guard)
-        if (item.isFolder) forgetFolderId(remotePath)
+        if (item.isFolder) {
+            forgetFolderId(item.id)
+            forgetFolderPath(remotePath)
+        }
     }
 
     // The id decides: since the gather the item can have been renamed away and another created at [remotePath], so nothing is
@@ -641,6 +656,7 @@ class OneDriveProvider(
         remotePath: String,
     ) {
         graphApi.deleteItem(remoteId)
+        forgetFolderId(remoteId)
     }
 
     // Resolved by path, as delete() does; permanentDelete bypasses the recycle bin.
@@ -653,14 +669,23 @@ class OneDriveProvider(
                 if (e.statusCode == 404) return CapabilityResult.Success(Unit) // Already deleted
                 throw e
             }
-        return CapabilityResult.Success(graphApi.permanentDeleteItem(item.id))
+        graphApi.permanentDeleteItem(item.id)
+        if (item.isFolder) {
+            forgetFolderId(item.id)
+            forgetFolderPath(remotePath)
+        }
+        return CapabilityResult.Success(Unit)
     }
 
     // The id decides (see deleteById): a delete for good must not reach the item that took the path.
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ): CapabilityResult<Unit> = CapabilityResult.Success(graphApi.permanentDeleteItem(remoteId))
+    ): CapabilityResult<Unit> {
+        graphApi.permanentDeleteItem(remoteId)
+        forgetFolderId(remoteId)
+        return CapabilityResult.Success(Unit)
+    }
 
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreOneDriveTrashItem(graphApi, item.id)
 
@@ -796,7 +821,8 @@ class OneDriveProvider(
                 graphApi.moveItem(item.id, toPath, fromPath, ifMatchETag = item.eTag, newParentId = knownFolderId(newParent))
             }
         if (item.isFolder) {
-            forgetFolderId(fromPath)
+            forgetFolderId(item.id)
+            forgetFolderPath(fromPath)
             rememberFolderId(toPath, moved)
         }
         return moved.toCloudItem()
@@ -823,7 +849,8 @@ class OneDriveProvider(
                 graphApi.moveItem(remoteId, toPath, current.pathInDrive() ?: fromPath, ifMatchETag = current.eTag, newParentId = knownFolderId(newParent))
             }
         if (current.isFolder) {
-            forgetFolderId(fromPath)
+            forgetFolderId(remoteId)
+            current.pathInDrive()?.let(::forgetFolderPath) ?: forgetFolderPath(fromPath)
             rememberFolderId(toPath, moved)
         }
         return moved.toCloudItem()
@@ -979,7 +1006,10 @@ class OneDriveProvider(
         if (knownFolders.size > MAX_KNOWN_FOLDERS) knownFolders.clear()
         for (item in items) {
             when {
-                item.isTombstone() -> knownFolders.remove(item.id)
+                item.isTombstone() -> {
+                    knownFolders.remove(item.id)
+                    forgetFolderId(item.id)
+                }
                 item.isFolder || item.root != null -> knownFolders[item.id] = item
             }
         }
