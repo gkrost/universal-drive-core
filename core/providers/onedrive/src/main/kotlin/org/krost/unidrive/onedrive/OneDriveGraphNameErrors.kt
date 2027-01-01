@@ -13,6 +13,11 @@ internal fun GraphApiException.isNameAlreadyExists(): Boolean =
 internal fun GraphApiException.isSimilarName(): Boolean =
     isNameAlreadyExists() && message?.contains("similar name", ignoreCase = true) == true
 
+// Path lookup or listing into a folder containing names OneDrive folds together answers
+// 404 itemNotFound with "incompatible with a similar name".
+internal fun GraphApiException.isPathIncompatibleWithSimilarName(): Boolean =
+    statusCode == 404 && message?.contains("similar name", ignoreCase = true) == true
+
 internal fun GraphApiException.throwIfPermanentNameRefusal(path: String) {
     val issue = OneDriveNameRules.issue(path)
     if (isInvalidRequest() || statusCode == 403 && path.contains("_vti_", ignoreCase = true)) {
