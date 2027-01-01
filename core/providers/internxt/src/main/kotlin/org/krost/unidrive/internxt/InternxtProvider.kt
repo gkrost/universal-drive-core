@@ -1992,6 +1992,7 @@ class InternxtProvider(
             // Also the create that follows the archive rename: it needs the same 409 and lost-response handling, or a
             // create that had landed would fail with the prior content already archived and the retry would archive the
             // archive.
+            var keptBoth = false
             val created =
                 try {
                     api.createFile(
@@ -2057,6 +2058,7 @@ class InternxtProvider(
                             // KEEP BOTH: the remote stays untouched.
                             log.warn("UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; preserving remote untouched, uploading local as conflict copy", LogPath.of(remotePath), remoteFileId, remoteSize, bucketEntry.id, fileSize)
                             log.debug("UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; preserving remote untouched, uploading local as conflict copy", remotePath, remoteFileId, remoteSize, bucketEntry.id, fileSize)
+                            keptBoth = true
                             uploadConflictCopy(
                                 ConflictCopyCreate(
                                     bucket = bucket,
@@ -2078,7 +2080,7 @@ class InternxtProvider(
                     log.debug("createFile response lost for {} ({}); re-resolving parent to check server-side commit", remotePath, e.message)
                     landedOrThrow(e, parentUuid, segments.last(), bucketEntry.id, fileSize, remotePath)
                 }
-            finalItem = created.toCloudItem(parentPath)
+            finalItem = created.toCloudItem(parentPath).let { if (keptBoth) it.copy(keptBoth = true) else it }
         }
 
         // Tombstone and .enc go only AFTER the drive metadata write landed, so a crash before it can resume. A crash after
@@ -2184,6 +2186,7 @@ class InternxtProvider(
             return item.toCloudItem(parentPath)
         }
 
+        var keptBoth = false
         val created =
             try {
                 create(plainName)
@@ -2214,13 +2217,14 @@ class InternxtProvider(
                             throw ce
                         }
                     }
+                    keptBoth = true
                     copy ?: throw InternxtApiException(
                         message = "#485: exhausted $MAX_KEEP_OVERWRITTEN_RETRIES conflict-name attempts for $remotePath",
                         statusCode = 409,
                     )
                 }
             }
-        return created.toCloudItem(parentPath)
+        return created.toCloudItem(parentPath).let { if (keptBoth) it.copy(keptBoth = true) else it }
     }
 
     // A create whose outcome is unknown (lost response, 500/502/504): adopted when the parent lists it with the uploaded

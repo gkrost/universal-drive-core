@@ -1302,8 +1302,8 @@ class MountEngine private constructor(
                 retries = uploadEventRetries.attemptsFailed(path), tally = tally)
             uploadEventRetries.noteSuccess(path)
         }
-        // The cloud kept its newer version: the bytes are a new item, not this row's.
-        if (wasSent && result.keptBoth && existingRemoteId != null) {
+        // The cloud kept its newer version (or another device's item on a create collision): the bytes are a new item, not this row's.
+        if (wasSent && result.keptBoth) {
             return settleKeptBoth(path, cachePath, remotePath, result, sent, prevHash)
         }
         // A provider that had to use another name says so, and the row remembers it.
@@ -1579,9 +1579,14 @@ class MountEngine private constructor(
         beforeWrite: () -> Unit = {},
     ) {
         db.getEntry(path)?.let { row ->
-            val current = currentCloudItemOrNull(remotePath)?.takeIf { !it.isFolder && it.id == row.remoteId }.also { beforeWrite() }
+            val current = currentCloudItemOrNull(remotePath)?.takeIf { !it.isFolder && (row.remoteId == null || it.id == row.remoteId) }.also { beforeWrite() }
+            if (current == null && row.remoteId == null && !keepEdit) {
+                db.deleteEntry(path)
+                return
+            }
             db.upsertEntry(
                 row.copy(
+                    remoteId = current?.id ?: row.remoteId,
                     remoteHash = current?.hash ?: row.remoteHash,
                     // A version known to be stale is no base for a write.
                     remoteVersion = current?.version,

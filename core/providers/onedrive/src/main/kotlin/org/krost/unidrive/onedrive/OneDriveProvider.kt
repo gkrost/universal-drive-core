@@ -462,7 +462,7 @@ class OneDriveProvider(
                 val collisionMessage = "UD-366: create-collision on '{}' — a different remote already exists at this path; preserving it untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) rather than overwriting it."
                 log.warn(collisionMessage, LogPath.of(remotePath))
                 log.debug(collisionMessage, remotePath)
-                keepBoth()
+                keepBoth().copy(keptBoth = true)
             } else if (e.statusCode == 412) { // the empty item of this upload changed before its session: ours still, or someone's now
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) } ?: keepBothBesideConcurrentEdit()
             } else if (e.isInvalidRequest()) {

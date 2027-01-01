@@ -13,6 +13,7 @@ import org.krost.unidrive.nameAndStatus
 import org.krost.unidrive.sync.EnumerationTracker
 import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.setSyncStateIfChanged
 import org.krost.unidrive.sync.model.SyncEntry
 import org.krost.unidrive.sync.stagedRowsSnapshot
 import org.slf4j.Logger
@@ -1191,6 +1192,7 @@ class RemoteGather(
         val moved: List<Move>,
         // The rows an item of the other kind replaced at its path: the enumeration clears their cache copies.
         val replaced: List<SyncEntry> = emptyList(),
+        val deferredPendingPaths: Set<String> = emptySet(),
     ) {
         data class Move(
             val from: String,
@@ -1233,6 +1235,7 @@ class RemoteGather(
         val changed = java.util.LinkedHashSet<String>()
         val moved = mutableListOf<RemoteMerge.Move>()
         val replaced = mutableListOf<SyncEntry>()
+        val deferredPending = java.util.LinkedHashSet<String>()
         for (move in moveNamespaceRoots(guardContext)) {
             moved += move
             changed += move.from
@@ -1258,7 +1261,12 @@ class RemoteGather(
             val remoteOf = ownSpelling ?: if (twinKey) item.path else path
             val isAliased = realLocalPath != remoteOf
             val (existing, renamedFrom) = rowToMerge(path, item, realLocalPath, twinKey, displacement, replaced, changed)
-            if (leavesRow(path, keepPendingUploads, existing, renamedFrom)) continue
+            if (leavesRow(path, keepPendingUploads, existing, renamedFrom)) {
+                if (keepPendingUploads && renamedFrom == null && existing != null && existing.isPendingUpload) {
+                    deferredPending += path
+                }
+                continue
+            }
             val merged =
                 if (existing == null) {
                     SyncEntry(
@@ -1329,7 +1337,57 @@ class RemoteGather(
             }
         }
         refreshTrash()
-        return RemoteMerge(changedPaths = changed, moved = moved, replaced = replaced)
+        return RemoteMerge(changedPaths = changed, moved = moved, replaced = replaced, deferredPendingPaths = deferredPending)
+    }
+
+    internal fun savedDeferredPendingPaths(): Set<String> =
+        db.getSyncState(DEFERRED_PENDING_KEY)
+            ?.split('\n')
+            ?.filterTo(java.util.LinkedHashSet()) { it.isNotEmpty() }
+            ?: emptySet()
+
+    internal fun saveDeferredPendingPaths(paths: Set<String>) {
+        db.setSyncStateIfChanged(DEFERRED_PENDING_KEY, paths.joinToString("\n"))
+    }
+
+    internal suspend fun rereadDeferredPending(changes: SpilledChanges): Set<String> {
+        val saved = savedDeferredPendingPaths()
+        if (saved.isEmpty()) return emptySet()
+        val stillDeferred = java.util.LinkedHashSet<String>()
+        for (path in saved) {
+            if (changes.containsKey(path)) continue
+            val row = db.getEntry(path) ?: db.getEntryByRemotePath(path)
+            if (row != null && row.isPendingUpload) {
+                stillDeferred += path
+                continue
+            }
+            val item =
+                try {
+                    provider.getMetadata(path)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: org.krost.unidrive.RemoteItemNotFoundException) {
+                    null
+                } catch (_: java.io.FileNotFoundException) {
+                    null
+                } catch (e: org.krost.unidrive.ProviderException) {
+                    if (e.httpStatus == 404) {
+                        null
+                    } else {
+                        log.debug("rereadDeferredPending: {} failed ({}); keeping for next poll", path, e.message)
+                        stillDeferred += path
+                        null
+                    }
+                } catch (e: Exception) {
+                    log.debug("rereadDeferredPending: {} failed ({}); keeping for next poll", path, e.message)
+                    stillDeferred += path
+                    null
+                }
+            if (item != null && !item.deleted && isTracked(item.path)) {
+                changes[path] = item
+            }
+        }
+        return stillDeferred
     }
 
     // The view only learns what changed: a re-delivered unchanged item must not invalidate it. [merged] is the row the
@@ -1900,6 +1958,8 @@ class RemoteGather(
          * [SKIPPED_PATHS_KEPT]; empty once a gather ends complete. `daemon.status` `skipped_paths`.
          */
         const val PENDING_SKIPPED_PATHS_KEY = "pending_cursor_skipped_paths"
+
+        const val DEFERRED_PENDING_KEY = "pending_collision_paths"
 
         /** The most skipped paths kept for the status; a hostile tree must not grow the list without bound. */
         const val SKIPPED_PATHS_KEPT = 20
