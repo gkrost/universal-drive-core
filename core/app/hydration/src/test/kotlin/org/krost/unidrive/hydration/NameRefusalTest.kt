@@ -376,12 +376,22 @@ class NameRefusalTest {
         assertEquals(0, hydration.uploadHealth().blocked.count)
         assertNotNull(row("/dir/f.txt").remoteId, "the row keeps its remote id")
         assertEquals("v2", cacheText("/dir/f.txt"), "the local edit is untouched")
+        val refused = assertNotNull(db.uploadRefusal("/dir/f.txt"), "the edit is recorded as a refused upload, which doctor and status list")
+        assertTrue(refused.endsWith("|similar_name: sibling.txt"), refused)
+        assertNotNull(row("/dir/f.txt").lastErrorAt)
+        assertEquals("similar_name: sibling.txt", hydration.refusedEarlier("/dir/f.txt", engine.resolveCachePath("/dir/f.txt")), "the same bytes are not sent again before the retry time")
+        provider.refuse.clear()
+        provider.calls.clear()
+        runBlocking { hydration.replayPendingUploads() }
+        Thread.sleep(300)
+        assertTrue(provider.callsOf("upload").isEmpty(), "a replay before the retry time asks nothing")
+
         val warns = lines.list.filter { it.level.levelStr == "WARN" }.map { it.formattedMessage }
-        val guard = warns.single { it.contains("name_block is not set") }
+        val guard = warns.single { it.contains("not blocked, the edit stays owed") }
         assertTrue(guard.contains(LogPath.of("/dir/f.txt")), guard)
         assertFalse(guard.contains("/dir/f.txt"), guard)
         assertFalse(warns.any { it.contains("refused by the drive by its name, blocked") }, "the log says blocked only for a blocked row: $warns")
-        assertTrue(lines.list.any { it.level.levelStr == "DEBUG" && it.formattedMessage.contains("name_block is not set") && it.formattedMessage.contains("/dir/f.txt") }, "the guard's clear path is on a DEBUG line beside it")
+        assertTrue(lines.list.any { it.level.levelStr == "DEBUG" && it.formattedMessage.contains("not blocked, the edit stays owed") && it.formattedMessage.contains("/dir/f.txt") }, "the guard's clear path is on a DEBUG line beside it")
     }
 
     @Test
