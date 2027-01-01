@@ -2505,7 +2505,7 @@ open class SyncEngine(
                             // archive#401: single admit into the gather map. The page slice carries the key's winner only when
                             // THIS page's item is it (a twin that lost to an earlier page's winner was already reconciled).
                             val winner = latestOfId.admitLatest(item.resolved)
-                            if (winner.id == item.resolved.id) {
+                            if (winner.id == item.resolved.id && !remoteGather.isKeptTwin(item.resolved)) {
                                 slice[winner.path] = winner
                             }
                         }

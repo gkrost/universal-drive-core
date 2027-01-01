@@ -403,10 +403,8 @@ class SecondTwinInDeltaTest {
         }
 
     @Test
-    fun `the same for two files of one name in a second folder, buffered`() =
+    fun `the same for two files of one name in a second folder`() =
         everywhere {
-            // A streaming pass keeps a copy of the old bytes of any changed file below a second folder, with or without a delete.
-            if (streaming) return@everywhere
             val docs = folder(A, "/docs")
             val docs2 = folder(B, "/docs")
             val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = B)
@@ -420,6 +418,66 @@ class SecondTwinInDeltaTest {
                 assertSettled(mapOf("/docs" to A, "/docs (dup-bbbbbbbb)" to B, "/docs (dup-bbbbbbbb)/x (dup-dddddddd)" to x2.id, "/other" to C))
                 assertEquals(emptyList(), sent)
             }
+        }
+
+    @Test
+    fun `a changed duplicate whose plain-name file is already gone leaves no conflict copy`() =
+        everywhere {
+            sync(first, second, other)
+            pass(listOf(first.gone()))
+            assertSettled(mapOf(twinName to B, "/other" to C))
+            pass(listOf(file(B, "/dup.txt", "second, changed", 2)))
+            assertSettled(mapOf(twinName to B, "/other" to C))
+            assertEquals("second, changed", contentOf(B))
+            assertEquals(emptyList(), sent)
+            repeat(3) { pass() }
+            assertSettled(mapOf(twinName to B, "/other" to C))
+            assertEquals(emptyList(), sent)
+        }
+
+    @Test
+    fun `a changed file inside a second folder leaves no conflict copy`() =
+        everywhere {
+            val docs = folder(A, "/docs")
+            val docs2 = folder(B, "/docs")
+            val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = B)
+            sync(docs, docs2, x, other)
+            pass(listOf(file("cccccccc-1", "/docs/x", "x1, changed", 2).copy(parentId = B)))
+            assertSettled(mapOf("/docs" to A, "/docs (dup-bbbbbbbb)" to B, "/docs (dup-bbbbbbbb)/x" to x.id, "/other" to C))
+            assertEquals("x1, changed", contentOf(x.id))
+            assertEquals(emptyList(), sent)
+            repeat(3) { pass() }
+            assertSettled(mapOf("/docs" to A, "/docs (dup-bbbbbbbb)" to B, "/docs (dup-bbbbbbbb)/x" to x.id, "/other" to C))
+            assertEquals(emptyList(), sent)
+        }
+
+    @Test
+    fun `an unsent edit of a changed duplicate whose plain-name file is already gone is kept as a conflict copy`() =
+        everywhere {
+            sync(first, second, other)
+            pass(listOf(first.gone()))
+            write(twinName, "my own")
+            pass(listOf(file(B, "/dup.txt", "second, changed", 2)))
+            repeat(3) { pass() }
+            val here = local()
+            assertEquals("second, changed", here[twinName], state())
+            assertEquals(1, here.values.count { it == "my own" }, state())
+            assertEquals("second, changed", contentOf(B), state())
+        }
+
+    @Test
+    fun `an unsent edit of a changed file inside a second folder is kept as a conflict copy`() =
+        everywhere {
+            val docs = folder(A, "/docs")
+            val docs2 = folder(B, "/docs")
+            val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = B)
+            sync(docs, docs2, x, other)
+            write("/docs (dup-bbbbbbbb)/x", "my own")
+            pass(listOf(file("cccccccc-1", "/docs/x", "x1, changed", 2).copy(parentId = B)))
+            val here = local()
+            assertEquals("x1, changed", here["/docs (dup-bbbbbbbb)/x"], state())
+            assertEquals(1, here.entries.count { it.key.startsWith("/docs (dup-bbbbbbbb)/x.conflict-local-") && it.value == "my own" }, state())
+            assertEquals("x1, changed", contentOf(x.id), state())
         }
 
     @Test

@@ -300,6 +300,8 @@ class RemoteGather(
         return row.remoteId?.takeIf { row.remoteId !in twins }
     }
 
+    fun isKeptTwin(item: CloudItem): Boolean = twins[item.id]?.canonical == item.path
+
     /**
      * Admission of a remote delta item into the gather map: keys are injective and nothing the provider emits is dropped
      * unreported (plain `changes[path] = item` would let the emit order decide which same-named item survives). A taken
