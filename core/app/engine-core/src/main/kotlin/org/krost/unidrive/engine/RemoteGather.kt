@@ -240,6 +240,8 @@ class RemoteGather(
         return row.remoteId?.takeIf { row.remoteId !in twins }
     }
 
+    fun isKeptTwin(item: CloudItem): Boolean = twins[item.id]?.canonical == item.path
+
     /**
      * Admits [item] into [changes] using deterministic [collisionWinner] selection instead of emit order.
      * Returns the item now holding [key].

@@ -1846,7 +1846,7 @@ open class SyncEngine(
                                 continue
                             }
                             val winner = latestOfId.admitLatest(item.resolved)
-                            if (winner.id == item.resolved.id) {
+                            if (winner.id == item.resolved.id && !remoteGather.isKeptTwin(item.resolved)) {
                                 slice[winner.path] = winner
                             }
                         }
@@ -1927,7 +1927,7 @@ open class SyncEngine(
         // Re-keyed twins need any plan created under the old key dropped and re-resolved.
         val keyedBefore = HashMap(changes)
         remoteGather.placeTwins(changes, collisions, isFullSync)
-        val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id }
+        val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id || remoteGather.isKeptTwin(item) }
         if (rekeyed.isNotEmpty()) {
             dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it) }, buffer, executedPaths) { path, id -> (db.getEntry(path)?.remoteId == id).also { if (it) dropStreamedCopy(path) } }
             val rekeyedActions =

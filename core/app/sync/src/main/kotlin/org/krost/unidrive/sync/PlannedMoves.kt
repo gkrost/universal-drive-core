@@ -1,6 +1,7 @@
 package org.krost.unidrive.sync
 
 import org.krost.unidrive.CloudItem
+import org.krost.unidrive.engine.DuplicateNames
 import org.krost.unidrive.engine.PlacedNamespace
 import org.krost.unidrive.sync.model.PendingLocal
 import org.krost.unidrive.sync.model.SyncAction
@@ -50,7 +51,7 @@ internal class PlannedMoves(
         left.clear()
         goneWithFolder.clear()
         val (turned, before) = db.getEntriesByRemoteIds(moving.values.map { it.id }).let { rows -> rows.values.filter { isTurned(it, moving) }.let { it to rows - it.mapTo(HashSet()) { row -> row.remoteId } } }
-        val renames = moving.values.any { item -> !item.deleted && before[item.id]?.let { (it.remotePath ?: it.path) != PathNormalizer.nfc(item.path) } == true }
+        val renames = moving.any { (key, item) -> !item.deleted && before[item.id]?.let { isRenamed(key, item, it) } == true }
         val new = moving.filterValues { !it.deleted && it.id !in before }
         movedRows = renames || turned.isNotEmpty() || db.hasFolderReplacedOrReplacing(new)
         if (!movedRows && db.pendingLocalMarks().isEmpty()) return merge()
@@ -256,3 +257,11 @@ internal fun StateDatabase.putBack(rows: Map<SyncEntry, String?>) {
         if (mark != null) setPendingLocal(entry.path, mark)
     }
 }
+
+private fun isRenamed(
+    key: String,
+    item: CloudItem,
+    row: SyncEntry,
+): Boolean =
+    (row.remotePath ?: row.path) != PathNormalizer.nfc(item.path) ||
+        (DuplicateNames.keyOf(row.path, row.remotePath) != null && DuplicateNames.keyOf(key, item.path) == null)
