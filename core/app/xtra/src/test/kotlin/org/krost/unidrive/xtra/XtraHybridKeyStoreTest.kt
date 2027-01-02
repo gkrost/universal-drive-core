@@ -1,6 +1,17 @@
 package org.krost.unidrive.xtra
 
 import kotlinx.coroutines.runBlocking
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
+import org.bouncycastle.crypto.params.MLKEMPublicKeyParameters
+import org.bouncycastle.crypto.util.PublicKeyFactory
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMExtractor
+import org.bouncycastle.pqc.crypto.xwing.XWingKEMGenerator
+import org.bouncycastle.pqc.crypto.xwing.XWingKeyGenerationParameters
+import org.bouncycastle.pqc.crypto.xwing.XWingKeyPairGenerator
+import org.bouncycastle.pqc.crypto.xwing.XWingPrivateKeyParameters
+import org.bouncycastle.pqc.crypto.xwing.XWingPublicKeyParameters
 import org.krost.unidrive.sync.FakeCloudProvider
 import org.krost.unidrive.testing.TestScratch
 import java.io.ByteArrayInputStream
@@ -8,10 +19,12 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.XECPublicKey
+import java.security.spec.X509EncodedKeySpec
 import javax.crypto.AEADBadTagException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -299,5 +312,50 @@ class XtraHybridKeyStoreTest {
         store("exists.key")
         assertFailsWith<IllegalStateException> { XtraHybridKeyStore(dir.resolve("exists.key")).generate(pass.toCharArray()) }
         assertFailsWith<IllegalArgumentException> { XtraHybridKeyStore(dir.resolve("short.key")).generate("short".toCharArray()) }
+    }
+
+    @Test
+    fun `x-wing interoperates with BouncyCastle 1_87 in both directions`() {
+        // Direction 1: this code encapsulates -> BouncyCastle XWingKEMExtractor decapsulates.
+        val bcGen = XWingKeyPairGenerator().also { it.init(XWingKeyGenerationParameters(SecureRandom())) }
+        val bcPair = bcGen.generateKeyPair()
+        val bcPub = bcPair.public as XWingPublicKeyParameters
+        val bcPriv = bcPair.private as XWingPrivateKeyParameters
+        val bcPubBytes = bcPub.encoded // mlKemPubRaw(1184) || x25519PubRaw(32)
+        val mlKemPubRaw = bcPubBytes.copyOfRange(0, 1184)
+        val x25519PubRaw = bcPubBytes.copyOfRange(1184, 1216)
+        val jdkMlKemPub =
+            KeyFactory.getInstance("ML-KEM-768").generatePublic(
+                X509EncodedKeySpec(SubjectPublicKeyInfo(AlgorithmIdentifier(NISTObjectIdentifiers.id_alg_ml_kem_768), mlKemPubRaw).encoded),
+            )
+        val (ourSecret, ourCt) = xWingEncapsulate(jdkMlKemPub, x25519PubRaw)
+        val bcSecret = XWingKEMExtractor(bcPriv).extractSecret(ourCt)
+        assertContentEquals(ourSecret, bcSecret)
+
+        // Direction 2: BouncyCastle XWingKEMGenerator encapsulates -> this code decapsulates.
+        val mlKemPair = KeyPairGenerator.getInstance("ML-KEM-768").generateKeyPair()
+        val x25519Pair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+        val ourX25519PubRaw = encodeX25519PublicRaw(x25519Pair.public as XECPublicKey)
+        val ourMlKemSpki = SubjectPublicKeyInfo.getInstance(mlKemPair.public.encoded)
+        val bcMlKemPub = PublicKeyFactory.createKey(ourMlKemSpki) as MLKEMPublicKeyParameters
+        val bcXwingPub = XWingPublicKeyParameters(bcMlKemPub.encoded + ourX25519PubRaw)
+        val enc = XWingKEMGenerator(SecureRandom()).generateEncapsulated(bcXwingPub)
+        val decapped = xWingDecapsulate(mlKemPair.private, x25519Pair.private, ourX25519PubRaw, enc.encapsulation)
+        assertContentEquals(enc.secret, decapped)
+    }
+
+    @Test
+    fun `checked-in xtra-pq key file and wrapped key fixture still open`() {
+        val loader = checkNotNull(javaClass.classLoader)
+        val keyBytes = checkNotNull(loader.getResourceAsStream("xtra-pq/xtra-pq.key")).use { it.readAllBytes() }
+        val wrapped = checkNotNull(loader.getResourceAsStream("xtra-pq/wrapped-key.bin")).use { it.readAllBytes() }
+        val expectedFileKey = checkNotNull(loader.getResourceAsStream("xtra-pq/file-key.bin")).use { it.readAllBytes() }
+
+        val fixturePath = dir.resolve("fixture-xtra-pq.key")
+        Files.write(fixturePath, keyBytes)
+        val store = XtraHybridKeyStore(fixturePath)
+        store.load("fixture-pq-passphrase-1005".toCharArray())
+        assertEquals(XtraHybridKeyStore.WRAPPED_KEY_LENGTH, wrapped.size)
+        assertContentEquals(expectedFileKey, store.unwrapKey(wrapped))
     }
 }

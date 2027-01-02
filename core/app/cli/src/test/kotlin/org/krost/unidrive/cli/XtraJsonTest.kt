@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.krost.unidrive.testing.TestScratch
+import org.krost.unidrive.xtra.XtraHybridKeyStore
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import picocli.CommandLine
@@ -156,6 +157,19 @@ class XtraJsonTest {
     }
 
     @Test
+    fun init_can_make_the_hybrid_pq_key_pair_and_not_rsa() {
+        assertEquals(0, init("$pass\n", "--algorithm", "aes-gcm-pq"), err.toString())
+        val obj = stdout()
+        assertEquals(JsonPrimitive(true), obj["ok"])
+        assertEquals(JsonPrimitive("xtra-pq.key"), obj["key_file"])
+        assertEquals(JsonPrimitive("aes-gcm-pq"), obj["algorithm"])
+        val pqKey = dir.resolve("xtra-pq.key")
+        assertContentEquals(XtraHybridKeyStore.MAGIC, Files.readAllBytes(pqKey).copyOfRange(0, 4))
+        XtraHybridKeyStore(pqKey).load(pass.toCharArray())
+        assertNoSecretAnywhere()
+    }
+
+    @Test
     fun init_refuses_a_weak_passphrase_and_creates_nothing() {
         val weak = "short"
         assertEquals(1, init("$weak\n"))
@@ -272,5 +286,19 @@ class XtraJsonTest {
     fun export_refuses_an_algorithm_that_has_its_own_verb() {
         assertEquals(1, run("xtra", "export-key", "--json", "--algorithm", "age-v1", "--output", backup.toString()))
         assertRefused("invalid_request")
+    }
+
+    @Test
+    fun export_writes_the_hybrid_pq_key_and_defaults_to_it_when_sole() {
+        val pqKey = dir.resolve("xtra-pq.key")
+        XtraHybridKeyStore(pqKey).generate(pass.toCharArray())
+        assertEquals(0, run("xtra", "export-key", "--json", "--output", backup.toString()), err.toString())
+        val obj = stdout()
+        assertEquals(JsonPrimitive(true), obj["ok"])
+        assertEquals(JsonPrimitive(backup.resolve("xtra-pq.key").toString()), obj["exported"])
+        assertEquals(JsonPrimitive("xtra-pq.key"), obj["key_file"])
+        assertEquals(JsonPrimitive("aes-gcm-pq"), obj["algorithm"])
+        assertContentEquals(Files.readAllBytes(pqKey), Files.readAllBytes(backup.resolve("xtra-pq.key")))
+        assertNoSecretAnywhere()
     }
 }

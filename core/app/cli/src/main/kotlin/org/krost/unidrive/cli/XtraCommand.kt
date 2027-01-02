@@ -53,11 +53,12 @@ class XtraCommand : Runnable {
     }
 }
 
-// The two key files the generic verbs manage
+// The three key files the generic verbs manage
 
 /**
- * These verbs manage aes-gcm-sym (the `init` default) or aes-gcm (RSA). Without `--algorithm` the other three
- * take xtra.key where it exists ([XtraAlgorithm.keyVerbDefault]), so older installations act on their RSA file.
+ * These verbs manage aes-gcm-sym (the `init` default), aes-gcm (RSA) or aes-gcm-pq (hybrid X-Wing). Without
+ * `--algorithm` the other three follow [XtraAlgorithm.keyVerbDefault] (xtra.key where it exists, xtra-pq.key when it is
+ * the only one of the three present, else xtra-sym.key).
  */
 internal fun keyVerbAlgorithm(
     option: String?,
@@ -175,7 +176,8 @@ internal fun pinProfileAlgorithm(
     name = "init",
     description = [
         "Generate a new encryption key: the symmetric aes-gcm-sym master key (the default, quantum-resistant), " +
-            "or with --algorithm aes-gcm the RSA key pair of the older aes-gcm algorithm",
+            "with --algorithm aes-gcm the RSA key pair of the older aes-gcm algorithm, or with --algorithm aes-gcm-pq " +
+            "the hybrid post-quantum X-Wing key pair",
     ],
     mixinStandardHelpOptions = true,
 )
@@ -183,7 +185,7 @@ class XtraInitCommand : Callable<Int> {
     @ParentCommand
     lateinit var xtraCmd: XtraCommand
 
-    @Option(names = ["--algorithm"], description = ["aes-gcm-sym (default) or aes-gcm"])
+    @Option(names = ["--algorithm"], description = ["aes-gcm-sym (default), aes-gcm or aes-gcm-pq"])
     var algorithmName: String? = null
 
     @Option(names = ["--json"], description = ["Answer one JSON object; never prompts (needs --passphrase-stdin)"])
@@ -257,10 +259,10 @@ class XtraExportCommand : Callable<Int> {
     @ParentCommand
     lateinit var xtraCmd: XtraCommand
 
-    @Option(names = ["--output"], required = true, description = ["Output directory (the file lands under the key file's name: xtra-sym.key or xtra.key)"])
+    @Option(names = ["--output"], required = true, description = ["Output directory (the file lands under the key file's name: xtra-sym.key, xtra.key or xtra-pq.key)"])
     lateinit var output: String
 
-    @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
+    @Option(names = ["--algorithm"], description = ["aes-gcm-sym, aes-gcm or aes-gcm-pq (default: xtra.key if present, xtra-pq.key if sole, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
     @Option(names = ["--json"], description = ["Answer one JSON object (the refusals carry a stable error token)"])
@@ -289,7 +291,7 @@ class XtraExportCommand : Callable<Int> {
 
 /**
  * The algorithm of the backup in [inputDir], read from its content, never from this installation: exactly one
- * of xtra-sym.key (starts `XSYM`) and xtra.key. null after printing why not.
+ * of xtra-sym.key (starts `XSYM`), xtra-pq.key (starts `XTRQ`) and xtra.key. null after printing why not.
  */
 internal fun importAlgorithmOf(inputDir: java.nio.file.Path): XtraAlgorithm? {
     val present =
@@ -329,10 +331,10 @@ class XtraImportCommand : Callable<Int> {
     @ParentCommand
     lateinit var xtraCmd: XtraCommand
 
-    @Option(names = ["--input"], required = true, description = ["Directory that holds the key file (xtra-sym.key or xtra.key)"])
+    @Option(names = ["--input"], required = true, description = ["Directory that holds the key file (xtra-sym.key, xtra.key or xtra-pq.key)"])
     lateinit var input: String
 
-    @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: the kind of key file the --input folder holds)"])
+    @Option(names = ["--algorithm"], description = ["aes-gcm-sym, aes-gcm or aes-gcm-pq (default: the kind of key file the --input folder holds)"])
     var algorithmName: String? = null
 
     @Option(
@@ -395,7 +397,7 @@ class XtraChangePassphraseCommand : Callable<Int> {
     @ParentCommand
     lateinit var xtraCmd: XtraCommand
 
-    @Option(names = ["--algorithm"], description = ["aes-gcm-sym or aes-gcm (default: aes-gcm where xtra.key exists, else aes-gcm-sym)"])
+    @Option(names = ["--algorithm"], description = ["aes-gcm-sym, aes-gcm or aes-gcm-pq (default: xtra.key if present, xtra-pq.key if sole, else aes-gcm-sym)"])
     var algorithmName: String? = null
 
     // Test seam.

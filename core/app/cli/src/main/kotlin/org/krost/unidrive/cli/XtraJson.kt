@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.krost.unidrive.xtra.XtraHybridKeyStore
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.createOwnerOnlyExclusively
@@ -13,7 +14,7 @@ import java.nio.file.Paths
 /*
  * gkrost/unidrive-cli#1283: `xtra init --passphrase-stdin --json` and `xtra export-key --json`, the route of a front-end
  * that has no console (the Windows client sends a secret on standard input only). One JSON object on stdout, exit 0 or the
- * refusal's code. Refusal tokens: invalid_request (a flag missing, an algorithm that is not aes-gcm-sym or aes-gcm),
+ * refusal's code. Refusal tokens: invalid_request (a flag missing, an algorithm that is not aes-gcm-sym, aes-gcm or aes-gcm-pq),
  * key_exists, profile_unknown, empty_passphrase (exit 78), weak_passphrase, key_missing, exists_at_destination,
  * inside_sync_root, presence_refused (`reason` names the presence_* token behind it). The passphrase is read from the first
  * line of standard input and never appears in the arguments, the output or the logs.
@@ -25,8 +26,11 @@ private fun jsonAlgorithm(
 ): XtraAlgorithm {
     if (option == null) return fallback
     val named = XtraAlgorithm.named(option.trim().lowercase())
-    if (named == XtraAlgorithm.AES_GCM_SYM || named == XtraAlgorithm.AES_GCM) return named
-    throw LifecycleError("invalid_request", "--algorithm takes aes-gcm-sym or aes-gcm")
+    return when (named) {
+        XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.AES_GCM, XtraAlgorithm.AES_GCM_PQ -> named
+        XtraAlgorithm.AGE_V1, XtraAlgorithm.TINK_AES_GCM, null ->
+            throw LifecycleError("invalid_request", "--algorithm takes aes-gcm-sym, aes-gcm or aes-gcm-pq")
+    }
 }
 
 internal fun xtraInitJson(
@@ -57,7 +61,13 @@ internal fun xtraInitJson(
                 )
             }
             try {
-                if (algorithm == XtraAlgorithm.AES_GCM_SYM) XtraSymmetricKeyStore(keyPath).generate(passphrase) else XtraKeyManager(keyPath).generate(passphrase)
+                when (algorithm) {
+                    XtraAlgorithm.AES_GCM_SYM -> XtraSymmetricKeyStore(keyPath).generate(passphrase)
+                    XtraAlgorithm.AES_GCM_PQ -> XtraHybridKeyStore(keyPath).generate(passphrase)
+                    XtraAlgorithm.AES_GCM -> XtraKeyManager(keyPath).generate(passphrase)
+                    XtraAlgorithm.AGE_V1, XtraAlgorithm.TINK_AES_GCM ->
+                        throw LifecycleError("invalid_request", "--algorithm takes aes-gcm-sym, aes-gcm or aes-gcm-pq")
+                }
             } catch (_: IllegalStateException) {
                 // Another initialization created the key file first (create-new install): its key stands.
                 throw exists

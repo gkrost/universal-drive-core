@@ -1,6 +1,6 @@
 # X-tra Post-Quantum Hybrid Key Wrap (`aes-gcm-pq`) — Design Spec
 
-Status: draft design (2027-01-02). Issue: #1005 (parent: #1018, step 7).
+Status: draft design (2027-01-02). Issue: #1005 (parent: #1018, step 7). PR #1886 remains a draft pending the owner's use-case decision below (review 6590953631, inline comment 5123198149).
 
 ## Goal and non-goals
 
@@ -22,7 +22,9 @@ Non-goals for this slice:
 
 ## Prerequisite: use case
 
-Today X-tra has no write-only or multi-installation recipient flow that requires a public key. Before implementing this spec, confirm the primary use case (e.g., write-only/ingest devices encrypting with only the public encapsulation key, or sharing files with another installation without sharing a symmetric master key).
+**Status: open owner decision blocker.** PR #1886 is kept as a draft while this prerequisite remains unconfirmed (review 6590953631, inline comment 5123198149).
+
+Today X-tra has no write-only or multi-installation recipient flow that requires a public key. Before merging this implementation and permanently reserving algorithm ID `5` and the `XTRQ` format, confirm the primary use case (e.g., write-only/ingest devices encrypting with only the public encapsulation key, or sharing files with another installation without sharing a symmetric master key).
 
 ## Algorithm registration
 

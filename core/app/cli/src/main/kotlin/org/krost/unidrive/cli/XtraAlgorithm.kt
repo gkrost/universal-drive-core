@@ -8,9 +8,8 @@ import java.nio.file.Path
  * and the `xtra` verbs that create it and change its passphrase. `profile set`'s key guard, the provider wiring and
  * the `xtra` verbs all read this one table, so the file a guard checks is the file the daemon loads.
  *
- * [quantumResistant]: whether every key operation of the algorithm is symmetric. A file whose key is wrapped with RSA
- * (aes-gcm) or X25519 (age-v1) can be opened later by a quantum attacker who recovers the private key from the public
- * one (Shor); AES-256 keeps its margin (Grover).
+ * [quantumResistant]: resists Shor's algorithm; symmetric (aes-gcm-sym, tink-aes-gcm) and hybrid PQ (aes-gcm-pq)
+ * qualify, RSA (aes-gcm) and classical X25519 (age-v1) do not.
  */
 internal enum class XtraAlgorithm(
     val configName: String,
@@ -45,12 +44,16 @@ internal enum class XtraAlgorithm(
         val UNSET_DEFAULT: XtraAlgorithm get() = AES_GCM
 
         /**
-         * The key file `export-key`, `import-key` and `change-passphrase` act on without `--algorithm`: xtra.key where it
-         * exists (the commands an existing installation used act on what they always did), xtra-sym.key otherwise. It
-         * picks a file for one command and never a profile's algorithm.
+         * The key file `export-key`, `import-key` and `change-passphrase` act on without `--algorithm`: xtra.key if
+         * present, xtra-pq.key if sole among the three, else xtra-sym.key. Never picks a profile's algorithm.
          */
         fun keyVerbDefault(configDir: Path): XtraAlgorithm =
-            if (Files.exists(configDir.resolve(AES_GCM.keyFileName))) AES_GCM else NEW_KEY_DEFAULT
+            when {
+                Files.exists(configDir.resolve(AES_GCM.keyFileName)) -> AES_GCM
+                Files.exists(configDir.resolve(NEW_KEY_DEFAULT.keyFileName)) -> NEW_KEY_DEFAULT
+                Files.exists(configDir.resolve(AES_GCM_PQ.keyFileName)) -> AES_GCM_PQ
+                else -> NEW_KEY_DEFAULT
+            }
 
         /**
          * Every key file wraps under the one X-tra passphrase (one env var, one credential, one unlock-helper

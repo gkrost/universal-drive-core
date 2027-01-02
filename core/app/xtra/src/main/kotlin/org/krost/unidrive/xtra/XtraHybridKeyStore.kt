@@ -1,5 +1,6 @@
 package org.krost.unidrive.xtra
 
+import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import java.nio.ByteBuffer
 import java.nio.file.Files
@@ -141,8 +142,8 @@ class XtraHybridKeyStore(
         const val TAG_LENGTH = 16
         const val WRAPPED_KEY_LENGTH = XWING_CT_LENGTH + NONCE_LENGTH + FILE_KEY_LENGTH + TAG_LENGTH
 
-        val MAGIC: ByteArray = "XTRQ".toByteArray(Charsets.US_ASCII)
-        val WRAP_LABEL: ByteArray = "XTRA-PQ-WRAP-V1".toByteArray(Charsets.US_ASCII)
+        val MAGIC: ByteArray = FrozenNames.XTRA_PQ_KEY_MAGIC.toByteArray(Charsets.US_ASCII)
+        val WRAP_LABEL: ByteArray = FrozenNames.XTRA_PQ_WRAP_LABEL.toByteArray(Charsets.US_ASCII)
     }
 }
 
@@ -281,20 +282,24 @@ internal fun xWingEncapsulate(
     val kem = KEM.getInstance("ML-KEM-768")
     val encapsulated = kem.newEncapsulator(mlKemPublic).encapsulate()
     val ssM = encapsulated.key().encoded
-    val ctM = encapsulated.encapsulation()
-    val ephPair = KeyPairGenerator.getInstance("X25519").generateKeyPair()
-    val ekX = encodeX25519PublicRaw(ephPair.public as XECPublicKey)
-    val peerPub = decodeX25519PublicRaw(x25519PublicRaw)
-    val ssX = agreeX25519(ephPair.private, peerPub)
+    var ephPair: java.security.KeyPair? = null
+    var ssX: ByteArray? = null
     try {
-        requireNonZeroSharedSecret(ssX)
-        val ss = xWingCombiner(ssM, ssX, ekX, x25519PublicRaw)
+        val ctM = encapsulated.encapsulation()
+        val generated = KeyPairGenerator.getInstance("X25519").generateKeyPair()
+        ephPair = generated
+        val ekX = encodeX25519PublicRaw(generated.public as XECPublicKey)
+        val peerPub = decodeX25519PublicRaw(x25519PublicRaw)
+        val agreed = agreeX25519(generated.private, peerPub)
+        ssX = agreed
+        requireNonZeroSharedSecret(agreed)
+        val ss = xWingCombiner(ssM, agreed, ekX, x25519PublicRaw)
         return ss to (ctM + ekX)
     } finally {
         ssM.fill(0)
-        ssX.fill(0)
+        ssX?.fill(0)
         runCatching { encapsulated.key().destroy() }
-        runCatching { ephPair.private.destroy() }
+        ephPair?.let { runCatching { it.private.destroy() } }
     }
 }
 
@@ -314,14 +319,16 @@ internal fun xWingDecapsulate(
     val kem = KEM.getInstance("ML-KEM-768")
     val secretKey = kem.newDecapsulator(mlKemPrivate).decapsulate(ctM)
     val ssM = secretKey.encoded
-    val ephPub = decodeX25519PublicRaw(ekX)
-    val ssX = agreeX25519(x25519Private, ephPub)
-    try {
-        requireNonZeroSharedSecret(ssX)
-        return xWingCombiner(ssM, ssX, ekX, x25519PublicRaw)
+    var ssX: ByteArray? = null
+    return try {
+        val ephPub = decodeX25519PublicRaw(ekX)
+        val agreed = agreeX25519(x25519Private, ephPub)
+        ssX = agreed
+        requireNonZeroSharedSecret(agreed)
+        xWingCombiner(ssM, agreed, ekX, x25519PublicRaw)
     } finally {
         ssM.fill(0)
-        ssX.fill(0)
+        ssX?.fill(0)
         runCatching { secretKey.destroy() }
     }
 }

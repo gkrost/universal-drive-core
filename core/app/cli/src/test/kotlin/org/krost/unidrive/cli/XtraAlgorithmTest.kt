@@ -70,4 +70,19 @@ class XtraAlgorithmTest {
         Files.writeString(dir.resolve("vault.enc"), "v")
         assertEquals(emptyList(), XtraAlgorithm.sharedPassphraseReminders(dir, XtraAlgorithm.AES_GCM))
     }
+
+    @Test
+    fun `keyVerbDefault picks xtra-pq_key when it is the only key present`() {
+        val dir = TestScratch.directory("xtra-algorithm-key-verb-default")
+        assertEquals(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.keyVerbDefault(dir))
+
+        Files.writeString(dir.resolve("xtra-pq.key"), "pq")
+        assertEquals(XtraAlgorithm.AES_GCM_PQ, XtraAlgorithm.keyVerbDefault(dir))
+
+        Files.writeString(dir.resolve("xtra-sym.key"), "sym")
+        assertEquals(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.keyVerbDefault(dir))
+
+        Files.writeString(dir.resolve("xtra.key"), "rsa")
+        assertEquals(XtraAlgorithm.AES_GCM, XtraAlgorithm.keyVerbDefault(dir))
+    }
 }

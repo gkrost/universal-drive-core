@@ -15,9 +15,11 @@ object FrozenNames {
 
     /** Associated data of every file-key wrap of the symmetric strategy (XtraSymmetricKeyStore). */
     const val XTRA_SYM_WRAP_LABEL = "unidrive-xtra aes-gcm-sym file key v1"
+    const val XTRA_PQ_WRAP_LABEL = "XTRA-PQ-WRAP-V1"
 
     /** The first four bytes of every X-tra-encrypted file (XtraHeader). */
     const val XTRA_HEADER_MAGIC = "XTRA"
+    const val XTRA_PQ_KEY_MAGIC = "XTRQ"
 
     /** The key-id magic in the Tink header's wrapped-key slot (TinkStreamingStrategy). */
     const val XTRA_TINK_KEY_ID_MAGIC = "TKID"
