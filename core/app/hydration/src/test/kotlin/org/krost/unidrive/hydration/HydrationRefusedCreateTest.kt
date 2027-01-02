@@ -1,7 +1,11 @@
 package org.krost.unidrive.hydration
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.CloudItem
@@ -25,6 +29,12 @@ import kotlin.test.assertTrue
 class HydrationRefusedCreateTest {
     private class RefusingProvider : MemProvider() {
         var refusalGate: CompletableDeferred<Unit>? = null
+        var failMetadataOnce = false
+
+        override suspend fun getMetadata(path: String): CloudItem {
+            if (failMetadataOnce) throw java.io.IOException("no answer").also { failMetadataOnce = false }
+            return super.getMetadata(path)
+        }
 
         override suspend fun upload(
             localPath: Path,
@@ -42,6 +52,7 @@ class HydrationRefusedCreateTest {
     private class Daemon(
         val base: Path,
         val provider: RefusingProvider,
+        uploads: CoroutineScope = CoroutineScope(Dispatchers.Default),
     ) {
         val db = StateDatabase(base.resolve("state.db")).also { it.initialize() }
         val engine =
@@ -52,7 +63,7 @@ class HydrationRefusedCreateTest {
                 cacheRoot = base.resolve("cache"),
                 cacheKey = "profile",
             )
-        val hydration = HydrationImpl(engine, db, maxUploadAttempts = 1)
+        val hydration = HydrationImpl(engine, db, recoveryUploadScope = uploads, maxUploadAttempts = 1, failedReplayDelayMs = 0)
 
         fun cache(path: String): Path = engine.resolveCachePath(path)
 
@@ -195,5 +206,106 @@ class HydrationRefusedCreateTest {
             assertEquals(UnlinkResult.Ok, d.hydration.unlink("/new.txt"))
 
             assertEquals(listOf("/new.txt"), d.provider.deleted, "no create was refused: the item counts as the row's own")
+        }
+
+    private suspend fun TestScope.restarted(before: Daemon): Daemon {
+        before.db.close()
+        val next = Daemon(before.base, before.provider, backgroundScope)
+        next.hydration.replayPendingUploads()
+        advanceUntilIdle()
+        runCurrent()
+        return next
+    }
+
+    @Test
+    fun `a restart does not send a refused create again, also when the name is free by then`() =
+        runTest {
+            val d = daemon("replay")
+            d.refusedCreate("/new.txt")
+            d.provider.items.remove("/new.txt")
+            d.provider.remote.remove("/new.txt")
+
+            val next = restarted(d)
+
+            assertEquals(emptySet(), next.provider.remote.keys, "the client was told conflict and has kept the bytes elsewhere")
+            assertNotNull(next.db.getEntry("/new.txt"), "the row and its copy stay")
+            assertEquals("mine", Files.readString(next.cache("/new.txt")))
+        }
+
+    @Test
+    fun `a restart sends a refused file that was renamed since`() =
+        runTest {
+            val d = daemon("replay-renamed")
+            d.refusedCreate("/new.txt")
+            assertEquals(RenameResult.Ok, d.hydration.rename("/new.txt", "/mine.txt"))
+
+            val next = restarted(d)
+
+            assertEquals("mine", next.provider.remote["/mine.txt"]?.decodeToString(), "no create was refused for the new name")
+            next.assertTheirsIsAt("/new.txt")
+        }
+
+    @Test
+    fun `a restart asks again when nobody could say whose item it is`() =
+        runTest {
+            val d = daemon("replay-unanswered")
+            d.provider.failMetadataOnce = true
+            d.refusedCreate("/new.txt")
+            d.provider.items.remove("/new.txt")
+
+            val next = restarted(d)
+
+            assertEquals("mine", next.provider.remote["/new.txt"]?.decodeToString())
+        }
+
+    @Test
+    fun `the end of a pause does not send a refused create again`() =
+        runTest {
+            val first = daemon("resume")
+            first.refusedCreate("/new.txt")
+            first.db.markUploadFailed("/new.txt", java.time.Instant.now())
+            first.db.close()
+            first.provider.items.remove("/new.txt")
+            first.provider.remote.remove("/new.txt")
+            val d = Daemon(first.base, first.provider, backgroundScope)
+
+            d.hydration.pause.pause("test", auto = false)
+            d.hydration.pause.resume()
+            advanceUntilIdle()
+            runCurrent()
+
+            assertEquals(emptySet(), d.provider.remote.keys)
+        }
+
+    @Test
+    fun `a restart sends bytes written after the refusal`() =
+        runTest {
+            val d = daemon("replay-edited")
+            d.refusedCreate("/new.txt")
+            d.provider.items.remove("/new.txt")
+            Files.writeString(d.cache("/new.txt"), "written later")
+
+            val next = restarted(d)
+
+            assertEquals("written later", next.provider.remote["/new.txt"]?.decodeToString())
+        }
+
+    @Test
+    fun `a restart sends the client's own retry that a stop cut off`() =
+        runTest {
+            val first = daemon("replay-retry")
+            first.refusedCreate("/new.txt")
+            first.db.close()
+            first.provider.items.remove("/new.txt")
+            first.provider.remote.remove("/new.txt")
+            val second = Daemon(first.base, first.provider, backgroundScope)
+            first.provider.refusalGate = CompletableDeferred()
+            assertIs<OpenResult.Ok>(second.hydration.openForWrite("c", "again", "/new.txt", second.cache("/new.txt")))
+            runCurrent()
+            first.provider.refusalGate = null
+
+            val next = restarted(second)
+
+            assertEquals("mine", next.provider.remote["/new.txt"]?.decodeToString())
         }
 }

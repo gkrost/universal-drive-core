@@ -63,8 +63,7 @@ internal fun createSideTables(stmt: Statement) {
     createRuleFileIndex(stmt)
     createWriteAttemptsTable(stmt)
     createRefusedCreatesTable(stmt)
-    // gkrost/unidrive-cli#606: the hydration and access statistics per path (HydrationStatsTable.kt). Additive like
-    // rename_intents: no schema_version bump, an older file simply has no record.
+    // gkrost/unidrive-cli#606: the hydration and access statistics per path (HydrationStatsTable.kt).
     createHydrationStatsTable(stmt)
 }
 

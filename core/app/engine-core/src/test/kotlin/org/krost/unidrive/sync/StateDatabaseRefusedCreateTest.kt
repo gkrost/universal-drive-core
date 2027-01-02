@@ -36,7 +36,7 @@ class StateDatabaseRefusedCreateTest {
 
     private fun refused(path: String) {
         db.upsertEntry(entry(path))
-        db.markCreateRefused(assertNotNull(db.pendingRowId(path)))
+        db.markCreateRefused(assertNotNull(db.pendingRowId(path)), path, "1|4")
         assertTrue(db.createRefused(path))
     }
 
@@ -68,6 +68,22 @@ class StateDatabaseRefusedCreateTest {
         db.upsertEntry(entry("/b.txt", remoteId = "id-b"))
         assertNull(db.pendingRowId("/b.txt"))
         assertFalse(db.createRefused("/b.txt"))
+    }
+
+    @Test
+    fun `the refused bytes count only under the name they were refused for and until the client asks again`() {
+        refused("/a.txt")
+        assertEquals("1|4", db.createRefusedStamp("/a.txt"))
+
+        db.renamePrefix("/a.txt", "/b.txt")
+        assertNull(db.createRefusedStamp("/b.txt"))
+        assertTrue(db.createRefused("/b.txt"))
+
+        refused("/b.txt")
+        assertEquals("1|4", db.createRefusedStamp("/b.txt"), "refused under the new name too")
+        db.forgetCreateRefusedStamp("/b.txt")
+        assertNull(db.createRefusedStamp("/b.txt"))
+        assertTrue(db.createRefused("/b.txt"))
     }
 
     @Test

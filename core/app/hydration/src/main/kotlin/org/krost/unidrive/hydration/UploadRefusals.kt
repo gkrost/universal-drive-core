@@ -1,6 +1,8 @@
 package org.krost.unidrive.hydration
 
 import org.krost.unidrive.io.LogPath
+import org.krost.unidrive.sync.createRefusedStamp
+import org.krost.unidrive.sync.forgetCreateRefusedStamp
 import org.krost.unidrive.telemetry.TransferHandle
 import java.nio.file.Files
 import java.nio.file.Path
@@ -57,12 +59,21 @@ internal class UploadRefusals(private val impl: HydrationImpl) {
         return if (System.currentTimeMillis() < retryAt) reason else null
     }
 
+    // A create that ended as `conflict` is final for these bytes under this name: only the client sends them again.
+    fun createRefused(
+        path: String,
+        cachePath: Path,
+    ): String? =
+        impl.stateDb.createRefusedStamp(path)?.takeIf { it == stampOf(cachePath) }?.let { "conflict" }
+
     // A client's own retry (not a `recovery-` replay) is not answered from the refusal.
     fun clearOfClientRetry(
         path: String,
         handleId: String,
     ) {
-        if (!handleId.startsWith("recovery-")) runCatching { impl.stateDb.clearUploadRefusal(path) }
+        if (handleId.startsWith("recovery-")) return
+        runCatching { impl.stateDb.clearUploadRefusal(path) }
+        runCatching { impl.stateDb.forgetCreateRefusedStamp(path) }
     }
 
     // A client's own retry clears the refusal once it holds the slot (an earlier in-flight upload may record it after

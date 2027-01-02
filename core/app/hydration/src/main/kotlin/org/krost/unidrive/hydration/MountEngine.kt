@@ -1283,7 +1283,7 @@ class MountEngine private constructor(
                 } catch (e: RemoteConflictException) {
                     // A create refused as name-taken by an item with these bytes is the row's own earlier upload.
                     wasSent = false
-                    adoptedOrFailed(e, create = existingRemoteId == null && ifMatchETag == null, pendingRow, path, cachePath, sizeForLog, uploadStarted, prevHash, tally)
+                    adoptedOrFailed(e, create = existingRemoteId == null && ifMatchETag == null, pendingRow, sent, path, cachePath, sizeForLog, uploadStarted, prevHash, tally)
                 } catch (e: Exception) {
                     failUpload(e, path, sizeForLog, uploadStarted, prevHash, tally)
                 }
@@ -1406,6 +1406,7 @@ class MountEngine private constructor(
         e: RemoteConflictException,
         create: Boolean,
         pendingRow: String?,
+        sent: Pair<Long, Long>?,
         path: String,
         cachePath: Path,
         size: Long,
@@ -1413,10 +1414,11 @@ class MountEngine private constructor(
         prevHash: String?,
         tally: FileEventTally,
     ): CloudItem {
-        val landed = if (create) identicalItemAtOrNull(path, cachePath) else null
+        var answered = true
+        val landed = if (create) identicalItemAtOrNull(path, cachePath) { answered = false } else null
         if (landed == null) {
-            // By the row's id: a rename may have moved the row since the upload began.
-            pendingRow?.let(db::markCreateRefused)
+            // By the row's id: a rename may have moved the row. Without an answer the replay asks again: no stamp.
+            pendingRow?.let { db.markCreateRefused(it, path, sent?.takeIf { answered }?.let { (mtime, size) -> "$mtime|$size" }) }
             failUpload(e, path, size, startedNanos, prevHash, tally)
         }
         LogPath.info(log, "uploadFromCache: {} was refused as taken, by an item that holds these bytes ({} bytes); adopted, nothing sent", LogPath.hashed(path), size)
@@ -1424,17 +1426,15 @@ class MountEngine private constructor(
         return landed
     }
 
-    /**
-     * A daemon that died after the provider stored the file leaves a never-uploaded row, whose replay meets its own file
-     * as a name taken. Unlike [ghostItemOrNull] this needs proof of equal content ([GhostMatch] strict): adopting
-     * different or incomparable bytes would drop the user's file. A probe that fails leaves the refusal standing.
-     */
     @Suppress("TooGenericExceptionCaught") // whatever the probe throws, the refusal stands
     private suspend fun identicalItemAtOrNull(
         path: String,
         cachePath: Path,
+        onUnanswered: () -> Unit,
     ): CloudItem? =
         try {
+            // The replay after a kill meets its own file as a name taken. Adopting other or incomparable bytes would drop
+            // the user's file, hence strict.
             remoteItemOrNull(path)?.takeIf {
                 !it.isFolder && !it.deleted && GhostMatch.holdsCacheBytes(provider, it, cachePath, remotePathOf(path), log, strict = true)
             }
@@ -1442,6 +1442,7 @@ class MountEngine private constructor(
             throw e
         } catch (e: Exception) {
             log.debug("uploadFromCache: the item at {} could not be compared after the create was refused: {}", path, e.javaClass.simpleName)
+            onUnanswered()
             null
         }
 

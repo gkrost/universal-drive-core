@@ -1,13 +1,13 @@
 package org.krost.unidrive.sync
 
+import java.sql.ResultSet
 import java.sql.Statement
 
 /** #1870: the never-uploaded rows whose create met another item. Keyed by the row's own id, which a rename keeps. */
 internal fun createRefusedCreatesTable(stmt: Statement) {
-    stmt.executeUpdate("CREATE TABLE IF NOT EXISTS refused_creates (row_id TEXT PRIMARY KEY)")
+    stmt.executeUpdate("CREATE TABLE IF NOT EXISTS refused_creates (row_id TEXT PRIMARY KEY, path TEXT NOT NULL, stamp TEXT)")
 }
 
-/** The stored id of the never-uploaded file row at [path]; null for any other row. */
 fun StateDatabase.pendingRowId(path: String): String? =
     readTable("pendingRowId") {
         it.query(
@@ -16,21 +16,48 @@ fun StateDatabase.pendingRowId(path: String): String? =
         ) { if (next()) getString(1) else null }
     }
 
-/** Records that the create of the row [rowId] was refused for an item not proved to be its own. Drops the records of rows that are gone. */
-fun StateDatabase.markCreateRefused(rowId: String): Unit =
+/** Records that the create of the row [rowId] at [path], of the bytes [stamp] (`<mtime ms>|<size>`), was refused for an item not proved to be its own. */
+fun StateDatabase.markCreateRefused(
+    rowId: String,
+    path: String,
+    stamp: String?,
+): Unit =
     withWriter("markCreateRefused") { c ->
         c.createStatement().use { it.executeUpdate("DELETE FROM refused_creates WHERE row_id NOT IN (SELECT remote_id FROM sync_entries)") }
-        c.prepareStatement("INSERT OR IGNORE INTO refused_creates (row_id) SELECT remote_id FROM sync_entries WHERE remote_id=? AND pending_upload=1").use {
-            it.setString(1, rowId)
+        c.prepareStatement("INSERT OR REPLACE INTO refused_creates (row_id, path, stamp) SELECT remote_id, ?, ? FROM sync_entries WHERE remote_id=? AND pending_upload=1").use {
+            it.setString(1, PathNormalizer.nfc(path))
+            it.setString(2, stamp)
+            it.setString(3, rowId)
             it.executeUpdate()
         }
     }
 
 /** Whether the never-uploaded file row at [path] carries the record of [markCreateRefused]. */
-fun StateDatabase.createRefused(path: String): Boolean =
-    readTable("createRefused") {
+fun StateDatabase.createRefused(path: String): Boolean = refusedCreate("createRefused", path) { true } ?: false
+
+/** The bytes whose create was refused under this very [path]; null once the row was renamed or its client asked again. */
+fun StateDatabase.createRefusedStamp(path: String): String? =
+    refusedCreate("createRefusedStamp", path) { getString("stamp").takeIf { getString("path") == PathNormalizer.nfc(path) } }
+
+/** The client sends the row again, so the replay may too. That the create was refused stays on record. */
+fun StateDatabase.forgetCreateRefusedStamp(path: String) {
+    if (createRefusedStamp(path) == null) return
+    withWriter("forgetCreateRefusedStamp") { c ->
+        c.prepareStatement("UPDATE refused_creates SET stamp=NULL WHERE row_id IN (SELECT remote_id FROM sync_entries WHERE path=? AND status='EXISTS')").use {
+            it.setString(1, PathNormalizer.nfc(path))
+            it.executeUpdate()
+        }
+    }
+}
+
+private fun <T> StateDatabase.refusedCreate(
+    method: String,
+    path: String,
+    of: ResultSet.() -> T?,
+): T? =
+    readTable(method) {
         it.query(
-            "SELECT 1 FROM sync_entries e JOIN refused_creates r ON r.row_id = e.remote_id WHERE e.path=? AND e.status='EXISTS' AND e.pending_upload=1",
+            "SELECT r.path, r.stamp FROM sync_entries e JOIN refused_creates r ON r.row_id = e.remote_id WHERE e.path=? AND e.status='EXISTS' AND e.pending_upload=1",
             { s -> s.setString(1, PathNormalizer.nfc(path)) },
-        ) { next() }
+        ) { if (next()) of() else null }
     }
