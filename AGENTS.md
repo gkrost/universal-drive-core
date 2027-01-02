@@ -41,9 +41,28 @@ The board shows the state; the branch holds the claim. When the two disagree, th
 | Todo | chosen and free to claim | it joins a milestone and nothing blocks it |
 | In progress | claimed, draft pull request open | right after the claim |
 | In review | pull request ready for review | the draft is marked ready |
-| Done | closed or merged | GitHub sets it |
+| Done | closed or merged | set by hand until the board's workflows are on |
 
 An issue that waits for the owner, for example for a measurement or an account step, stays in Backlog.
+
+The board is [Universal Drive](https://github.com/users/gkrost/projects/2). It is private to its owner. A new issue is not added by itself, so add it when you file it. To set a state (this needs `gh auth refresh -s project`):
+
+```sh
+item=$(gh project item-add 2 --owner gkrost --format json --jq .id \
+  --url https://github.com/gkrost/universal-drive-core/issues/<number>)
+gh project item-edit --id "$item" --project-id PVT_kwHOAAp2tc4Bx5qT \
+  --field-id PVTSSF_lAHOAAp2tc4Bx5qTzhvvsq4 --single-select-option-id <option>
+```
+
+`item-add` returns the existing item when the issue is already on the board.
+
+| Status | Option |
+|---|---|
+| Backlog | `d5788a23` |
+| Todo | `b61701cd` |
+| In progress | `c41036f8` |
+| In review | `db0d82c7` |
+| Done | `f167c27e` |
 
 ## Merging
 
