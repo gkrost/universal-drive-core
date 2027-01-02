@@ -39,13 +39,18 @@ internal class UnappliedRemoteChanges(
         val marked = db.pendingLocalMarks()
         if (marked.isEmpty()) return
         val aliveById = HashMap<String, CloudItem>()
+        val deletedIds = HashSet<String>()
         // The local paths an alive item of this delivery occupies: a delete mark never applies to a path a newer item took.
-        val occupied = HashSet<String>()
+        val aliveByLocalPath = HashMap<String, CloudItem>()
         for ((key, item) in remoteChanges) {
-            if (item.deleted) continue
+            if (item.deleted) {
+                if (item.id.isNotEmpty()) deletedIds.add(item.id)
+                continue
+            }
             aliveById.putIfAbsent(item.id, item)
-            occupied.add(remoteToLocal(key))
+            aliveByLocalPath.putIfAbsent(remoteToLocal(key), item)
         }
+        val occupied = aliveByLocalPath.keys
         for ((entry, mark) in marked) {
             if (PendingLocal.isPlanned(mark) || isUnfinished(entry) || skip(entry, syncPaths)) continue
             if (PendingLocal.attempts(mark) >= maxPendingAttempts) {
@@ -54,10 +59,21 @@ internal class UnappliedRemoteChanges(
             }
             when {
                 PendingLocal.placeOf(mark) == null && PendingLocal.isDelete(mark) -> replanDelete(actions, aliveById, occupied, entry, remoteTargetOf)
-                PendingLocal.base(mark) == PendingLocal.MKDIR -> if (aliveById[entry.remoteId]?.isFolder != false) replanFolder(actions, entry)
+                PendingLocal.base(mark) == PendingLocal.MKDIR -> owedFolder(entry, aliveById, aliveByLocalPath, deletedIds)?.let { replanFolder(actions, entry, it) }
                 else -> PendingLocal.moveFrom(mark)?.let { replanMove(actions, aliveById, entry, it, remoteToLocal, contentChanged) }
             }
         }
+    }
+
+    private fun owedFolder(
+        entry: SyncEntry,
+        aliveById: Map<String, CloudItem>,
+        aliveByLocalPath: Map<String, CloudItem>,
+        deletedIds: Set<String>,
+    ): CloudItem? {
+        val item = aliveByLocalPath[entry.path] ?: aliveById[entry.remoteId] ?: return rowItem(entry).takeUnless { it.id in deletedIds }
+        val here = aliveByLocalPath[entry.path] != null || item.path == entry.remotePath
+        return item.takeIf { here && it.isFolder }
     }
 
     private fun recoverExhausted(
@@ -165,11 +181,12 @@ internal class UnappliedRemoteChanges(
     private fun replanFolder(
         actions: MutableList<SyncAction>,
         entry: SyncEntry,
+        item: CloudItem,
     ) {
         if (!entry.isFolder) return
         if (folderRetryPlanned(actions, entry.path)) return
         actions.removeAll { it is SyncAction.DeleteRemote && it.path == entry.path }
-        actions.add(SyncAction.CreatePlaceholder(entry.path, rowItem(entry), shouldHydrate = false))
+        actions.add(SyncAction.CreatePlaceholder(entry.path, item, shouldHydrate = false))
         log.debug("Retrying an unapplied remote folder create of {}", entry.path)
     }
 
@@ -227,7 +244,7 @@ internal class UnappliedRemoteChanges(
         for (action in actions) {
             if (action.path != path) continue
             when (action) {
-                is SyncAction.CreatePlaceholder, is SyncAction.DeleteLocal, is SyncAction.MoveLocal -> return true
+                is SyncAction.CreatePlaceholder, is SyncAction.DeleteLocal, is SyncAction.MoveLocal, is SyncAction.RemoveEntry -> return true
                 else -> {}
             }
         }
