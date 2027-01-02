@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonPrimitive
 import org.krost.unidrive.Capability
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
@@ -308,7 +309,7 @@ class HydrationListContentIdTest {
             path: String,
             staged: Path,
             handle: String = "w-1",
-        ): String = call("""{"verb":"hydration.open_write","handle_id":"$handle","path":"$path","cache_path":"$staged"}""")
+        ): String = call("""{"verb":"hydration.open_write","handle_id":"$handle","path":"$path","cache_path":${JsonPrimitive(staged.toString())}}""")
 
         fun pause() = MountEngine.over(engine).pause.pause("test", auto = false)
 

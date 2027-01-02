@@ -2,9 +2,11 @@ package org.krost.unidrive.sync
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.test.assertEquals
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.ignore.IgnoreSettings
@@ -101,7 +103,7 @@ internal class XdgWorld(
                 .filter { it != root }
                 .filter { !Files.isDirectory(it) || Files.list(it).use { c -> c.findAny().isEmpty } }
                 .toList()
-                .associate { "/" + root.relativize(it).toString() to if (Files.isDirectory(it)) null else Files.readString(it) }
+                .associate { "/" + root.relativize(it).invariantSeparatorsPathString to if (Files.isDirectory(it)) null else Files.readString(it) }
         }
 
     /** Runs until quiet, then checks what every scenario must hold, and the trees it names. */
@@ -131,7 +133,12 @@ internal class XdgWorld(
 
     /** Puts the world where [state] left it: the files here, the cloud's items, the rows, and a cursor that has seen all of it. */
     fun restore(state: XdgStateOfMain) {
-        for ((path, content) in state.here) here(path, content)
+        // The cloud's items are the newer ones. Windows gives a file a finer time than Instant.now() gives a node, so a file
+        // written first could look like the later one, and last_writer_wins would take it.
+        for ((path, content) in state.here) {
+            here(path, content)
+            Files.setLastModifiedTime(root.resolve(path), FileTime.from(Instant.now().minusSeconds(1)))
+        }
         for ((path, content) in state.cloud) cloud.put(path, content).also { content?.let(written::add) }
         for (row in state.rows) {
             val (path, remote, id) = row
