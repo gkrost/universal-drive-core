@@ -452,6 +452,42 @@ class SecondTwinInDeltaTest {
         }
 
     @Test
+    fun `a changed file moved from the second folder into the first arrives there`() =
+        everywhere {
+            val docs = folder(A, "/docs")
+            val docs2 = folder(B, "/docs")
+            val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = B)
+            sync(docs, docs2, x, other)
+            pass(listOf(file("cccccccc-1", "/docs/x", "x1, changed", 2).copy(parentId = A)))
+            val moved = mapOf("/docs" to A, "/docs (dup-bbbbbbbb)" to B, "/docs/x" to x.id, "/other" to C)
+            assertSettled(moved)
+            assertEquals("x1, changed", contentOf(x.id))
+            assertEquals(emptyList(), sent)
+            val before = fetched.size
+            pass()
+            assertSettled(moved)
+            assertEquals(before, fetched.size)
+            assertEquals(emptyList(), sent)
+        }
+
+    @Test
+    fun `an unsent edit of a changed file moved out of the second folder is kept as a conflict copy`() =
+        everywhere {
+            val docs = folder(A, "/docs")
+            val docs2 = folder(B, "/docs")
+            val x = file("cccccccc-1", "/docs/x", "x1").copy(parentId = B)
+            sync(docs, docs2, x, other)
+            write("/docs (dup-bbbbbbbb)/x", "my own")
+            pass(listOf(file("cccccccc-1", "/docs/x", "x1, changed", 2).copy(parentId = A)))
+            repeat(3) { pass() }
+            val here = local()
+            assertEquals("x1, changed", here["/docs/x"], state())
+            assertEquals(null, here["/docs (dup-bbbbbbbb)/x"], state())
+            assertEquals(1, here.values.count { it == "my own" }, state())
+            assertEquals("x1, changed", contentOf(x.id), state())
+        }
+
+    @Test
     fun `an unsent edit of a changed duplicate whose plain-name file is already gone is kept as a conflict copy`() =
         everywhere {
             sync(first, second, other)

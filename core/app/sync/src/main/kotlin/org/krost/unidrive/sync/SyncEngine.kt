@@ -2593,7 +2593,7 @@ open class SyncEngine(
         val keyedBefore = HashMap(changes)
         remoteGather.placeTwins(changes, collisions, isFullSync)
         // A re-keyed tombstone too: scan-end counts its new key as carried, so only this meets a local change there.
-        val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id }
+        val rekeyed = changes.filter { (key, item) -> keyedBefore[key]?.id != item.id || remoteGather.isKeptTwin(item) }
         if (rekeyed.isNotEmpty()) {
             dropPlansOfRekeyed(safeAccumulator, keyedBefore, changes, { reconciler.remoteToLocal(it) }, buffer, executedPaths) { path, id -> (db.getEntry(path)?.remoteId == id).also { if (it) dropStreamedCopy(path) } }
             val rekeyedActions =
