@@ -371,6 +371,13 @@ subprojects {
         // #1820: the tests that kill a pass at every step run many real passes and need more than runTest's default of one
         // minute on Windows (189 s seen). Linux keeps the minute, so a hang there still shows at once.
         if (System.getProperty("os.name").startsWith("Windows")) systemProperty("kotlinx.coroutines.test.default_timeout", "10m")
+        // #1820: -PunidriveTestShard=2/4 runs the second of four parts of a module's test classes. A class and its nested
+        // classes stay together, and every class is in exactly one part.
+        providers.gradleProperty("unidriveTestShard").orNull?.let { shard ->
+            val (part, parts) = shard.split('/').map(String::toInt)
+            require(part in 1..parts) { "unidriveTestShard is <part>/<parts>, not '$shard'" }
+            exclude { !it.isDirectory && Math.floorMod(it.name.substringBefore('.').substringBefore('$').hashCode(), parts) != part - 1 }
+        }
         // #790: the tests' scratch (Files.createTempDirectory, ~1,100 sites, almost none deleted afterwards) used to
         // land in the developer's %TEMP% and stay there: millions of entries after a few weeks of runs. Every test
         // task now gets its own java.io.tmpdir, emptied before the task runs, so a run leaves at most its own
