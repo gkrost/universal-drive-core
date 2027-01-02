@@ -6,14 +6,10 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.LoggerFactory
 
 /**
- * #1723: the rows a `view.invalidated` carries, so that a client need not list a folder again for one changed file.
+ * Attaches row entries to `view.invalidated` events so clients avoid re-listing a folder for one changed file.
  *
- * The rows are read when the event is sent, after the commit it speaks of, and through the entry `hydration.stat` answers.
- * The caller reads and sends under one lock: of two events that name a path the later one then holds the later row.
- *
- * Nothing is read for an event past [PATH_CAP], and one whose rows pass [BYTE_CAP] is sent without them: the replay ring keeps
- * the line of the last 1024 events. A path stays without an answer, for the client to list again as before, where its own
- * row would not tell the whole change ([listAgain]).
+ * Callers read and send under one lock so the later event carries the later row. Skips events over [PATH_CAP], drops
+ * rows when they would add more than [BYTE_CAP], and omits paths whose own row cannot describe the whole change.
  */
 class ChangedRows(
     private val hydration: HydrationImpl,

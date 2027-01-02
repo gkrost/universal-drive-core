@@ -1929,13 +1929,9 @@ class HydrationImpl(
             graceEndsAt(path) > clock()
 
     /**
-     * Brings the cache under [cacheMaxBytes], least recently used first. A file is evicted only if the engine vouches
-     * for it ([MountEngine.cacheDisposition]: nothing the cloud lacks) and it is not [inUse]. Files without a row,
-     * unfinished creates, failed uploads, modified and pinned copies stay, so the cache can remain over budget. A
-     * disabled cache (below 0) drops every copy the rules let go.
-     *
-     * Always walks (triggers go through [evictCacheIfDue]), classifies in LRU batches of [EVICTION_DISPOSITION_BATCH],
-     * stops once the budget is met and ends by reconciling the accounting.
+     * Brings the cache under [cacheMaxBytes], LRU first (a negative value drops every disposable copy). Evicts only
+     * copies [MountEngine.cacheDisposition] clears and that are not [inUse]; pinned, dirty, failed, and unrowed files
+     * stay, so the cache can remain over budget.
      */
     suspend fun evictCache(): CacheEvictionReport = evictionMutex.withLock { walkAndEvictLocked() }
 
@@ -2018,14 +2014,9 @@ class HydrationImpl(
     // ── health numbers for daemon.status ───────────────────────────────────────────────────
 
     /**
-     * The upload queue as `daemon.status.uploads` reports it.
-     *  - [pending]: paths whose bytes are not in the cloud and that an upload will take: `local:` rows plus paths with
-     *    an upload slot (dirty overwrites), replays included. Keep-local and out-of-scope paths are not.
-     *  - [inFlight]: attempts holding a permit (subset of [pending]).
-     *  - [failed]: pending `local:` rows with a failed attempt on record (subset of [pending]).
-     *  - [oldestPendingAgeMs]: since a `local:` row was written, or a dirty overwrite was submitted; null when nothing.
-     *  - [retrying]: paths in retry backoff (subset of [pending], not of [inFlight]; a `local:` one is also in [failed]).
-     *  - [nextTryAtMs]: earliest retry (epoch ms), null when [retrying] is 0.
+     * Upload queue snapshot for `daemon.status.uploads`. [pending]: `local:` rows plus active dirty-overwrite slots
+     * (excluding keep-local and out-of-scope). [inFlight]: subset holding a permit. [failed]: pending `local:` rows
+     * with a failed attempt. [retrying]: subset in backoff (not [inFlight]); [nextTryAtMs] is null when 0.
      */
     data class UploadHealth(
         val pending: Int,
@@ -2485,10 +2476,7 @@ class HydrationImpl(
         }
     }
 
-    // The wire entry `stat` answers with: the same fields the listing writes, but the blocked reason looked up for
-    // THIS row alone — its own name block, else the nearest blocked ancestor folder for a pending row. Two indexed
-    // point lookups, none of the listing's bulk read of every blocked row in the profile: a post-upload stat costs
-    // the same however many name refusals other folders carry (gkrost/unidrive-cli#415).
+    // Point lookups for this row alone (own name block or nearest blocked ancestor), not the listing's bulk read.
     internal fun statEntryOf(e: org.krost.unidrive.sync.model.SyncEntry): ListResult.Entry =
         entryOf(
             e,
