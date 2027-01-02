@@ -6,6 +6,7 @@ import org.krost.unidrive.sync.ProfileKeyEdit
 import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.editProfileKey
 import org.krost.unidrive.xtra.XtraAgeKeyStore
+import org.krost.unidrive.xtra.XtraHybridKeyStore
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.XtraTinkKeyStore
@@ -38,6 +39,8 @@ import java.util.concurrent.Callable
         XtraChangePassphraseAgeCommand::class,
         XtraInitTinkCommand::class,
         XtraChangePassphraseTinkCommand::class,
+        XtraInitPqCommand::class,
+        XtraChangePassphrasePqCommand::class,
         XtraNameDisclaimerCommand::class,
     ],
 )
@@ -46,7 +49,7 @@ class XtraCommand : Runnable {
     lateinit var parent: Main
 
     override fun run() {
-        println("Usage: unidrive xtra <init [--algorithm aes-gcm-sym|aes-gcm]|export-key|import-key|change-passphrase|init-age|export-age|import-age|change-passphrase-age|init-tink|change-passphrase-tink|name-disclaimer>")
+        println("Usage: unidrive xtra <init [--algorithm aes-gcm-sym|aes-gcm|aes-gcm-pq]|export-key|import-key|change-passphrase|init-age|export-age|import-age|change-passphrase-age|init-tink|change-passphrase-tink|init-pq|change-passphrase-pq|name-disclaimer>")
     }
 }
 
@@ -62,9 +65,9 @@ internal fun keyVerbAlgorithm(
 ): XtraAlgorithm? {
     if (option == null) return fallback
     val named = XtraAlgorithm.named(option.trim().lowercase())
-    if (named == XtraAlgorithm.AES_GCM_SYM || named == XtraAlgorithm.AES_GCM) return named
+    if (named == XtraAlgorithm.AES_GCM_SYM || named == XtraAlgorithm.AES_GCM || named == XtraAlgorithm.AES_GCM_PQ) return named
     System.err.println(
-        "--algorithm takes aes-gcm-sym or aes-gcm, got '$option' (age-v1 and tink-aes-gcm have their own verbs: init-age, init-tink).",
+        "--algorithm takes aes-gcm-sym, aes-gcm or aes-gcm-pq, got '$option' (age-v1 and tink-aes-gcm have their own verbs: init-age, init-tink).",
     )
     return null
 }
@@ -75,6 +78,8 @@ internal fun algorithmLine(algorithm: XtraAlgorithm): String =
         XtraAlgorithm.AES_GCM_SYM ->
             "Algorithm: aes-gcm-sym (symmetric: passphrase -> PBKDF2 -> AES-256-GCM master key -> AES-256-GCM file keys; quantum-resistant)"
         XtraAlgorithm.AES_GCM -> "Algorithm: aes-gcm (file keys wrapped with RSA-2048; not quantum-resistant)"
+        XtraAlgorithm.AES_GCM_PQ ->
+            "Algorithm: aes-gcm-pq (hybrid post-quantum X-Wing: ML-KEM-768 + X25519; quantum-resistant)"
         else -> "Algorithm: ${algorithm.configName}" + if (algorithm.quantumResistant) " (quantum-resistant)" else " (not quantum-resistant)"
     }
 
@@ -86,6 +91,7 @@ internal fun loadKeyFile(
 ) {
     when (algorithm) {
         XtraAlgorithm.AES_GCM_SYM -> XtraSymmetricKeyStore(keyPath).load(passphrase)
+        XtraAlgorithm.AES_GCM_PQ -> XtraHybridKeyStore(keyPath).load(passphrase)
         else -> XtraKeyManager(keyPath).load(passphrase)
     }
 }
@@ -224,9 +230,13 @@ class XtraInitCommand : Callable<Int> {
         keyPath: java.nio.file.Path,
     ): Boolean {
         if (algorithm == XtraAlgorithm.AES_GCM_SYM) {
-            // The passphrase comes from the chain the daemon loads with, so what is generated decrypts there.
             xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_REASON) { XtraSymmetricKeyStore(keyPath).generate(it) }
             println("Symmetric master key generated at $keyPath")
+            return true
+        }
+        if (algorithm == XtraAlgorithm.AES_GCM_PQ) {
+            xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_PQ_REASON) { XtraHybridKeyStore(keyPath).generate(it) }
+            println("Hybrid PQ key pair generated at $keyPath")
             return true
         }
         val console = System.console() ?: run { System.err.println("No console available"); return false }
@@ -282,23 +292,31 @@ class XtraExportCommand : Callable<Int> {
  * of xtra-sym.key (starts `XSYM`) and xtra.key. null after printing why not.
  */
 internal fun importAlgorithmOf(inputDir: java.nio.file.Path): XtraAlgorithm? {
-    val present = listOf(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.AES_GCM).filter { Files.isRegularFile(inputDir.resolve(it.keyFileName)) }
+    val present =
+        listOf(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.AES_GCM, XtraAlgorithm.AES_GCM_PQ)
+            .filter { Files.isRegularFile(inputDir.resolve(it.keyFileName)) }
     if (present.isEmpty()) {
-        System.err.println("Error: no X-tra key file (xtra-sym.key or xtra.key) in $inputDir; nothing was imported.")
+        System.err.println("Error: no X-tra key file (xtra-sym.key, xtra.key or xtra-pq.key) in $inputDir; nothing was imported.")
         return null
     }
     if (present.size > 1) {
-        System.err.println("Error: $inputDir holds both xtra-sym.key and xtra.key; name one with --algorithm aes-gcm-sym or --algorithm aes-gcm.")
+        System.err.println(
+            "Error: $inputDir holds multiple key files (${present.joinToString(", ") { it.keyFileName }}); name one with --algorithm.",
+        )
         return null
     }
     val algorithm = present.single()
     val head = Files.newInputStream(inputDir.resolve(algorithm.keyFileName)).use { it.readNBytes(4) }
     val symmetric = head.contentEquals("XSYM".toByteArray(Charsets.US_ASCII))
-    if (symmetric != (algorithm == XtraAlgorithm.AES_GCM_SYM)) {
-        System.err.println(
-            "Error: ${algorithm.keyFileName} in $inputDir is ${if (symmetric) "a symmetric (aes-gcm-sym)" else "not a symmetric"} key file; " +
-                "its name and content disagree, nothing was imported.",
-        )
+    val hybridPq = head.contentEquals(XtraHybridKeyStore.MAGIC)
+    val matches =
+        when (algorithm) {
+            XtraAlgorithm.AES_GCM_SYM -> symmetric
+            XtraAlgorithm.AES_GCM_PQ -> hybridPq
+            else -> !symmetric && !hybridPq
+        }
+    if (!matches) {
+        System.err.println("Error: ${algorithm.keyFileName} in $inputDir disagrees with its content header; nothing was imported.")
         return null
     }
     return algorithm
@@ -354,6 +372,7 @@ class XtraImportCommand : Callable<Int> {
         try {
             when (algorithm) {
                 XtraAlgorithm.AES_GCM_SYM -> XtraSymmetricKeyStore(keyPath).importKey(data, force)
+                XtraAlgorithm.AES_GCM_PQ -> XtraHybridKeyStore(keyPath).importKey(data, force)
                 else -> XtraKeyManager(keyPath).importKey(data, force)
             }
         } catch (e: IllegalStateException) {
@@ -392,6 +411,7 @@ class XtraChangePassphraseCommand : Callable<Int> {
         val rewrap: (CharArray) -> Unit =
             when (algorithm) {
                 XtraAlgorithm.AES_GCM_SYM -> XtraSymmetricKeyStore(keyPath).also { it.load(current) }::changePassphrase
+                XtraAlgorithm.AES_GCM_PQ -> XtraHybridKeyStore(keyPath).also { it.load(current) }::changePassphrase
                 else -> XtraKeyManager(keyPath).also { it.load(current) }::changePassphrase
             }
         val newPass = console.readPassword("New passphrase (min ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} chars): ")
@@ -589,6 +609,59 @@ class XtraChangePassphraseTinkCommand : Callable<Int> {
         XtraTinkKeyStore(keyPath).changePassphrase(current, newPass)
         println("Passphrase changed successfully.")
         XtraAlgorithm.sharedPassphraseReminders(keyPath.parent, XtraAlgorithm.TINK_AES_GCM).forEach(::println)
+        return try {
+            xtraCmd.parent.updateVaultXtraAfterChange(newForVault)
+        } finally {
+            newForVault.fill('\u0000')
+        }
+    }
+}
+
+@Command(name = "init-pq", description = ["Generate the aes-gcm-pq hybrid post-quantum key pair (xtra_algorithm = \"aes-gcm-pq\") up front"], mixinStandardHelpOptions = true)
+class XtraInitPqCommand : Callable<Int> {
+    @ParentCommand
+    lateinit var xtraCmd: XtraCommand
+
+    override fun call(): Int {
+        val keyPath = xtraCmd.parent.configBaseDir().resolve(XtraAlgorithm.AES_GCM_PQ.keyFileName)
+        if (Files.exists(keyPath)) {
+            System.err.println("A key already exists at $keyPath. Use 'xtra change-passphrase-pq' to update it.")
+            return 1
+        }
+        if (!refusesLostRace { xtraCmd.parent.withXtraPassphrase(XTRA_PASSPHRASE_INIT_PQ_REASON) { XtraHybridKeyStore(keyPath).generate(it) } }) return 1
+        println("Hybrid PQ key pair generated at $keyPath")
+        println(algorithmLine(XtraAlgorithm.AES_GCM_PQ))
+        println()
+        println("WARNING: If you lose this key, encrypted files CANNOT be recovered.")
+        println("Back up immediately: unidrive xtra export-key --algorithm aes-gcm-pq --output /safe/location/")
+        return 0
+    }
+}
+
+@Command(name = "change-passphrase-pq", description = ["Change the hybrid PQ key's passphrase (the key pair itself is unchanged)"], mixinStandardHelpOptions = true)
+class XtraChangePassphrasePqCommand : Callable<Int> {
+    @ParentCommand
+    lateinit var xtraCmd: XtraCommand
+
+    internal var consoleSource: () -> WizardConsole? = { System.console()?.asWizardConsole() }
+
+    override fun call(): Int {
+        val keyPath = xtraCmd.parent.configBaseDir().resolve(XtraAlgorithm.AES_GCM_PQ.keyFileName)
+        if (!Files.exists(keyPath)) { System.err.println("No hybrid PQ key found. Run 'unidrive xtra init-pq' first."); return 1 }
+        val console = consoleSource() ?: run { System.err.println("No console available"); return 1 }
+        val current = console.readPassword("Current passphrase: ") ?: return 1
+        val store = XtraHybridKeyStore(keyPath).also { it.load(current) }
+        val newPass = console.readPassword("New passphrase (min ${XtraKeyManager.MIN_PASSPHRASE_LENGTH} chars): ")
+            ?: return 1
+        val confirm = console.readPassword("Confirm passphrase: ")
+        if (!newPass.contentEquals(confirm)) { System.err.println("Passphrases don't match"); return 1 }
+        val newForVault = newPass.copyOf()
+        if (!refusesLostRace { store.changePassphrase(newPass) }) {
+            newForVault.fill('\u0000')
+            return 1
+        }
+        println("Passphrase changed successfully.")
+        XtraAlgorithm.sharedPassphraseReminders(keyPath.parent, XtraAlgorithm.AES_GCM_PQ).forEach(::println)
         return try {
             xtraCmd.parent.updateVaultXtraAfterChange(newForVault)
         } finally {

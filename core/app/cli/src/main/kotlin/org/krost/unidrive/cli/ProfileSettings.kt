@@ -302,7 +302,7 @@ internal object ProfileSettings {
             ),
             Spec(
                 key = XTRA_ALGORITHM,
-                description = "the X-tra content algorithm when xtra_encryption is on: aes-gcm-sym, aes-gcm, age-v1 or tink-aes-gcm (unset reads as aes-gcm; turning xtra_encryption on for a new profile writes aes-gcm-sym); switching does not re-encrypt files already stored",
+                description = "the X-tra content algorithm when xtra_encryption is on: aes-gcm-sym, aes-gcm, age-v1, tink-aes-gcm or aes-gcm-pq (unset reads as aes-gcm; turning xtra_encryption on for a new profile writes aes-gcm-sym); switching does not re-encrypt files already stored",
                 needsDaemonRestart = true,
                 toToml = { _, raw -> xtraAlgorithmToml(raw) },
                 read = { rp -> JsonPrimitive(effectiveXtraAlgorithm(rp)) },

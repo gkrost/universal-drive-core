@@ -23,6 +23,7 @@ internal enum class XtraAlgorithm(
     AES_GCM("aes-gcm", "xtra.key", "init --algorithm aes-gcm", "change-passphrase --algorithm aes-gcm", false),
     AGE_V1("age-v1", "xtra-age.key", "init-age", "change-passphrase-age", false),
     TINK_AES_GCM("tink-aes-gcm", "xtra-tink.key", "init-tink", "change-passphrase-tink", true),
+    AES_GCM_PQ("aes-gcm-pq", "xtra-pq.key", "init-pq", "change-passphrase-pq", true),
     ;
 
     val initCommand: String get() = "unidrive xtra $initVerb"
