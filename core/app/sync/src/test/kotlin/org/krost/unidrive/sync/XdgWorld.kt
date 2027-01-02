@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.test.assertEquals
 import kotlinx.coroutines.test.runTest
 import org.krost.unidrive.sync.ignore.IgnoreSettings
@@ -101,7 +102,7 @@ internal class XdgWorld(
                 .filter { it != root }
                 .filter { !Files.isDirectory(it) || Files.list(it).use { c -> c.findAny().isEmpty } }
                 .toList()
-                .associate { "/" + root.relativize(it).toString() to if (Files.isDirectory(it)) null else Files.readString(it) }
+                .associate { "/" + root.relativize(it).invariantSeparatorsPathString to if (Files.isDirectory(it)) null else Files.readString(it) }
         }
 
     /** Runs until quiet, then checks what every scenario must hold, and the trees it names. */
