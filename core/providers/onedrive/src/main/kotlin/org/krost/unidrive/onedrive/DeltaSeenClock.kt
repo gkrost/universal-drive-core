@@ -6,15 +6,10 @@ import java.nio.file.Path
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 
-/**
- * The `delta_last_seen` file of a profile: when a delta pass last succeeded, the clock behind the "cursor is stale, deletions
- * may have aged out" warning (whose unit is days). Read once; written only when the stamp, cut to the hour, changes, so that
- * frequent polls do not rewrite it.
- */
+/** Tracks the last successful delta pass in `delta_last_seen`, truncated to the hour to avoid rewriting on every poll. */
 internal class DeltaSeenClock(
     private val file: Path,
     private val now: () -> Instant = Instant::now,
-    // Test seam.
     private val write: (Path, String) -> Unit = { path, text ->
         path.parent?.let { ensureDirectory(it) }
         Files.writeString(path, text)
@@ -32,10 +27,6 @@ internal class DeltaSeenClock(
         return lastSeen
     }
 
-    /**
-     * Stamps now, cut to the hour. Returns whether the file was written. A failed write is not an error (the clock is advisory)
-     * and is tried again by the next pass.
-     */
     @Synchronized
     fun record(): Boolean {
         val stamp = now().truncatedTo(ChronoUnit.HOURS)

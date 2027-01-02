@@ -9,11 +9,7 @@ import java.util.concurrent.TimeUnit
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.ProductNames
 
-/**
- * What [LinuxSecretServiceCredentialProtector.probe] found (#1412). [OK] takes a write; [LOCKED] is a keyring that
- * refused it (locked, its unlock prompt dismissed or unanswered) on a host with a desktop session, or where that cannot
- * be told; the rest have no store to wait for.
- */
+/** Result of [LinuxSecretServiceCredentialProtector.probe]; [LOCKED] covers refused writes on desktop/unknown hosts. */
 public enum class SecretServiceState {
     OK,
     LOCKED,
@@ -74,16 +70,8 @@ class LinuxSecretServiceCredentialProtector(
     fun isReachable(): Boolean = probe() == SecretServiceState.OK
 
     /**
-     * Whether the Secret Service takes a write, by the round trip [protect] makes: a throwaway entry (a random value,
-     * no credential, its own label) stored, read back and cleared by its revision, so no other entry, nor another
-     * process's probe, is touched. A lookup alone cannot tell (#1412): a locked gnome-keyring answers a search that has
-     * no match without unlocking anything, and only the write then fails. A failed round trip is told apart: no
-     * `secret-tool`, no session bus, else a locked keyring, which is [SecretServiceState.HEADLESS] only where the host
-     * shows no desktop for this user ([desktopOnHost]: logind's sessions and the user manager's environment). The
-     * process's own environment does not decide it: a systemd user unit, an SSH login or tmux has no `DISPLAY` on a
-     * desktop too. A `DISPLAY` or `WAYLAND_DISPLAY` here is a desktop without asking (also `ssh -X` into a headless host:
-     * it errs safe); a host that cannot be asked is not headless.
-     * Can take up to [timeoutSeconds] per step while a keyring waits for its unlock prompt.
+     * Tests Secret Service writability with a store/lookup/clear round trip (a lookup alone does not detect a locked
+     * gnome-keyring). Distinguishes missing tool, no session bus, headless host, and locked keyring.
      */
     fun probe(): SecretServiceState {
         val key = keyFor(PROBE_ID)
@@ -237,13 +225,7 @@ private fun hasSessionBus(env: (String) -> String?): Boolean =
 
 private fun hasDisplay(env: (String) -> String?): Boolean = !env("DISPLAY").isNullOrBlank() || !env("WAYLAND_DISPLAY").isNullOrBlank()
 
-/**
- * Whether this user may have a desktop on the host, so a locked keyring there is not headless (#1412). True when logind
- * lists an active or online session of this user that is graphical (x11, wayland, mir) or sits at a local seat (a
- * compositor started from a tty, `exec sway` or `startx`, keeps `Type=tty`), or when the user manager's environment
- * (`systemctl --user show-environment`) has `DISPLAY` or `WAYLAND_DISPLAY`. False only when both answered and neither
- * did; null when either cannot be asked (missing, no answer within [timeoutSeconds], a failure).
- */
+/** Checks logind sessions and user-manager env for a desktop session; null when neither can be queried. */
 internal fun desktopOnHost(
     loginctl: String,
     systemctl: String,

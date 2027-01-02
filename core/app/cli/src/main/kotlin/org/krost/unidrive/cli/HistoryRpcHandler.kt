@@ -34,12 +34,7 @@ import org.slf4j.LoggerFactory
 import java.sql.SQLException
 import java.util.concurrent.ConcurrentHashMap
 
-/**
- * What `history.retry` asks of the mount layer (gkrost/unidrive-cli#848): the admission checks of an upload
- * round for the failed row's path, run now, and — when they hold — the round itself in place of the pending
- * one, with the outcome recorded durably under [HistoryRetryEngine.retryUpload]'s request id before the
- * submission is queued. The narrow seam keeps the history verbs from knowing the whole hydration surface.
- */
+/** Seam between `history.retry` and the mount layer. */
 interface HistoryRetryEngine {
     fun retryUpload(
         path: String,
@@ -48,7 +43,7 @@ interface HistoryRetryEngine {
     ): HistoryRetryOutcome
 }
 
-/** The mount layer behind `history.retry` (gkrost/unidrive-cli#848): null where the daemon serves no mount. */
+/** Returns the mount layer's retry engine, or null when no mount is served. */
 fun mountHistoryRetryEngine(hydration: HydrationImpl?): HistoryRetryEngine? =
     hydration?.let { h ->
         object : HistoryRetryEngine {
@@ -58,38 +53,18 @@ fun mountHistoryRetryEngine(hydration: HydrationImpl?): HistoryRetryEngine? =
     }
 
 /**
- * The read verbs over a profile's transfer history (`history.db`): `history.list` and `history.subscribe`. Both are in
- * the read class ([org.krost.unidrive.sync.IpcAuth.VERB_CLASSES]); the daemon has no verb that exports history, and the
- * one that queues a failed upload again (`history.retry`, gkrost/unidrive-cli#848) appends a new row and leaves the old
- * one unchanged. The wire is in docs/dev/specs/unidrive-daemon-design.md §4.8.
- *
- * - **Reads never touch the writer.** `history.list` runs on [readDispatcher] against the history's own read-only
- *   connection, so neither the writer thread nor the IPC event loop waits for it.
- * - **Never an empty list in place of an error.** With no history ([history] null: a mirror daemon, or a file that
- *   would not open) and when a read fails, both verbs answer `{"ok":false,"error":"history_unavailable","reason":...}`.
- * - **Stable paging.** Rows are ordered newest first by the instant they finished (queued, while they have not), ties
- *   by operation id, and the cursor is that pair: rows that arrive meanwhile sort ahead of it, retention takes the
- *   oldest, neither moves a later page. A row that finishes while a client pages moves up from its queued position
- *   to its finished one, so a client keys what it holds by `operation_id`. A non-default `order` pages with its own
- *   versioned cursor and says `live_keyset: true`: rows that arrive or change can cross the cursor.
- * - **The tail** pushes each row snapshot as it is committed, with a bounded queue per subscriber: when one falls
- *   behind, the oldest snapshots are dropped and the next line is a `history.lost` marker with the count, like
- *   `hydration.subscribe`'s. `seq` numbers the snapshots in commit order and `tail_seq` (in the `history.subscribe`
- *   and `history.list` replies) is the last number committed before the reply was made, so a client that lists and
- *   follows applies exactly the events with a higher `seq` and never mixes an older snapshot over a newer list.
+ * RPC handlers for `history.*` verbs (docs/dev/specs/unidrive-daemon-design.md §4.8).
+ * Reads run on [readDispatcher] against a dedicated read-only connection so neither the writer
+ * nor the IPC event loop blocks. Missing history or read failures answer `history_unavailable`,
+ * never an empty list.
  */
-@Suppress("TooManyFunctions") // the history verbs' handler: the list, the subscribe, the tail and the retry, one class
+@Suppress("TooManyFunctions")
 internal class HistoryRpcHandler(
     private val history: TransferHistory?,
     private val unavailableReason: String,
     private val readDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val subscriberCapacity: Int = SUBSCRIBER_QUEUE_CAPACITY,
-    /**
-     * The mount layer `history.retry` asks (gkrost/unidrive-cli#848); null where there is no retry — a mirror
-     * daemon, or a mount whose history did not open — and the verb answers `retry_unavailable`.
-     */
     private val retry: HistoryRetryEngine? = null,
-    // The instant `history.report` checks a reported finish against (a host clock far ahead is refused).
     private val clock: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
     private class Tail(
@@ -102,12 +77,7 @@ internal class HistoryRpcHandler(
     ) {
         @Volatile var job: Job? = null
 
-        /**
-         * The `seq` of the last snapshot this subscriber has been handed, or the tail position it subscribed at. Every
-         * snapshot committed after the subscribe is offered to the queue in `seq` order, so a jump from here to the next
-         * snapshot taken off the queue is exactly the snapshots that were dropped before it, and the marker for them
-         * goes out right ahead of it. Written by the subscriber's single writer coroutine, and once before it starts.
-         */
+        // Single-writer coroutine tracks last emitted seq to detect dropped tail snapshots.
         @Volatile var lastSeq: Long = 0
     }
 
@@ -117,10 +87,6 @@ internal class HistoryRpcHandler(
     private var reader: HistoryReader? = null
     private val dispatchTail: (Long, TransferRow) -> Unit = ::dispatch
 
-    /**
-     * The wiring: [scope] runs the per-subscriber writers, [write] puts one line on one connection (false = gone).
-     * Call before the first request.
-     */
     fun start(
         scope: CoroutineScope,
         write: suspend (connectionId: String, line: String) -> Boolean,
@@ -130,7 +96,6 @@ internal class HistoryRpcHandler(
         history?.addTailListener(dispatchTail)
     }
 
-    /** Registers both verbs on [server] and tears a subscriber down with its connection. */
     fun register(
         server: IpcServer,
         scope: CoroutineScope,
@@ -139,16 +104,15 @@ internal class HistoryRpcHandler(
         server.registerHandler("history.list") { _, json -> list(json) }
         server.registerHandler("history.subscribe") { connId, _ ->
             val reply = subscribe(connId)
-            // The reply goes out first; the stream starts after it, so the subscriber's first line is the reply.
+            // Send reply before starting the stream so the subscriber's first line is the reply.
             if (isOkReplyLine(reply)) server.scheduleAfterReply(connId) { beginStreaming(connId) }
             reply
         }
         server.registerHandler("history.retry") { _, json -> retry(json) }
         server.registerHandler("history.report") { _, json -> report(json) }
         server.registerConnectionCloseListener { connId -> onConnectionClosed(connId) }
-        // A tail subscriber sits idle between rows: it is not closed for that (no history, no stream, no exemption).
         if (history != null) server.registerIdleExemptVerbs(listOf("history.subscribe"))
-        server.registerIdleHold { subscribers.containsKey(it) } // also for a read-scope subscriber (gkrost/unidrive-cli#926)
+        server.registerIdleHold { subscribers.containsKey(it) }
     }
 
     suspend fun list(jsonRequest: String): String {
@@ -160,7 +124,7 @@ internal class HistoryRpcHandler(
             }
         return withContext(readDispatcher) {
             try {
-                // Read before the query: every snapshot numbered up to here is in the file the query sees.
+                // Capture before querying so every snapshot up to tailSeq is visible in the query.
                 val tailSeq = h.tailSeq
                 val r = readerFor(h)
                 val page = r.query(request.query)
@@ -171,7 +135,7 @@ internal class HistoryRpcHandler(
                 for (row in page.rows) {
                     val json = rowWire(row)
                     bytes += IpcWire.encode(HistoryRowWire.serializer(), json).length
-                    // A reply stays under the byte cap; the first row always goes in, so a page is never empty for size.
+                    // Always include the first row so a page is never empty due to the byte cap.
                     if (included > 0 && bytes > MAX_REPLY_BYTES) break
                     rows += json
                     included++
@@ -193,7 +157,6 @@ internal class HistoryRpcHandler(
                     }
                 HistoryListReply(
                     rows = rows,
-                    // The reply echoes the applied order; a non-default one says its keyset is not live.
                     order = applied?.let { HistoryOrderWire(it.field.wire, it.direction.wire) },
                     liveKeyset = applied?.let { !it.isDefault },
                     nextCursor = nextCursor,
@@ -208,22 +171,14 @@ internal class HistoryRpcHandler(
         }
     }
 
-    /**
-     * `history.retry` (gkrost/unidrive-cli#848): queues one upload of one failed row's path again, after the
-     * row and the mount layer admit it. The row checks run here (an upload that still waits for an upload and
-     * is still the newest row of its path — a later success, conflict or rename has superseded it); the path
-     * checks are the mount layer's, which also records the outcome durably under the request id before its
-     * submission is queued, so a resend of the same request replays the same answer and a lost reply never
-     * produces a second transfer. No history at all is `retry_unavailable`: there is nothing to retry from.
-     */
     suspend fun retry(jsonRequest: String): String {
         val h = history ?: return error(RETRY_UNAVAILABLE)
         val parsed = HistoryRetryRequest.parse(jsonRequest)
         if (parsed is HistoryRetryRequest.Refused) return error(parsed.token)
         parsed as HistoryRetryRequest.Ok
-        // A resend of an answered request replays the stored outcome; the row it named may be gone by now.
         return withContext(readDispatcher) {
             try {
+                // Replay stored outcome first; the referenced row may already be pruned.
                 h.retryOutcome(parsed.requestId)?.let { stored ->
                     if (stored.payloadOperationId != parsed.operationId) return@withContext retryRefused(parsed.requestId, "idempotency_conflict")
                     return@withContext retryReplyOf(stored, parsed.requestId)
@@ -249,10 +204,6 @@ internal class HistoryRpcHandler(
         }
     }
 
-    /**
-     * `history.report` (gkrost/unidrive-cli#848 item 3): the mount host reports an operation of its own, validated and
-     * written as one row with its source named ([HistoryReportVerb]). No history at all answers like the list verbs do.
-     */
     suspend fun report(jsonRequest: String): String {
         val h = history ?: return unavailable(unavailableReason)
         return withContext(readDispatcher) {
@@ -266,13 +217,11 @@ internal class HistoryRpcHandler(
         }
     }
 
-    // A refusal answers with its token and the request id, so the client can match it to its own request.
     private fun retryRefused(
         requestId: String,
         token: String,
     ): String = RequestRefusalReply(error = token, requestId = requestId).encode()
 
-    // The answer a stored record replays: what the first request was told, word for word.
     private fun retryReplyOf(
         stored: RetryOutcomeRecord,
         requestId: String,
@@ -283,18 +232,13 @@ internal class HistoryRpcHandler(
             retryRefused(requestId, stored.errorToken ?: "not_retryable")
         }
 
-    /**
-     * Registers the connection's queue and answers; the stream starts with [beginStreaming], after the reply is on the
-     * wire. Snapshots committed from here on are queued for it, so none falls between the reply's `tail_seq` and the first line.
-     */
     fun subscribe(connectionId: String): String {
         val h = history ?: return unavailable(unavailableReason)
         if (scope == null || writer == null) return unavailable(NOT_STARTED)
-        // A repeated subscribe on one connection replaces the first: never two writers on a connection.
         subscribers.remove(connectionId)?.let { tearDown(it) }
         val sub = Subscriber(Channel(capacity = subscriberCapacity))
         subscribers[connectionId] = sub
-        // Read after the queue is registered: whatever is committed from here on is queued for it.
+        // Read after registration so subsequent commits are queued without gaps.
         val tailSeq = h.tailSeq
         sub.lastSeq = tailSeq
         return HistorySubscribedReply(tailSeq = tailSeq).encode()
@@ -308,9 +252,7 @@ internal class HistoryRpcHandler(
             scope.launch {
                 try {
                     for (tail in sub.queue) {
-                        // The gap is counted from the sequence numbers, not from a counter the writer thread bumps while
-                        // this coroutine is between taking a snapshot and writing it: that order would put the marker
-                        // ahead of a snapshot that came before the gap.
+                        // Compute dropped count from seq jump rather than a writer counter to keep marker ordering exact.
                         val lost = tail.seq - sub.lastSeq - 1
                         sub.lastSeq = maxOf(sub.lastSeq, tail.seq)
                         if (lost > 0 && !write(connectionId, lostLine(lost.toInt()))) break
@@ -327,7 +269,6 @@ internal class HistoryRpcHandler(
         subscribers.remove(connectionId)?.let { tearDown(it) }
     }
 
-    /** True while at least one connection follows the tail. */
     fun hasSubscribers(): Boolean = subscribers.isNotEmpty()
 
     override fun close() {
@@ -337,7 +278,6 @@ internal class HistoryRpcHandler(
         dropReader()
     }
 
-    // Runs on the history's writer thread: a bounded queue per subscriber, the oldest snapshot dropped when it is full.
     private fun dispatch(
         seq: Long,
         row: TransferRow,
@@ -347,7 +287,7 @@ internal class HistoryRpcHandler(
             while (true) {
                 val sent = sub.queue.trySend(tail)
                 if (sent.isSuccess || sent.isClosed) break
-                sub.queue.tryReceive() // full: the oldest goes; the subscriber sees the jump in `seq`
+                sub.queue.tryReceive()
             }
         }
     }
@@ -374,23 +314,13 @@ internal class HistoryRpcHandler(
         private val log = LoggerFactory.getLogger(HistoryRpcHandler::class.java)
 
         const val SUBSCRIBER_QUEUE_CAPACITY = 256
-
-        /** A reply carries at most this much row JSON (the first row always); `next_cursor` carries on past it. */
         const val MAX_REPLY_BYTES = 512 * 1024
-
-
-        /** Why there is no history: this is a mirror profile (it records none). */
         const val MIRROR = "mirror"
-
-        /** Why there is no history: the file would not open when the daemon started. */
         const val OPEN_FAILED = "open_failed"
         private const val READ_FAILED = "read_failed"
         private const val NOT_STARTED = "not_started"
-
-        /** Why there is no retry: the profile serves no history to retry from (gkrost/unidrive-cli#848). */
         const val RETRY_UNAVAILABLE = "retry_unavailable"
 
-        /** A row as the wire has it: the public fields, an unmeasured value `null` (never 0). Hashes and the profile stay in the file. */
         fun rowWire(row: TransferRow): HistoryRowWire =
             HistoryRowWire(
                 operationId = row.operationId,
@@ -409,7 +339,7 @@ internal class HistoryRpcHandler(
                 attempts = row.attempts,
                 maxAttempts = row.maxAttempts,
                 nextTryAtMs = row.nextTryAtMs,
-                // Only a row a host reported has these (gkrost/unidrive-cli#848, #954, #1091): an engine row carries none.
+                // Populated only on host-reported rows.
                 source = row.source,
                 operation = row.operation,
                 count = row.reportCount,

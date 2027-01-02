@@ -34,12 +34,7 @@ sealed class MigrateEvent {
         override val totalSize: Long,
     ) : MigrateEvent()
 
-    /**
-     * Emitted after each file is processed — transferred or skipped.
-     * [doneFiles] and [doneSize] include both transferred and skipped.
-     * [skippedFiles] and [skippedSize] are the subset that were skipped
-     * because the target already had an equivalent file.
-     */
+    /** Emitted after each file; [doneFiles]/[doneSize] include skipped files. */
     data class FileProgressEvent(
         override val doneFiles: Int,
         override val doneSize: Long,
@@ -70,7 +65,7 @@ sealed class MigrateEvent {
     }
 }
 
-/** gkrost/unidrive-cli#826: the relocate target root is not a folder and could not be made one. */
+/** Thrown when the relocate target root is not a folder and could not be created. */
 class TargetRootException(
     message: String,
     cause: Throwable? = null,
@@ -80,28 +75,11 @@ class CloudRelocator(
     private val source: CloudProvider,
     private val target: CloudProvider,
     private val skipExisting: Boolean = true,
-    /**
-     * UD-289: maximum number of files transferred in parallel during the
-     * walk. Pre-fix the walk processed one file at a time end-to-end —
-     * a single slow upload (e.g. mid-stream connection-reset that triggered
-     * UD-288's 5-attempt retry budget at ~22 min/attempt) blocked every
-     * subsequent file behind it. Default 4 mirrors the SyncEngine Pass 2
-     * cap (UD-263); per-target tuning happens via the same provider
-     * metadata (`maxConcurrentTransfers`).
-     */
     private val maxConcurrentTransfers: Int = 4,
 ) {
     private val log = LoggerFactory.getLogger(CloudRelocator::class.java)
 
-    /**
-     * UD-269: exposes the temp directory currently in use by [migrate] so the
-     * RelocateCommand shutdown hook can clean it up on SIGINT / kill -9. The
-     * normal-completion path of [migrate] already deletes it via the existing
-     * `finally` block; this property only matters for the abort path.
-     *
-     * @Volatile because it's read by the JVM shutdown hook (a different
-     * thread) while the migrate flow is running on Dispatchers.IO.
-     */
+    /** Active temp directory exposed for shutdown-hook cleanup on SIGINT/abort. */
     @Volatile
     var currentTempDir: java.nio.file.Path? = null
         private set
@@ -130,23 +108,7 @@ class CloudRelocator(
         return totalSize to fileCount
     }
 
-    /**
-     * UD-327: scan the source tree for files that exceed the target's
-     * per-file size cap. Synology DSM WebDAV defaults to 4 GiB unless the
-     * admin reconfigured `/etc/nginx/app.d/server.webdav.conf`; without
-     * this pre-flight, oversized PUTs fail at minute 10 of a wasted
-     * transfer with a 409 / silent connection reset.
-     *
-     * Returns the list of (path, size) tuples for files exceeding the
-     * cap, in walk order. Empty list when:
-     *  - target.maxFileSizeBytes() returns null (provider has no cap, or
-     *    user didn't configure one) — the check is a no-op.
-     *  - all source files fit within the cap.
-     *
-     * Caller (RelocateCommand) is responsible for surfacing the list to
-     * the user and deciding whether to proceed (warn-only / strict abort
-     * via flag — left to the caller).
-     */
+    /** Returns `(path, size)` for source files exceeding `target.maxFileSizeBytes()`; empty if no cap. */
     suspend fun preflightOversized(sourcePath: String): List<Pair<String, Long>> {
         val cap = target.maxFileSizeBytes() ?: return emptyList()
         val oversized = mutableListOf<Pair<String, Long>>()
@@ -164,37 +126,17 @@ class CloudRelocator(
         return oversized
     }
 
-    /** How a source file relates to the file already at its target path (gkrost/unidrive-cli#62). */
     internal enum class Equivalence(
-        /** True when the target file may be taken for the source file, so the transfer is skipped. */
         val isSkip: Boolean,
     ) {
-        /** Both sides report a hash and the hashes agree: proven the same content. */
         HASH(true),
-
-        /** No comparable hash exists and the sizes agree: assumed the same, not proven. */
         SIZE_ONLY(true),
-
-        /**
-         * Both providers report a hash of the same algorithm, the sizes agree and the hashes differ: two different files
-         * under one name. Neither may be taken for the other, and nothing may overwrite or delete either.
-         */
         CONFLICT(false),
-
-        /** The sizes differ (and no hash proves otherwise): the target is stale or partial and is transferred again. */
         DIFFERENT(false),
     }
 
-    /**
-     * Compares a source file with the candidate target file at its path.
-     *
-     * Two hashes are comparable when both exist and the providers do not report different algorithms (a provider that
-     * reports none is taken to carry the same format as the other side, as equal strings are then the only evidence).
-     * Comparable hashes decide: equal is [Equivalence.HASH]; unequal is a [Equivalence.CONFLICT] when the sizes agree
-     * and both providers named the same algorithm, so the mismatch is certain. Only when no hash is comparable does
-     * size alone decide ([Equivalence.SIZE_ONLY]): Synology WebDAV has no ETag, and cross-provider hashes rarely share
-     * an algorithm. A size-only match is a weaker claim and the caller must say so.
-     */
+    // Comparable hashes decide; unequal hashes with same known algorithm and size mean CONFLICT.
+    // Otherwise fall back to size-only (e.g. WebDAV without ETag, cross-provider hash mismatch).
     internal fun compare(
         src: CloudItem,
         dst: CloudItem,
@@ -210,7 +152,6 @@ class CloudRelocator(
         return if (src.size == dst.size) Equivalence.SIZE_ONLY else Equivalence.DIFFERENT
     }
 
-    /** True when the target file may be taken for the source file: proven by hash or, failing a hash, by size. */
     internal fun isEquivalent(
         src: CloudItem,
         dst: CloudItem,
@@ -246,7 +187,6 @@ class CloudRelocator(
         )
     }
 
-    /** What the target holds at a path: a folder, a file, or nothing the lookup could show (absent, or the lookup failed). */
     private enum class TargetEntry { FOLDER, FILE, UNKNOWN }
 
     private suspend fun targetEntry(path: String): TargetEntry =
@@ -259,15 +199,7 @@ class CloudRelocator(
             TargetEntry.UNKNOWN
         }
 
-    /**
-     * gkrost/unidrive-cli#826: makes sure the target root [targetPath] is a folder, creating it and its missing
-     * ancestors top-down, or throws [TargetRootException] when it cannot.
-     *
-     * An existing root costs one lookup and nothing else. A folder is created only after a lookup did not show it;
-     * a create that fails is accepted when a second lookup then shows the folder (a 409 for a folder that is there:
-     * OneDrive answers it for a true duplicate). Anything else — Internxt's 409 whose only twin is trashed (#767),
-     * a refused name, an outage — stops the run before any transfer, under its own name.
-     */
+    // Ensures targetPath and missing ancestors are folders; throws TargetRootException before any transfer if not.
     private suspend fun ensureTargetRoot(targetPath: String) {
         val segments = targetPath.split('/').filter { it.isNotEmpty() }
         if (segments.isEmpty()) return
@@ -277,7 +209,6 @@ class CloudRelocator(
         for (depth in 1..segments.size) {
             val prefix = "/" + segments.take(depth).joinToString("/")
             val forRoot = if (depth < segments.size) " (for --target-path $targetPath)" else ""
-            // Below a folder this run created there is nothing to look up; the root itself was looked up above.
             val entry =
                 when {
                     parentCreated -> TargetEntry.UNKNOWN
@@ -300,8 +231,7 @@ class CloudRelocator(
         }
     }
 
-    // #743 finding 8: a target folder the provider answers with a typed not-found holds nothing; any other failure
-    // propagates to the caller.
+    // Typed not-found means empty folder; any other failure propagates.
     private suspend fun targetChildren(path: String): List<CloudItem> =
         try {
             target.listChildren(path)
@@ -311,16 +241,13 @@ class CloudRelocator(
             if (org.krost.unidrive.engine.RemoteErrors.isNotFound(e)) emptyList() else throw e
         }
 
-    // #743 finding 8: a folder whose target listing failed ([index] null) has its subfolders walked, not its files.
+    // When target listing failed (index == null), still walk subfolders but skip files.
     private fun walkable(
         items: List<CloudItem>,
         index: Map<String, CloudItem>?,
     ): List<CloudItem> = if (index != null) items else items.filter { it.isFolder }
 
-    /**
-     * Creates [path] on the target; null when it is a folder afterwards, else the create's failure. A failed create is
-     * forgiven only when a lookup then shows the folder (it was there: the create answered a 409).
-     */
+    // Forgive a failed create only if a follow-up lookup confirms the folder exists (e.g. duplicate 409).
     private suspend fun createTargetFolder(path: String): Exception? =
         try {
             target.createFolder(path)
@@ -332,12 +259,7 @@ class CloudRelocator(
             if (targetEntry(path) == TargetEntry.FOLDER) null else e
         }
 
-    /**
-     * gkrost/unidrive-cli#767: true when the target folder is there to walk into. A failed create is forgiven only when
-     * the folder is there afterwards. Otherwise (Internxt's 409 whose only twin is trashed, a refused name) the folder
-     * is one error under its own name, counted and handed to [report], and its subtree is not walked, instead of one
-     * "parent gone (trashed?)" error per file below it.
-     */
+    // Reports one error for an uncreatable target folder and skips its subtree instead of failing every child.
     private suspend fun targetFolderReady(
         sourceFolder: String,
         targetFolder: String,
@@ -363,12 +285,7 @@ class CloudRelocator(
         knownTotalFiles: Int? = null,
         manifest: MigrationManifest? = null,
     ): Flow<MigrateEvent> =
-        // UD-289: channelFlow (vs flow) lets concurrent file-transfer
-        // coroutines call send() safely. Pre-fix the walk processed
-        // one file at a time end-to-end — a single slow upload blocked
-        // every subsequent file behind it (a 22-minute connection-reset
-        // retry on one file delayed all 4000 others on the WebDAV-DSM
-        // run that motivated this ticket).
+        // channelFlow lets concurrent transfer coroutines call send() safely.
         channelFlow {
             val startTime = System.currentTimeMillis()
             val (totalSize, totalFiles) =
@@ -379,12 +296,7 @@ class CloudRelocator(
                 }
             send(MigrateEvent.Started(totalFiles = totalFiles, totalSize = totalSize))
 
-            // UD-289: counters are atomic so launched coroutines don't
-            // race when reading running totals for FileProgressEvent.
-            // emitMutex serialises the FileProgressEvent + Error sends
-            // so the (doneFiles, doneSize) tuple stays internally
-            // consistent — without it a reader could see e.g.
-            // doneFiles=5 with doneSize from when only 3 had completed.
+            // emitMutex keeps (doneFiles, doneSize) snapshots consistent across concurrent sends.
             val migratedFiles = AtomicInteger(0)
             val migratedSize = AtomicLong(0L)
             val skippedFiles = AtomicInteger(0)
@@ -393,7 +305,7 @@ class CloudRelocator(
             val emitMutex = Mutex()
             val transferSemaphore = Semaphore(maxConcurrentTransfers)
             val tempDir = Files.createTempDirectory(FrozenNames.RELOCATE_TEMP_DIR_PREFIX)
-            currentTempDir = tempDir // UD-269: published for shutdown-hook cleanup.
+            currentTempDir = tempDir
 
             suspend fun emitProgress() {
                 emitMutex.withLock {
@@ -410,20 +322,14 @@ class CloudRelocator(
                 }
             }
 
-            // #743 finding 8: null when the target folder could not be listed. Only a typed not-found is an empty
-            // folder; any other failure (a 503, a timeout) is one error under the folder's name, and the walk skips
-            // the folder's files instead of uploading them over a target it could not check.
+            // Null when listing failed (non-404): walk skips this folder's files rather than overwriting blind.
             suspend fun targetIndex(path: String): Map<String, CloudItem>? {
                 if (!skipExisting) return emptyMap()
                 return try {
                     targetChildren(path).associateBy { it.name }
                 } catch (e: CancellationException) {
-                    // UD-286: never absorb cancellation — re-throw before the
-                    // generic catch so structured concurrency keeps working.
                     throw e
                 } catch (e: Exception) {
-                    // UD-286: log class name + throwable so postmortem can
-                    // distinguish IOException / WSAECONNABORTED / 503 / 404 / …
                     LogPath.warn(
                         log, "targetIndex failed for '{}', its files are not transferred: {}: {}",
                         LogPath.hashed(path),
@@ -440,11 +346,7 @@ class CloudRelocator(
                 }
             }
 
-            // UD-289: walk is defined as an extension on CoroutineScope so
-            // `launch { ... }` inside resolves to the SCOPE PASSED IN by the
-            // outer `coroutineScope { walk(...) }` block, not the channelFlow's
-            // ProducerScope. Without this distinction, launches escape the
-            // join boundary — Completed gets sent before per-file work runs.
+            // Extension on CoroutineScope so launch binds to coroutineScope (joined before Completed), not ProducerScope.
             suspend fun kotlinx.coroutines.CoroutineScope.walk(
                 sourcePrefix: String,
                 targetPrefix: String,
@@ -479,8 +381,6 @@ class CloudRelocator(
                             )
                         }
                         if (existing != null && equivalence == Equivalence.CONFLICT) {
-                            // gkrost/unidrive-cli#62: two different files under one name. Neither transferred over the
-                            // target nor recorded in the manifest (so the source delete refuses); reported as an error.
                             errorCount.incrementAndGet()
                             val message = conflictMessage(newTarget, item, existing)
                             emitMutex.withLock { send(MigrateEvent.Error(message)) }
@@ -500,21 +400,10 @@ class CloudRelocator(
                             continue
                         }
 
-                        // UD-289: capture the outer coroutineScope so a per-file
-                        // CancellationException can cancel siblings explicitly
-                        // (Kotlin's structured concurrency does NOT auto-propagate
-                        // a child CE up to the scope — the scope just sees the
-                        // child as "cancelled" and continues. UD-286 relies on
-                        // CE escaping the migrate flow so the caller's `assertFailsWith
-                        // <CancellationException>` triggers; without explicit
-                        // outerScope.cancel(e), the scope completes normally and
-                        // siblings finish in parallel).
+                        // Capture outer scope so a child CancellationException can cancel siblings explicitly.
                         val outerScope: kotlinx.coroutines.CoroutineScope = this
-                        // #743 finding 9: the slot is taken before the coroutine exists, so the walk waits while every
-                        // slot is busy instead of parking one coroutine per file of the tree.
                         launchWithPermit(transferSemaphore) {
-                            // gkrost/unidrive-cli#63: one opaque scratch path per transfer (not pre-created, as before). Naming it by the leaf
-                            // would make /a/x and /b/x share a path while they run side by side.
+                            // Opaque UUID scratch path so concurrent /a/x and /b/x transfers never collide.
                             val tempFile = tempDir.resolve("transfer-${java.util.UUID.randomUUID()}.part")
                             try {
                                 val size =
@@ -527,9 +416,6 @@ class CloudRelocator(
                                 migratedSize.addAndGet(size)
                                 emitProgress()
                             } catch (e: CancellationException) {
-                                // UD-286 + UD-289: cancel siblings + re-throw
-                                // so the channelFlow body's outer try/catch
-                                // sees CE and lets it escape via .toList().
                                 outerScope.cancel(e)
                                 throw e
                             } catch (e: Exception) {
@@ -558,9 +444,6 @@ class CloudRelocator(
 
             try {
                 try {
-                    // gkrost/unidrive-cli#826: the walk creates the source's subfolders, not the target root, so a missing
-                    // root failed every file as "parent gone (trashed?)". A root that cannot be made fails the run in the
-                    // catch below, once and under its own name, before any file moves.
                     ensureTargetRoot(targetPath)
                     coroutineScope { walk(sourcePath, targetPath) }
                 } catch (e: CancellationException) {
@@ -573,9 +456,6 @@ class CloudRelocator(
                         LogPath.atDebug(e.message),
                         LogPath.atDebug(e),
                     )
-                    // gkrost/unidrive-cli#61: the walk itself failed, so the run is not clean — mark it
-                    // failed the same way a per-file failure is. Without this a mid-walk loss reported
-                    // errorCount == 0 and the delete pass could not tell.
                     errorCount.incrementAndGet()
                     emitMutex.withLock {
                         send(
@@ -603,35 +483,12 @@ class CloudRelocator(
                 ),
             )
         }
-    // UD-289: NO flowOn(Dispatchers.IO) here — channelFlow manages its
-    // own context, and the inner launches (which need to run before
-    // coroutineScope returns) need to share the dispatcher with the
-    // channelFlow body. flowOn(Dispatchers.IO) added a hop that
-    // de-coordinated the launches with the channelFlow's join. Production
-    // callers (RelocateCommand) wrap the collect in
-    // `withContext(Dispatchers.IO)` already (see UD-294 + UD-263), so
-    // the IO offload happens at a higher layer.
+    // No flowOn(Dispatchers.IO): inner launches must share the channelFlow dispatcher; callers offload IO.
 
     companion object {
         private val gcLog = LoggerFactory.getLogger(CloudRelocator::class.java)
 
-        /**
-         * UD-269: scan the JVM's `java.io.tmpdir` for `unidrive-relocate-*`
-         * directories older than [maxAgeMs] and delete them recursively.
-         *
-         * Catches the case where a previous relocate aborted via kill -9 / OS
-         * force-terminate / power loss — neither the in-flow `finally` nor the
-         * RelocateCommand shutdown hook ran, so the temp directory survives.
-         * Without this GC the user accumulates a `unidrive-relocate-<random>/`
-         * orphan per crashed run.
-         *
-         * Default age is 24 h: long enough that a legitimate concurrent
-         * relocate (rare but possible) doesn't get its tempDir deleted out
-         * from under it; short enough that disk reclaim happens within a day.
-         *
-         * Returns the number of directories actually deleted (0 = no orphans).
-         * Logs WARN per directory it can't delete; never throws.
-         */
+        /** Deletes orphaned `unidrive-relocate-*` temp dirs older than [maxAgeMs] from crashes/SIGKILL. Never throws. */
         fun cleanStaleTempDirs(
             tmpDir: java.nio.file.Path =
                 java.nio.file.Paths
@@ -665,8 +522,7 @@ class CloudRelocator(
     }
 }
 
-// #743 finding 9: takes a permit of [semaphore], suspending while none is free, and only then launches [block], which
-// gives the permit back however it ends (also when the coroutine is cancelled before it starts).
+// Acquire permit before launching so the walk back-pressures instead of spawning one coroutine per file.
 private suspend fun CoroutineScope.launchWithPermit(
     semaphore: Semaphore,
     block: suspend CoroutineScope.() -> Unit,

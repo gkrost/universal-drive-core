@@ -27,28 +27,9 @@ import java.util.concurrent.TimeUnit
 import javax.net.SocketFactory
 
 /**
- * The one place that names the data plane's HTTP engine, so another engine jar on the class path changes nothing.
- * OkHttp, not CIO: CIO opens a new connection and full TLS handshake for every request that is not a plain GET/HEAD or
- * runs under `HttpTimeout`. The JDK client has no socket idle timeout, which would disable stall detection.
- * Fixed here against the defaults:
- * - HTTP/1.1 only.
- * - One pool and one dispatcher for all calls: Ktor derives a client per timeout setting, each with its own, and the
- *   default admits 5 calls per host where the retry budgets admit up to 16.
- * - Daemon dispatcher threads, so one cannot keep a one-shot CLI process alive.
- * - Idle connections are dropped after [IDLE_CONNECTION_SECONDS].
- * - TLS writes are gathered into whole records ([CoalescingSslSocketFactory]).
- * A pooled connection the server closed shows only on use (EOF "unexpected end of stream" or `newline not found:
- * limit=0`, or a reset). `retryOnConnectionFailure` stays off because it also re-sends a committed write whose answer
- * was lost. Instead:
- * - A non-GET/HEAD on an HTTP/1.1 connection idle for [PROBE_AFTER_IDLE_NANOS] or more is preceded by a 1 ms read
- *   probe. A closed connection is dropped with all idle ones and a fresh one used; nothing was written, so this is safe
- *   for a PUT. 10 s is what OkHttp waits; at 50 ms the probe ran, and timed out, before nearly every request of a
- *   burst. Reads are not probed (on Windows the 1 ms read waits 2 to 16 ms for a timer tick). Idle time runs from
- *   `connectionReleased`, not from the response headers.
- * - A GET/HEAD failing before its answer on EOF or reset (not timeout, refused connect or cancellation) is sent once
- *   more, on another connection. Idle ones are dropped only if that one had been idle that long: every dropped TLS
- *   connection costs a handshake.
- * - Nothing else is retried: a lost answer to a written body surfaces to the providers' ladders.
+ * Data-plane HTTP client factory (OkHttp, HTTP/1.1, shared pool/dispatcher, daemon threads, coalesced TLS writes).
+ * `retryOnConnectionFailure` is disabled so writes are never silently re-sent; instead, idle non-GET/HEAD connections
+ * are 1 ms read-probed before sending and GET/HEAD retries once on EOF/reset.
  */
 public fun unidriveHttpClient(
     tls: ClientTls? = null,
@@ -61,7 +42,6 @@ public fun unidriveHttpClient(
         configure = configure,
     )
 
-/** Test seams: name lookup, probe count, idle time before a probe, plain sockets and whether TLS writes are gathered. */
 internal fun buildUnidriveHttpClient(
     tls: ClientTls? = null,
     lookup: Dns? = null,
@@ -231,14 +211,9 @@ internal fun Connection.probeFindsItClosed(
 internal const val PROBE_AFTER_IDLE_NANOS = 10_000_000_000L
 private const val MAX_IDLE_CONNECTIONS = 16
 
-/**
- * Longer than one poll interval (60 s plus up to 10 % jitter), so an idle daemon opens no TLS connection per poll, and
- * below the 90 s after which Front Door is reported (Microsoft Q&A, not product docs) to close an idle one. Keep-alive
- * limits are mostly undocumented: Cloudflare (Internxt) documents 400 s; an AWS re:Post question reports S3 closing
- * after 3 to 5 s, so S3 lowers the probe to 2 s (`staleProbeAfterIdleMs`).
- */
+// Longer than one 60 s poll interval (+jitter), below Front Door's ~90 s idle close.
 internal const val IDLE_CONNECTION_SECONDS = 75L
 private const val MAX_CALLS = 64
 
-// Twice the idle limit: at a 60 s poll a thread died just before the next poll needed it.
+// Twice the idle limit so threads survive across a 60 s poll.
 internal const val DISPATCHER_THREAD_KEEP_ALIVE_SECONDS = 150L

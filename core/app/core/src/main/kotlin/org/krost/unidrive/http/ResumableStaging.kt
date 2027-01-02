@@ -19,44 +19,24 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.util.Properties
 
-/**
- * What a partial belongs to: the object, its version (etag, content id, encryption index: anything that changes with
- * the content) and the finished size. Only the same identity continues, so two versions are never spliced.
- */
+/** Identity of a partial download; only matching triples resume so versions are never spliced. */
 data class ResumeIdentity(
     val remoteId: String,
     val version: String,
     val size: Long,
 )
 
-/** What the answer to a (possibly ranged) request means for the kept prefix. */
 enum class RangeAnswer {
-    /** A matching 206 from [ResumableStaging.offset], or the whole object when there was no prefix. */
     BODY_FROM_OFFSET,
-
-    /** A 200 to a Range request: the prefix was dropped. */
     BODY_FROM_ZERO,
-
-    /** Ignore the body and ask again without Range. */
     REFETCH,
 }
 
 /**
- * A partial download kept across a broken transfer. It is a file next to the destination with a sidecar holding its
- * [ResumeIdentity] and the bytes forced to disk. The sidecar is written only after the force, so it is never ahead of
- * what is durable; [open] cuts the file back to it.
- *  - [open] continues only when the sidecar names the same identity, is not older than [MAX_AGE_MS], and the file holds
- *    at least the recorded bytes and fewer than the whole object; else from zero.
- *  - [answerFor] takes a ranged body only from a 206 whose Content-Range starts at [offset] and ends at the last byte;
- *    a 200 drops the prefix; any other 206 is [RangeAnswer.REFETCH].
- *  - The caller checks size and content of the whole result before [commit] / [finish].
- * One download owns a partial: [open] locks it and answers null while another (in any process) holds it, so the caller
- * falls back to a plain staged download. The lock is one byte past any real file ([LOCK_POSITION]): a Windows file lock
- * is mandatory, and a lock over the data would refuse reads from another handle, a reader of the growing file included.
- * [release] keeps the partial; [discard] deletes it. A one-attempt staging name (`.hydrating-<uuid>`,
- * `.unidrive-download-<uuid>`) is never found again, so [persistent] is false and [cleanupOnFailure] deletes it.
+ * Partial download with a durable sidecar recording [ResumeIdentity] and synced bytes.
+ * Locks one byte past any real file ([LOCK_POSITION]) because Windows file locks are mandatory and would block readers.
  */
-@Suppress("TooManyFunctions") // one partial's whole life in one class: the buffer, the record, the lock, the resume rules
+@Suppress("TooManyFunctions")
 class ResumableStaging private constructor(
     private val identity: ResumeIdentity,
     val partialPath: Path,
@@ -150,7 +130,7 @@ class ResumableStaging private constructor(
         checkpointed = 0
         nextCheckpointAt = CHECKPOINT_BYTES
         Files.deleteIfExists(sidecarPath)
-        if (held) StagingDrops.dropped(destinationOf(partialPath)) // #1407: a streamed read may hold the prefix just emptied
+        if (held) StagingDrops.dropped(destinationOf(partialPath))
     }
 
     fun write(
@@ -164,7 +144,6 @@ class ResumableStaging private constructor(
         var at = from
         var left = length
         while (left > 0) {
-            // A buffer-sized chunk with nothing ahead of it goes straight to the file.
             if (staged.position() == 0 && left >= staged.capacity()) {
                 writeOut(ByteBuffer.wrap(buf, at, left))
                 break
@@ -176,18 +155,17 @@ class ResumableStaging private constructor(
             left -= n
             if (!staged.hasRemaining()) flush()
         }
-        // A slow line must not hold bytes past the stall watchdog's limit: the file grows at least every second or so.
+        // Flush aged bytes so the stall watchdog sees the file grow.
         if (staged.position() > 0 && now - pendingSince >= PENDING_MAX_AGE_NANOS) flush()
         if (flushedTo >= nextCheckpointAt) {
-            flush() // a failed data write fails the transfer
+            flush()
             nextCheckpointAt = flushedTo + CHECKPOINT_BYTES
-            // A failed record must not abort the transfer (a Windows scanner holding the file); none for a whole object of known size (#1712).
+            // Skip checkpointing at EOF; a failed record must not abort a live transfer.
             if (identity.size <= 0L || flushedTo < identity.size) runCatching { record() }
         }
     }
 
-    // A failure leaves [offset] at what the file holds and is rethrown.
-    @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too) is rethrown unchanged after [offset] is put back
+    @Suppress("TooGenericExceptionCaught")
     private fun writeOut(bytes: ByteBuffer) {
         try {
             while (bytes.hasRemaining()) flushedTo += writeAt(channel, bytes, flushedTo)
@@ -197,7 +175,7 @@ class ResumableStaging private constructor(
         }
     }
 
-    /** To the file, not the disk ([checkpoint]). A failure drops what was not written. */
+    /** Flushes buffered bytes to the file without fsync. */
     fun flush() {
         val staged = pending ?: return
         if (staged.position() == 0) return
@@ -209,7 +187,6 @@ class ResumableStaging private constructor(
         }
     }
 
-    /** For a caller that decrypts as it writes; closing does nothing. */
     fun asOutputStream(): OutputStream {
         val staging = this
         return object : OutputStream() {
@@ -223,7 +200,7 @@ class ResumableStaging private constructor(
         }
     }
 
-    /** A body cut off by a failure is checkpointed, then that failure rethrown. A whole one is not: [commit] forces it (#1712). */
+    /** Checkpoints truncated bodies before rethrowing; complete bodies are synced by [commit]. */
     suspend fun append(
         source: ByteReadChannel,
         onChunk: ((ByteArray, Int) -> Unit)? = null,
@@ -237,7 +214,6 @@ class ResumableStaging private constructor(
                 write(buf, 0, n)
                 onChunk?.invoke(buf, n)
             }
-            // Outside the runCatching: a whole body that could not be written is a disk failure, not a short body.
             flush()
             ended = source.closedCause == null
         } finally {
@@ -270,10 +246,10 @@ class ResumableStaging private constructor(
         if (!closed) closeChannel()
         val gone = runCatching { Files.deleteIfExists(partialPath) }.getOrDefault(false)
         runCatching { Files.deleteIfExists(sidecarPath) }
-        if (gone && flushedTo > 0L) StagingDrops.dropped(destinationOf(partialPath)) // #1407
+        if (gone && flushedTo > 0L) StagingDrops.dropped(destinationOf(partialPath))
     }
 
-    /** Forces to disk, drops record and lock, returns the file for the caller to move; a caller that then fails deletes it. */
+    /** Syncs to disk, removes sidecar and lock, and returns the partial path. */
     fun finish(): Path {
         flush()
         forceData(channel)
@@ -282,8 +258,8 @@ class ResumableStaging private constructor(
         return partialPath
     }
 
-    /** [finish], then an atomic move over [destination], retried while another process holds it. */
-    @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too), the staged file goes and the failure is rethrown unchanged
+    /** [finish] followed by an atomic move over [destination], deleting the staged file on failure. */
+    @Suppress("TooGenericExceptionCaught")
     suspend fun commit(destination: Path) {
         val staged = finish()
         try {
@@ -389,12 +365,12 @@ class ResumableStaging private constructor(
                     Files.deleteIfExists(sidecar)
                     lock.release()
                     channel.close()
-                    if (held > 0L) StagingDrops.dropped(destination) // #1407: the bytes a streamed read may hold are gone
+                    if (held > 0L) StagingDrops.dropped(destination)
                     return null
                 }
                 channel.truncate(prefix)
                 if (prefix == 0L) Files.deleteIfExists(sidecar)
-                if (held > prefix) StagingDrops.dropped(destination) // #1407: cut back to the record
+                if (held > prefix) StagingDrops.dropped(destination)
                 return ResumableStaging(identity, partial, sidecar, channel, lock, isPersistent(destination), prefix)
             } catch (e: Throwable) {
                 runCatching { lock.release() }
@@ -423,15 +399,12 @@ class ResumableStaging private constructor(
                 val gone = runCatching { Files.deleteIfExists(partial) }.getOrDefault(false)
                 runCatching { Files.deleteIfExists(sidecar) }
                 runCatching { lock.release() }
-                if (gone && held > 0L) StagingDrops.dropped(destination) // #1407
+                if (gone && held > 0L) StagingDrops.dropped(destination)
             }
         }
 
-        /**
-         * The whole download with its retries. A [PermanentDownloadFailureException], or any failure of a non-persistent
-         * destination, deletes the partial; other failures keep it.
-         */
-        @Suppress("TooGenericExceptionCaught") // whatever fails (an Error too) is rethrown unchanged after the cleanup decision
+        /** Deletes the partial on [PermanentDownloadFailureException] or non-persistent destinations; keeps it otherwise. */
+        @Suppress("TooGenericExceptionCaught")
         suspend fun <T> cleanupOnFailure(
             destination: Path,
             block: suspend () -> T,

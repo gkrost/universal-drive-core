@@ -23,21 +23,17 @@ import java.util.HexFormat
 private const val STAGED_BUFFER_MIN_BYTES = 8L * 1024
 private const val STAGED_BUFFER_MAX_BYTES = 256L * 1024
 
-// One write per 256 KiB, not one per arriving chunk of a few KiB. Not 512 KiB: G1 gives an array of half a region a region of its own (#1718).
+// 256 KiB cap avoids G1 humongous allocations (half a region at 512 KiB).
 internal fun stagedBufferBytes(expected: Long?): Int =
     (expected?.takeIf { it > 0L } ?: STAGED_BUFFER_MAX_BYTES).coerceIn(STAGED_BUFFER_MIN_BYTES, STAGED_BUFFER_MAX_BYTES).toInt()
 
-// The stall watchdog sees progress in the file (60 s at least), and 4 KiB/s fills 256 KiB in 64 s: flush after this age.
+// Flush aged bytes so the stall watchdog sees progress in the file.
 internal const val PENDING_MAX_AGE_NANOS = 1_000_000_000L
 private const val STAGING_SUFFIX = FrozenNames.STAGING_SUFFIX
 
 /**
- * Streams a download into a staging file next to [destination] and moves it over atomically, so a failure leaves the
- * previous [destination] and no staging file.
- * [declaredBytes] is the promised Content-Length (null or negative: no check). A body that ENDS cleanly at another
- * length is refused before the move with [RemoteIncompleteDownloadException], which quarantines the row
- * (`remote_incomplete`, never `not_found`). A body cut off by a failure (`closedCause`) propagates that failure, so the
- * transfer is retried instead. The message names [what]. Returns the bytes written.
+ * Streams a download into a sibling staging file and atomically replaces [destination].
+ * Clean length mismatch throws [RemoteIncompleteDownloadException]; channel failure propagates `closedCause`.
  */
 suspend fun writeStagedDownload(
     channel: ByteReadChannel,
