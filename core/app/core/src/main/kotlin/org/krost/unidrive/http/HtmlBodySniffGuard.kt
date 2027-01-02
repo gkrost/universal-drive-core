@@ -7,20 +7,8 @@ import io.ktor.http.contentType
 import java.io.IOException
 
 /**
- * Throws [HtmlInsteadOfContentException] when a download response is `text/html`, before any byte is written.
- *
- * CDN edges sometimes answer 200 with HTML (captive portal, throttle redirect, expired-URL login page) instead of
- * the file. Written to disk that is a small HTML file in place of the user's data; for Internxt it is silent
- * corruption, since AES-CTR turns the HTML into high-entropy garbage that passes the NUL-stub sweep.
- *
- * Call at the top of every streaming-download `execute { response -> }` block. The message carries status,
- * content type, [contextMsg] and a 200-char snippet, read with a bound ([readBoundedErrorBody]) because a CDN
- * can attach a multi-GB body to a fake `text/html` response.
- *
- * A file that really is HTML (#1550: its name or the provider's MIME type says so) is served as `text/html` too. For
- * it pass [expectHtml]: the response is let through, unless it declares a length other than [expectedSize] (a
- * throttle or login page is rarely the size of the file it stands in for). Not a hash check; the caller's own
- * truncation and integrity checks still apply.
+ * Rejects `text/html` download responses (captive portal/error pages) before writing to disk.
+ * Pass [expectHtml] for real HTML files; mismatched declared lengths against [expectedSize] are still rejected.
  */
 public suspend fun assertNotHtml(
     response: HttpResponse,

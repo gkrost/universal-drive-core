@@ -20,40 +20,33 @@ data class DriveItem(
     @SerialName("@microsoft.graph.removed") val removed: Removed? = null,
     @SerialName("deleted") val deleted: Deleted? = null,
     @SerialName("root") val root: RootFacet? = null,
-    // Present when OneDrive's scan flagged the content as malicious: such an item is never downloaded.
     @SerialName("malware") val malware: MalwareFacet? = null,
-    // Present on a package, an item that is neither a file nor a folder (a OneNote notebook): it is never synced or downloaded.
+    // Non-file/non-folder items (e.g. OneNote notebooks); never synced or downloaded.
     @SerialName("package") val packageFacet: PackageFacet? = null,
-    // Changes on any metadata or content mutation. Sent back as `If-Match` ([guardETag]), so that a concurrent edit is a 412
-    // instead of a silent overwrite.
     @SerialName("eTag") val eTag: String? = null,
 ) {
     val isFolder: Boolean get() = folder != null
     val isFile: Boolean get() = file != null
 
-    /** The reported size, 0 when the answer names none. What may be overwritten or deleted as empty is told by [isProvenEmptyFile]. */
+    /** Reported size, or 0 when absent. Use [isProvenEmptyFile] before treating a file as empty. */
     val size: Long get() = if (reportedSize == SIZE_ABSENT) 0L else reportedSize
 
     val isProvenEmptyFile: Boolean get() = isFile && !isFolder && reportedSize == 0L
 
     val guardETag: String? get() = eTag?.takeIf { it.isNotBlank() }
 
-    /** A shortcut (or other item of a heterogeneous collection) whose facets are only on `remoteItem`. */
+    /** Shortcut or heterogeneous item whose facets live only on `remoteItem`. */
     val isRemoteItemOnly: Boolean
         get() = remoteItem != null && folder == null && file == null && packageFacet == null && removed == null && deleted == null
 
     val isPersonalVault: Boolean
         get() {
-            // A hard-deleted zero-byte file arrives facet-less with size 0, the vault stub's shape: dropping a tombstone would
-            // lose the remote delete.
+            // Tombstones can arrive facet-less with size 0 like the vault stub.
             if (removed != null || deleted != null) return false
-            // A package can be a named zero-byte entry without a folder or file facet: it is counted as a package, not a vault.
             if (packageFacet != null) return false
-            // A shortcut carries remoteItem; the vault stub never does.
             if (remoteItem != null) return false
             val noFacets = folder == null && file == null
             val zeroSize = size == 0L
-            // The vault stub has no facets and size 0; any non-blank name passes.
             return noFacets && zeroSize && !name.isNullOrBlank()
         }
 
@@ -89,11 +82,7 @@ data class ParentReference(
     @SerialName("path") val path: String? = null,
     @SerialName("name") val name: String? = null,
 ) {
-    /**
-     * [path] as the drive spells the names. Graph documents `itemReference.path` as percent-encoded
-     * (`/drive/root:/Documents/my%20file.docx`, https://learn.microsoft.com/en-us/graph/api/resources/itemreference).
-     * Only `%XX` sequences that form UTF-8 are decoded (a `+` stays a plus); anything else is left as it came.
-     */
+    /** Percent-decoded [path] (UTF-8 `%XX` only; `+` stays literal) per Graph `itemReference.path`. */
     val decodedPath: String? get() = path?.let(::percentDecode)
 }
 
@@ -138,34 +127,29 @@ data class FileSystemInfo(
 )
 
 /**
- * `@microsoft.graph.removed` on a delta item: `state` `"deleted"` is a hard delete (recycle bin until Graph purges it),
- * `"removed"` a loss of access that could come back (a revoked share, moved out of scope). Both mean the local copy goes.
+ * `@microsoft.graph.removed` on a delta item: `state` `"deleted"` is a delete, `"removed"` means the item left view
+ * (revoked share or moved out of scope) and is handled without deleting the local copy.
  */
 @Serializable
 data class Removed(
     @SerialName("state") val state: String? = null,
 )
 
-/** The `deleted` facet: the item itself has been deleted. Unlike `@microsoft.graph.removed` it can appear outside delta. */
-
 @Serializable
 data class Deleted(
     @SerialName("state") val state: String? = null,
 )
 
-/** The `malware` facet: OneDrive detected malicious content in the item; [description] is the scanner's verdict. */
 @Serializable
 data class MalwareFacet(
     @SerialName("description") val description: String? = null,
 )
 
-/** The `package` facet: [type] names the kind of package (`oneNote` for a OneNote notebook). */
 @Serializable
 data class PackageFacet(
     @SerialName("type") val type: String? = null,
 )
 
-/** The `root` facet: an empty object, present on the drive's root folder only. */
 @Serializable
 class RootFacet
 
@@ -178,7 +162,6 @@ data class RemoteItem(
     @SerialName("lastModifiedDateTime") val lastModifiedDateTime: String? = null,
     @SerialName("createdDateTime") val createdDateTime: String? = null,
     @SerialName("fileSystemInfo") val fileSystemInfo: FileSystemInfo? = null,
-    // The drive that holds the item: for a shared-with-me item this is the only place it appears.
     @SerialName("parentReference") val parentReference: ParentReference? = null,
     @SerialName("folder") val folder: FolderDetails? = null,
     @SerialName("file") val file: FileDetails? = null,
@@ -210,6 +193,5 @@ data class Quota(
     @SerialName("remaining") val remaining: Long = 0,
     @SerialName("deleted") val deleted: Long = 0,
 ) {
-    // Total, used and remaining all zero (or left out): the answer says nothing about the storage.
     val isEmpty: Boolean get() = total == 0L && used == 0L && remaining == 0L
 }

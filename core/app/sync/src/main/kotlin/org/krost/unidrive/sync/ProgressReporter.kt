@@ -8,107 +8,39 @@ interface ProgressReporter {
         count: Int,
     )
 
-    /**
-     * UD-747 (UD-744 slice): hand the reporter the wall-clock seconds the
-     * matching phase took on the previous run, if known. Reporters that
-     * surface ETA (CliProgressReporter) use this to compute
-     * `etaSecs = max(0, lastSecs - elapsedSecs)` and bucket it for the
-     * heartbeat. First-run / `--reset` scans don't fire this method, so
-     * the ETA suffix is silently absent until persistence catches up.
-     *
-     * Default no-op so reporters that don't render ETA (IPC, Notify,
-     * Silent, test shells) need no update.
-     */
+    /** Wall-clock seconds the matching phase took on the previous run, if known. */
     fun onScanHistoricalHint(
         phase: String,
         lastSecs: Long,
     ) {}
 
-    /**
-     * UD-748 (UD-744 slice 2): companion to [onScanHistoricalHint] —
-     * the previous run's *final item count* for this phase. With both
-     * hints, the reporter can compute a progress-fraction-based ETA
-     * (`elapsed / (count / lastCount)`) that adapts to how fast THIS
-     * run is going, not just last run's wall-clock. Falls back to the
-     * UD-747 time-only path when count data is missing or progress
-     * fraction is too low to be stable.
-     *
-     * Default no-op for parity with [onScanHistoricalHint].
-     */
+    /** Final item count of the matching phase on the previous run, for fraction-based ETA. */
     fun onScanCountHint(
         phase: String,
         lastCount: Int,
     ) {}
 
-    /**
-     * Hand the reporter the cursor that THIS scan will be using as its
-     * "modified since" filter, plus a flag indicating whether the prior
-     * scan that produced it ran to completion. Surface this in the
-     * scan-start label so the user can see at a glance what window of
-     * remote state is being polled, and whether the cursor is fresher
-     * (last run complete) or pinned (last run incomplete — typically
-     * because a folder 503'd into the fallback path).
-     *
-     * `cursor` is the raw ISO-8601 string written to `delta_cursor`;
-     * null means no prior cursor exists (first sync / `--reset`).
-     * `complete` mirrors `pending_cursor_complete` — true when the last
-     * gather pass that wrote a cursor finished cleanly; false when it
-     * ended on a `complete=false` page and the active cursor wasn't
-     * refreshed.
-     *
-     * Default no-op — reporters that don't surface scan labels (IPC,
-     * Notify, Silent, test shells) need no update.
-     */
+    /** Raw ISO-8601 `delta_cursor` for this scan (null on first sync / reset) and whether the prior gather completed cleanly. */
     fun onScanCursorHint(
         phase: String,
         cursor: String?,
         complete: Boolean = true,
     ) {}
 
-    /**
-     * UD-240g: progress heartbeat for the reconcile phase. Fired by
-     * [Reconciler.reconcile] every 5k iterations / 10s wall-clock (see
-     * [org.krost.unidrive.ScanHeartbeat]) so the CLI / IPC clients show movement instead of
-     * looking hung. On a 67k-local + 19k-remote first-sync the pre-fix
-     * reconcile was many seconds of total silence; this event closes the
-     * UX gap symmetric to [onScanProgress].
-     *
-     * `processed` is the number of (remote ∪ local) paths walked so far;
-     * `total` is the final size of that union (set once at start, stable
-     * for the rest of the pass). Both maxed out signals the phase is done.
-     *
-     * Default no-op so reporters that don't render reconcile progress
-     * (Notify, Silent, test shells) need no update.
-     */
+    /** Reconcile heartbeat: [processed] of [total] (remote ∪ local) paths walked. */
     fun onReconcileProgress(
         processed: Int,
         total: Int,
     ) {}
 
-    /**
-     * UD-201: post-reconcile action count, with optional pre-filter total
-     * and a filter-reason label.
-     *
-     * - [total] — actions the executor will actually run (post directional
-     *   filter, post `--upload-only` / `--download-only` drop).
-     * - [preFilterTotal] — actions the reconciler decided on (pre-filter).
-     *   Defaults to [total] for source compatibility with reporters that
-     *   don't care about the divergence.
-     * - [filterReason] — short human label naming the filter that dropped
-     *   actions (e.g. `--upload-only`). Null when no filter ran or when
-     *   the filter dropped zero actions.
-     *
-     * Reporters that surface the summary (CLI) should render a divergent
-     * "reconciled vs executed" split when `preFilterTotal != total`, and
-     * a single-line summary when they're equal.
-     */
+    /** Post-reconcile action count: [total] executed vs [preFilterTotal] planned before [filterReason]. */
     fun onActionCount(
         total: Int,
         preFilterTotal: Int = total,
         filterReason: String? = null,
     )
 
-    /** gkrost/unidrive-cli#1030: a scoped run left [count] top-level local entries outside the scope unscanned. Never called with 0. */
+    /** A scoped run left [count] top-level local entries outside the scope unscanned. Never called with 0. */
     fun onScopeSkipped(count: Int) {}
 
     fun onActionProgress(
@@ -130,45 +62,30 @@ interface ProgressReporter {
         conflicts: Int,
         durationMs: Long,
         actionCounts: Map<String, Int> = emptyMap(),
-        // UD-745: count of actions that hit a non-recoverable failure during
-        // the sync (Pass 1 + Pass 2 combined). Surfaced in the summary so
-        // users know to re-run when work remains. Default 0 keeps existing
-        // implementers / call sites source-compatible.
         failed: Int = 0,
     )
 
     fun onWarning(message: String)
 
     /**
-     * gkrost/unidrive-cli#267: a deletion safeguard tripped in a dry run, or in daemon mode ([deferred]: the planned
-     * deletes are dropped for this cycle). A one-shot apply throws [SafeguardTrippedException] instead. The default shows
-     * the English warning through [onWarning], so a reporter that only shows text needs nothing new; a reporter for a
-     * machine client overrides it and keys on [SafeguardTripped.kind]. A reporter that delegates (`by`) or fans out to
-     * others must forward it, or the delegate's default swallows the typed outcome.
+     * Deletion safeguard tripped in a dry run or daemon mode ([deferred]: planned deletes dropped for this cycle).
+     * Delegating or fan-out reporters must forward this so the typed outcome is not swallowed.
      */
     fun onSafeguard(
         trip: SafeguardTripped,
         deferred: Boolean,
     ) = onWarning(SafeguardText.warning(trip, deferred))
 
-    /**
-     * gkrost/unidrive-cli#267: the remote-shrink guard tripped in a dry run. Outside a dry run the pass throws
-     * [RemoteShrinkTrippedException]. The default shows the engine's neutral warning; the CLI's reporter adds its hint.
-     * A reporter that delegates or fans out must forward it, as for the deletion safeguards.
-     */
+    /** Remote-shrink guard tripped (dry run only; other modes throw). Delegating reporters must forward. */
     fun onSafeguard(trip: RemoteShrinkTripped) = onWarning(trip.message)
 
-    /** As [onSafeguard] for [RemoteShrinkTripped], for the empty-sync_root guard ([EmptySyncRootTrippedException] outside a dry run). */
+    /** Empty-`sync_root` guard tripped (dry run only; other modes throw). */
     fun onSafeguard(trip: EmptySyncRootTripped) = onWarning(trip.message)
 
-    /**
-     * gkrost/unidrive-cli#267: the sync_root-changed guard tripped. The pass aborts with [SyncRootChangedTrippedException] in
-     * every mode, after this call. The default shows the engine's neutral warning; the CLI's reporter stays silent, its abort
-     * line carries the text.
-     */
+    /** `sync_root`-changed guard tripped; aborts with [SyncRootChangedTrippedException] after this call in every mode. */
     fun onSafeguard(trip: SyncRootChangedTripped) = onWarning(trip.message)
 
-    /** As [onSafeguard] for [ScopeGuardTripped]: a dry run reports it, any other run throws [ScopeGuardTrippedException]. */
+    /** Scope guard tripped (dry run only; other modes throw). */
     fun onSafeguard(trip: ScopeGuardTripped) = onWarning(trip.message)
 
     object Silent : ProgressReporter {

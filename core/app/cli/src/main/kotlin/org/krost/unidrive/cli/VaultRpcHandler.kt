@@ -12,53 +12,24 @@ import org.krost.unidrive.ipc.OkReply
 import org.krost.unidrive.sync.GuessBackoff
 
 /**
- * The IPC handlers for `vault.unlock` and `vault.lock` (issue#796, decisions D2 and D6). Both are
- * ADMIN-class verbs (`IpcAuth.VERB_CLASSES`): full scope only, so a read-scope connection is
- * refused by the handshake before this handler runs.
- *
- * - `vault.unlock {passphrase}`: checks the passphrase against the vault file. A wrong passphrase
- *   is the refusal `vault_bad_passphrase` after the failure delay (the same idea as the IPC
- *   handshake's delay), a missing or non-string param answers `missing_passphrase` /
- *   `invalid_passphrase`. On success the vault data is in memory and the daemon moves on: a locked
- *   start runs its provider tail (the waiting profiles start), a locked running daemon resumes the
- *   dependents its `vault.lock` paused.
- * - `vault.lock`: drops the in-memory vault data and pauses the profiles that depend on it (the
- *   same pause gate `daemon.pause` uses, reason `vault_locked`). Idempotent: locking a waiting or
- *   already-locked daemon answers ok and changes nothing. The hook for the later "forget keys on
- *   session lock" mode.
- *
- * The verbs are registered on every daemon (the bind-last guarantee: a verb the class table names
- * always has a handler); a daemon without `vault.enc` answers both `vault_absent`, and its
- * capabilities do not advertise `vault-unlock:v1`. The whole transition of each verb — the phase
- * prerequisite, the vault read, the data drop, the pause/resume of the dependents — is one step
- * under a shared mutex, so a lock and an unlock cannot interleave their side effects and no stale
- * write survives the other verb (issue#796 review). The passphrase never reaches the log: the
- * request line is logged as its shape only (`IpcServer.requestShape`), and this handler does not
- * put the param into any message.
+ * IPC handlers for `vault.unlock`, `vault.lock`, and `vault.internxt_password.*`.
+ * All transitions run under a shared [transition] mutex so lock and unlock cannot interleave.
  */
 internal class VaultRpcHandler(
-    // Null where vault.enc does not exist: both verbs answer vault_absent, nothing else runs.
+    // Null when vault.enc does not exist; verbs answer vault_absent.
     private val vault: DaemonVault?,
-    // The first wrong-passphrase delay; a seam so tests do not wait.
     failureDelayMs: Long = FAILURE_DELAY_MS,
     delayFn: suspend (Long) -> Unit = { delay(it) },
-    // The daemon's one growing delay for wrong passphrases, shared with presence.enroll (gkrost/unidrive-cli#1046 item 1).
     private val backoff: GuessBackoff = GuessBackoff(failureDelayMs, delayFn),
 ) {
-    /**
-     * What to pause when [lockVerb] locks a running daemon, and what to resume when [unlockVerb]
-     * unlocks it again. The lifecycle wires these to the pause gate once the tail has built it;
-     * null while the daemon still waits (nothing is running to pause).
-     */
+    /** Lifecycle hooks wired after the provider tail builds the pause gate; null while waiting. */
     @Volatile var onLocked: (() -> Unit)? = null
 
     @Volatile var onResumed: (() -> Unit)? = null
 
     private val gate: VaultGate? get() = vault?.gate
 
-    // Serializes the two verbs' transitions against each other: phase prerequisite, vault read and
-    // cache install, phase flip, data drop, dependent pause/resume are one step (issue#796 review).
-    // The wrong-passphrase delay is deliberately spent outside it (inside the backoff's one-at-a-time turn).
+    // Wrong-passphrase delay runs outside this mutex (inside backoff.oneAtATime).
     private val transition = Mutex()
 
     suspend fun unlockVerb(jsonRequest: String): String {
@@ -77,12 +48,6 @@ internal class VaultRpcHandler(
         }
     }
 
-    /**
-     * The whole unlock transition under the shared mutex: the phase prerequisite is re-checked
-     * inside it, the vault read installs the data, the phase flips — a lock that started before
-     * this unlock waits, and one that starts after sees the daemon unlocked (issue#796 review).
-     * [passphrase] is scrubbed by the caller.
-     */
     private suspend fun unlockWithGate(
         gate: VaultGate,
         passphrase: CharArray,
@@ -103,7 +68,6 @@ internal class VaultRpcHandler(
             }
         }
 
-    /** The whole lock transition under the same mutex: phase flip, data drop, dependent pause. */
     suspend fun lockVerb(): String {
         val gate = this.gate ?: return VAULT_ABSENT
         return transition.withLock {
@@ -115,13 +79,7 @@ internal class VaultRpcHandler(
         }
     }
 
-    /**
-     * `vault.internxt_password.set {passphrase, email, password}` (gkrost/unidrive-cli#861): stores the Internxt sign-in of
-     * the daemon's profile in vault.enc and in the daemon's in-memory vault data, so an expired session is signed in again
-     * with it without a second unlock. Refused while the vault is locked (`vault_locked`) and on a daemon whose profile is
-     * no Internxt profile (`login_not_supported`). The password is checked for shape only: a wrong one shows at the next
-     * sign-in, which then reports the session as needing a sign-in.
-     */
+    /** Stores the profile's Internxt sign-in in `vault.enc` and in memory; refused while locked. */
     suspend fun internxtPasswordSetVerb(jsonRequest: String): String {
         val body = jsonRequest.asJsonObjectOrNull()
         val email = (body?.get("email") as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
@@ -138,7 +96,7 @@ internal class VaultRpcHandler(
         }.line { InternxtPasswordSetReply(staleMarker = it).encode() }
     }
 
-    /** `vault.internxt_password.clear {passphrase}` (gkrost/unidrive-cli#861): removes the entry; `removed` says whether there was one. */
+    /** Removes the profile's stored Internxt sign-in from `vault.enc`. */
     suspend fun internxtPasswordClearVerb(jsonRequest: String): String {
         var removed = false
         return rewriteVerb(INTERNXT_PASSWORD_CLEAR, jsonRequest.asJsonObjectOrNull(), refusal = null) { profile, data ->
@@ -147,15 +105,11 @@ internal class VaultRpcHandler(
         }.line { InternxtPasswordClearReply(removed = removed, staleMarker = it).encode() }
     }
 
-    // One vault rewrite of the internxt_password verbs under the transition mutex: [Rewrite.Written] when it was written
-    // (with whether its stale sealing marker stayed), else the refusal line. [refusal] is the request's own refusal,
-    // answered after the passphrase and the vault are checked.
     private sealed class Rewrite {
         class Written(val staleMarker: Boolean) : Rewrite()
 
         class Refused(val line: String) : Rewrite()
 
-        /** The refusal line, or the success line [written] builds from whether the stale marker stayed. */
         fun line(written: (staleMarker: Boolean) -> String): String =
             when (this) {
                 is Written -> written(staleMarker)
@@ -192,7 +146,6 @@ internal class VaultRpcHandler(
     }
 
     companion object {
-        /** The first wrong-passphrase delay (the IPC handshake's failure delay); it doubles per wrong guess in a row ([GuessBackoff]). */
         const val FAILURE_DELAY_MS: Long = 250L
 
         private val OK = OkReply().encode()
@@ -205,7 +158,6 @@ internal class VaultRpcHandler(
 
         const val INTERNXT_PASSWORD_SET: String = "vault.internxt_password.set"
         const val INTERNXT_PASSWORD_CLEAR: String = "vault.internxt_password.clear"
-        /** Also the answer of a locked start to the documented verbs it has not registered (gkrost/unidrive-cli#1329). */
         internal val VAULT_LOCKED = refusal(IpcErrorTokens.VaultLocked.token, "the vault is locked; unlock it first")
         private val NOT_INTERNXT = refusal("login_not_supported", "this daemon's profile is no Internxt profile")
         private val MISSING_EMAIL = refusal("missing_email", "the request names no e-mail")

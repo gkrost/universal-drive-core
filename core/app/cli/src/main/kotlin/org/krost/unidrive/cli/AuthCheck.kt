@@ -27,52 +27,28 @@ import picocli.CommandLine.Command
 import picocli.CommandLine.Option
 import picocli.CommandLine.ParentCommand
 
-/*
- * `auth check` (archive#1240): proves the stored sign-in of a profile against the provider with ONE authenticated call
- * (CloudProvider.checkCredentials), without a daemon start, a scan, a sync or a write to state.db. It never signs in:
- * no browser, no console, no device code, whatever the profile holds. JSON on stdout, no secret in the output.
- *
- * Who makes the call decides the refresh race. A profile held by a running daemon is asked through that daemon
- * (`auth.check`, the way `auth login` is handed over since archive#813): the call goes through the daemon's own provider
- * instance, so an expired token is refreshed by the one refresher there is and the token file keeps one writer. A
- * stopped profile is checked here under the profile lock, so no daemon or sync can start meanwhile. A profile held by
- * a sync is `profile_in_use`.
- */
-
-/** The seconds `auth check` waits for the provider unless `--timeout` says otherwise. */
 internal const val AUTH_CHECK_DEFAULT_TIMEOUT_SECONDS: Long = 20
-
-/** The most `--timeout` accepts: a front-end's own limit is shorter, and a longer wait is a hung call. */
 internal const val AUTH_CHECK_MAX_TIMEOUT_SECONDS: Long = 300
 
-// How much longer than the check's own limit the CLI waits for a daemon's answer (the socket round trip).
 private const val DAEMON_ANSWER_GRACE_MS = 5_000L
 
 private val NETWORK_STATUSES = setOf(408, 502, 503, 504, 524)
 
-/**
- * The refusal for a check that failed with [e]. Worded by the exception's type (and the HTTP status when the provider
- * answered): the exception's own message could quote a response.
- */
+/** Maps a credential-check exception to a [LifecycleError] without quoting raw response text. */
 internal fun checkFailure(e: Throwable): LifecycleError =
     when {
         e is NotSignedInException -> LifecycleError("not_signed_in", "no sign-in is stored for this profile; sign in first", e)
         e is AuthenticationException ->
             LifecycleError("credentials_rejected", "the provider did not accept the stored sign-in (revoked, expired or another account)", e)
         e is UnsupportedOperationException -> LifecycleError("unsupported", "this provider has no credential check", e)
-        // A token sealed under the vault key, read locked (#964): the sign-in steps' token; the message is ours (file, vault.unlock).
         e is CredentialLockedException -> LifecycleError("credential_sealed", e.message ?: "unlock the vault and retry", e)
-        // A protection failure that is not the lock (a failing backend, a wrong key, a damaged seal): the same
-        // token the sign-in steps answer for it (AuthSteps.kt), not a provider error (#964 second review).
         e is CredentialProtectionException -> LifecycleError("credential_protection_unavailable", e.message ?: "the credential protection is unavailable", e)
-        // The same classifier as the sign-in steps (#143): the cause chain, not only the exception's own type.
         else ->
             unreachableRefusal(e, "asked")
                 ?: (e as? ProviderException)?.let(::providerAnswerFailure)
                 ?: LifecycleError("provider_error", "the check failed: ${e.javaClass.simpleName}", e)
     }
 
-// A provider failure without an HTTP status never got an answer; a gateway or timeout status says the same.
 private fun providerAnswerFailure(e: ProviderException): LifecycleError {
     val status = e.httpStatus
     return if (status == null || status in NETWORK_STATUSES) {
@@ -177,25 +153,18 @@ class AuthCheckCommand : Callable<Int> {
         }
 }
 
-/**
- * `auth.check` (docs/dev/specs/unidrive-daemon-design.md §4.12): the daemon runs the check through its own provider
- * instance, the one that holds and refreshes the profile's token. ADMIN class like the other `auth.*` verbs. Nothing
- * here logs or returns a token; what is logged is the verb and the refusal token.
- */
+/** RPC handler for `auth.check` (docs/dev/specs/unidrive-daemon-design.md §4.12). */
 internal class AuthCheckRpcHandler(
     private val profile: String,
     private val provider: CloudProvider,
 ) {
     private val log = LoggerFactory.getLogger(AuthCheckRpcHandler::class.java)
 
-    // One check at a time: a front-end that asks twice does not start two provider calls.
     private val oneAtATime = Mutex()
 
     @Suppress("TooGenericExceptionCaught")
     suspend fun check(jsonRequest: String): String {
         val body = jsonRequest.asJsonObjectOrNull() ?: return ErrorReply(error = "invalid_request", message = NOT_ONE_OBJECT).encode()
-        // gkrost/unidrive-cli#442: a timeout is a JSON number, as every other count of the IPC verbs; a string "5" is refused.
-        // An explicit null is absent (the default), as in metrics.query.
         val seconds =
             when (val element = body["timeout_seconds"]) {
                 null, JsonNull -> AUTH_CHECK_DEFAULT_TIMEOUT_SECONDS

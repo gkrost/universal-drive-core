@@ -11,20 +11,23 @@ import java.util.concurrent.atomic.AtomicReference
  * Shared engine instances handed to the mount front-end (`MountEngine`) so both front-ends
  * share [guard], [gather], and [enumeration]. One wiring per host.
  */
+@Suppress("LongParameterList")
 class MountWiring(
     val provider: CloudProvider,
     val db: StateDatabase,
     val guard: RemoteOperationGuard,
     val gather: RemoteGather,
     val enumeration: RemoteEnumeration,
-    val cachePathOf: (path: String) -> Path,
-    val writeStagingRoot: Path,
+    val cache: CacheLayout,
     val options: Options,
     val auditLog: AuditSink?,
     val onTransferProgress: (path: String, transferred: Long, total: Long) -> Unit,
     val uploadInFlight: (path: String) -> Boolean,
     val log: Logger,
 ) {
+    val cachePathOf: (path: String) -> Path get() = cache.cachePathOf
+    val writeStagingRoot: Path get() = cache.writeStagingRoot
+
     data class Options(
         val syncPaths: List<String> = emptyList(),
         val verifyIntegrity: Boolean = false,
@@ -67,3 +70,8 @@ interface EnumerationEntryPoint {
     /** Like [enumerateRemoteIntoState], but waits for an active pass instead of returning `skipped`. */
     suspend fun enumerateOrJoin(reset: Boolean): EnumerateResult = enumerateRemoteIntoState(reset)
 }
+
+class CacheLayout(
+    val cachePathOf: (path: String) -> Path,
+    val writeStagingRoot: Path,
+)

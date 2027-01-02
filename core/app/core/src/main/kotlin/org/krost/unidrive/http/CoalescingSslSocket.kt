@@ -21,27 +21,12 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
-/*
- * The size in which an upload's bytes meet the kernel.
- * Okio writes to a socket one 8 KiB segment at a time, and the JDK makes every write to a TLS socket its own record
- * and `send`: about 131,000 of each per GiB uploaded. Gathering into [SEND_COALESCE_BYTES] before the TLS layer halves
- * both. Every flush of the HTTP client still reaches the wire at once. No timeout changes: a write still blocks on a
- * full send buffer, so the upload watchdog sees a stall as before (at most [SEND_COALESCE_BYTES] later).
- */
-
-/**
- * Application bytes per TLS 1.3 record: 2^14 less 16 of padding room and the content type byte. A TLS 1.2 record
- * holds 2^14, so a multiple of this fills records in both.
- */
+// TLS 1.3 max application payload (2^14 - 16 - 1); coalescing 8 KiB Okio segments cuts TLS records and syscalls.
 internal const val TLS_RECORD_PAYLOAD_BYTES = 16_384 - 16 - 1
 
 internal const val SEND_COALESCE_BYTES = 4 * TLS_RECORD_PAYLOAD_BYTES
 
-/**
- * Gathers writes into whole [size]-byte blocks before [sink]; larger writes go on in whole blocks without a copy.
- * [writer] holds the calling thread while a write or flush is in flight, so a close can see a writer that a stalled
- * peer has blocked.
- */
+/** Gathers writes into [size]-byte blocks before [sink], recording the active writer thread for non-blocking close. */
 internal class CoalescingOutputStream(
     sink: OutputStream,
     size: Int,
@@ -158,11 +143,7 @@ internal class CoalescingSslSocketFactory(
     ): Socket = if (socket is SSLSocket) CoalescingSslSocket(socket, underlying) else socket
 
     companion object {
-        /**
-         * The JVM's own trust (`javax.net.ssl.*`, `Windows-ROOT` on the Windows launchers) with gathered writes. One per
-         * process, as OkHttp's default is, so TLS sessions are resumed across clients and the connection pool, which compares
-         * factories, reuses a connection across timeout variants.
-         */
+        // Shared singleton so OkHttp reuses connections across timeout variants and resumes TLS sessions.
         val platform: CoalescingSslSocketFactory by lazy {
             val trust =
                 TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(null as KeyStore?) }
@@ -174,16 +155,10 @@ internal class CoalescingSslSocketFactory(
 }
 
 /**
- * [delegate] with its output gathered ([CoalescingOutputStream]).
- * [underlying] is the plain socket [delegate] was layered over, when owned (OkHttp's `autoClose = true`). It serves
- * [close]: the JDK's TLS close waits for the output lock, which a writer blocked in a send holds forever, so Okio's one
- * watchdog thread would block in the close and no other timeout of the process would fire.
- * [close] and [shutdownOutput] drop unflushed bytes; only a flush sends them. A caller that writes, does not flush and
- * closes loses up to [SEND_COALESCE_BYTES]; OkHttp never does that. The close does not flush on purpose: it runs on an
- * idle or abandoned connection, and a flush would wait for the lock a blocked writer holds, or for a stalled peer.
- * After a close, a write that only fills the buffer still succeeds; the next drain or flush fails.
+ * [delegate] with gathered output; cuts [underlying] first on close if another thread is blocked writing so Okio's
+ * watchdog does not deadlock waiting for the JDK TLS output lock. Drops unflushed bytes on close/shutdownOutput.
  */
-@Suppress("TooManyFunctions") // a socket has that many; each one is the delegate's
+@Suppress("TooManyFunctions")
 internal class CoalescingSslSocket(
     private val delegate: SSLSocket,
     private val underlying: Socket? = null,

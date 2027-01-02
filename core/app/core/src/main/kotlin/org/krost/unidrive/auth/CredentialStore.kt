@@ -10,10 +10,7 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
-/**
- * Credential-file load, save and delete with an atomic write, so a crash never leaves a corrupted file. No I/O at
- * construction. [validate] rejects a parseable but bad value (an empty access token).
- */
+/** Atomic credential-file persistence. No I/O at construction. */
 public class CredentialStore<T>(
     private val dir: Path,
     private val fileName: String,
@@ -52,7 +49,7 @@ public class CredentialStore<T>(
             if (migrate && decoded != null) upgradeOrKeep(file, raw, decoded.protected, log) { saveSerialized(keepPlain = false) { decoded.plaintext } }
             val parsed = json.decodeFromString(serializer, decoded?.plaintext ?: raw)
             if (!validate(parsed)) {
-                // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+                // Local infrastructure path, logged in clear by design; cloud paths are hashed.
                 log.warn(
                     "Credential file at {} failed the validate() guard — discarding so caller refreshes",
                     file,
@@ -63,8 +60,7 @@ public class CredentialStore<T>(
         } catch (e: CredentialProtectionException) {
             throw e
         } catch (e: kotlinx.serialization.SerializationException) {
-            // A decode error's message quotes the JSON, here the secret; name the shape instead.
-            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
+            // Decode exception messages can quote secret JSON; log only the shape.
             log.warn(
                 "Credential file at {} is not readable ({}); discarding so the caller refreshes",
                 file,
@@ -72,11 +68,9 @@ public class CredentialStore<T>(
             )
             null
         } catch (e: NoSuchFileException) {
-            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
             log.warn("Credential file at {} vanished while it was read; treating as signed out", file, e)
             null
         } catch (e: Exception) {
-            // An I/O failure's message names the path in clear; the WARN uses LogPath and the kind.
             val named = LogPath.of(file)
             log.warn("Failed to load credentials from {}: {}", named, e.javaClass.simpleName)
             log.debug("Credential file {} is {}: {}", named, file, e.message)
@@ -84,21 +78,13 @@ public class CredentialStore<T>(
         }
     }
 
-    /**
-     * Atomic ([OwnerOnlyAtomicWrite]); where `ATOMIC_MOVE` is rejected (some Windows shares) `REPLACE_EXISTING` narrows
-     * but does not close the race. Directory and file are made owner-only ([OwnerOnly]); throws [java.io.IOException] when
-     * that fails, checking the directory before writing.
-     */
+    /** Atomic write ([OwnerOnlyAtomicWrite]); requires owner-only directory and file permissions. */
     public fun save(value: T) {
         saveSerialized { json.encodeToString(serializer, value) }
     }
 
-    /**
-     * [save] for a sign-in, which brings new credentials, so it may replace a file sealed under a key this process lacks.
-     * [save] stays strict, so a refresh in a locked process never downgrades a sealed file.
-     */
+    /** Sign-in save allowed to replace a file sealed under a key this process lacks; [save] stays strict. */
     public fun saveReplacingSealed(value: T) {
-        // A new credential is never kept plain where the store refuses it.
         saveSerialized(replaceSealed = true, keepPlain = false) { json.encodeToString(serializer, value) }
     }
 
@@ -158,18 +144,13 @@ public class CredentialStore<T>(
         val live = runCatching { Files.readString(file) }.getOrNull()
         superseded.settle(previousReference, live) { reference ->
             val attempts = candidateIds().map { id -> runCatching { backend.discard(id, reference) } }
-            // A local infrastructure path, in clear on purpose (#1161 owner decision); cloud paths are hashed.
             attempts.all { it.isSuccess }.also { if (!it) log.warn("Could not remove a superseded protected credential version for {}", file) }
         }
     }
 
-    /** The superseded platform entries of this file whose removal has not succeeded yet. */
     public fun supersededPending(): Int = superseded.pending().size
 
-    /**
-     * Rewrites under the protection now asked for, without parsing. True when rewritten, false when absent or already
-     * protected; a failure throws and keeps the old file.
-     */
+    /** Rewrites under the active protector without parsing; returns true when rewritten. */
     public fun migrate(): Boolean {
         val backend = protector ?: return false
         if (!Files.exists(file)) return false
@@ -197,16 +178,13 @@ public class CredentialStore<T>(
 
     private fun literalId(): String = file.toAbsolutePath().normalize().toString()
 
-    /**
-     * The protector binds data to the file's real path, so another case, an 8.3 name, a junction or symlink is one
-     * identity (`normalize()` keeps the spelling). A missing file takes its folder's real path, else the literal path.
-     */
+    // Bind data to the real path so case variants, symlinks, or junctions share one identity.
     private fun canonicalId(): String =
         runCatching { file.toRealPath().toString() }
             .recoverCatching { dir.toRealPath().resolve(fileName).toString() }
             .getOrElse { literalId() }
 
-    /** The literal id is what files written before the canonical one are bound to. */
+    // Literal id covers files written before canonicalization.
     private fun candidateIds(): List<String> = listOf(canonicalId(), literalId()).distinct()
 
     private fun decodeWithAnyId(

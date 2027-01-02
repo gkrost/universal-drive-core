@@ -696,14 +696,16 @@ class HydrationCacheBudgetTest {
                     guard = original.guard,
                     gather = original.gather,
                     enumeration = original.enumeration,
-                    cachePathOf = { path ->
-                        if (accounting) {
-                            reads += path
-                            backgroundScope.cancel()
-                        }
-                        original.cachePathOf(path)
-                    },
-                    writeStagingRoot = original.writeStagingRoot,
+                    cache = org.krost.unidrive.engine.CacheLayout(
+                        cachePathOf = { path ->
+                            if (accounting) {
+                                reads += path
+                                backgroundScope.cancel()
+                            }
+                            original.cachePathOf(path)
+                        },
+                        writeStagingRoot = original.writeStagingRoot,
+                    ),
                     options = original.options,
                     auditLog = original.auditLog,
                     onTransferProgress = original.onTransferProgress,

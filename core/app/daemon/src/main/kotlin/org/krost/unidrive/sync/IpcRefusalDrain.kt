@@ -5,12 +5,9 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 
-/** How [IpcServer]'s refusal (`too_many_clients`) reads what the refused peer still sends; moved out of IpcServer.kt for its size ratchet. */
 internal object IpcRefusalDrain {
     private const val REFUSAL_LINGER_POLL_MS = 10L
 
-    // Reads and drops what the refused peer sends until it closes (end of stream), a reset, the cap on
-    // what is worth reading ([cap]) or [lingerMs]. A read that finds nothing yields the thread.
     suspend fun untilEofOrDeadline(
         sc: SocketChannel,
         lingerMs: Long,

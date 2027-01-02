@@ -43,17 +43,15 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 /**
- * Read-only one-shot diagnostic of drift, staleness and health. **Read-only by contract:** no `setSyncState`,
- * no `upsertEntry`, no provider sign-in, so it is safe on a wedged or rate-limited profile; the tests check that
- * state.db stays untouched. The only network requests are the S3 exposure probes. Exit code is the worst
- * severity: 0 OK or INFO, 1 warning, 2 error.
+ * Read-only diagnostic of drift, staleness and health. Never writes `state.db` or signs in;
+ * the only network call is the S3 exposure probe. Exit code: 0 OK/INFO, 1 warning, 2 error.
  */
 @Command(
     name = "doctor",
     description = ["Read-only diagnostic: drift, staleness, destructive-activity, scope, hydration"],
     mixinStandardHelpOptions = true,
 )
-@Suppress("TooManyFunctions") // one command, one function per diagnostic section
+@Suppress("TooManyFunctions")
 class DoctorCommand : Runnable {
     @ParentCommand
     lateinit var parent: Main
@@ -127,7 +125,6 @@ class DoctorCommand : Runnable {
         if (worst > 0) System.exit(worst)
     }
 
-    // Live and dead rows, why the dead ones stay, WARN once they pile up.
     private fun checkStateRows(
         db: StateDatabase,
         retentionDays: Int,
@@ -138,8 +135,6 @@ class DoctorCommand : Runnable {
         return CheckResult("state-rows", if (gauge.accumulating()) Severity.WARN else Severity.OK, summary, emptyList())
     }
 
-    /** Runs every check against the profile dir and sync root; internal for tests. */
-    // Each input is its own parameter so a test can seed one at a time.
     @Suppress("LongParameterList")
     internal fun runChecks(
         profileDir: Path,
@@ -188,11 +183,9 @@ class DoctorCommand : Runnable {
                         results += checkUnresolvableRows(db, mode, full)
                     }
                 if (outcome.isFailure) {
-                    // A read-only open runs no additive migrations, so the first read of a missing column throws: report it as a
-                    // state-db error.
+                    // Read-only open skips additive migrations, so a missing column throws on first read.
                     results.subList(marker, results.size).clear()
                     val failure = outcome.exceptionOrNull()
-                    // A damaged file is not an older schema: "run sync once" would be wrong advice.
                     results += CheckResult(
                         "state-db",
                         Severity.ERR,
@@ -426,13 +419,6 @@ class DoctorCommand : Runnable {
         }
     }
 
-    /**
-     * Rows written through a mount and never uploaded (`local:` remote_id with `last_error_at`): close() already
-     * told the user it succeeded, so without this the data sits on disk silently. WARN while any can still recover.
-     * The advice follows [mode] (a mount profile has no `sync`). Plan refusals are their own OK check: only the
-     * plan or new content uploads them. [full] lists every path; the summary points to it, as the detail only
-     * prints under -v.
-     */
     internal fun checkWriteUploadFailures(
         db: StateDatabase,
         mode: ProfileMode? = null,
@@ -484,7 +470,7 @@ class DoctorCommand : Runnable {
                         sampled(recoverableLines),
                 )
         }
-        // Stays present as OK, so a consumer keyed on the name never reads "not run".
+        // Keep present as OK so consumers keyed on this name do not treat it as skipped.
         if (recoverableLines.isEmpty() && planRefused.isNotEmpty()) {
             results += CheckResult(name, Severity.OK, "no recoverable files written locally but unsynced", emptyList())
         }
@@ -554,11 +540,6 @@ class DoctorCommand : Runnable {
         )
     }
 
-    /**
-     * Hydration cache size against `hydration_cache_max_bytes` (0 = unlimited, below 0 = off). Over budget is worth
-     * a WARN: eviction keeps open, queued, failed and unsynced files, so a cache that stays over holds bytes that
-     * exist nowhere else (or no pass has run yet).
-     */
     internal fun checkHydrationCache(
         cacheDir: Path,
         budgetBytes: Long,
@@ -594,10 +575,6 @@ class DoctorCommand : Runnable {
 
     private fun formatBytes(n: Long): String = if (n < 0) "$n B" else formatSizePrecise(n)
 
-    /**
-     * Check 7: `Delete` actions per day in the last 7 days of `audit-*.jsonl`. WARN over 50, ERR over 200. Only the
-     * two needed fields are parsed, as the schema may change.
-     */
     internal fun checkRecentDestructive(
         profileDir: Path,
         now: Instant,
@@ -791,7 +768,6 @@ class DoctorCommand : Runnable {
                 null
             }
 
-        /** Flat string fields only. */
         internal fun JsonElement.fieldString(key: String): String? =
             try {
                 val obj = (this as? JsonObject) ?: return null
@@ -802,5 +778,3 @@ class DoctorCommand : Runnable {
             }
     }
 }
-
-// Not checked yet: state-vs-config drift, recent failure spike (failures.jsonl), credential health, scan rate.

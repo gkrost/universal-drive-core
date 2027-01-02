@@ -138,6 +138,12 @@ class HydrationStagedWritesTest {
         bytes: String,
     ) = withTimeout(10_000) { while (cloud(path) != bytes) delay(10) }
 
+    // The cloud holds the bytes before the engine has written the row and emitted the event: wait for the event itself.
+    private suspend fun Daemon.awaitCompleted(handle: String): HydrationEvent.Completed {
+        withTimeout(10_000) { while (completed.none { it.handleId == handle }) delay(10) }
+        return completed.single { it.handleId == handle }
+    }
+
     // Reproduction 1: the row is at version B, the client edits from A and is refused. Nothing replays the refused edit.
     @Test
     fun `a refused edit is not sent over the newer version at the next start`() {
@@ -265,7 +271,7 @@ class HydrationStagedWritesTest {
             assertEquals(daemon.cache("/f.txt"), handed.cachePath)
             daemon.awaitCloud("/f.txt", "the edit")
             assertEquals("the edit", Files.readString(daemon.cache("/f.txt")))
-            val done = daemon.completed.single { it.handleId == "w" }
+            val done = daemon.awaitCompleted("w")
             assertTrue(done.ok)
             assertFalse(done.skipped == true, "the edit was sent, not skipped as bytes the cloud already holds")
             assertEquals(listOf("h-/f.txt"), provider.uploadIfMatch.toList(), "conditional on the version the edit began from")
@@ -308,7 +314,7 @@ class HydrationStagedWritesTest {
             uploadGate.complete(Unit)
             daemon.awaitCloud("/f.txt", "the edit")
             assertEquals(listOf("h-/f.txt"), provider.uploadIfMatch.toList())
-            assertTrue(daemon.completed.single { it.handleId == "w" }.ok)
+            assertTrue(daemon.awaitCompleted("w").ok)
         } finally {
             daemon.stop()
         }
@@ -529,14 +535,7 @@ class HydrationStagedWritesTest {
             provider.items["/f.txt"] = provider.items.getValue("/f.txt").copy(hash = "h-other", size = 14)
             gate.complete(Unit)
 
-            val done = withTimeout(10_000) {
-                var seen: HydrationEvent.Completed? = null
-                while (seen == null) {
-                    delay(10)
-                    seen = daemon.completed.firstOrNull { it.handleId == "w" }
-                }
-                seen
-            }
+            val done = daemon.awaitCompleted("w")
             assertEquals(HydrationError.Conflict, done.error)
             assertEquals("another device", daemon.cloud("/f.txt"), "the newer cloud version stands")
             withTimeout(10_000) { while (provider.remote.keys.none { it.startsWith("/f.conflict-local-") }) delay(10) }
