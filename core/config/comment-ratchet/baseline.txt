@@ -15,5 +15,6 @@ app/xtra 461
 providers/dropbox 170
 providers/internxt 1978
 providers/localfs 119
+providers/onedrive 874
 providers/onedrive 381
 providers/s3 272
