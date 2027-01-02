@@ -3,31 +3,16 @@ package org.krost.unidrive.sync
 import org.krost.unidrive.io.WindowsDeviceNames
 import java.nio.file.Path
 
-/**
- * UD-216 — pure TOML helpers that both the CLI ProfileCommand and the MCP
- * profile tools share. Moved here so neither caller has to depend on the other.
- *
- * Design notes
- *  - Kept line-oriented (vs. a round-trip through ktoml) so the operation
- *    preserves user formatting, comments, and ordering. ktoml would rewrite
- *    the whole file and drop comments, which is hostile to a user who
- *    hand-edits config.toml.
- *  - Every string write funnels through [escapeTomlValue] so a path with a
- *    backslash or quote cannot break the TOML grammar.
- */
+// Line-oriented TOML helpers so edits preserve user formatting, comments, and key ordering.
 
-/** Windows device names cannot be profile folders, even when followed by an extension (the shared table, archive#1090). */
+/** Windows device names cannot be profile folders, even with an extension. */
 fun isReservedProfileName(name: String): Boolean = WindowsDeviceNames.isReserved(name)
 
-/** Validate profile name: TOML bare key (letters, digits, hyphens, underscores), not a Windows device name. */
+/** TOML bare key (letters, digits, hyphens, underscores), not a Windows device name. */
 fun isValidProfileName(name: String): Boolean =
     name.isNotBlank() && name.matches(Regex("[a-zA-Z0-9_-]+")) && !isReservedProfileName(name)
 
-/**
- * Escape characters that are special inside TOML basic strings. Every other control character
- * (U+0000..U+001F, U+007F) is written as `\uXXXX`: the TOML spec forbids them raw, and a strict
- * reader of the same config.toml would reject the whole file over one label.
- */
+/** Escapes special TOML basic-string characters and control chars (U+0000..U+001F, U+007F) as `\uXXXX`. */
 fun escapeTomlValue(value: String): String =
     buildString(value.length + 8) {
         for (c in value) {
@@ -43,13 +28,7 @@ fun escapeTomlValue(value: String): String =
         }
     }
 
-/**
- * archive#646: set `[general] default_profile` in config text, or remove it with a null [profileName].
- * The value is inserted directly under the `[general]` header (an existing `default_profile` line
- * is replaced in place) and every other line is preserved byte for byte, comments, ordering and
- * the file's line-ending style included — the same line-oriented contract as the rest of this
- * file. Fails when the text has no `[general]` section: the CLI's config always starts with one.
- */
+/** Sets `[general] default_profile`, or removes it when [profileName] is null. Preserves all other lines and line endings. */
 fun setDefaultProfile(
     configText: String,
     profileName: String?,
@@ -78,11 +57,7 @@ fun setDefaultProfile(
     return lines.joinToString("\n")
 }
 
-/**
- * Generate a TOML section string for a new profile.
- * Returns the full `[providers.<name>]` block ready to append. The mode is mandatory (archive#603): a
- * profile without one is refused by every command, so creation always writes it.
- */
+/** Generates a `[providers.<name>]` TOML block. [mode] is mandatory. */
 fun generateProfileToml(
     type: String,
     name: String,
@@ -102,12 +77,7 @@ fun generateProfileToml(
         }
     }
 
-/**
- * archive#604: set `mode` in the `[providers.<name>]` section — the publication step of the legacy
- * conversion. Replaces an existing `mode` line in place; otherwise inserts directly after the
- * section's `type` line (every section declares its type first). Line-oriented like the rest
- * of this file: comments, ordering and unrelated sections are preserved byte for byte.
- */
+/** Replaces `mode` in `[providers.<name>]`, or inserts it right after `type`. */
 fun setProfileMode(
     configText: String,
     name: String,
@@ -135,10 +105,6 @@ fun setProfileMode(
     return lines.joinToString("\n")
 }
 
-/**
- * Remove a `[providers.<name>]` section from config lines.
- * Returns the remaining lines with the section excised.
- */
 fun removeProfileSection(
     lines: List<String>,
     name: String,
@@ -146,17 +112,15 @@ fun removeProfileSection(
     val header = "[providers.$name]"
     val result = mutableListOf<String>()
     var skipping = false
-    // Blank and comment lines met while skipping: they belong to the next section when its header follows them,
-    // and to the removed one when more of its body does.
+    // Blank/comment lines belong to the next section if its header follows, else to the removed section.
     val heldBack = mutableListOf<String>()
 
     for (line in lines) {
         val trimmed = line.trim()
-        // A header may carry a trailing comment (`[providers.a] # main`), which TOML allows and the parser reads.
+        // Strip trailing inline comment on section header (`[providers.a] # main`).
         if (trimmed.substringBefore('#').trim() == header) {
             skipping = true
             heldBack.clear()
-            // Remove preceding blank line if it exists
             while (result.isNotEmpty() && result.last().isBlank()) {
                 result.removeLast()
             }
@@ -166,7 +130,6 @@ fun removeProfileSection(
             if (trimmed.isEmpty() || trimmed.startsWith("#")) {
                 heldBack.add(line)
             } else if (trimmed.startsWith("[") && !trimmed.startsWith("[providers.$name.")) {
-                // Next top-level section ends the skip
                 skipping = false
                 result.addAll(heldBack)
                 heldBack.clear()
@@ -181,14 +144,7 @@ fun removeProfileSection(
     return result
 }
 
-/**
- * UD-216: replace `<key> = ...` inside `[providers.<name>]` if present,
- * otherwise append the line to the end of that section. Returns null if the
- * section header is not found so the caller can surface a clean error.
- *
- * Kept line-based for the same reason as [removeProfileSection] — we want to
- * preserve surrounding comments and formatting.
- */
+/** Replaces `<key> = ...` in `[providers.<name>]` or appends it. Returns null if the section is missing. */
 fun updateProfileKey(
     lines: List<String>,
     profileName: String,
@@ -242,13 +198,7 @@ fun updateProfileKey(
     return out
 }
 
-/**
- * Check auth status for a profile without constructing a full ProfileContext.
- * Delegates to the SPI ProviderFactory.isAuthenticated() when available; on an
- * unknown provider type or any exception, returns false.
- *
- * Moved here from CLI so MCP can use it without dragging :app:cli in.
- */
+/** Checks auth status without constructing a full ProfileContext; returns false on unknown type or error. */
 fun isProfileAuthenticated(
     type: String,
     profileName: String,
@@ -256,9 +206,7 @@ fun isProfileAuthenticated(
     configDir: Path,
 ): Boolean {
     val profileDir = configDir.resolve(profileName)
-    // issue#786: the config's secret fields are protected at rest; the factory check needs the real
-    // values. Decoded outside the try: an undecodable protected value must surface as the named error,
-    // not as this function's generic "not authenticated" false.
+    // Decode outside try so an undecodable secret surfaces as a named error instead of false.
     val decoded = ConfigSecrets.decode(rp, profileName, configDir.resolve("config.toml")) ?: return false
     return try {
         val factory =
@@ -276,8 +224,7 @@ fun isProfileAuthenticated(
                     "url" to decoded.url,
                     "client_id" to decoded.client_id,
                     "client_secret" to decoded.client_secret,
-                    // localfs answers isAuthenticated from this key; without it every localfs
-                    // profile reads as "none" regardless of its root.
+                    // Required by localfs.isAuthenticated.
                     "root_path" to decoded.root_path,
                 )
             factory.isAuthenticated(properties, profileDir)
@@ -289,29 +236,20 @@ fun isProfileAuthenticated(
     }
 }
 
-/** The outcome of [editProfileKey]. */
 sealed interface ProfileKeyEdit {
     data class Edited(
         val text: String,
     ) : ProfileKeyEdit
 
-    /** The config has no `[providers.<name>]` section. */
     data object NoSuchProfile : ProfileKeyEdit
 
-    /**
-     * The key exists in a layout this line-oriented editor will not rewrite (a multi-line array or
-     * string): replacing its first line would leave the rest behind as garbage.
-     */
+    /** Existing value is a multi-line array/string this line-oriented editor will not rewrite. */
     data object UnsupportedLayout : ProfileKeyEdit
 }
 
 /**
- * Set (or, with a null [tomlLine], remove) one key of the `[providers.<name>]` section. [tomlLine] is
- * the complete `key = value` line. An existing line for the key is replaced in place; otherwise the
- * line goes after the last non-blank line of the section's own body (before any sub-table such as
- * `[providers.<name>.pin_patterns]`, so the key cannot land in the wrong table). Everything else —
- * comments, ordering, other sections and the file's line-ending style — is preserved. Unlike
- * [updateProfileKey], sub-tables are never treated as part of the section body.
+ * Sets (or removes when [tomlLine] is null) one key in `[providers.<name>]`, stopping before any sub-table.
+ * Preserves comments, ordering, other sections, and line-ending style.
  */
 fun editProfileKey(
     configText: String,
