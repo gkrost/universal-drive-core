@@ -24,14 +24,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Base64
 
-// The cursor listing of a full enumeration: `GET /files/sync` and `/folders/sync`, a keyset on (updated_at, uuid).
-// The first request of a stream names `updatedAt`, later ones only the `nextCursor`. Seen: about 1 s for 1,000
-// folders and 2.5-6 s for 1,000 files a page, against 25-56 s for an offset page that the gateway cuts at about two
-// minutes; and it resumes from the last cursor.
-//
-// A cursor is a property of the query. Seen: one folder cursor answered 408 after about 115 s on every attempt. So two
-// same failures in a row on one cursor leave it for an `updatedAt` a little before it, without the status filter, as
-// the official client got past it ([pageStreamWithFallback]).
+// Keyset cursor listing (`GET /files/sync`, `/folders/sync`) on (updated_at, uuid); first request sends `updatedAt`,
+// subsequent ones send `nextCursor`. Two consecutive same failures on one cursor fall back to an unfiltered `updatedAt`
+// slightly before it ([pageStreamWithFallback]) because a cursor can wedge on 408.
 
 private val log = org.slf4j.LoggerFactory.getLogger("org.krost.unidrive.internxt.CursorListing")
 
@@ -41,7 +36,7 @@ internal const val SYNC_LISTING_START: String = "1970-01-01T00:00:00.000Z"
 /** A full enumeration needs the live items only. A cursor is only good for the status it was issued for. */
 internal const val SYNC_LISTING_STATUS: String = "EXISTS"
 
-/** The statuses by which a server says it has no such endpoint. Only on the first page of a stream. */
+// Statuses meaning the server lacks this endpoint (checked on a stream's first page only).
 private val ENDPOINT_MISSING_STATUSES = setOf(404, 405, 501)
 
 /** The first page names [updatedAt]; a page that continues names the [cursor] alone, with the same status and limit. A null [status] asks for every status. */

@@ -2854,17 +2854,9 @@ class InternxtProvider(
             is MoveOrder.ViaTemp -> rename(order.name).let { move() }.let { rename(toName) }
         }
 
-    // PUT /files/{uuid} answers with the entity as it was BEFORE the server stamped its new modificationTime (observed:
-    // size and fileId updated, timestamp not); rename and move are treated the same. Stored in state.db, that value makes
-    // the next delta plan a download of the file just uploaded. POST /files is unaffected. So only the timestamp is
-    // overlaid from a fresh GET .../meta, which reports what the listing will. Best effort: the write has landed and a
-    // move cannot be retried, so a failed read keeps the write response (one redundant download).
-    //
-    // The meta read can lag too, so a value provably still pre-write is re-read after each of [modifiedRereadDelaysMs];
-    // if it never moves, the last value is kept.
-    //   - replace: lagging = older than the time we SENT (whole seconds), or equal to the write response's value when
-    //     that differs from what we sent (an upload restoring an OLDER copy sends a time below the pre-write stamp).
-    //   - rename/move: lagging = equal to the time the item had before, as the server always stamps a new one.
+    // PUT /files/{uuid}, rename and move return the pre-write modificationTime (POST /files is unaffected). Overlay it
+    // from GET .../meta (best effort), re-reading on [modifiedRereadDelaysMs] while it is still provably pre-write:
+    // older than sent (or equal to the write response when it differs) for replace, unchanged from before for rename/move.
     internal var modifiedRereadDelaysMs: List<Long> = listOf(300L, 600L, 1_000L)
 
     private suspend fun InternxtFile.afterReplace(sent: Instant): InternxtFile {
@@ -3816,15 +3808,9 @@ class InternxtProvider(
         }
     }
 
-    // ---- a full gather that hands its files over from the staging ----
-    //
-    // Holding every file of a large account (245k items) until the last page had the remote tree in the heap twice. With
-    // a readable staging (ScanContext.stagedPage) the gather keeps only what paths need: the folders, the parents of the
-    // files and the rows to forget. Each file page is staged with both cursors and released; afterwards the files are read
-    // back a page at a time and handed over as pages of their own (hasMore), the last one carrying the folders. A crash
-    // leaves staged pages and cursors to resume from; a row staged twice keeps the later version.
+    // Stages file pages in state.db and hands them back a chunk at a time so large accounts are not held in heap twice.
 
-    /** What the cursor listing keeps of the files of a gather whose files wait in the staging. */
+    // Per-gather state kept in memory while staged files wait in state.db.
     private class GatherStream(
         val id: String,
         // True for a resumed listing: rows without a payload (staged earlier) belong to the gather they are resumed into.
@@ -3869,7 +3855,7 @@ class InternxtProvider(
         }
     }
 
-    /** A finished listing whose files are handed over in chunks: the paths it builds them with, and where the hand-over stands. */
+    // Finished listing whose files are handed over in chunks.
     private inner class GatherHandover(
         val stream: GatherStream,
         val assembly: FullAssembly,
@@ -4013,25 +3999,11 @@ class InternxtProvider(
     @Volatile
     internal var gatherPeakFileRows: Int = 0
 
-    // The full enumeration by the cursor listings. Folders and files run at once, each one request at a time. Every page
-    // is staged with a marker holding both cursors, so a killed attempt continues from them. Items are deduplicated by
-    // uuid, the later winning: the keyset is (updatedAt, uuid), so a changing item turns up again further on.
-    //
-    // Null when the server has no cursor endpoints (404/405/501 on a stream's first page): the offset listing carries on,
-    // marker and staged rows stay. A server-side failure (5xx, the gateway's 524 at about 125 s, a cut connection as 0 or
-    // 503) hands the gather to the folder tree walk and skips the account-wide listings for the TTL, as the same page
-    // fails every time. The walk carries the cursor marker in its own; one that cannot resume gives the scan back. A
-    // client error ends with an exception, marker intact: a walk cannot fix it.
-    //
-    // The page's cursor is the instant the enumeration began (kept across a resume), not the newest updatedAt, as the
-    // streams end at different times. A stream a guard cut short makes the page incomplete.
-    //
-    // A stream that failed twice on one cursor with a timeout-like status continues from an updatedAt a little before it,
-    // without the status filter (see pageStreamWithFallback). Rows not live are dropped, and leave what an earlier page
-    // stored; a staged copy can return after a restart, which the next incremental delta reports as a tombstone. Trashed
-    // folders among them are kept as ancestor-only records, never items, to answer paths.
-    //
-    // Scoped profiles walk instead: this listing cannot be narrowed to a subtree.
+    // Full enumeration via cursor listings (folders and files concurrently, one request per stream, staged per page).
+    // Returns null if the server lacks cursor endpoints (404/405/501 on first page) so offset listing runs; server-side
+    // failures (5xx/524/cut connection) fall back to the folder tree walk and skip account-wide listings for the TTL.
+    // The returned cursor is the gather start instant (kept across resume). Trashed folders from unfiltered fallback
+    // pages are kept as ancestor-only records for path resolution.
     private suspend fun cursorFullDelta(
         onPageProgress: ((itemsSoFar: Int) -> Unit)?,
         scanContext: ScanContext?,
@@ -4614,14 +4586,9 @@ class InternxtProvider(
             )
         }
 
-        // Enumerates only the scope roots, so the cost is bounded by the subtree. The folders on the way to a root are
-        // emitted so paths resolve. A missing root fails the gather (see [missingScopeRoot]); a 500/503 inside a subtree
-        // is skipped and counted; a failure while resolving a root propagates. At most [concurrency] listings are asked
-        // at once. parentUuid/folderUuid are stamped from the walk, as the endpoint has been observed without them.
-        //
-        // [onProgress] reports once per folder listed or skipped. A child counts as known before its holder counts as
-        // done, so known - done is never zero while the walk goes on. [tracked] is state.db, for [scopeSegmentWinner].
-        // The walk's collaborators and test seams are its parameters; walk, resume and persistence are one flow.
+        // Walks only the scope roots and their ancestors. Missing roots fail the gather; 500/503 inside a subtree is
+        // skipped and counted. parentUuid/folderUuid are stamped from the walk since the endpoint can omit them.
+        // At most [concurrency] listings run at once.
         @Suppress("LongParameterList", "CyclomaticComplexMethod")
         internal suspend fun collectScopedInventoryImpl(
             getContents: suspend (String) -> FolderContentResponse,
