@@ -16,6 +16,7 @@ internal const val UPLOAD_SESSION_CANCEL_TIMEOUT_MS = 30_000L
 internal class UploadTarget(
     val remotePath: String,
     val itemId: String?,
+    val parentId: String? = null,
 )
 
 internal sealed interface ChunkUploadResult {

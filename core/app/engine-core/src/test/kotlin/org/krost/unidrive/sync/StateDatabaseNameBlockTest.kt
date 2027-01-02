@@ -7,6 +7,7 @@ import java.sql.DriverManager
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.krost.unidrive.testing.TestScratch
@@ -188,6 +189,37 @@ class StateDatabaseNameBlockTest {
             assertNull(db.nameBlock("/old.txt"))
             assertTrue(db.markNameBlocked("/old.txt", "similar_name", "s"))
             assertEquals("s", db.nameBlock("/old.txt")!!.sibling)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `blocked_row_has_no_remote_id`() {
+        val db = open()
+        try {
+            db.upsertEntry(entry("/synced.txt", remoteId = "cloud-123"))
+            db.upsertEntry(entry("/pending.txt", remoteId = null))
+
+            assertFalse(db.markNameBlocked("/synced.txt", "similar_name", "OTHER.txt", requireNoRemoteId = true), "a row with a cloud id is not blocked")
+            assertNull(db.nameBlock("/synced.txt"), "row with cloud remote_id stays unblocked")
+
+            assertTrue(db.markNameBlocked("/pending.txt", "similar_name", "OTHER.txt", requireNoRemoteId = true))
+            assertEquals(StateDatabase.NameBlock("similar_name", "OTHER.txt"), db.nameBlock("/pending.txt"))
+            assertEquals(emptyList(), db.blockedRowsWithRemoteId())
+
+            // Legacy/corrupt row: if a row already has both a cloud remote_id and a non-strict name_block, blockedRowsWithRemoteId lists it.
+            assertTrue(db.markNameBlocked("/synced.txt", "similar_name", "OTHER.txt"))
+            assertEquals(listOf("/synced.txt"), db.blockedRowsWithRemoteId().map { it.path })
+
+            // Strict-name `name_incompatible` rows on cloud items are excluded from blockedRowsWithRemoteId; a reason
+            // that merely looks like one (the underscore is no wildcard) is listed.
+            db.upsertEntry(entry("/strict.txt", remoteId = "cloud-456"))
+            assertTrue(db.markNameBlocked("/strict.txt", "name_incompatible: trailing_dot", null))
+            assertEquals(listOf("/synced.txt"), db.blockedRowsWithRemoteId().map { it.path })
+            db.upsertEntry(entry("/lookalike.txt", remoteId = "cloud-789"))
+            assertTrue(db.markNameBlocked("/lookalike.txt", "nameXincompatible: x", null))
+            assertEquals(listOf("/lookalike.txt", "/synced.txt"), db.blockedRowsWithRemoteId().map { it.path })
         } finally {
             db.close()
         }

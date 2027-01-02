@@ -1876,13 +1876,15 @@ class StateDatabase(
         reason: String,
         sibling: String?,
         at: Instant = Instant.now(),
+        requireNoRemoteId: Boolean = false,
     ): Boolean =
         locked("markNameBlocked") {
             beginWrite()
             val path = PathNormalizer.nfc(pathRaw)
             conn
                 .prepareStatement(
-                    "UPDATE sync_entries SET name_block=?, last_error_at=? WHERE path=? AND status='EXISTS'",
+                    "UPDATE sync_entries SET name_block=?, last_error_at=? WHERE path=? AND status='EXISTS'" +
+                        if (requireNoRemoteId) " AND (remote_id IS NULL OR remote_id LIKE 'local:%')" else "",
                 ).use { stmt ->
                     stmt.setString(1, "$reason|${sibling ?: ""}")
                     stmt.setString(2, at.toString())
@@ -2042,6 +2044,18 @@ class StateDatabase(
                 .createStatement()
                 .use { stmt ->
                     val rs = stmt.executeQuery(BLOCKED_ROWS_SQL)
+                    while (rs.next()) out += BlockedRow(rs.getString(1), rs.getInt(2) == 1, parseNameBlock(rs.getString(3)))
+                }
+            return out
+        }
+
+    fun blockedRowsWithRemoteId(): List<BlockedRow> =
+        read("blockedRowsWithRemoteId") { c ->
+            val out = mutableListOf<BlockedRow>()
+            c
+                .createStatement()
+                .use { stmt ->
+                    val rs = stmt.executeQuery(BLOCKED_ROWS_WITH_REMOTE_ID_SQL)
                     while (rs.next()) out += BlockedRow(rs.getString(1), rs.getInt(2) == 1, parseNameBlock(rs.getString(3)))
                 }
             return out
@@ -3217,6 +3231,11 @@ class StateDatabase(
          */
         internal const val BLOCKED_ROWS_SQL =
             "SELECT path, is_folder, name_block FROM alive_entries WHERE name_block IS NOT NULL ORDER BY +path"
+
+        internal const val BLOCKED_ROWS_WITH_REMOTE_ID_SQL =
+            "SELECT path, is_folder, name_block FROM alive_entries " +
+                "WHERE name_block IS NOT NULL AND remote_id IS NOT NULL AND remote_id NOT LIKE 'local:%' " +
+                "AND substr(name_block, 1, 17) <> 'name_incompatible' ORDER BY +path"
 
         /** [StateDatabase.aliveCount] before the alive rows have been counted. */
         private const val ALIVE_COUNT_UNKNOWN = -1

@@ -52,6 +52,7 @@ internal suspend fun GraphApiService.uploadSimpleFrom(
     conflictBehavior: String = "replace",
     ifMatchETag: String? = null,
     itemId: String? = null,
+    parentId: String? = null,
     open: () -> java.io.InputStream = { source.open(0) },
 ): DriveItem =
     uploadSimple(
@@ -62,6 +63,7 @@ internal suspend fun GraphApiService.uploadSimpleFrom(
         conflictBehavior,
         ifMatchETag,
         itemId,
+        parentId,
     )
 
 @Suppress("LongParameterList") // the upload's facts, as on uploadLargeFileFrom
