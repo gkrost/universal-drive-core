@@ -58,26 +58,10 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The mount front-end: what [HydrationImpl] and the daemon run against the cloud and state.db for a mount (hydrate,
- * upload, create, delete, rename, enumeration). This module does not depend on :app:sync (`checkModuleEdges`). A mount
- * profile has no sync root: the cache copy is the only local file, so nothing outside the profile can strand a
- * pending write.
- *
- * Built over a [MountWiring] ([over]), one front-end per wiring, today the one of `SyncEngine`.
- *
- * Who owns what:
- *  - **Queues.** The upload queue is [HydrationImpl]'s. The transfer budget is the wiring's [RemoteOperationGuard],
- *    one semaphore shared by the mirror's sync pass and the hydration uploads ([withTransferPermit]).
- *  - **Scopes.** Fixed in the guard by the host; only read here. A scope transition is the gather's
- *    (`RemoteGather.applyScopeTransition`).
- *  - **Transactions.** Each operation writes its rows after the provider call succeeded; the enumeration's batch and
- *    cursor belong to `RemoteEnumeration`/`RemoteGather`. The database connection is the host's.
- *  - **Cancellation.** Every operation rethrows it; a cancelled hydration deletes its staging file, a cancelled
- *    upload leaves the row pending.
- *  - **Pause.** A cold [ensureHydrated] is refused while [pause] is set ([TransferPausedException]); a warm serve is
- *    not affected, and a running download is judged by [PauseGate.abortSlowTransfers].
- *  - **Shutdown.** Nothing to close here. The daemon stops the IPC server, drains the uploads
- *    ([HydrationImpl.shutdownUploads]) and only then closes state.db and the process lock.
+ * Mount front-end over [MountWiring] for cloud and `state.db` operations (no `:app:sync` dependency per
+ * `checkModuleEdges`). Shares [RemoteOperationGuard]'s transfer semaphore with mirror sync; each op writes rows only
+ * after the provider call succeeds. Cancelled hydrations drop staging files; cancelled uploads stay pending. Cold
+ * [ensureHydrated] respects [pause] while warm serves do not. Shutdown drains [HydrationImpl.shutdownUploads] first.
  */
 @Suppress("LargeClass") // the mount verbs share one set of per-path locks and the row/provider rules; see the notes above
 class MountEngine private constructor(
@@ -1376,8 +1360,8 @@ class MountEngine private constructor(
             size = size,
             oldHash = prevHash,
             newHash = result.hash,
-            landedEtag = result.version?.ifEmpty { null } ?: result.hash?.ifEmpty { null },
-            landedContentId = result.contentId?.ifEmpty { null },
+            landedEtag = result.versionToken(),
+            landedContentId = result.namedContentId(),
         )
     }
 
@@ -2132,3 +2116,7 @@ class BlockedByParentException(
 
 /** Reason of an entry waiting for a blocked folder above; the folder's own is [NameRefusedException.SIMILAR_NAME]. */
 const val BLOCKED_BY_PARENT = "blocked_by_parent"
+
+private fun org.krost.unidrive.CloudItem.versionToken(): String? = version?.ifEmpty { null } ?: hash?.ifEmpty { null }
+
+private fun org.krost.unidrive.CloudItem.namedContentId(): String? = contentId?.ifEmpty { null }

@@ -34,12 +34,18 @@ private const val SESSION_RETRY_MS = 500L
 internal suspend fun GraphApiService.createUploadItem(
     remotePath: String,
     fileSystemInfo: FileSystemInfo?,
+    parentId: String? = null,
 ): DriveItem? {
     val times = fileSystemInfo?.wholeSeconds()
     val announced = uploadReservations.announce(remotePath, serverClock.now(), times)
     val clean = remotePath.trim('/')
     val parent = clean.substringBeforeLast('/', "")
-    val url = if (parent.isEmpty()) "$driveBase/root/children" else "$driveBase/root:/${encodePath(parent)}:/children"
+    val url =
+        when {
+            parentId != null -> "${itemUrl(parentId)}/children"
+            parent.isEmpty() -> "$driveBase/root/children"
+            else -> "$driveBase/root:/${encodePath(parent)}:/children"
+        }
     val body =
         buildJsonObject {
             put("name", clean.substringAfterLast('/'))
@@ -110,7 +116,12 @@ internal suspend fun GraphApiService.requestUploadSession(
                 putTimes(fileSystemInfo)
             }
         }
-    val item = target.itemId?.let { itemUrl(it) } ?: "$driveBase/root:/${encodePath(target.remotePath.removePrefix("/"))}:"
+    val item =
+        when {
+            target.itemId != null -> itemUrl(target.itemId)
+            target.parentId != null -> "${itemUrl(target.parentId)}:/${encodePath(target.remotePath.substringAfterLast('/'))}:"
+            else -> "$driveBase/root:/${encodePath(target.remotePath.removePrefix("/"))}:"
+        }
     return sendThrottled("$item/createUploadSession", HttpMethod.Post) {
         contentType(ContentType.Application.Json)
         // A change of the item since the caller saw it is a 412 here instead of a silent overwrite; null opts out (a new file).

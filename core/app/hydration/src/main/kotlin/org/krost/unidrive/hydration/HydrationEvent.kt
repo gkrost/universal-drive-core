@@ -31,68 +31,37 @@ sealed class HydrationEvent {
     ) : HydrationEvent()
 
     /**
-     * An upload submitted through `open_write` was accepted into the daemon's
-     * upload queue but has not started transferring yet (the daemon-wide
-     * per-provider transfer budget is busy). A client shows the file as
-     * waiting until hydrating/failed arrives. Always followed by one of those. Sent again when a pause
-     * aborts a transfer that was running (archive#778): the upload is back in the queue, not failed.
-     * [handleId] names the handle the waiting upload belongs to (additive; absent when there is none), so a client
-     * can tell which of its handles waits. The upload's own first `uploading` (bytes_done 0) says it took its slot:
-     * a client starts its settle clock there, not at hand-over.
+     * An upload accepted into the queue while the transfer budget is busy; also sent again when a pause aborts a running
+     * transfer. Always followed by hydrating/failed. The first `uploading` (bytes_done 0) marks slot acquisition.
      */
     data class Queued(override val path: String, val handleId: String? = null) : HydrationEvent()
 
     /**
-     * Emitted instead of the hydrating/hydrated pair when a write lands on a
-     * path matched by the profile's exclude_patterns: the content is accepted
-     * and kept local-only — it is deliberately never uploaded, so the row must
-     * never present as in-sync. Followed by a [Completed] with
-     * [HydrationError.Excluded] so the client's handle correlation still
-     * terminates.
+     * Emitted instead of hydrating/hydrated when a write matches `exclude_patterns`: kept local-only and never uploaded.
+     * Followed by [Completed] with [HydrationError.Excluded].
      */
     data class Skipped(override val path: String) : HydrationEvent()
 
     /**
-     * Correlated completion of a handle-scoped transfer. Emitted when the work
-     * behind an `open_read` (download) or `open_write` (upload, including the
-     * crash-recovery replay) finishes — [handleId] is the client's own handle id,
-     * so a write-back client can mark a file in sync (or surface the failure)
-     * without guessing from the uncorrelated hydrating/hydrated/failed stream.
-     * Verbs whose reply already IS the result (hydrate, dehydrate) emit no
-     * Completed.
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe`):
-     *   - success: `{"event":"completed","path":"/a","handle_id":"h1","direction":"upload","ok":true}`
-     *   - failure: `{"event":"completed","path":"/a","handle_id":"h1","direction":"upload","ok":false,"error":"<token>"}`
-     *   - success of an upload that landed (additive): `…,"ok":true,"entry":{<the `hydration.stat` entry of the row>}`, and
-     *     `"skipped":true` beside it when the cloud already held these bytes and nothing was sent
-     *   - success of an async `open_read` (gkrost/unidrive-cli#445): `…,"direction":"download","ok":true,"cache_path":"…"`
-     *     and `content_id`, `etag`, `size`, `excluded` as the synchronous reply carries them
+     * Correlated completion of a handle-scoped `open_read` or `open_write` (including crash-recovery replay).
+     * Verbs whose reply is already the result (hydrate, dehydrate) emit none.
      */
     data class Completed(
         override val path: String,
-        /** The client-supplied handle id the transfer was started under. */
         val handleId: String,
         val direction: Direction,
         val ok: Boolean,
-        /** Failure token (stable wire token for typed errors, provider message for Generic). Null on success. */
+        /** Stable wire token for typed errors, provider message for Generic. Null on success. */
         val error: HydrationError? = null,
-        /**
-         * An upload that landed: the row as state.db holds it once the upload's slot is released, in the shape of
-         * `hydration.stat`, so a client need not re-read it. Null for a download, a failure, a kept-both conflict
-         * (the row at [path] is then the cloud's version, not the edit) and when the row cannot be read.
-         */
+        /** Landed upload row as of slot release; null for downloads, failures, kept-both conflicts, or unreadable rows. */
         val entry: ListResult.Entry? = null,
-        /** An upload that sent nothing because the cloud already held these bytes (the entry is then the unchanged row). */
+        /** True when an upload sent nothing because the cloud already held those bytes. */
         val skipped: Boolean = false,
-        /** In-process only, never on the wire: the emitter reads [entry] when it sends the event, after the slot is released. */
+        /** In-process only: the emitter reads [entry] after the upload slot is released. */
         val wantsEntry: Boolean = false,
-        /**
-         * gkrost/unidrive-cli#445 item 7: the read an async `open_read` served, sent as the members its synchronous reply carries
-         * (`cache_path`, `content_id`, `etag`, `size`, `excluded`) on a success. Null for every other completed.
-         */
+        /** Result served by an async `open_read`, sent like its synchronous reply fields on success. */
         val served: OpenResult.Ok? = null,
-        /** In-process only, never on the wire: the async read (#445 item 7) whose coroutine sent this, so it is told from a synchronous read's of the same handle id. */
+        /** In-process only: identifies the async read coroutine that sent this, vs a sync read sharing the handle id. */
         val readTag: Any? = null,
         val landedEtag: String? = null,
         val landedContentId: String? = null,
@@ -100,26 +69,19 @@ sealed class HydrationEvent {
         enum class Direction { DOWNLOAD, UPLOAD }
     }
 
-    /**
-     * Byte progress of a client-written upload, correlated to the open_write
-     * handle like [Completed]. Coalesced to at most a few per second per file
-     * (providers that cannot report progress simply never emit this — the
-     * stream only carries the hydrating/hydrated pair and the Completed).
-     */
+    /** Byte progress of an `open_write` upload, coalesced; providers without progress reporting never emit it. */
     data class Uploading(
         override val path: String,
         val handleId: String,
         val bytesDone: Long,
         val bytesTotal: Long,
-        /** The once-per-slot start of an upload ([announceUploadStart]); not on the wire, it only makes the event replayable. */
+        /** In-process only: marks the once-per-slot start so it stays replayable. */
         val slotStart: Boolean = false,
     ) : HydrationEvent()
 
     /**
-     * gkrost/unidrive-cli#23: byte progress of a running download of `open_read` (correlated to its handle like [Completed])
-     * or `hydrate` ([handleId] null, absent on the wire). Sent about twice a second per waiting request while bytes come
-     * down, also when none arrived since the last one; [bytesTotal] is 0 when the size is unknown. A read served from the
-     * cache sends none. The download ends with [Completed] (open_read) or [Hydrated] / [Failed].
+     * Byte progress of a running `open_read` or `hydrate` ([handleId] null), sent about twice a second while active.
+     * [bytesTotal] is 0 when unknown. Warm-cache reads emit none.
      */
     data class Downloading(
         override val path: String,
@@ -129,15 +91,9 @@ sealed class HydrationEvent {
     ) : HydrationEvent()
 
     /**
-     * #1407: the staging file of a streamed `open_read` (`"stream":true`) is there to be read. Sent once per handle while the
-     * download runs, never for a read served from the cache. [stagingPath] is the file the download is writing, a prefix of the
-     * file: the client reads `[offset, offset+length)` once the file is that long (the `downloading` event's `bytes_done` says how
-     * far it is, about twice a second) and never past its length. The bytes have not passed the size and hash checks: if the
-     * handle's `completed` is `ok:false` the client dehydrates what it served. On `completed` it reads `cache_path` instead.
-     * [size] is the size the row holds (0: unknown).
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` stream):
-     *   `{"event":"stream_ready","path":"/a/big.iso","handle_id":"h1","staging_path":"C:\\cache\\big.iso.hydrating-….part.unidrive-tmp","size":65536}`
+     * Sent once per streamed `open_read` (`"stream":true`) while downloading (never on cache hit). [stagingPath] is an
+     * unverified prefix: read `[offset, offset+length)` only once the file is that long, dehydrate on `ok:false`, and
+     * switch to `cache_path` on `completed`. [size] is 0 when unknown.
      */
     data class StreamReady(
         override val path: String,
@@ -147,29 +103,21 @@ sealed class HydrationEvent {
     ) : HydrationEvent()
 
     /**
-     * Emitted after [org.krost.unidrive.sync.SyncEngine.enumerateRemoteIntoState] mutates
-     * `state.db` (upserts and/or reaps rows). Signals subscribed FUSE co-daemons to drop
-     * stale `readdir`/`getattr` cache entries.
-     *
-     * [path] is always the empty string — this event is not tied to a single path.
+     * Emitted after [org.krost.unidrive.sync.SyncEngine.enumerateRemoteIntoState] mutates `state.db`.
+     * [path] is always empty.
      */
     data class ViewInvalidated(
         /** Affected paths, or empty when [full] is true. */
         val paths: List<String>,
-        /** True when the changed-path count exceeded [VIEW_INVALIDATED_PATH_CAP]; co-daemon should invalidate all cache entries. */
+        /** True when changed paths exceeded [VIEW_INVALIDATED_PATH_CAP]; drop all cache entries. */
         val full: Boolean = false,
-        /**
-         * archive#595: the remote renames behind some of [paths] (old path → new path). A
-         * co-daemon may move its placeholder instead of deleting and recreating it,
-         * keeping hydration state and pins; ignoring this and reconciling from
-         * [paths] is always correct.
-         */
+        /** Optional remote rename hints (old → new); ignoring them and reconciling from [paths] is always correct. */
         val moved: List<Moved> = emptyList(),
-        /** #1723: the rows of some of [paths] ([ChangedRows]). */
+        /** Rows attached for some of [paths] ([ChangedRows]). */
         val rows: List<ListResult.Entry> = emptyList(),
-        /** Those of [paths] without a row. A path in neither list is for the client to list again. */
+        /** Paths without a row. A path in neither [rows] nor [gone] must be listed again. */
         val gone: List<String> = emptyList(),
-        /** In-process only: a folder in [paths] is there for its own row. False: for what it holds, so the client lists it again. */
+        /** In-process only: true when a folder in [paths] stands for its own row rather than its children. */
         val namesRows: Boolean = false,
     ) : HydrationEvent() {
         override val path: String get() = ""
@@ -180,32 +128,20 @@ sealed class HydrationEvent {
         )
     }
 
-    /**
-     * The daemon was paused, or its pause changed reason, `auto` or end instant while paused (archive#778): `daemon.status`
-     * carries the same object as `paused`. [path] is always the empty string — this event is not tied to a path.
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` and `sync.subscribe`; `until_ms` only for a timed pause):
-     *   `{"event":"paused","reason":"metered","since_ms":1700000000000,"auto":true,"until_ms":1700003600000}`
-     */
+    /** Daemon paused, or its pause metadata changed while paused; same fields as `daemon.status.paused`. */
     data class Paused(
         val reason: String,
-        /** Epoch ms of the first request of this pause; a later change of reason keeps it. */
+        /** Epoch ms of the first pause request; kept across reason changes. */
         val sinceMs: Long,
-        /** True when a rule of the client paused, false when a person did. */
+        /** True when paused by a client rule, false when paused manually. */
         val auto: Boolean,
-        /** Epoch ms at which the daemon resumes by itself; null for a pause that lasts until `daemon.resume`. */
+        /** Epoch ms for automatic resume, or null until `daemon.resume`. */
         val untilMs: Long? = null,
     ) : HydrationEvent() {
         override val path: String get() = ""
     }
 
-    /**
-     * The pause ended (archive#778). Not sent for a `daemon.resume` that found the daemon running. [reason] is
-     * [TIMEOUT] when the end instant of a timed pause came, null when `daemon.resume` ended it.
-     *
-     * Wire shape (NDJSON line on `hydration.subscribe` and `sync.subscribe`): `{"event":"resumed"}`, or
-     * `{"event":"resumed","reason":"timeout"}` for a timed pause that ran out.
-     */
+    /** Pause ended (not sent if `daemon.resume` found the daemon running). [reason] is [TIMEOUT] on expiry, else null. */
     data class Resumed(
         val reason: String? = null,
     ) : HydrationEvent() {
@@ -216,12 +152,7 @@ sealed class HydrationEvent {
         }
     }
 
-    /**
-     * gkrost/unidrive-cli#860: `scope.set` changed the profile's synced folders while the daemon runs. [included] is the new
-     * set (empty = the whole drive) and [version] the one `scope.get` answers now. Not tied to a path.
-     *
-     * Wire shape (on `hydration.subscribe` and `sync.subscribe`): `{"event":"scope.changed","included":["/A"],"version":"84c4d41062c7af73"}`
-     */
+    /** `scope.set` changed the profile's synced folders. [included] empty means the whole drive. */
     data class ScopeChanged(
         val included: List<String>,
         val version: String,

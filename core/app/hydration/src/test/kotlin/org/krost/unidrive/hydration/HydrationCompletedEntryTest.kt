@@ -5,6 +5,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -264,6 +267,41 @@ class HydrationCompletedEntryTest {
         val wire = serialiseHydrationEvent(completed)
         assertFalse(wire.contains("landed_etag"), "wire must omit landed_etag: $wire")
         assertFalse(wire.contains("content_id"), "wire must omit content_id: $wire")
+        collector.cancel()
+    }
+
+    @Test
+    fun `a completed upload names content_id without landed_etag when the provider names only a content id`() = runTest {
+        val env = HydrationTestEnv(recoveryUploadScope = this, reportsItemVersions = false)
+        env.stateDb.insertHydratedEntry("/doc.txt", localSize = 5)
+        val cacheFile = env.tempDir.resolve("doc.txt").also { java.nio.file.Files.writeString(it, "id only") }
+        env.providerForTest.uploadAnswerOverride = { path, bytes ->
+            org.krost.unidrive.CloudItem(
+                id = "uploaded-$path",
+                name = path.substringAfterLast('/'),
+                path = path,
+                size = bytes.size.toLong(),
+                isFolder = false,
+                modified = java.time.Instant.parse("2026-04-01T10:00:00Z"),
+                created = null,
+                hash = null,
+                mimeType = null,
+                version = null,
+                contentId = "cid-only",
+            )
+        }
+        val events = mutableListOf<HydrationEvent>()
+        val collector = launch { env.hydration.events.collect { events.add(it) } }
+        yield()
+
+        env.hydration.openForWrite("conn1", "h-cid", "/doc.txt", cacheFile)
+        advanceUntilIdle()
+
+        val completed = events.filterIsInstance<HydrationEvent.Completed>().single { it.handleId == "h-cid" }
+        assertEquals(true, completed.ok)
+        val wire = Json.parseToJsonElement(serialiseHydrationEvent(completed)).jsonObject
+        assertEquals("cid-only", wire["content_id"]?.jsonPrimitive?.content, "wire: $wire")
+        assertFalse("landed_etag" in wire, "wire must omit landed_etag: $wire")
         collector.cancel()
     }
 }

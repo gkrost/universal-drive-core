@@ -11,20 +11,10 @@ import org.krost.unidrive.sync.model.SyncEntry
 import org.slf4j.Logger
 
 /**
- * Fills `remote_content_id` for rows written before the column, once per profile, from one listing per folder. The
- * merge records it only for delivered items and Internxt's poll delivers only changes, so old rows would never get one,
- * and a client could not tell their renames from new bytes.
- *
- *  - **Which rows.** Alive files with a remote id and no content id, unless the cache copy may hold an unsynced edit.
- *    Trash and view folders are skipped.
- *  - **What is written.** The item's [CloudItem.contentId], only when the listing shows the version the row records
- *    ([isRowsVersion]); a compare-and-set of that column alone ([StateDatabase.fillContentId]).
- *  - **The client.** The merge does not report such a row, so each folder filled is announced ([Mount.folderFilled]);
- *    the folder, not each file, since a client turns too many paths into a walk of everything.
- *  - **Resume.** The cursor ([AFTER_KEY]) commits with each folder's rows; [DONE] under [STATE_KEY] ends it for good.
- *    Only after an enumeration has completed (a first scan records ids itself).
- *  - **Failure.** A not-found folder is passed over. Another failure stops the pass there; it is a strike only while
- *    the provider is reachable and the credentials stand, and after [MAX_STRIKES] the folder is passed over.
+ * One-time backfill of `remote_content_id` for pre-existing rows after the initial scan completes (Internxt polls
+ * deliver only changes, so older rows never receive a content id otherwise).
+ * Compare-and-sets matching versions via [StateDatabase.fillContentId], announces filled folders via
+ * [Mount.folderFilled], resumes from [AFTER_KEY], and skips folders missing or past [MAX_STRIKES].
  */
 internal class ContentIdBackfill(
     private val db: StateDatabase,

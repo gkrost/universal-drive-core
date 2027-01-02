@@ -408,6 +408,7 @@ internal class MinimalFakeProvider(
         return download(remotePath, destination)
     }
 
+    @Suppress("CyclomaticComplexMethod", "NestedBlockDepth") // one switch per injected fault
     override suspend fun upload(
         localPath: Path,
         remotePath: String,

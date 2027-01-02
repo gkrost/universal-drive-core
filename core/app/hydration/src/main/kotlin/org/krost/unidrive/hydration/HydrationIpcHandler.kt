@@ -501,7 +501,12 @@ class HydrationIpcHandler(
 
     // `reason` and `child` let a client tell a child it never saw (never retry) from a provider that still lists
     // just-trashed children (retry).
-    private fun notEmptyReply(r: RmdirResult.NotEmpty): String = NotEmptyReply(reason = r.reason, child = r.child).encode()
+    private fun notEmptyReply(r: RmdirResult.NotEmpty): String =
+        NotEmptyReply(
+            reason = r.reason,
+            child = r.child,
+            changedFields = r.changedFields.ifEmpty { null },
+        ).encode()
 
     private fun openOkReply(r: OpenResult.Ok, issuedHandleId: String? = null): String = r.toWire(issuedHandleId).encode()
 
