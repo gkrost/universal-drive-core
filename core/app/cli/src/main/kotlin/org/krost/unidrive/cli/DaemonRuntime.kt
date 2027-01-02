@@ -999,7 +999,7 @@ class DaemonRuntime(
 
         // Raised by one with every additive IPC change (verb, capability or field), so a client can order engine builds.
         // IpcContractLevelTest pins the surface of each level and fails on a change without a raise.
-        const val IPC_CONTRACT_LEVEL: Int = 43
+        const val IPC_CONTRACT_LEVEL: Int = 44
 
         /**
          * Only a full-scope connection, or a server without IPC authentication, triggers the enumerate; with

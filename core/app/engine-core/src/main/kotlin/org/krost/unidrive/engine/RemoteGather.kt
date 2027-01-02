@@ -20,16 +20,9 @@ import java.time.Instant
 import java.util.HexFormat
 
 /**
- * The remote gather of one profile: provider delta paging into a map of changes, the per-page staging in
- * `scan_staging` and the cursor in `sync_state`, the collision rule for same-named remote items, the absence sweep of a
- * full listing, the tracked-scope transition, and the commit of gathered items into `sync_entries`.
- *
- * The mirror engine's sync pass (`SyncEngine.syncOnce`; its streaming gather reuses the admission, path resolution,
- * collision report and absence sweep) and the mount's enumeration ([RemoteEnumeration]) both use it.
- *
- * State it carries for the lifetime of the engine: the recently uploaded paths ([markRecentlyUploaded]), the collided
- * paths of the last gather ([isCollided]) and whether the last first-sync adopted the remote cursor without listing
- * ([fastBootstrapActive]).
+ * Remote delta gathering for one profile: paging, staging, collision resolution,
+ * absence sweeps, scope transitions, and committing items into `sync_entries`.
+ * Shared by the mirror sync pass and the mount enumeration ([RemoteEnumeration]).
  */
 class RemoteGather(
     private val provider: CloudProvider,
@@ -37,42 +30,26 @@ class RemoteGather(
     private val guard: RemoteOperationGuard,
     private val options: Options,
     private val listener: Listener,
-    // Canonical top-level remote name -> the locale-aliased local folder that stands for it. The alias rule reads the
-    // sync root and the XDG user dirs, so the mirror engine supplies it; no alias means identity paths.
+    // Canonical top-level remote name -> locale-aliased local folder (empty = identity).
     private val localTopAliases: (remoteChanges: Map<String, CloudItem>) -> Map<String, String> = { emptyMap() },
-    // The engine's logger, so the log lines keep their logger name.
     private val log: Logger,
-    // Whether the collision key folds case (NameKey.foldsCase): true when the provider or the local file system folds
-    // case. The engine passes it; a test runs the case-twin rules on any host.
     private val foldGatherKeys: Boolean = NameKey.foldsCase(provider.caseSensitivity, NameKey.platformFoldsCase),
-    // Whether the local sync root holds a folder at a remote path, for the scope roots the engine may create
-    // ([creatableScopeRoots]). The mirror engine supplies it; none means no root is created.
     private val localFolderExists: (remotePath: String) -> Boolean = { false },
 ) {
-    /** Public so the mount's enumeration can read this gather's cursor. */
+    /** Public so mount enumeration can read this gather's cursor. */
     val cursorState = CursorState(db)
-    val localMoves = LocalMoves(db, log) // what the mount's merge does not move back
+    val localMoves = LocalMoves(db, log)
 
-    /** What the gather is asked to do, fixed per engine. */
     data class Options(
-        // The provider type, for the log lines only.
         val providerId: String = "",
-        // On a first sync, adopt the remote's current cursor without listing.
         val fastBootstrap: Boolean = false,
     )
 
-    /**
-     * Where the gather reports to. The mirror engine forwards to its progress reporter,
-     * its skipped-ops log and its view-invalidation sink; every method defaults to a no-op.
-     */
     interface Listener {
-        /** The remote phase's running item count (the reporter's "remote" heartbeat). */
         fun onScanProgress(count: Int) {}
 
-        /** An operator-facing warning. */
         fun onWarning(message: String) {}
 
-        /** A skipped-ops.jsonl record; the listener drops it on a dry-run. */
         fun onSkippedOp(
             label: String,
             path: String,
@@ -80,10 +57,7 @@ class RemoteGather(
             dryRun: Boolean,
         ) {}
 
-        /**
-         * Rows changed in state.db: [changedPaths], or the whole view when [full]. [moved] carries the renames the merge
-         * detected, so a consumer can move a placeholder instead of recreating it; [changedPaths] holds both paths.
-         */
+        /** Rows changed in state.db; [moved] carries detected renames. */
         fun onViewInvalidated(
             changedPaths: Set<String>,
             full: Boolean,
@@ -91,25 +65,19 @@ class RemoteGather(
         ) {}
     }
 
-    // True when a gather took the fast-bootstrap branch (cursor adopted without enumeration). The mirror engine reads it
-    // in its apply pass (adopt-on-name-match for top-level folders) and resets it at the start of every pass.
+    // Set when fast-bootstrap adopted the cursor without enumerating; reset by the mirror engine each pass.
     @Volatile
     var fastBootstrapActive = false
 
-    /** The trees below a folder outside the drive root that the last full listing found ([OutsideRoot]). */
     val outsideRoot = OutsideRoot(db)
 
-    /** True when state.db tracks [remotePath] (see [RemoteOperationGuard.isTracked]). */
     fun isTracked(remotePath: String): Boolean = guard.isTracked(remotePath)
 
-    /** Whether every delta of the provider is a full listing. */
     val deltaIsFullListing: Boolean get() = provider.deltaIsFullListing
 
     /**
-     * Places the items a provider marks [CloudItem.trashed] under the trash's root and those it marks [CloudItem.backup]
-     * under the backups' root, and adds the root folders. While the backups are off, a listed backup item is left out
-     * and named unreachable, its row kept. Every path that gathers pages calls this on each page before it resolves
-     * paths, admits items and counts the unreachable ones.
+     * Places trashed and backup items under their namespace roots (dropping backups when disabled).
+     * Call on every page before path resolution or admission.
      */
     fun placeTrashed(page: DeltaPage): DeltaPage {
         val from = if (guard.backups.enabled) page else withoutBackups(page)
@@ -145,12 +113,8 @@ class RemoteGather(
         db.listDirectChildren("").filter { it.remoteId !in except }.map { it.path.removePrefix("/") }
 
     /**
-     * What state.db tracks for [remoteId], for a provider that would otherwise ask the remote for a folder this pass did
-     * not change (ScanContext.trackedRow). The parent is the row at the folder above's path, not the `parent_uuid`
-     * column: the gather does not write it, and a rename moves the path. Null parentId: the top of the drive. Null when
-     * the engine cannot vouch: the folder above is not tracked, or the row is a root of the trash or backups namespace,
-     * which has no counterpart at the provider (the provider must learn from a backup device's meta that it is the top
-     * of a tree of its own).
+     * Tracked metadata for [remoteId], using the parent path lookup (not `parent_uuid`).
+     * Returns null for namespace roots or when the parent folder is untracked.
      */
     internal fun trackedRow(remoteId: String): CloudItem? {
         if (PlacedNamespace.isAnyOwnKey(remoteId)) return null
@@ -180,33 +144,23 @@ class RemoteGather(
         )
     }
 
-    /**
-     * The scope roots the provider may find missing (ScanContext.creatableRoots): a folder in the local sync root with no
-     * row at or below it that a remote item backs. Such a root is an empty remote folder the sync creates. A root that
-     * state.db knows from the remote, or that neither side has, still fails the listing.
-     */
+    /** Scope roots present locally with no remote row at or below them (may be created as empty remote folders). */
     fun creatableScopeRoots(): Set<String> =
         guard.trackScope.filterTo(LinkedHashSet()) { root -> localFolderExists(root) && !db.hasRemoteRowAtOrBelow(root) }
 
-    /** Reads the place of the trash and the backups roots from state.db again: a row has appeared, moved or been reaped. */
     fun refreshTrash() = guard.placedNamespaces.forEach { it.refresh(db) }
 
-    /** See the constructor's `localTopAliases`. */
     fun canonicalToLocalTop(remoteChanges: Map<String, CloudItem>): Map<String, String> = localTopAliases(remoteChanges)
 
-    /** Tell the view consumer which rows changed. */
     fun invalidateView(
         changedPaths: Set<String>,
         full: Boolean,
         moved: List<RemoteMerge.Move> = emptyList(),
     ) = listener.onViewInvalidated(changedPaths, full, moved)
 
-    /** True when the last gather found two live remote items at [path]. */
     fun isCollided(path: String): Boolean = path in collidedPaths
 
-    // Paths the engine uploaded, with the instant. [detectMissingAfterFullSync] and [provenGone] defer the
-    // absence-implies-deletion verdict for them while the eventually-consistent delta feed lags (else a re-upload
-    // churn). Pruned past RECENT_UPLOAD_REAP_GRACE, so a genuinely deleted path is reaped later.
+    // Recently uploaded paths deferred from absence sweeps during delta lag (pruned past RECENT_UPLOAD_REAP_GRACE).
     internal val recentlyUploaded = java.util.concurrent.ConcurrentHashMap<String, Instant>()
 
     fun markRecentlyUploaded(path: String) {
@@ -218,37 +172,23 @@ class RemoteGather(
         recentlyUploaded.entries.removeIf { it.value.isBefore(cutoff) }
     }
 
-    // Paths where the last gather found two live remote items under one path key. A path-addressed delete or move could
-    // hit either twin, so apply refuses it unless the action carries a real remote id. Rebuilt by every gather.
+    // Collided keys from the last gather; path-addressed deletes/moves skip them without a remote id.
     private val collidedPaths: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    // The cloud ids a restore-suspected warning has already named (see [ownDeletesRemoved]). Each mount-side merge drops
-    // those whose delete receipt is no longer fresh, so a re-delete warns again; a restart warns once more.
     private val restoreSuspectedWarned: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    // Remote id -> the item's path as the provider spells it, for the spellings that are not NFC ([resolveItemPath] keys
-    // them in NFC). Two such items can meet at one NFC key (an NFC/NFD pair, U+212B next to U+00C5); the rows of a
-    // collision keep their item's own spelling as remote path, so a drive that addresses by path reaches that item and
-    // never its twin. Replaced on every delivery.
+    // Non-NFC spellings as reported by the provider (used to preserve collision twins' remote paths).
     private val cloudSpellings = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    // The remote ids [resolveItemPath] refused for their path (remotePathIssue). The provider still holds them: the
-    // absence sweep keeps their rows alive. Replaced on every delivery.
+    // Ids refused by [resolveItemPath]; kept alive by the absence sweep.
     internal val refusedPathIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    /**
-     * [item]'s path as the provider spells it ([CloudItem.path] is the NFC key): the spelling of its last delivery, while
-     * it still spells that path.
-     */
+    /** Provider's raw spelling for [item]'s path if it still normalizes to [CloudItem.path]. */
     fun cloudPathOf(item: CloudItem): String =
         cloudSpellings[item.id]?.takeIf { it == item.path || PathNormalizer.nfc(it) == item.path } ?: item.path
 
-    // Whether the provider spells [item]'s path in NFC, so the NFC key is its own name.
     private fun spelledInNfc(item: CloudItem): Boolean = !cloudSpellings.containsKey(item.id)
 
-    // The collision key folds case when the provider or the local file system does (foldGatherKeys), so case-only twins
-    // are reported instead of writing two rows that are one item at the provider or one file on disk. The function is
-    // NameKey's, which virtual folders, view names and the mirror's planner compare by too.
     fun gatherKey(path: String): String = NameKey.of(path, foldGatherKeys)
 
     // One collision path's winner and the twins it displaced. A later item can still take the key, so the winner moves
@@ -301,13 +241,8 @@ class RemoteGather(
     }
 
     /**
-     * Admission of a remote delta item into the gather map: keys are injective and nothing the provider emits is dropped
-     * unreported (plain `changes[path] = item` would let the emit order decide which same-named item survives). A taken
-     * key goes to the winner of [collisionWinner], independent of emission order; the loser is recorded (reported by
-     * [reportCollisions]).
-     *
-     * [key] is where the item goes: its path, or ([placeTwins]) its place below a twin folder's decorated name.
-     * Returns the item now holding the key, so callers can tell whether [item] survived.
+     * Admits [item] into [changes] using deterministic [collisionWinner] selection instead of emit order.
+     * Returns the item now holding [key].
      */
     fun admit(
         changes: MutableMap<String, CloudItem>,
@@ -385,15 +320,7 @@ class RemoteGather(
     }
 
     /**
-     * Gives every twin [admit] found a local key of its own once the last page is in: the winner keeps the path, every
-     * live loser goes to its decorated name ([DuplicateNames]), and what lies below a twin folder follows it by parent
-     * id. Two more twins are found here: an item state.db already keeps under its decorated name stays there while its
-     * canonical path is the same (no auto-heal: deleting the winner leaves the twin where it is, a remote rename moves
-     * it), and on a drive that keeps duplicates ([CloudProvider.allowsDuplicateNames]) an incremental delta carrying
-     * only a new item at the path of another live tracked item makes the new item the twin instead of re-keying the row.
-     *
-     * Rebuilds [changes] and [collisions] level by level, so a folder's key is final before its children are placed. The
-     * keys depend on the items, their ids and state.db only.
+     * Assigns decorated keys ([DuplicateNames]) to collision losers level by level so children follow twin folders.
      */
     fun placeTwins(
         changes: MutableMap<String, CloudItem>,
@@ -543,10 +470,7 @@ class RemoteGather(
     private fun depthOf(path: String): Int = path.count { it == '/' }
 
     /**
-     * Report what the gather suppressed: per collision a WARN with both ids, sizes and mtimes, a warning and a
-     * skipped-ops.jsonl entry, then the `sync_state` counters `status` renders. Returns the loser ids so the absence
-     * sweep keeps treating them as seen: a suppressed twin must never be reaped by a path-addressed delete. Does NOT
-     * mark the gather incomplete, which would suspend reaping and new uploads for as long as one twin exists.
+     * Reports suppressed twins and persists collision counters. Returns loser ids so the absence sweep spares them.
      */
     fun reportCollisions(
         collisions: Map<String, CollisionRecord>,
@@ -881,17 +805,8 @@ class RemoteGather(
     fun promotePendingCursor() = cursorState.promote()
 
     /**
-     * The one decision about the recovery latch ([INCOMPLETE_ENUMERATION_KEY]), for every caller that has just gathered
-     * (the mirror's sync pass and the mount's enumeration; a mount daemon never runs the sync pass). While it is set,
-     * each gather lists the whole drive from zero, because the cursor of an incomplete pass cannot prove an absent path
-     * absent. Only a trusted inventory ends it:
-     * - the gather was a full listing (`last_gather_full`, or [fullListingFallback] when it recorded none);
-     * - it was not [scoped] to a part of the drive;
-     * - it ended complete (`pending_cursor_complete`);
-     * - the remote-shrink guard did not fire ([shrinkWarning], see [remoteShrinkWarningOrNull]);
-     * - [reapsDeferred] is false: a pass whose deletions were held back (the bulk-disappearance corroboration) is no
-     *   trusted inventory yet, and the corroboration needs the NEXT pass to be a full listing too.
-     * Returns whether the inventory was trusted; the latch is written "false" then.
+     * Clears [INCOMPLETE_ENUMERATION_KEY] only after a complete, unscoped, non-deferred full listing
+     * that passed the remote-shrink guard.
      */
     fun settleRecoveryLatch(
         scoped: Boolean,
@@ -916,15 +831,8 @@ class RemoteGather(
     }
 
     /**
-     * Bounds the recovery ([INCOMPLETE_ENUMERATION_KEY]) when it cannot succeed: a full listing that ends incomplete
-     * with the same items missing would list the drive from zero for ever. When two consecutive full listings end
-     * incomplete with the same, non-empty set of tracked rows not returned, the set is accepted and the latch written
-     * "false". Those rows stay (an incomplete pass reaps nothing), and their count stays in `daemon.status` as
-     * `dropped_items` until a complete full listing; a reset lists the drive again.
-     *
-     * Call it after the cursor was promoted and [settleRecoveryLatch] ran, with the live items of the gather. A row
-     * written at or after [gatherStartedAt] is not judged: the listing predates it. A complete full listing forgets the
-     * figures; an incremental pass leaves them alone. Returns whether this call accepted the dropped set.
+     * Ends recovery after two consecutive incomplete full listings miss the exact same non-empty set of tracked rows;
+     * keeps those rows and records `dropped_items` until a complete full listing or reset.
      */
     fun boundIncompleteRecovery(
         remoteChanges: Map<String, CloudItem>,

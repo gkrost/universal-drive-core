@@ -19,20 +19,10 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Browse while the first scan runs: the rows of a folder state.db does not know yet, listed from the provider and saved
- * the way the scan saves them. A first enumeration writes its rows only at its end, hours on a big drive.
- *
- *  - **When.** Only while no enumeration has completed (`delta_cursor` empty) and the folder holds no row from the
- *    cloud. Both: a scope change empties the cursor on a populated database, and a pending upload is a row too.
- *  - **Which folder.** The root, or a folder whose own row came from the cloud; not outside the scope, in the trash or
- *    in a view.
- *  - **What is saved.** The scan's own merge on the items the scan would admit; a twin is left to the scan, and a
- *    pending upload's row is left alone.
- *  - **Race with the scan.** The scan's sweep keeps a row written after its listing began
- *    (`RemoteGather.detectMissingAfterFullSync`), so nothing saved here is reaped by it.
- *  - **Cost.** One listing per folder, [maxConcurrent] at once; an empty folder is not asked again for [emptyTtlMs].
- *  - **Failure.** A failed listing fails the `hydration.list`: an empty answer would pass for the folder's content. A
- *    folder gone in the cloud answers from state.db.
+ * Live folder listing while the initial scan runs (empty `delta_cursor` and no cloud rows in the folder).
+ * Merges admitted items as the scan does without touching pending uploads; `RemoteGather.detectMissingAfterFullSync`
+ * keeps rows written after the scan began. Failed listings fail `hydration.list` instead of returning empty;
+ * empty folders are cached for [emptyTtlMs] and concurrency is capped at [maxConcurrent].
  */
 internal class LiveFolderList(
     private val db: StateDatabase,

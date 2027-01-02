@@ -535,14 +535,7 @@ class HydrationStagedWritesTest {
             provider.items["/f.txt"] = provider.items.getValue("/f.txt").copy(hash = "h-other", size = 14)
             gate.complete(Unit)
 
-            val done = withTimeout(10_000) {
-                var seen: HydrationEvent.Completed? = null
-                while (seen == null) {
-                    delay(10)
-                    seen = daemon.completed.firstOrNull { it.handleId == "w" }
-                }
-                seen
-            }
+            val done = daemon.awaitCompleted("w")
             assertEquals(HydrationError.Conflict, done.error)
             assertEquals("another device", daemon.cloud("/f.txt"), "the newer cloud version stands")
             withTimeout(10_000) { while (provider.remote.keys.none { it.startsWith("/f.conflict-local-") }) delay(10) }

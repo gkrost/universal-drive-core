@@ -8,6 +8,8 @@
 {"ok":false,"error":"not_empty","reason":"remote_unobserved","child":"/docs/unobserved/x4.txt"}
 {"verb":"hydration.rmdir","path":"/docs/unobserved","recursive":true}
 {"ok":false,"error":"not_empty","reason":"remote_unobserved","child":"/docs/unobserved/x4.txt"}
+{"verb":"hydration.rmdir","path":"/docs/changed","recursive":true}
+{"ok":false,"error":"not_empty","reason":"remote_changed","child":"/docs/changed/sample.tif","changed_fields":["version"]}
 {"verb":"hydration.rmdir","path":"/docs/uploading"}
 {"ok":false,"error":"busy"}
 {"verb":"hydration.rmdir","path":"/docs/.."}

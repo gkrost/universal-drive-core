@@ -108,7 +108,7 @@ class HydrationRmOwnRunTest {
 
             val refused = hydration.rmdir("/dir", recursive = true)
 
-            assertEquals(RmdirResult.NotEmpty(UnobservedChildException.CHANGED, "/dir/up.txt"), refused)
+            assertEquals(RmdirResult.NotEmpty(UnobservedChildException.CHANGED, "/dir/up.txt", listOf("size", "modified")), refused)
             assertTrue(env.provider.deleted.isEmpty(), "nothing may be deleted in the cloud")
             assertNotNull(env.db.getEntry("/dir/up.txt"), "the row stays")
         }

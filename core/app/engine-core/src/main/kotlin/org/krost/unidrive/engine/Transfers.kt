@@ -16,20 +16,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.coroutines.EmptyCoroutineContext
 
-/**
- * archive#560 U3: the transfer bookkeeping the mirror pass (`SyncEngine`) and the mount operations
- * (`MountEngine`) share: how a download is addressed, which stats an upload records, and when a
- * recorded local hash (archive#396) still describes the bytes. Moved out of `SyncEngine` unchanged; the
- * callers pass their logger so the log lines keep their logger name.
- */
+/** Shared transfer bookkeeping for the mirror pass and mount operations. */
 object Transfers {
-    /**
-     * gkrost/unidrive-cli#414: hands the provider what the row kept of the item's stored object, before an id-addressed
-     * download. The row's hint survives a daemon restart (state.db), the provider's in-memory one does not, so this is
-     * what lets a post-restart download skip the metadata call it used to pay per file. The provider ignores it when an
-     * answer of its own run already describes the id, and the download still falls back to that call when the hinted
-     * object is gone.
-     */
+    // Seeds the provider's in-memory stored-object hint from state.db to skip a metadata call after restart.
     private fun seedStoredObject(
         provider: CloudProvider,
         item: CloudItem,
@@ -37,7 +26,7 @@ object Transfers {
         if (item.id.isNotEmpty()) provider.seedStoredObject(item.id, item.storedObject)
     }
 
-    /** Download [item] to [destination]: by id when the item has one (the fast path), else by [remotePath]. */
+    /** Downloads [item] to [destination], addressing by id when available. */
     suspend fun downloadByIdOrPath(
         provider: CloudProvider,
         item: CloudItem,
@@ -51,8 +40,8 @@ object Transfers {
             provider.download(remotePath, destination)
         }
 
-    /** Download while allowing the provider to return a hash of the plaintext it staged. */
-    @Suppress("TooGenericExceptionCaught") // Record every failed provider attempt, then rethrow unchanged.
+    /** Downloads while allowing the provider to return a hash of the plaintext it staged. */
+    @Suppress("TooGenericExceptionCaught")
     suspend fun downloadByIdOrPathWithHash(
         provider: CloudProvider,
         item: CloudItem,
@@ -65,7 +54,7 @@ object Transfers {
         val eventPath = item.path
         val started = System.nanoTime()
         FileEvents.event(FileEvents.Phase.DOWNLOAD_START, eventPath, bytes = item.size, tally = tally)
-        // A row named by the provider's own hash records no local SHA-256 ([withLocalHash]): the provider need not take one.
+        // Skip plaintext hashing when the provider supplies a content hash.
         val digest = if (provider.hashAlgorithm() != null && !item.hash.isNullOrEmpty()) PlaintextDigestUnused else EmptyCoroutineContext
         try {
             val receipt = withContext(digest) {
@@ -90,7 +79,7 @@ object Transfers {
         }
     }
 
-    /** mtime and size of a file about to be uploaded, or null when it cannot be read. */
+    /** Returns `(mtime, size)` of [local], or null if unreadable. */
     fun statBeforeUpload(local: Path): Pair<Long, Long>? =
         try {
             Files.getLastModifiedTime(local).toMillis() to Files.size(local)
@@ -99,20 +88,8 @@ object Transfers {
         }
 
     /**
-     * archive#396: [entry] with the SHA-256 of [local] as its local hash, for a provider without a content
-     * hash (either [algorithm] is null or this item has no hash). The hash is kept only if the file still has the mtime and size in [stats], so a
-     * write that lands while it is hashed cannot turn the new bytes into the tracked baseline. The
-     * callers pass a row that already carries the new mtime/size but may still hold the hash of the
-     * previous contents, so a failed hash clears it rather than keeping it.
-     *
-     * archive#439 residual: on NTFS an mtime update can be deferred until the last handle closes, so a
-     * same-size rewrite that overlaps the hash can land hash(new) under the old baseline and later
-     * read as touch-only. The window is sub-second; the same race exists in the archive#112 remote-hash
-     * compare, which relies on the file's stats the same way.
-     *
-     * gkrost/unidrive-cli#393: [precomputedSha256] is the hash of the bytes that were just sent, when the provider hashed
-     * them in the pass that sent them ([org.krost.unidrive.CloudItem.sentSha256]). It stands in for the read of the file,
-     * and the same stat guard decides whether it still describes the file.
+     * Records the SHA-256 of [local] as `localHash` when the item has no remote content hash,
+     * keeping it only if mtime and size still match [stats]. Uses [precomputedSha256] when supplied.
      */
     fun withLocalHash(
         entry: SyncEntry,
@@ -121,8 +98,6 @@ object Transfers {
         algorithm: HashAlgorithm?,
         log: Logger,
         precomputedSha256: String? = null,
-        // gkrost/unidrive-cli#394: told when a hash was recorded: whether it came from the provider (true) or from a read of the
-        // file (false), and the milliseconds the read took (0 for the provider's).
         onHashed: ((fromProvider: Boolean, ms: Long) -> Unit)? = null,
     ): SyncEntry {
         if ((algorithm != null && !entry.remoteHash.isNullOrEmpty()) || entry.isFolder) return entry
@@ -144,11 +119,8 @@ object Transfers {
     }
 
     /**
-     * An upload row records the file's stats as they were BEFORE the transfer (archive#337/#148), so a
-     * write landing during a long upload keeps a newer mtime than the recorded baseline and the next
-     * scan re-uploads it. Hashing the bytes that were sent is therefore only safe while the file still
-     * matches those pre-upload stats ([sent]): if the file changed while it was being sent, it gets no
-     * hash, otherwise the edit could be absorbed as an unchanged touch.
+     * Records [withLocalHash] against pre-upload [sent] stats so writes during a long upload
+     * are not absorbed as unchanged touches. Also populates `uploadDigest` when [algorithm] is null.
      */
     fun withSentHash(
         entry: SyncEntry,
@@ -156,26 +128,18 @@ object Transfers {
         sent: Pair<Long, Long>?,
         algorithm: HashAlgorithm?,
         log: Logger,
-        // gkrost/unidrive-cli#393: see [withLocalHash]; the file is not read again when the provider hashed it while sending.
         sentSha256: String? = null,
         onHashed: ((fromProvider: Boolean, ms: Long) -> Unit)? = null,
     ): SyncEntry {
         if (sent == null) return entry.copy(localHash = null, uploadDigest = null)
         val hashed = withLocalHash(entry, local, sent, algorithm, log, sentSha256, onHashed)
-        // gkrost/unidrive-cli#1018 item 16: for a provider without a content hash, the hash of what was sent is also what a later
-        // download of the version this upload produced must bring back (see [uploadDigestRefusal]).
         val digest = hashed.localHash?.takeIf { algorithm == null && !hashed.isFolder }?.let { UploadDigest(it, hashed.remoteVersionKey) }
         return hashed.copy(uploadDigest = digest)
     }
 
     /**
-     * gkrost/unidrive-cli#1018 item 16: with a provider that has no content hash ([algorithm] null: X-tra, whose AEAD binds only
-     * the header), nothing told another valid object served at a path, or an older one, from the file's own bytes. A download
-     * of the version this machine uploaded can be told: it must bring the plaintext whose SHA-256 the upload recorded
-     * ([digest]). The refusal when the downloaded plaintext ([receipt]'s digest) differs; null when it matches or nothing
-     * applies: the download read another version ([readKey], see [readVersionKey]), the row has no upload digest (a file
-     * this machine did not upload; the manifest planned for X-tra v2 covers those), or the receipt names no digest.
-     * A content refusal, like a failed seal: the same version reads the same bytes again.
+     * Returns a refusal when a provider without a content hash ([algorithm] null) returns plaintext
+     * differing from the [digest] this machine recorded when uploading [readKey]; null otherwise.
      */
     fun uploadDigestRefusal(
         path: String,
@@ -193,13 +157,9 @@ object Transfers {
         )
     }
 
-    /** The `content_refused` reason of [uploadDigestRefusal]: no file name, as the wire token requires. */
     const val UPLOAD_DIGEST_MISMATCH = "not the uploaded content"
 
-    /**
-     * The key ([UploadDigest.keyOf]) of the version a download of [item] read: the version the receipt names, where the
-     * provider names one (a file replaced since it was listed came down as the newer version), else the item's.
-     */
+    /** Version key from [receipt] when it names one, else from [item]. */
     fun readVersionKey(
         item: CloudItem,
         receipt: DownloadReceipt,
