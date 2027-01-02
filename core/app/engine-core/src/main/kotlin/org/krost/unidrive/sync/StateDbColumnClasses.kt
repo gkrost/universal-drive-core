@@ -31,7 +31,8 @@ internal object StateDbColumnClasses {
             cols("replace_intents", "parking_path source_path dest_path source_remote_id dest_remote_id") +
             cols("write_attempts", "attempt_id path remote_id base stage state created_ms changed_ms rev reason file_key") +
             cols("refused_creates", "row_id path stamp") +
-            cols("hydration_stats", "path first last count last_type") // gkrost/unidrive-cli#606: every column NOT NULL
+            cols("hydration_stats", "path first last count last_type") + // gkrost/unidrive-cli#606: every column NOT NULL
+            cols("xtra_dir_ids", "path dir_id")
 
     /** The columns of [tables] (table -> columns) that no class holds, as `table.column`. */
     fun unclassified(tables: Map<String, Set<String>>): List<String> =

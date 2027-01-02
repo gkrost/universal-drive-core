@@ -65,6 +65,7 @@ internal fun createSideTables(stmt: Statement) {
     createRefusedCreatesTable(stmt)
     // gkrost/unidrive-cli#606: the hydration and access statistics per path (HydrationStatsTable.kt).
     createHydrationStatsTable(stmt)
+    createXtraDirIdCacheTable(stmt)
 }
 
 /** [paths] as a JSON array of strings, for `json_each` (one bound parameter however many paths there are). */

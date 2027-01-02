@@ -1,5 +1,6 @@
 package org.krost.unidrive.xtra
 
+import com.google.crypto.tink.subtle.Hkdf
 import org.krost.unidrive.FrozenNames
 import org.krost.unidrive.io.OwnerOnlyAtomicWrite
 import java.nio.ByteBuffer
@@ -96,6 +97,16 @@ class XtraSymmetricKeyStore(
         }
         val nonce = wrapped.copyOfRange(0, NONCE_LENGTH)
         return gcm(Cipher.DECRYPT_MODE, key, nonce, WRAP_LABEL).doFinal(wrapped, NONCE_LENGTH, wrapped.size - NONCE_LENGTH)
+    }
+
+    fun deriveSubkey(
+        label: ByteArray,
+        length: Int = MASTER_KEY_LENGTH,
+    ): ByteArray {
+        val key = checkNotNull(masterKey) { "Key not loaded" }
+        require(label.isNotEmpty()) { "HKDF label must not be empty" }
+        require(length > 0) { "Subkey length must be positive" }
+        return Hkdf.computeHkdf("HMACSHA256", key, null, label, length)
     }
 
     fun exportKey(): ByteArray = Files.readAllBytes(keyPath)
