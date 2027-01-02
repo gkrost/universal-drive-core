@@ -18,7 +18,7 @@ import java.nio.file.Path
  * create was refused as name-taken, so only proof counts) "cannot compare" and "no copy" mean not the same.
  */
 internal object GhostMatch {
-    @Suppress("TooGenericExceptionCaught") // whatever the provider's proof throws, it proved nothing: the size decides
+    @Suppress("TooGenericExceptionCaught") // whatever the provider's proof throws, it proved nothing: size decides unless strict
     suspend fun holdsCacheBytes(
         provider: CloudProvider,
         item: CloudItem,

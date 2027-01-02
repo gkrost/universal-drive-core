@@ -176,8 +176,8 @@ class HydrationRefusedCreateTest {
             val upload = async { runCatching { d.engine.mount.uploadFromCache("/old/new.txt", d.cache("/old/new.txt")) } }
             runCurrent()
             assertEquals(RenameResult.Ok, d.hydration.rename("/old", "/moved"))
-            gate.complete(Unit)
             d.provider.seed("/old/new.txt", "them".toByteArray())
+            gate.complete(Unit)
             assertIs<RemoteConflictException>(upload.await().exceptionOrNull())
 
             assertEquals(UnlinkResult.Ok, d.hydration.unlink("/moved/new.txt"))
