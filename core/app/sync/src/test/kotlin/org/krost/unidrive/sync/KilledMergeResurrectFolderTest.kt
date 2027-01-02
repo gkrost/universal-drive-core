@@ -76,6 +76,46 @@ class KilledMergeResurrectFolderTest {
         }
 
     @Test
+    fun `folder create owed after killed merge is finished by a delta that does not mention the folder`() =
+        runTest {
+            for (pathIds in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = false
+                    forceDelete = true
+                    val folder = cloudFolder("/a", id("/a", 2, pathIds))
+                    val other = cloudFile("/other", "unrelated", id("/other", 3, pathIds), 3)
+                    val t3 = stays + folder + other
+                    sync(stays)
+                    hold(stays + folder)
+                    passKilledAfterTheMerge(listOf(folder))
+                    hold(t3)
+                    pass(listOf(other))
+                    quietPasses(1)
+                    assertSettled(t3)
+                }
+            }
+        }
+
+    @Test
+    fun `folder create owed after killed merge is dropped by a delta with only the folder tombstone`() =
+        runTest {
+            for (pathIds in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = false
+                    forceDelete = true
+                    val folder = cloudFolder("/a", id("/a", 2, pathIds))
+                    sync(stays)
+                    hold(stays + folder)
+                    passKilledAfterTheMerge(listOf(folder))
+                    hold(stays)
+                    pass(gone(folder))
+                    quietPasses(1)
+                    assertSettled(stays)
+                }
+            }
+        }
+
+    @Test
     fun `locally created folder is still uploaded and user file is kept`() =
         runTest {
             for (pathIds in listOf(true, false)) {
