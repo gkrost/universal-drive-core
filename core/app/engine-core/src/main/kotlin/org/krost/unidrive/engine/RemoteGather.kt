@@ -1343,11 +1343,12 @@ class RemoteGather(
     internal fun savedDeferredPendingPaths(): Set<String> =
         db.getSyncState(DEFERRED_PENDING_KEY)
             ?.split('\n')
-            ?.filterTo(java.util.LinkedHashSet()) { it.isNotEmpty() }
+            ?.filter { it.isNotEmpty() }
+            ?.mapTo(java.util.LinkedHashSet()) { java.net.URLDecoder.decode(it, Charsets.UTF_8) }
             ?: emptySet()
 
     internal fun saveDeferredPendingPaths(paths: Set<String>) {
-        db.setSyncStateIfChanged(DEFERRED_PENDING_KEY, paths.joinToString("\n"))
+        db.setSyncStateIfChanged(DEFERRED_PENDING_KEY, paths.joinToString("\n") { java.net.URLEncoder.encode(it, Charsets.UTF_8) })
     }
 
     internal suspend fun rereadDeferredPending(changes: SpilledChanges): Set<String> {
@@ -1355,7 +1356,7 @@ class RemoteGather(
         if (saved.isEmpty()) return emptySet()
         val stillDeferred = java.util.LinkedHashSet<String>()
         for (path in saved) {
-            if (changes.containsKey(path)) continue
+            if (changes.containsKey(path) || !isTracked(path)) continue
             val row = db.getEntry(path) ?: db.getEntryByRemotePath(path)
             if (row != null && row.isPendingUpload) {
                 stillDeferred += path

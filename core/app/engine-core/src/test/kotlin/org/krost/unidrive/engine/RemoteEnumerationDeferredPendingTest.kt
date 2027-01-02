@@ -47,33 +47,37 @@ class RemoteEnumerationDeferredPendingTest {
         tmp.toFile().deleteRecursively()
     }
 
-    private fun enumeration() =
+    private fun guard(scope: List<String> = emptyList()) =
+        RemoteOperationGuard(
+            standingScope = scope,
+            syncPaths = emptyList(),
+            excludePatterns = emptyList(),
+            maxConcurrentTransfers = 2,
+            matchesGlob = { _, _ -> false },
+        )
+
+    private fun gather(guard: RemoteOperationGuard = guard()) =
+            RemoteGather(
+                provider = provider,
+                db = db,
+                guard = guard,
+                options = RemoteGather.Options(providerId = "test"),
+                listener =
+                    object : RemoteGather.Listener {
+                        override fun onViewInvalidated(
+                            changedPaths: Set<String>,
+                            full: Boolean,
+                            moved: List<RemoteGather.RemoteMerge.Move>,
+                        ) {
+                            invalidated += changedPaths
+                        }
+                    },
+                log = LoggerFactory.getLogger(RemoteEnumerationDeferredPendingTest::class.java),
+            )
+
+    private fun enumeration(guard: RemoteOperationGuard = guard()) =
         RemoteEnumeration(
-            gather =
-                RemoteGather(
-                    provider = provider,
-                    db = db,
-                    guard =
-                        RemoteOperationGuard(
-                            standingScope = emptyList(),
-                            syncPaths = emptyList(),
-                            excludePatterns = emptyList(),
-                            maxConcurrentTransfers = 2,
-                            matchesGlob = { _, _ -> false },
-                        ),
-                    options = RemoteGather.Options(providerId = "test"),
-                    listener =
-                        object : RemoteGather.Listener {
-                            override fun onViewInvalidated(
-                                changedPaths: Set<String>,
-                                full: Boolean,
-                                moved: List<RemoteGather.RemoteMerge.Move>,
-                            ) {
-                                invalidated += changedPaths
-                            }
-                        },
-                    log = LoggerFactory.getLogger(RemoteEnumerationDeferredPendingTest::class.java),
-                ),
+            gather = gather(guard),
             db = db,
             tracker = EnumerationTracker(),
             reapGuards = RemoteEnumeration.ReapGuards(cachePathOf = { tmp.resolve("cache").resolve(it.removePrefix("/")) }),
@@ -200,6 +204,34 @@ class RemoteEnumerationDeferredPendingTest {
             assertEquals(listOf("/flaky.txt"), provider.metadataCalls)
             assertEquals("remote-flaky", assertNotNull(db.getEntry("/flaky.txt")).remoteId)
         }
+
+    @Test
+    fun `#1870 deferred path outside a narrowed scope is dropped without a metadata call`() =
+        runTest {
+            val guard = guard(listOf("/a"))
+            val enum = enumeration(guard)
+            db.upsertEntry(pendingRow("/a/new.txt"))
+            provider.pages += DeltaPage(items = listOf(remoteItem(path = "/a/new.txt")), cursor = "c1", hasMore = false)
+            enum.enumerate(reset = false)
+            assertEquals(setOf("/a/new.txt"), gather(guard).savedDeferredPendingPaths())
+
+            guard.swapTrackScope(listOf("/b"))
+            db.deleteEntry("/a/new.txt")
+            provider.failMetadata = true
+            repeat(2) { poll ->
+                provider.pages += DeltaPage(items = emptyList(), cursor = "c${poll + 2}", hasMore = false)
+                enum.enumerate(reset = false)
+                assertEquals(emptyList<String>(), provider.metadataCalls)
+                assertEquals(emptySet<String>(), gather(guard).savedDeferredPendingPaths())
+            }
+        }
+
+    @Test
+    fun `#1870 saved deferred paths round-trip names with separators and escapes`() {
+        val paths = linkedSetOf("/a\nb.txt", "/c\r\nd.txt", "/100% + x.txt", "/%0A.txt", "/ümlaut.txt")
+        gather().saveDeferredPendingPaths(paths)
+        assertEquals(paths, gather().savedDeferredPendingPaths())
+    }
 
     private class CursorProvider(
         base: CloudProvider = FakeViewProvider(),
