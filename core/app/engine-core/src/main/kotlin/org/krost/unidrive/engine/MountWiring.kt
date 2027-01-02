@@ -25,12 +25,9 @@ class MountWiring(
     val uploadInFlight: (path: String) -> Boolean,
     val log: Logger,
 ) {
-    // The hydration-cache file of a logical path (the layout belongs to the host: the mirror's
-    // Reconciler and the enumeration's reap read the same paths).
     val cachePathOf: (path: String) -> Path get() = cache.cachePathOf
     val writeStagingRoot: Path get() = cache.writeStagingRoot
 
-    /** Fixed per host. */
     data class Options(
         val syncPaths: List<String> = emptyList(),
         val verifyIntegrity: Boolean = false,
