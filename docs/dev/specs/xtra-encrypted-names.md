@@ -86,13 +86,20 @@ Keep the local engine completely on cleartext paths:
 
 ### Wrapper order
 
+The name layer sits **below** today's two content wrappers, next to the provider:
+
 ```text
-Sync Engine -> XtraNameEncryptedProvider -> [content blobs only: XtraEncryptedProvider] -> InnerProvider
+Sync Engine -> XtraEncryptedProvider -> XtraPlaintextListings -> XtraNameEncryptedProvider -> InnerProvider
 ```
 
-- Metadata objects (`xtra-vault.marker`, `dir.c9r`, `dirid.c9r`, `name.c9s`) carry their own AES-SIV or HMAC authentication and **must not** pass through `XtraEncryptedProvider`.
-- File content objects (`<encName>.c9r` and `<short>.c9s/contents.c9r`) pass through `XtraEncryptedProvider` for `aes-gcm-sym` content encryption.
+In `XtraProviderWiring`: `XtraEncryptedProvider(XtraPlaintextListings(XtraNameEncryptedProvider(provider, ...), strategy), strategy)`.
+
+- The two content layers stay as they are. They see cleartext logical paths and hand sealed bytes down.
+- `XtraNameEncryptedProvider` translates paths and names and moves the stored bytes unchanged. It never seals or opens file content.
+- **Sizes:** the name layer answers the **stored** (ciphertext) size, and `XtraPlaintextListings` turns it into the plaintext size in `listChildren`, `getMetadata`, `delta`, `move`, `moveById`, `listTrash`, and `listVersions`. For a shortened file, size, modified time, version, and hash are those of `.c9s/contents.c9r`, never of the `.c9s/` folder.
+- Metadata objects (`xtra-vault.marker`, `dir.c9r`, `dirid.c9r`, `name.c9s`) carry their own AES-SIV or HMAC authentication. The name layer writes them straight to `InnerProvider`, so they never pass the content cipher.
 - `XtraNameEncryptedProvider` **must not** use blind Kotlin delegation (`CloudProvider by inner`). Every method is explicitly implemented or refused. A conformance test enumerates all `CloudProvider` methods via reflection, fails if any method is unclassified, and records every path passed to `inner` asserting zero cleartext paths leak.
+- Open: the two content layers forward only `CloudProvider` (`by inner`), so an optional interface of the provider (`TypedDeleteProvider`, `RequestStatusReporting`, `EntrySkipReporting`) is hidden behind them.
 
 ### Capability allowlist and properties
 
@@ -108,7 +115,7 @@ Sync Engine -> XtraNameEncryptedProvider -> [content blobs only: XtraEncryptedPr
 | `reportsContentIds` | Inherited from `inner`. |
 | `conditionalWrite` | Inherited from `inner`. |
 | `resumesDownloads` | Inherited from `inner`. |
-| `hashAlgorithm()` | `null` (content is encrypted; plaintext hash comes from content wrapper/manifest). |
+| `hashAlgorithm()` | Inherited from `inner`; `XtraEncryptedProvider` above answers `null`. |
 
 ### Full `CloudProvider` method classification
 
@@ -117,21 +124,21 @@ Every method declared in `core/app/core/src/main/kotlin/org/krost/unidrive/Cloud
 | Method(s) | Class | Behavior |
 |---|---|---|
 | `id`, `displayName`, `attachRequestMetrics`, `isAuthenticated`, `canAuthenticate`, `authenticate`, `signIn`, `currentAccountId`, `checkCredentials`, `reloadCredentials`, `forgetCredentials`, `logout`, `revokeToken`, `close`, `quota`, `maxFileSizeBytes`, `statusFields`, `multipartUploadConcurrency`, `overrideUploadConcurrency`, `transportWarning`, `onRemoteChangeHint`, `onRemoteChangePaused`, `remoteChangeChannelStatus`, `remoteChangeChannelReplacesPoll`, `verifyItemExists`, `folderStateById`, `itemStateById`, `seedStoredObject` | `pass` | No cleartext paths or names cross the boundary. |
-| `listChildren(path)` | `translate` | Resolve `path` to `dirId` -> bucket; list bucket; hide internal files; resolve `.c9s/name.c9s`; decrypt names; return cleartext `CloudItem`s. |
+| `listChildren(path)` | `translate` | Resolve `path` to `dirId` -> bucket; list bucket; hide internal files; resolve `.c9s/name.c9s`; decrypt names; return cleartext `CloudItem`s with stored sizes (see Wrapper order). |
 | `getMetadata(path)` | `translate` | Resolve parent `dirId` and encoded node (handling `.c9s/contents.c9r` vs `dir.c9r`); return cleartext `CloudItem`. |
-| `download`, `downloadWithHash`, `downloadById`, `downloadByIdWithHash` | `translate` | Resolve encrypted content path (incl. `.c9s/contents.c9r`); delegate content download/decryption to `XtraEncryptedProvider`. |
-| `upload(Path, ...)`, `upload(UploadSource, ...)` | `translate` | Resolve/validate parent `dirId`; encrypt entry name; create `.c9s/` + `name.c9s` if shortened; upload content via `XtraEncryptedProvider`; translate returned `keptBoth` / `nameOverridden` back to cleartext. |
+| `download`, `downloadWithHash`, `downloadById`, `downloadByIdWithHash` | `translate` | Resolve the stored content path (incl. `.c9s/contents.c9r`) and delegate to `inner`; the bytes stay sealed and `XtraEncryptedProvider` opens them above. |
+| `upload(Path, ...)`, `upload(UploadSource, ...)` | `translate` | Resolve/validate parent `dirId`; encrypt entry name; create `.c9s/` + `name.c9s` if shortened; pass the source to `inner` as received (already sealed by `XtraEncryptedProvider`); translate returned `keptBoth` / `nameOverridden` back to cleartext. |
 | `discardStagedUpload(localPath)` | `translate` | Map local path key for staged upload cleanup. |
 | `abandonNewUpload(remotePath)` | `translate` | Translate target encrypted path (and `.c9s/` directory if shortened) before cleanup. |
 | `delete`, `deleteById`, `deleteMany`, `deletePermanently`, `deletePermanentlyById` | `translate` | For files: translate path/id (delete enclosing `.c9s/` folder for shortened files). For directories: execute recursive bucket-first deletion protocol (see Operations). |
 | `createFolder(path)`, `createFolders(paths)` | `translate` | Run `mkdir` multi-object protocol (bucket + `dirid.c9r` + node + `dir.c9r` + optional `name.c9s`); return cleartext `CloudItem`. |
 | `move`, `moveById` | `translate` | Re-encrypt destination name under destination `parentDirId`; handle short<->long transitions; move `<enc>.c9r` node (content of `dir.c9r` unchanged); update reverse index. |
-| `delta(cursor, onPageProgress, scanContext)` | `translate` | Translate `ScanContext` (never pass cleartext `scopeRoots`, `creatableRoots`, or `trackedRow` to `inner`); apply Delta mapping, tombstone translation, and cross-page buffering; set `complete = false` on transient metadata failure. |
+| `delta(cursor, onPageProgress, scanContext)` | `translate` | Translate `ScanContext` (never pass cleartext `scopeRoots`, `creatableRoots`, or `trackedRow` to `inner`); apply Delta mapping and tombstone translation; hold unresolved items in the pending queue; set `complete` and `unreachableIds` as in Partial and failed metadata reads. |
 | `setModifiedTime(remoteId, remotePath, modified, ifMatch)` | `translate` | Translate `remotePath` to content object path (`.c9r` or `.c9s/contents.c9r`). |
 | `listTrash`, `resolveTrashPaths` | `translate` | Decrypt trashed entries using persisted reverse index; hide internal bucket/marker entries and unreadable ciphertext (never emit raw ciphertext names). |
 | `restoreTrash`, `purgeTrash`, `emptyTrash` | `translate` | Supported only for files tracked in the reverse index; refuse folder trash restore when child buckets were already deleted (return `TrashRestoreOutcome.Unsupported` / typed error). |
 | `listVersions`, `restoreVersion`, `pruneVersions` | `translate` | Translate `remotePath` to content object path (`.c9r` or `.c9s/contents.c9r`). |
-| `contentMatchesLocal(remoteId, remotePath, local)` | `translate` | Translate `remotePath` and delegate to `XtraEncryptedProvider`. |
+| `contentMatchesLocal(remoteId, remotePath, local)` | `translate` | Translate `remotePath` and delegate to `inner` (`XtraEncryptedProvider` above answers `null` itself). |
 | `newNameIssue(path)` | `translate` | Do **not** forward cleartext to `inner`. Check engine invariants (non-empty, no `/`, valid UTF-8/NFC) and check **encoded** path length against provider limits. |
 | `existingNameIssue(path)` | `translate` | Check encoded name validity and provider limits without leaking cleartext to `inner`. |
 | `implicitFolder(path)` | `refuse` | Returns `CapabilityResult.Unsupported(Capability.ImplicitFolders, ...)`. |
@@ -206,13 +213,13 @@ One additive `state.db` side table (no `schema_version` bump; note a read-only o
   - `cleartext_name`: decrypted NFC name.
   - `is_folder`: boolean.
   - `dir_id`: child `dirId` when `is_folder == true`, else `NULL`.
-- **Placement:** define the port interface in `:app:core` (`app/xtra` depends only on `:app:core`, and CLI verbs can construct a provider without opening `state.db`). `:app:engine-core` provides the SQLite implementation; an in-memory implementation serves stateless CLI calls and tests.
+- **Placement:** define the port interface in `:app:core` (`app/xtra` depends only on `:app:core`, and CLI verbs can construct a provider without opening `state.db`). `:app:engine-core` provides the SQLite implementation; an in-memory implementation serves stateless CLI calls and tests. The pending queue lives in the same store; with the in-memory store `delta` ignores a stored cursor and lists in full.
 - **Purely derived:** the table is strictly a cache/index derived from remote state and is rebuildable via full enumeration.
 - **Cache safety and invalidation:**
   - Keyed by `node_id` (not only cleartext path), so a remote move (`A -> Archive/A`) or delete-and-recreate does not silently write into the wrong or orphaned bucket.
-  - Delta updates invalidate and rewrite affected rows immediately.
+  - A row is written before its item is handed to the engine. Delta updates rewrite affected rows immediately; a row is removed only under the retire rule below, so a tombstone delivered a second time still resolves.
   - Before a write into a cached directory whose `node_id` version is unconfirmed, revalidate `dir.c9r`.
-  - **`state reset`:** clear the side table alongside `sync_entries` and `sync_state` (today `state reset` does not touch side tables).
+  - **`state reset`:** drop the index rows of the `sync_entries` rows it drops, and the pending queue with `sync_state` (today `state reset` does not touch side tables). Entries it keeps, and the folders above them, keep their index rows.
 
 ### Filtering internal layout
 
@@ -229,19 +236,34 @@ A `.c9s/` directory containing `contents.c9r` is surfaced as a cleartext **file*
 - **ID-bearing tombstones (OneDrive, Internxt):** look up `node_id` in the reverse index to emit a tombstone carrying the last known cleartext path.
 - **Path-only tombstones (Dropbox deleted entries):** parse `(bucketHash, encNodeName)` from the deleted ciphertext path and look up `(bucketHash, encNodeName)` in the reverse index to recover `parentDirId` and `cleartextName`. If absent (never indexed locally), ignore without fabricating a cleartext delete.
 
-### Cross-page buffering with resume
+### Pending queue and cursor
 
-A child under `d/XX/<30>/...` can arrive in an earlier delta page than the directory node that names its bucket:
+The engine stores the cursor of a delta page also when the page is not complete: `complete = false` only skips the absence sweep. Not losing a change is the decorator's job.
 
-- Buffer unresolved items in a persisted pending queue keyed by `bucket_hash`.
-- As soon as a directory node declaring that `dirId` (and hence `bucket_hash`) arrives, drain and decrypt its buffered children in order.
-- Persist the pending queue alongside the delta cursor so process restarts resume cleanly without losing buffered items.
+An item the decorator cannot deliver goes into a persisted **pending queue** (the raw provider item, keyed by `node_id`, indexed by `bucket_hash`):
+
+- a child whose bucket no directory node has named yet (it can arrive in an earlier page than that node);
+- a node or child whose `dir.c9r`, `name.c9s`, or bucket listing could not be read.
+
+Rules:
+
+1. The queue is written before the page and its cursor are returned.
+2. Every later pass retries it. A child is drained as soon as its directory node has been read. A newer event or tombstone for the same `node_id` replaces the entry.
+3. **Retire rule:** delivering an item does not remove it. The decorator's cursor wraps the `inner` cursor with a pass number. An entry is marked with the pass that delivered it and is removed only when a later pass starts from a cursor of that pass or newer, which proves the engine promoted it. A pass that starts from an older cursor delivers the entry again. Pagination calls (the cursor of a page with `hasMore = true`) retire nothing. Index rows of deleted items are removed by the same rule.
+4. A full enumeration (`cursor == null`) empties the queue, not the index: everything is listed again.
 
 ### Partial and failed metadata reads
 
-- **Transient failure** (429, 5xx, network timeout) reading `dir.c9r` or `name.c9s`: return `DeltaPage.complete = false` so the absence sweep does **not** run.
-- **Permanent orphan or corrupt node** (unparseable/undecryptable `dir.c9r`, invalid `name.c9s` hash): add its id to `unreachableIds` (or set `DeltaPage.complete = false`) and log a diagnostic.
-- **Invariant:** unreadable directory metadata never deletes a local file.
+The absence sweep keeps a tracked row only when its own id is in `unreachableIds`, or when it is a folder above such an id (`RemoteGather.detectMissingAfterFullSync`). Naming an unreadable folder's node does **not** protect what is below it.
+
+A directory is **unreadable** when its `dir.c9r` or `name.c9s` cannot be read or decrypted, its `name.c9s` does not match its hash, or its bucket is missing or fails to list. A missing bucket is never an empty folder.
+
+- Put into `unreachableIds` the node's id, the id of **every descendant** in the reverse index (`dir_id` to `parent_dir_id`, all levels), and the id of every item still in the pending queue.
+- This rests on one invariant: every row the engine holds has an index row (see Cache safety). If the store was rebuilt and cannot vouch for that, return `complete = false` until a full enumeration has run without a transient failure.
+- **Transient failure** (429, 5xx, network timeout): also `complete = false`, and the item stays in the pending queue.
+- **Permanent** orphan or corrupt node (crashed `mkdir` or `rmdir`, undecryptable `dir.c9r`): name the ids as above and leave `complete = true`, so remote deletes elsewhere are still detected. Log it and report it in `xtra check`. Items in a bucket that no node names after a full enumeration without transient failures are treated the same way.
+- `listChildren` and `getMetadata` never answer a partial listing: listing inside an unreadable folder fails with a typed error, and its parent still lists it as a folder.
+- **Invariant:** unreadable directory metadata never deletes a local file and never drops a remote change.
 
 ## Operations, concurrency, and crash recovery
 
@@ -335,10 +357,12 @@ Pass/fail thresholds before removing `feature_unavailable`:
 2. **Per-folder domain separation:** identical filenames in two different folders produce different ciphertext names; decrypting with the wrong `parentDirId` fails.
 3. **Directory move touches one node:** renaming/moving a directory containing N files moves only its `<encName>.c9r` folder node; `dir.c9r` content and all child buckets remain unchanged.
 4. **Long-name round-trip:** names exceeding `shortenThreshold` round-trip across create, list, read, rename (incl. short<->long crossing), and delete.
-5. **Unreadable metadata never deletes local files:** transient `dir.c9r`/`name.c9s` failures return `DeltaPage.complete = false`; corrupt/orphan nodes populate `unreachableIds` (or `complete = false`).
+5. **Unreadable metadata never deletes local files:** with a `dir.c9r`, `name.c9s`, or bucket listing failing, every tracked row below that folder stays. A transient failure also returns `complete = false`; a permanent orphan does not, and remote deletes elsewhere are still detected.
 6. **Fail-closed gate with vault marker:** `xtra_name_encryption = true` without matching `xtra_name_encryption_acknowledged`, without `aes-gcm-sym`, or against a non-empty remote with missing/mismatching `xtra-vault.marker` is refused; a non-empty remote with a valid marker joins cleanly.
 7. **Lost+found recovery:** deleting a directory's `dir.c9r` node is detected by `xtra scan`/`check` and adopted into `/lost+found` using `dirid.c9r` to decrypt children.
 8. **SPI boundary conformance:** reflection test fails on any unclassified `CloudProvider` method and asserts zero cleartext paths reach `inner`.
+9. **No remote change is dropped:** a remote add whose metadata read fails once is delivered by a later pass; a pass that ends before the cursor is promoted delivers queued items and tombstones again.
+10. **Plaintext sizes through the full stack:** `listChildren`, `getMetadata`, `delta`, `move`, `listTrash`, and `listVersions` answer plaintext sizes for short and shortened files.
 
 Required test coverage beyond core invariants:
 
@@ -358,8 +382,8 @@ Required test coverage beyond core invariants:
 1. Review and freeze `xtra-names-v1` spec (including external design review and #1005 marker alignment).
 2. Keep AES-SIV name codec (`macKey || encKey`, Tink `subtle.AesSiv`, `AD = ByteArray(0)` for bucket hash, unpadded `base64url_nopad`, no unused `dirIdKey`) and bucket mapper in `core/app/xtra`.
 3. Add `xtra-vault.marker` creation/verification and update `XtraNameEncryption.kt` gate for second-device join and wrong-key refusal.
-4. Move cache/reverse-index port interface to `core/app/core`; upgrade `state.db` side table to `(node_id, version)`-keyed reverse index and clear it on `state reset`.
-5. Implement `XtraNameEncryptedProvider` (no blind `by inner`, full method table, `ScanContext` translation, delta buffering, conflict resolution) + reflection conformance test.
+4. Move cache/reverse-index port interface to `core/app/core`; upgrade `state.db` side table to `(node_id, version)`-keyed reverse index and handle `state reset` as under Cache safety.
+5. Implement `XtraNameEncryptedProvider` (no blind `by inner`, full method table, `ScanContext` translation, pending queue with the retire rule, conflict resolution), wire it below `XtraPlaintextListings` in `XtraProviderWiring`, and add the reflection conformance test.
 6. Add name-integrity checks and lost+found adoption to `unidrive xtra scan` / `check`.
 7. Record `localfs` + cloud-provider overhead numbers against the thresholds above before removing `feature_unavailable`.
 
