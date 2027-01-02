@@ -7,16 +7,12 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.SocketChannel
 
-// The longest pause between two tries of a write whose send buffer is full.
 private const val WRITE_POLL_MAX_MS = 10L
 
 private const val WRITE_SLICE_BYTES = 256 * 1024
 
-// Writes all of [buf] in slices: the JDK copies the whole rest of a heap buffer at every write (#1718); 64 KiB slices made a client that
-// pauses between its reads wait longer. The write timeout is a deadline on progress: it starts again whenever bytes go out, so a large
-// reply read slowly is never cut while it moves, and a peer that takes nothing for the whole timeout fails the write (its connection is
-// then dropped). A full send buffer is waited out with delay, not by sleeping: the hydration subscriber writers run on the daemon's event
-// loop, which a sleeping write would stall. Not cancellable half way, so a cancelled writer cannot leave a torn line on the connection.
+// Slices heap buffers because the JDK copies the whole remaining range on each write.
+// Timeout resets on progress; NonCancellable avoids torn lines on the socket.
 internal suspend fun writeAllNonBlocking(
     client: SocketChannel,
     buf: ByteBuffer,

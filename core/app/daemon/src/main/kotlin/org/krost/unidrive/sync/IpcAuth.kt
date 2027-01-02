@@ -28,24 +28,13 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Authentication of the daemon's IPC connections and the scope of what each may call: IPC protocol
- * version 2, specified in docs/dev/specs/ipc-authentication.md.
- *
- * At every start the daemon writes two random tokens into the profile's config folder ([issue]):
- * `ipc.token` (scope `full`) and `ipc.read.token` (scope `read`). A connection proves that it read
- * one of them with a two-step handshake (`hello`, `hello.proof`) to which both sides contribute a
- * nonce, and the daemon proves the same back; the token itself never travels on the wire. Until then
- * the connection may only ask `daemon.status`, which gets a minimal reply. After it, a `read`
- * connection may call the read class of verbs only ([VERB_CLASSES], unlisted verbs are `admin`).
- *
- * [IpcServer] keeps one [Session] per connection and asks it before every handler lookup.
+ * Daemon IPC authentication and verb scopes (protocol v2); see docs/dev/specs/ipc-authentication.md.
  */
 class IpcAuth(
     private val profileName: String,
     fullToken: ByteArray,
     readToken: ByteArray,
     private val engineVersion: String,
-    // Test seams: the server nonce source, the unauthenticated timeout, the failure delay, the clock.
     private val serverNonces: () -> ByteArray = { randomBytes(NONCE_BYTES) },
     private val unauthenticatedTimeoutMs: Long = UNAUTHENTICATED_TIMEOUT_MS,
     private val failureDelayMs: Long = FAILURE_DELAY_MS,
@@ -86,59 +75,43 @@ class IpcAuth(
     private val minimalStatus =
         MinimalStatusReply(protocolVersion = PROTOCOL_VERSION, engineVersion = engineVersion).encode()
 
-    // gkrost/unidrive-cli#1119: the read token's own provider-budget windows, held by the daemon beside the tokens
-    // (decision D2: per connection and per token). Every connection that authenticated with the read token spends
-    // them, reconnects included; a restarted daemon has a new token and a fresh holder.
+    // Shared across all connections authenticated with the daemon's current read token.
     private val readTokenSpend = IpcReadBudget.Connection(nanoTime)
 
-    /**
-     * gkrost/unidrive-cli#798: the presence check of the guarded verbs, run after the scope check of an authenticated
-     * connection; null = no verb needs a proof. The daemon sets it before its socket listens.
-     */
+    /** Presence check run after scope check for authenticated connections; null disables it. */
     @Volatile var presence: PresenceProofs? = null
 
     fun newSession(): Session = Session()
 
-    /**
-     * The gate for one request of a connection; [session] is the one the server keeps for it. A
-     * connection without a session (it is being closed) is refused and closed, never let through.
-     */
+    /** Gates one request; a null [session] (closing) is refused and closed. */
     suspend fun gate(
         session: Session?,
         verb: String?,
         line: String,
     ): Reply? = if (session == null) Reply(AUTH_REQUIRED, close = true) else session.gate(verb, line)
 
-    /** The authentication state of one connection. Its reader writes it; the read-slot count reads every session's scope (no locking). */
+    /** Per-connection authentication state; [scope] is read lock-free across reader threads. */
     inner class Session internal constructor() {
         private val openedAt = nanoTime()
 
-        // gkrost/unidrive-cli#1119: this connection's provider-budget windows; only a read-scope session ever counts.
         private val readSpend = IpcReadBudget.Connection(nanoTime)
         private var pending: Pending? = null
         private var failures = 0
 
-        /** Set once the handshake succeeded; null before. Volatile: the read-slot count reads it from another reader thread (gkrost/unidrive-cli#926). */
         @Volatile
         var scope: Scope? = null
             private set
 
-        /** The client name of the accepted handshake (`hello.client`); null before it, and for a handshake that was refused. For logs only. */
         @Volatile
         var client: String? = null
             private set
 
-        /** True when the connection is still unauthenticated after the timeout; the server then closes it. */
         fun timedOut(): Boolean = scope == null && nanoTime() - openedAt >= unauthenticatedTimeoutMs * 1_000_000L
 
-        /** Milliseconds (at least 1) until [timedOut] holds, or null once the handshake is done. */
         fun handshakeRemainingMs(): Long? =
             if (scope != null) null else (unauthenticatedTimeoutMs - (nanoTime() - openedAt) / 1_000_000L).coerceAtLeast(1L)
 
-        /**
-         * Null when the request goes on to its handler; otherwise the reply to write instead. [verb] is
-         * what the server dispatches on, [line] the whole request.
-         */
+        /** Null allows dispatch to the handler; otherwise the reply to send instead. */
         suspend fun gate(
             verb: String?,
             line: String,
@@ -161,10 +134,7 @@ class IpcAuth(
             verb: String?,
             line: String,
         ): Reply? {
-            // gkrost/unidrive-cli#1119: the read scope's provider budget ([IpcReadBudget]), checked after [checkScope]
-            // and before the presence gate, per connection and per token (decision D2). A full-scope connection is
-            // never counted; past either window the reply is `rate_limited` with `retry_after_ms`, and a refused
-            // request spends nothing on any window.
+            // Checked per connection and per read token before the presence gate; refused requests spend nothing.
             if (granted != Scope.READ) return null
             val connWait = readSpend.check(verb, line)
             if (connWait != null) return Reply(RateLimitedReply(retryAfterMs = connWait).encode())
@@ -180,8 +150,7 @@ class IpcAuth(
             line: String,
         ): Reply? {
             if (granted == Scope.FULL || verb == null) return null
-            // The dispatcher's verb and a structured reading of the request must name the same verb:
-            // a handler that reads the verb itself must never act on another one than was checked.
+            // Ensure the dispatched verb matches a strict single-key parse so handlers cannot act on another verb.
             if (classOf(verb) == VerbClass.READ && singleTopLevelVerb(line) == verb) return null
             return Reply(ForbiddenReply(scope = granted.wire).encode())
         }
@@ -255,11 +224,7 @@ class IpcAuth(
         private val AUTH_REQUIRED = ErrorReply(error = IpcErrorTokens.AuthRequired.token).encode()
         private val AUTH_FAILED = ErrorReply(error = IpcErrorTokens.AuthFailed.token).encode()
 
-        /**
-         * The verb class of every verb the daemon registers, keyed by the exact wire string. Scope `read`
-         * may call the read class only, scope `full` everything. A verb missing here is `admin`
-         * ([classOf]); IpcContractCorpusTest keeps this table equal to the contract corpus.
-         */
+        /** Verb scope table; unlisted verbs default to `admin`. Kept in sync with IpcContractCorpusTest. */
         val VERB_CLASSES: Map<String, VerbClass> =
             buildMap {
                 listOf(
@@ -267,76 +232,38 @@ class IpcAuth(
                     "sync.subscribe", "hydration.close_read", "hydration.open_read", "history.list", "history.subscribe", "metrics.query", "ignore.explain", "view.page", "trash.list",
                     "versions.list", "uploads.attempts",
                 ).forEach { put(it, VerbClass.READ) }
-                // gkrost/unidrive-cli#860: scope.get answers from memory (and, asked, one bounded listing of the cloud root).
                 put("scope.get", VerbClass.READ)
-                // #1319: quota.refresh reads the account's quota now; at most one provider fetch per 30 s daemon-wide (its floor).
                 put("quota.refresh", VerbClass.READ)
                 listOf(
                     "hydration.hydrate", "hydration.dehydrate", "hydration.create", "hydration.open_write",
                     "hydration.open_write_begin", "hydration.close_handle", "hydration.mkdir", "hydration.unlink",
                     "hydration.rmdir", "hydration.rename", "hydration.cancel", "sync.enumerate",
-                    // Changes nothing, but reads a local file the CALLER names and answers whether it is the cloud's: not for a read-scope
-                    // client (a status UI), which would have an oracle over any file of the user (archive#1219).
+                    // Reads a caller-named local file and reports whether it matches the cloud (oracle if exposed to read scope).
                     "hydration.matches_local",
-                    // Records or clears a client's refusal of a file for its twin (gkrost/unidrive-cli#24): a write to state.db.
                     "hydration.refuse_name",
-                    // Creates a share link in the cloud on the caller's say-so (#615): a write the read scope must not reach.
                     "share.create",
-                    // history.retry (gkrost/unidrive-cli#848): queues one upload of one path on the caller's say-so —
-                    // a write the read scope must not reach, like the open_write it takes its turn with.
                     "history.retry",
-                    // history.report (gkrost/unidrive-cli#848): the host writes one row of the history on its say-so.
                     "history.report",
-                    // trash.restore (gkrost/unidrive-cli#664): moves an item out of the provider's trash on the caller's say-so.
                     "trash.restore",
-                    // uploads.parent_gone.resolve (gkrost/unidrive-cli#1104): creates a cloud folder and re-offers uploads, or records an acknowledgement.
                     "uploads.parent_gone.resolve", "uploads.attempts.drop",
-                    // hydration.pin / hydration.unpin (gkrost/universal-drive-core#1450): store or drop a pin rule, set is_pinned and
-                    // download what it matches: writes to state.db and the cache on the owner's say-so.
                     "hydration.pin", "hydration.unpin",
-                    // hydration.set_times (#968): changes a file's time in the cloud and in state.db on the owner's say-so.
                     "hydration.set_times",
                 ).forEach { put(it, VerbClass.WRITE) }
                 listOf("daemon.shutdown", "daemon.pause", "daemon.resume", "refresh.run", "auth.logout").forEach { put(it, VerbClass.ADMIN) }
-                // The sign-in steps carry a password or a code in their body: owner-only (full scope), like auth.logout. auth.check carries nothing
-                // secret but makes a provider call with the profile's credentials on the caller's say-so: owner-only too.
                 listOf("auth.begin", "auth.complete", "auth.login", "auth.check").forEach { put(it, VerbClass.ADMIN) }
-                // The vault verbs (issue#796): vault.unlock carries the vault passphrase in its body
-                // and vault.lock drops the loaded vault data — owner-only (full scope) both.
                 listOf("vault.unlock", "vault.lock").forEach { put(it, VerbClass.ADMIN) }
-                // gkrost/unidrive-cli#861: the Internxt sign-in in the vault; both carry the vault passphrase, set the password.
                 listOf("vault.internxt_password.set", "vault.internxt_password.clear").forEach { put(it, VerbClass.ADMIN) }
-                // gkrost/unidrive-cli#860: scope.set rewrites the profile's sync_path and drops what leaves from this computer: owner-only.
                 put("scope.set", VerbClass.ADMIN)
-                // gkrost/unidrive-cli#798: presence.enroll carries the vault passphrase of a first enrollment and replaces the
-                // anchor; presence.challenge issues the nonces of the guarded verbs, which are all admin. Owner-only both.
                 listOf(PresenceProofs.ENROLL, PresenceProofs.CHALLENGE).forEach { put(it, VerbClass.ADMIN) }
-                // gkrost/unidrive-cli#798: the held-delete sweep verbs are mount semantics (the drain of a released hold)
-                // and owner-only; the BEGIN is guarded (see PRESENCE_DESTRUCTIVE_VERBS), the pages and the cancel are not.
-                // The wire names are literals here: :app:daemon must not depend on the mount front-end (checkModuleEdges).
+                // String literals because :app:daemon must not depend on the mount front-end (checkModuleEdges).
                 listOf("deletes.sweep_begin", "deletes.sweep_add", "deletes.sweep_cancel").forEach { put(it, VerbClass.ADMIN) }
-                // trash.empty (presence-destructive-verbs-design.md section 3.2): empties the provider's whole trash for good,
-                // owner-only like auth.logout and guarded (see PRESENCE_DESTRUCTIVE_VERBS). A literal for the same reason as above.
                 put("trash.empty", VerbClass.ADMIN)
-                // trash.purge: deletes the named items of the provider's trash for good; owner-only and guarded like trash.empty
-                // (owner decision 2026-12-07), its proof bound to the ids as the CLI's `trash purge --remote --id` signs them.
                 put("trash.purge", VerbClass.ADMIN)
                 put("versions.restore", VerbClass.ADMIN)
                 listOf("daemon.log_level", "daemon.diag").forEach { put(it, VerbClass.ADMIN) }
             }
 
-        /**
-         * `[general] require_presence = "destructive"` (gkrost/unidrive-cli#798): the IPC verbs that
-         * need a presence proof ([PresencePolicy]). `auth.logout`, the held-delete sweep's `deletes.sweep_begin`,
-         * `trash.empty` and `trash.purge` are IPC verbs; the sweep proof binds the count and the hash of the approved item
-         * list (design 4a of the presence note), the trash.empty proof its `expected_count` when sent (design 3.2; the target
-         * is the one the CLI's `trash purge --remote --all` signs), the trash.purge proof its `ids` array (design 3.2; the
-         * target and params hash the CLI's `trash purge --remote --id` signs). The rest of the design's destructive list runs without the daemon
-         * (`profile remove`, `trash purge --remote`, `relocate --delete-source`, `xtra export-key`, `vault
-         * change-passphrase`) and is guarded CLI-side (gkrost/unidrive-cli#1013); the sweep's pages (`deletes.sweep_add`)
-         * and its cancel are not guarded — the begin carried the proof and the cancel can only reduce deleting. An
-         * ordinary (unmarked) delete stays unguarded: the design's recorded limit.
-         */
+        /** IPC verbs requiring a presence proof when `require_presence = "destructive"` (see presence-destructive-verbs-design.md). */
         val PRESENCE_DESTRUCTIVE_VERBS: Set<String> = setOf("auth.logout", "deletes.sweep_begin", "trash.empty", "trash.purge", "versions.restore")
 
         fun classOf(verb: String): VerbClass = VERB_CLASSES[verb] ?: VerbClass.ADMIN
@@ -346,15 +273,7 @@ class IpcAuth(
             scope: Scope,
         ): Path = profileDir.resolve(if (scope == Scope.FULL) TOKEN_FILE else READ_TOKEN_FILE)
 
-        /**
-         * Writes new tokens for both scopes into [profileDir] (the folder that holds credentials.json)
-         * and returns the server side that checks them. Called at every daemon start, before the socket
-         * listens. The folder is made owner-only first; each token goes into a temporary file in that
-         * folder, which is restricted and checked before the token is written into it, then renamed
-         * over the target atomically, so a reader never sees half a token or a token with wider
-         * permissions. Throws [StartupRefused] when any step fails, a folder owned by another user included;
-         * [grantProblem] is the permission check and [ownerProblem] the owner check (seams for tests).
-         */
+        /** Writes fresh owner-only tokens atomically into [profileDir]; throws [StartupRefused] on any failure. */
         fun issue(
             profileDir: Path,
             profileName: String,
@@ -364,7 +283,6 @@ class IpcAuth(
             ownerProblem: (Path) -> String? = { OwnerOnly.ownerProblem(it) },
         ): IpcAuth {
             if (!Files.isDirectory(profileDir)) throw StartupRefused("the profile folder does not exist or is not a folder", profileDir)
-            // A folder another user owns is refused before anything is changed or written; an owner that cannot be read refuses too.
             requireOwner(profileDir, ownerProblem)
             val folder = OwnerOnly.restrictDirectory(profileDir)
             if (!folder.restricted) throw StartupRefused("the profile folder cannot be restricted to the current user ($folder)", profileDir)
@@ -391,11 +309,7 @@ class IpcAuth(
             if (problem != null) throw StartupRefused("the profile folder is not owned by the current user, $problem", profileDir)
         }
 
-        /**
-         * [issue] for `daemon run` and `sync`: a refusal is reported as ONE error line starting with
-         * [STARTUP_REFUSED_PREFIX] in the log and the same line on stderr, then rethrown; the caller exits
-         * with [STARTUP_REFUSED_EXIT_CODE] without opening its socket.
-         */
+        /** Calls [issue], logging and printing a single refusal line on [StartupRefused] before rethrowing. */
         fun issueOrReport(
             profileDir: Path,
             profileName: String,
@@ -414,10 +328,7 @@ class IpcAuth(
             token: ByteArray,
             grantProblem: (Path) -> String?,
         ) {
-            // gkrost/unidrive-cli#456: the one local replace — owner-only before the first byte, forced to disk (a power
-            // loss never leaves a renamed-but-empty token behind), the move retried while a reader holds the old file.
-            // The verify hook keeps the paranoid re-check the old hand-rolled loop had: the written temp file is
-            // owner-only before it replaces the target, by the caller's own answer.
+            // Owner-only atomic replace; verify checks permissions before renaming over target.
             try {
                 OwnerOnlyAtomicWrite.replace(
                     target,
@@ -493,18 +404,13 @@ class IpcAuth(
 
         private fun parseObject(line: String): JsonObject? = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull()
 
-        /**
-         * The value of the one top-level `verb` member of the JSON object [line], or null when the line
-         * is not a well-formed object, has no such member or more than one, or its value is not a string.
-         */
+        /** Returns the single top-level `verb` string, or null if missing, non-string, or duplicated. */
         internal fun singleTopLevelVerb(line: String): String? {
             val obj = parseObject(line) ?: return null
             if (topLevelNames(line).count { it == "verb" } != 1) return null
             return obj.string("verb")
         }
 
-        // Member names of the top-level object, decoded, in order (duplicates kept). Only called on a
-        // line that parsed as a JSON object, so the structure is well-formed.
         private fun topLevelNames(line: String): List<String> {
             val names = mutableListOf<String>()
             var depth = 0
