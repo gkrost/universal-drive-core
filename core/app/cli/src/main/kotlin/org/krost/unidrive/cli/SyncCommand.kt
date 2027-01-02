@@ -149,10 +149,10 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     @Option(
         names = ["--ignore-top-level-guard"],
         description = [
-            "Bypass the guard that skips remote deletes inside a top-level cloud folder from which",
-            "nothing was ever downloaded here. The guard is off by default unless the profile sets",
-            "top_level_guard = true, so this flag only has an effect then. skipped-ops.jsonl",
-            "records both skipped deletes and deletes that were sent; check it before overriding.",
+            "Bypass the guard that skips remote deletes inside a top-level cloud folder with no",
+            "recorded local copy. The guard is off by default. This flag only affects profiles with",
+            "top_level_guard = true. Check skipped-ops.jsonl for deletes the guard skipped or",
+            "allowed. An entry does not confirm deletion.",
         ],
     )
     var ignoreTopLevelGuard: Boolean = false
