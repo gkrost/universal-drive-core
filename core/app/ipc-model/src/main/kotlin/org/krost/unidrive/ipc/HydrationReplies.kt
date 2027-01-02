@@ -12,7 +12,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** hydration.mkdir's success: `{"ok":true}`, or `{"ok":true,"existed":true}` for a folder `"parents":true` found there. */
 @Serializable
 data class MkdirReply(
     @EncodeDefault val ok: Boolean = true,
@@ -21,7 +20,6 @@ data class MkdirReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** hydration.stat's success: the entry exactly as hydration.list writes it. */
 @Serializable
 data class StatReply(
     @EncodeDefault val ok: Boolean = true,
@@ -30,11 +28,7 @@ data class StatReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * One entry of hydration.list, and hydration.stat's `entry`. `remote_modified_ms`, `remote_id` and `etag` are always
- * written (null where unknown); every field after `etag` but `pending_upload` and `error` is additive and written only when
- * set (a flag when true).
- */
+/** `remote_modified_ms`, `remote_id`, and `etag` are always written; later optional fields are omitted when unset. */
 @Serializable
 data class ListEntry(
     val path: String,
@@ -61,7 +55,6 @@ data class ListEntry(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** hydration.locate's success: one item per id asked for, in the order asked. */
 @Serializable
 data class LocateReply(
     @EncodeDefault val ok: Boolean = true,
@@ -70,11 +63,7 @@ data class LocateReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * One hydration.locate item. Each state is its own shape: a listed item always carries `path` (null when no row holds it),
- * a listed or trashed one carries `is_folder` only when known, an unknown one neither. Written without a class
- * discriminator; `state` tells the shapes apart when read.
- */
+/** Wire discriminator is `state`; `Listed` always writes `path`. */
 @Serializable(with = LocateItemSerializer::class)
 sealed interface LocateItem {
     @Serializable

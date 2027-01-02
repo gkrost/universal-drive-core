@@ -49,9 +49,14 @@ class OneDriveSimilarNameMountTest {
     private val vai = "g2-c-ꕙ.txt"
 
     @BeforeTest
-    fun setUp() {
+    fun setUp() = start()
+
+    private fun start(
+        keyOf: ((String) -> String)? = null,
+        foldsAsDuplicate: Boolean = false,
+    ) {
         tmp = TestScratch.directory("ud-similar-mount")
-        graph = SimilarNameGraph()
+        graph = SimilarNameGraph(keyOf = keyOf, foldsAsDuplicate = foldsAsDuplicate)
         val config = OneDriveConfig(tokenPath = tmp.resolve("token"))
         val api = GraphApiService(config = config, httpClient = graph.client(), tokenProvider = { _, _ -> "test-token" })
         provider = OneDriveProvider(config, graphApi = api)
@@ -153,5 +158,28 @@ class OneDriveSimilarNameMountTest {
         val blocked = hydration.uploadHealth().blocked
         assertEquals(1, blocked.count)
         assertEquals(HydrationImpl.BlockedItem("/african/$vai", "similar_name", sibling = tifinagh, parent = null), blocked.items.single())
+    }
+
+    // #1852: a fold the engine's key does not know (the drive ignores digits), answered "Name already exists".
+    @Test
+    fun `a new file refused as Name already exists by a fold the key does not know lands under a server name and nothing is blocked`() {
+        tearDown()
+        start(keyOf = { n -> n.filterNot { it.isDigit() }.lowercase() }, foldsAsDuplicate = true)
+        graph.seed("/fold", isFolder = true)
+        graph.seed("/fold/a.txt", bytes = "old".toByteArray())
+        runBlocking { engine.enumerateRemoteIntoState(reset = true) }
+
+        val done = write("/fold/a7.txt", "new")
+
+        assertTrue(done.ok, "no refusal to the writer: ${done.error}")
+        val serverName = OneDriveServerNames.disambiguate("a7.txt")
+        assertEquals("new", String(assertNotNull(graph.find("/fold/$serverName")).bytes))
+        assertEquals("old", String(assertNotNull(graph.find("/fold/a.txt")).bytes), "the sibling is untouched")
+        val row = assertNotNull(db.getEntry("/fold/a7.txt"))
+        assertEquals("/fold/$serverName", row.remotePath, "the row names the server path")
+        assertNotNull(row.remoteId)
+        assertNull(db.nameBlock("/fold/a7.txt"), "nothing is blocked")
+        assertEquals(0, hydration.uploadHealth().blocked.count)
+        assertEquals("new", Files.readString(engine.resolveCachePath("/fold/a7.txt")), "the local file is as written")
     }
 }

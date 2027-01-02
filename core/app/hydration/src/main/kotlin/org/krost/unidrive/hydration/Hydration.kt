@@ -433,10 +433,11 @@ sealed class RmdirResult {
     data class Failed(val error: HydrationError) : RmdirResult()
     data object PathIsFile : RmdirResult()
 
-    // [reason] and one [child] where the refusal knows them.
+    // [reason], one [child] and [changedFields] where the refusal knows them.
     data class NotEmpty(
         val reason: String? = null,
         val child: String? = null,
+        val changedFields: List<String> = emptyList(),
     ) : RmdirResult()
 
     /**

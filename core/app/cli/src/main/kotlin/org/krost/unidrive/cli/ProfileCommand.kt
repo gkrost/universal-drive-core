@@ -43,12 +43,7 @@ class ProfileCommand : Runnable {
     }
 }
 
-// ── profile add ──────────────────────────────────────────────────────────────
-
-/**
- * The "no account yet?" lines the wizard prints for a provider that carries an affiliate link (Internxt's referral link);
- * empty for the others. Only the create path (`profile add`) asks for it, so a re-auth of an existing profile stays silent.
- */
+/** Affiliate/referral lines printed during `profile add` when the provider defines one. */
 internal fun newAccountHint(metadata: ProviderMetadata?): List<String> {
     val url = metadata?.affiliateUrl ?: return emptyList()
     return listOf("No ${metadata.displayName} account yet? Creating one through this link supports the project:", "  $url")
@@ -104,7 +99,6 @@ class ProfileAddCommand : Callable<Int> {
         val main = profileCmd.parent
         return try {
             val t = type ?: throw LifecycleError("missing_type", "--type is required for a non-interactive creation")
-            // #1175: with sealing on, a secret is written sealed at once; the vault is opened only when there is one.
             val opening = if (writesConfigSecret(secretStdin, options)) main.openVaultForSealing() else null
             val result =
                 ProfileCreator.create(
@@ -112,8 +106,6 @@ class ProfileAddCommand : Callable<Int> {
                     NewProfile(t, nameOption, modeOption, syncRootOption, labelOption, options, makeDefault, secretStdin),
                 ).withProtectionNotes(main.configBaseDir().resolve("config.toml"), main.sealingExpected(), opening)
             val added = nameOption?.takeIf { it.isNotBlank() } ?: t
-            // #1458: a warning, never a refusal; known here only when the profile folder kept an earlier sign-in. With
-            // --json it is one more entry of the reply's `warnings`, the way the protection notes travel.
             if (json) {
                 emitJson(withSharedAccountWarning(main.configBaseDir(), added, result))
             } else {
@@ -128,7 +120,7 @@ class ProfileAddCommand : Callable<Int> {
         }
     }
 
-    // Test seam (#845): the console the interactive wizard reads; a test drives the command path with a scripted one.
+    // Test seam for driving the interactive wizard with a scripted console.
     internal var consoleSource: () -> WizardConsole? = { System.console()?.asWizardConsole() }
 
     private fun run(): Int {
@@ -185,17 +177,10 @@ class ProfileAddCommand : Callable<Int> {
             System.exit(1)
         }
 
-        // Step 3: Mode (archive#603, archive#646) — chosen before the sync-root question, because the mode
-        // decides whether that question exists at all. Fixed after creation; there is no
-        // default: nothing may assume a legacy profile, and a profile without a mode is
-        // refused by every command.
+        // Chosen before sync-root because mode determines whether sync-root is prompted; fixed after creation.
         val mode = promptProfileMode(console)
 
-        // Step 4: Sync root (archive#646). A mount profile works on the client-chosen mount root, so
-        // it is not asked and gets a private folder under its own profile directory instead.
-        // A mirror profile keeps the question, but the suggestion never lands on the official
-        // Internxt Desktop client's folders (~\Internxt, ~\InternxtDrive*) — the owner
-        // reserves those for that client.
+        // Mount profiles use a private folder under the profile dir instead of prompting.
         val syncRoot =
             when (mode) {
                 org.krost.unidrive.sync.ProfileMode.MOUNT -> main.configBaseDir().resolve(name).resolve("sync-root").toString()
@@ -323,18 +308,15 @@ class ProfileAddCommand : Callable<Int> {
             var updated = anchored.trimEnd('\n') + "\n\n" + toml
             val makeDefault = wantsDefault && defaultNowMissing
             if (makeDefault) updated = org.krost.unidrive.sync.setDefaultProfile(updated, name)
-            // #1175: the wizard's secret is written sealed at once with sealing on; its protection is said on stderr.
             val opening = if (tomlSetsSecret(toml)) profileCmd.parent.openVaultForSealing() else null
             ConfigFileTransaction.writeAtomically(configPath, updated)
             if (opening != null) {
                 configSecretNotes(configPath, name, profileCmd.parent.sealingExpected(), opening).forEach { System.err.println("Note: $it") }
             }
-            // #1458: a warning, never a refusal; known here only when the profile folder kept an earlier sign-in.
             warnSharedAccount(configPath.parent, name)
             if (makeDefault) "default" else "added"
         }
 
-    // The same refusals as `profile add --json`: a value the config could not read back is never written.
     private fun exitOnPreflightRefusal(
         factory: org.krost.unidrive.ProviderFactory,
         creds: Map<String, String>,
@@ -354,10 +336,6 @@ class ProfileAddCommand : Callable<Int> {
         return value
     }
 
-    /**
-     * The mode prompt of profile creation (archive#603): a required choice between the two modes, with what
-     * each means. A blank answer is refused — there is no default to assume.
-     */
     private fun promptProfileMode(console: WizardConsole): org.krost.unidrive.sync.ProfileMode {
         println("Mode (fixed after creation, #603):")
         println("  1) mount  — the drive as a filesystem (Explorer/FUSE; uploads from the engine's cache)")
@@ -383,14 +361,7 @@ class ProfileAddCommand : Callable<Int> {
         return if (value.isNullOrBlank()) default else value
     }
 
-    /**
-     * archive#646: the sync-root question for a mirror profile. The suggestion is the canonical
-     * default for the provider — except when that is one of the official Internxt Desktop
-     * client's folders (~\Internxt, ~\InternxtDrive*): the owner reserves those for that
-     * client, so the suggestion moves aside (~\InternxtSync). A root the user types anyway
-     * draws a warning, not a refusal — it is their machine; the point is that accepting the
-     * default must not silently aim a unidrive profile at the other client's folder.
-     */
+    // Default avoids official Internxt Desktop folders; a user-typed one warns rather than refusing.
     private fun promptMirrorSyncRoot(
         console: WizardConsole,
         type: String,
@@ -406,12 +377,7 @@ class ProfileAddCommand : Callable<Int> {
     }
 }
 
-/**
- * archive#646: the folder names the official Internxt Desktop client uses for its sync root — the
- * sync root itself and the Drive-named variants. File-scope so the prompt and the tests share
- * one predicate.
- */
-/** unidrive-cli#387: why a profile's `auth` (see [ProfileCommand]) is not `ok`; null when it is. */
+/** Reason token why a profile's `auth` field is not `ok`, or null when it is. */
 internal fun authReasonOf(auth: String): String? =
     when (auth) {
         "none" -> "no_credentials"
@@ -419,10 +385,9 @@ internal fun authReasonOf(auth: String): String? =
         else -> null
     }
 
+/** True for folder names reserved by the official Internxt Desktop client. */
 internal fun isOfficialInternxtClientFolder(fileName: String): Boolean =
     fileName.equals("Internxt", ignoreCase = true) || fileName.startsWith("InternxtDrive", ignoreCase = true)
-
-// ── profile list ─────────────────────────────────────────────────────────────
 
 @Command(name = "list", description = ["List configured profiles"], mixinStandardHelpOptions = true)
 class ProfileListCommand : Callable<Int> {
@@ -483,7 +448,6 @@ class ProfileListCommand : Callable<Int> {
                 when (authState(main, name, rp)) {
                     "ok" -> AnsiHelper.green(GlyphRenderer.tick())
                     "expired" -> AnsiHelper.yellow("${GlyphRenderer.warn()} expired")
-                    // unidrive-cli#387: say where the engine looked, not a bare dash.
                     "none" -> AnsiHelper.yellow("${GlyphRenderer.warn()} no credentials in ${main.configBaseDir().resolve(name)}")
                     else -> AnsiHelper.dim(dash)
                 }
@@ -492,10 +456,6 @@ class ProfileListCommand : Callable<Int> {
         return 0
     }
 
-    /**
-     * `ok` (credentials present and usable), `expired` (present but they need a re-auth: an expired
-     * Internxt JWT is still a credentials.json) or `none` (no credentials on disk).
-     */
     private fun authState(
         main: Main,
         name: String,
@@ -506,8 +466,7 @@ class ProfileListCommand : Callable<Int> {
         val type = rp.type ?: name
         if (!isProfileAuthenticated(type, name, rp, baseDir)) return "none"
         val syncRoot = rp.sync_root ?: SyncConfig.defaultSyncRoot(type).toString()
-        // A sync_root that is not a path on this system must not abort the whole listing (and with it
-        // the JSON): the credential check looks at the profile folder, the root only fills the record.
+        // An invalid sync_root must not abort listing; credential checks only inspect the profile dir.
         val rootPath = runCatching { Path.of(syncRoot) }.getOrElse { baseDir.resolve(name) }
         val health = main.checkCredentialHealth(ProfileInfo(name, type, rootPath, rp), baseDir.resolve(name), useVault)
         return if (credentialNeedsReauth(health)) "expired" else "ok"
@@ -541,11 +500,9 @@ class ProfileListCommand : Callable<Int> {
                             // Absent stays absent: a modeless profile is reported as such, never defaulted.
                             put("mode", rp.mode)
                             val root = listedRoot(name, raw, rp, type)
-                            // #1413 (contract level 39): a mount profile's root under its mount name only; the TOML key stays sync_root.
+                            // TOML key stays sync_root; JSON uses mount_root for mount profiles.
                             put(if (listedMode(rp) == ProfileMode.MOUNT) "mount_root" else "sync_root", root)
                             for (spec in ProfileSettings.SPECS) put(spec.key, spec.read(rp))
-                            // #1553: the policy the profile's daemon runs with (its own value, else [general]'s); null when
-                            // either value is not one of the three, never a made-up one.
                             put(
                                 "require_presence_effective",
                                 runCatching {
@@ -554,17 +511,13 @@ class ProfileListCommand : Callable<Int> {
                             )
                             putEffectiveSettings(raw.general, rp, type)
                             put("xtra_algorithm_stored", ProfileSettings.storedXtraAlgorithm(rp) != null)
-                            // #1007: the accepted disclaimer version (null when none), whether this engine implements
-                            // name encryption at all, and the version a turn-on must acknowledge now.
                             put(XtraNameEncryption.ACK_KEY, rp.xtra_name_encryption_acknowledged)
                             put("xtra_name_encryption_available", XtraNameEncryption.available)
                             put("xtra_name_disclaimer_version", XtraNameEncryption.DISCLAIMER_VERSION)
                             val auth = authState(main, name, rp, useVault = false)
                             put("auth", auth)
-                            // unidrive-cli#387: why it is not "ok" and the profile folder the check looked in (additive; same reading as daemon.status auth).
                             put("auth_reason", authReasonOf(auth))
                             put("profile_dir", main.configBaseDir().resolve(name).toString())
-                            // Kept at sign-in, read offline; null for a profile signed in before it was kept.
                             put("account", AccountName.read(main.configBaseDir().resolve(name)))
                         }
                     },
@@ -572,8 +525,6 @@ class ProfileListCommand : Callable<Int> {
             )
         }
 }
-
-// ── profile remove ───────────────────────────────────────────────────────────
 
 @Command(
     name = "remove",
@@ -695,18 +646,6 @@ class ProfileRemoveCommand : Callable<Int> {
         return 0
     }
 }
-
-// ── Pure utility functions (testable) ────────────────────────────────────────
-//
-// UD-216: the helpers listed here used to live in this file but are now shared with the MCP
-// server. They moved to org.krost.unidrive.sync.ProfileConfigEditor so
-// :app:mcp can use them without dragging :app:cli into its classpath. Import
-// site kept identical for test and source callers.
-//
-//   generateProfileToml, removeProfileSection, isValidProfileName,
-//   escapeTomlValue, isProfileAuthenticated, updateProfileKey
-
-// ── profile reset-state ──────────────────────────────────────────────────────
 
 @Command(
     name = "reset-state",

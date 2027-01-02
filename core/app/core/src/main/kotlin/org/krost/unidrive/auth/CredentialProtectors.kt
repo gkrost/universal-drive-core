@@ -14,7 +14,7 @@ object CredentialProtectors {
             LinuxSecretServiceCredentialProtector.STORED_PREFIX,
         )
 
-    /** The protector of the Internxt mnemonic: [forCurrentPlatform], on Linux with the sealed-file fallback (#1295). */
+    /** Protector for the Internxt mnemonic; uses [LinuxSealFallbackCredentialProtector] on Linux. */
     fun internxtPlatform(osName: String = System.getProperty("os.name")): CredentialProtector =
         if (Os.of(osName).isLinux) {
             LinuxSealFallbackCredentialProtector()
@@ -30,12 +30,8 @@ object CredentialProtectors {
         )
 
     /**
-     * The protector of the OneDrive and Dropbox tokens and of config.toml's secret fields: the host's native store
-     * (Windows DPAPI, the macOS login Keychain); on Linux the Secret Service where one answers, else the owner-only
-     * file ([LinuxAtRestCredentialProtector]), so a headless daemon keeps working. Internxt, which requires the
-     * store, keeps [forCurrentPlatform]. Null means the owner-only plaintext file: on Android (the app passes its
-     * own), on unknown hosts, and on Linux with the Secret Service switched off by [SECRET_SERVICE_PROPERTY] = `off`
-     * (test runs set it, so no test reaches a real keyring).
+     * Platform default for OAuth tokens and config.toml secrets (DPAPI, Keychain, or [LinuxAtRestCredentialProtector]).
+     * Null means owner-only plaintext (Android, unknown hosts, or [SECRET_SERVICE_PROPERTY]=`off`).
      */
     fun atRestDefaultOrNull(): CredentialProtector? =
         atRestDefaultOrNull(

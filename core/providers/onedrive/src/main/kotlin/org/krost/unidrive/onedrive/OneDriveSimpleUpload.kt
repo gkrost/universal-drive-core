@@ -7,21 +7,16 @@ import java.nio.file.Path
 import org.krost.unidrive.onedrive.model.DriveItem
 import org.krost.unidrive.onedrive.model.FileSystemInfo
 
-// The simple (PUT .../content) upload bodies. `setRequestBody` runs once per send attempt (401 refresh, throttle retry):
-// a consumed body is never reused.
-
 internal suspend fun GraphApiService.uploadSimple(
     remotePath: String,
     content: ByteArray,
     fileSystemInfo: FileSystemInfo? = null,
     conflictBehavior: String = "replace",
     ifMatchETag: String? = null,
-    // The existing item to replace in place, when the upload is an update addressed by id (see [SharedItemId]).
     itemId: String? = null,
 ): DriveItem = uploadSimple(remotePath, content.size.toLong(), { setBody(content) }, fileSystemInfo, conflictBehavior, ifMatchETag, itemId)
 
-/** The simple upload of [localPath] ([size] bytes), streamed with an explicit Content-Length, not read whole into one array. */
-@Suppress("LongParameterList") // the upload's facts and the body's opener; a record for them would only move the list
+@Suppress("LongParameterList")
 internal suspend fun GraphApiService.uploadSimple(
     remotePath: String,
     localPath: Path,
@@ -30,7 +25,6 @@ internal suspend fun GraphApiService.uploadSimple(
     conflictBehavior: String = "replace",
     ifMatchETag: String? = null,
     itemId: String? = null,
-    // How the body gets at the file, opened when the body is written: a caller whose file can be locked retries the open itself.
     open: () -> java.io.InputStream = { java.nio.file.Files.newInputStream(localPath) },
 ): DriveItem =
     uploadSimple(
@@ -43,8 +37,7 @@ internal suspend fun GraphApiService.uploadSimple(
         itemId,
     )
 
-/** The simple upload of the bytes of [source]; each send attempt reads it from the start through [open]. */
-@Suppress("LongParameterList") // the upload's facts and the body's opener, as above
+@Suppress("LongParameterList")
 internal suspend fun GraphApiService.uploadSimpleFrom(
     remotePath: String,
     source: org.krost.unidrive.UploadSource,
@@ -52,6 +45,7 @@ internal suspend fun GraphApiService.uploadSimpleFrom(
     conflictBehavior: String = "replace",
     ifMatchETag: String? = null,
     itemId: String? = null,
+    parentId: String? = null,
     open: () -> java.io.InputStream = { source.open(0) },
 ): DriveItem =
     uploadSimple(
@@ -62,9 +56,10 @@ internal suspend fun GraphApiService.uploadSimpleFrom(
         conflictBehavior,
         ifMatchETag,
         itemId,
+        parentId,
     )
 
-@Suppress("LongParameterList") // the upload's facts, as on uploadLargeFileFrom
+@Suppress("LongParameterList")
 internal suspend fun GraphApiService.uploadLargeFile(
     localPath: Path,
     remotePath: String,

@@ -8,17 +8,8 @@ import org.krost.unidrive.ipc.LostEvent
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * gkrost/unidrive-cli#926 S3: the `sync.subscribe` stream, shaped like the hydration event stream. Every subscriber gets its own
- * bounded queue ([capacity] lines) and its own writer coroutine. [offer] never waits on a socket, so a subscriber that reads
- * nothing delays nobody else. When a queue is full, its oldest line is dropped and counted, and the writer sends one
- * `{"event":"lost","since_last":N}` line ahead of the line that followed the gap; a gap the shared stage left before a line
- * ([offer]'s `lostBefore`, gkrost/unidrive-cli#1333) is reported the same way. A gap with no line after it reaches the
- * subscriber as a marker ([offer]'s `line` of null, gkrost/unidrive-cli#1333): a `lost` line alone. [write] answers false
- * for a connection that is gone; its writer then ends.
- *
- * A subscriber is handed the lines from its `startSeq` on, and a held one ([add]) writes nothing until [release]: its state dump
- * goes first. A repeat [add] keeps the queue and the writer it has. A subscriber that [remove] stops delivers nothing after the
- * line it is writing: what it still held is dropped, not written.
+ * Per-subscriber bounded queue and writer coroutine for `sync.subscribe`.
+ * [offer] never blocks on sockets; full queues drop oldest entries and emit a `lost` event ahead of the next line.
  */
 internal class IpcSyncFanOut(
     private val scope: CoroutineScope,

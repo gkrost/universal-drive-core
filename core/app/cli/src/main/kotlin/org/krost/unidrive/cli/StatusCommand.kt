@@ -152,7 +152,7 @@ class StatusCommand : Callable<Int> {
     var json: Boolean = false
 
     override fun call(): Int {
-        // Without -p, a default_profile or a single profile: name the remedy. -a and --check-auth need no default.
+        // Without -p, require default_profile or a single profile; -a and --check-auth need none.
         if (!all && !checkAuth && parent.provider == null) {
             val configFile = parent.configBaseDir().resolve("config.toml")
             val raw =
@@ -179,14 +179,10 @@ class StatusCommand : Callable<Int> {
         }
     }
 
-    /**
-     * Pending transfers from state.db alone, no network: non-hydrated non-folder rows (download) and `remoteId IS
-     * NULL` rows (upload) that the keep-local rules do not hold here.
-     */
     private fun showPendingReport() {
         val profile = parent.resolveCurrentProfile()
         val configDir = parent.configBaseDir().resolve(profile.name)
-        if (runningDaemonStatusReply(profile.name, configDir)?.let { printDaemonPending(profile.name, it) } == true) return // #706
+        if (runningDaemonStatusReply(profile.name, configDir)?.let { printDaemonPending(profile.name, it) } == true) return
         val stateDbPath = configDir.resolve("state.db")
         if (!Files.exists(stateDbPath)) {
             println("No state.db for profile '${profile.name}' — nothing pending.")
@@ -277,7 +273,7 @@ class StatusCommand : Callable<Int> {
             val db = StateDatabase(stateDbPath, readOnly = true)
             try {
                 db.initialize()
-                val totals = db.fileTotals() // #841 (#749-8): one aggregate query, not every row as an object
+                val totals = db.fileTotals()
                 trackedFiles = totals.files
                 trackedBytes = totals.remoteBytes
                 nonHydrated = totals.notHydrated
@@ -354,7 +350,7 @@ class StatusCommand : Callable<Int> {
         StatusAudit.duplicateNameLines(readDuplicateNames(configDir)).forEach(::println)
     }
 
-    // (decorated local path, cloud path); empty on any read failure: status must not crash on an unreadable state.db.
+    // Empty on read failure so status does not crash on an unreadable state.db.
     private fun readDuplicateNames(configDir: Path): List<Pair<String, String>> =
         runCatching {
             val stateDbPath = configDir.resolve("state.db")
@@ -371,7 +367,6 @@ class StatusCommand : Callable<Int> {
     private fun duplicateNamesOf(db: StateDatabase): List<Pair<String, String>> =
         DuplicateNames.decoratedTwins(db.rowsWithRemotePath()).map { (path, remotePath, _) -> path to remotePath }
 
-    // `status --json`: the table's row and the duplicate names.
     private fun statusJson(
         profile: ProfileInfo,
         row: AccountRow,
@@ -401,7 +396,7 @@ class StatusCommand : Callable<Int> {
                 println("Sync scope: invalid: ${e.message}")
                 return
             }
-        scopeStatusLine(configured, try { persistedScope(configDir) } catch (_: IllegalStateException) { emptyList() })?.let { println(it) } // an older schema has no scope to show
+        scopeStatusLine(configured, try { persistedScope(configDir) } catch (_: IllegalStateException) { emptyList() })?.let { println(it) }
         if (configured.isNotEmpty()) {
             val excludes = scopeExcludes(profile, raw)
             val outside =
@@ -482,12 +477,7 @@ class StatusCommand : Callable<Int> {
         return allHealthy
     }
 
-    /**
-     * The provider's authoritative quota.used for QuotaExact providers (the enumerated sum under-reports: no version
-     * history, recycle bin or OneNote metadata). null = fall back to that sum.
-     *
-     * status never prompts: it does not authenticate a profile whose offline health is not `Ok`.
-     */
+    /** Authoritative quota.used for QuotaExact providers; null falls back to the enumerated sum. */
     private fun fetchQuotaUsedIfSupported(
         profile: ProfileInfo,
         configDir: Path,
@@ -500,7 +490,6 @@ class StatusCommand : Callable<Int> {
         )
     }
 
-    // The running daemon's quota.used_bytes; null when it does not answer or keeps no account quota.
     private fun daemonQuotaUsed(
         profile: ProfileInfo,
         configDir: Path,
@@ -512,7 +501,6 @@ class StatusCommand : Callable<Int> {
             null
         }
 
-    // This command's own provider: no process holds the profile, so its sign-in races nobody's.
     private fun providerQuotaUsed(
         profile: ProfileInfo,
         configDir: Path,
@@ -658,7 +646,6 @@ class StatusCommand : Callable<Int> {
         }
     }
 
-    /** A profile directory with no `[providers.*]` section: always `[? ORPHAN]`, figures from state.db if any. */
     private fun buildOrphanAccountRow(
         label: String,
         stateDbPath: Path,
@@ -713,10 +700,6 @@ class StatusCommand : Callable<Int> {
         }
     }
 
-    /**
-     * Row for a tracking-set profile: figures always from `tracking.db`; STATUS is `[TS]`, or the auth problem when
-     * [health] is not Ok.
-     */
     private fun buildTrackingSetAccountRow(
         label: String,
         counts: TrackingDbCounts,
@@ -884,7 +867,6 @@ class StatusCommand : Callable<Int> {
         println(botBorder)
     }
 
-    /** The profiles of --all mode; see [discoverProfilesFromRaw]. */
     private fun discoverProfiles(baseDir: Path): List<ProfileInfo> {
         val configFile = baseDir.resolve("config.toml")
         val raw =
@@ -1016,18 +998,15 @@ internal fun discoverProfilesFromRaw(
     val seen = mutableSetOf<String>()
     val profiles = mutableListOf<ProfileInfo>()
 
-    // 1. Configured profiles.
     for ((name, _) in raw.providers) {
         try {
             profiles.add(SyncConfig.resolveProfile(name, raw))
             seen.add(name)
         } catch (_: IllegalArgumentException) {
-            // Provider type not on classpath: skip
             seen.add(name)
         }
     }
 
-    // 2. Legacy dirs with state.db not in config but with a config section
     if (Files.isDirectory(baseDir)) {
         Files.list(baseDir).use { stream ->
             stream
@@ -1041,13 +1020,11 @@ internal fun discoverProfilesFromRaw(
                         profiles.add(profile)
                         seen.add(dirName)
                     } catch (_: IllegalArgumentException) {
-                        // Config section exists but invalid, skip
                     }
                 }
         }
     }
 
-    // 3. Orphan dirs.
     if (Files.isDirectory(baseDir)) {
         Files.list(baseDir).use { stream ->
             stream
@@ -1056,7 +1033,6 @@ internal fun discoverProfilesFromRaw(
                 .filter { it !in seen && it !in raw.providers }
                 .sorted()
                 .forEach { dirName ->
-                    // Skip hidden dirs
                     if (!dirName.startsWith(".")) {
                         profiles.add(
                             ProfileInfo(

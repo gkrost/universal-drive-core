@@ -13,24 +13,8 @@ import java.time.Clock
 import java.time.Instant
 
 /**
- * UD-303: Per-profile scheduled webhook-subscription renewer.
- *
- * Before this existed, [org.krost.unidrive.cli.SyncCommand.ensureSubscription]
- * was invoked every poll cycle. Behaviour was correct but chatty: on a short
- * poll interval (e.g. 30 s ACTIVE state) the daemon re-checked the `expires_at`
- * column hundreds of times per hour and hit the Graph renew endpoint the moment
- * the `<24h` window opened.
- *
- * This class fires exactly one renewal per `(lifetime − 24h)` window regardless
- * of sync cadence. Lifecycle is tied to the caller's scope — cancelling the
- * scope cancels the per-profile job (structured concurrency).
- *
- * The [renew] callback must be idempotent: on process restart we reschedule
- * from the persisted `expires_at`, and if the daemon crashed during the renewal
- * window we fall straight through to "renew now".
- *
- * Thread-safe: [schedule] / [isScheduled] / [cancel] are `@Synchronized` on the
- * jobs map.
+ * Schedules one webhook-subscription renewal per `(lifetime - renewBeforeExpiry)` window,
+ * tied to [scope]. [renew] must be idempotent across restarts.
  */
 class SubscriptionRenewalScheduler(
     private val scope: CoroutineScope,
@@ -42,14 +26,7 @@ class SubscriptionRenewalScheduler(
     private val log = LoggerFactory.getLogger(SubscriptionRenewalScheduler::class.java)
     private val jobs = mutableMapOf<String, Job>()
 
-    /**
-     * (Re)schedule renewal for [profileName] based on the store's current
-     * `expires_at`. Cancels any prior job for the same profile so callers can
-     * safely invoke this after each successful create/renew.
-     *
-     * If the store has no entry, or the entry already expired, this is a no-op —
-     * the caller's per-cycle `ensureSubscription` will handle that case.
-     */
+    /** (Re)schedules renewal for [profileName] from its persisted `expiresAt`; cancels any prior job. */
     @Synchronized
     fun schedule(profileName: String) {
         jobs.remove(profileName)?.cancel()
@@ -64,20 +41,12 @@ class SubscriptionRenewalScheduler(
         val job =
             scope.launch {
                 delay(delayMs)
-                // Drop self from the jobs map BEFORE invoking the renew callback.
-                // If we didn't, `isScheduledAndValid` called from inside `renew`
-                // would still see the current (active) job plus the unrenewed
-                // `expires_at > now + 24h` and wrongly short-circuit the renewal.
-                // Two-arg remove: only THIS job's slot. A job whose delay fired after
-                // a caller re-scheduled the profile (which replaced and cancelled it)
-                // must not drop the newer job's slot — remove-by-key did.
+                // Remove only this job's slot before calling renew() so isScheduledAndValid() won't short-circuit
+                // and a rescheduled replacement job stays mapped.
                 removeSelf(profileName, coroutineContext.job)
                 try {
                     renew(profileName)
                 } catch (e: CancellationException) {
-                    // A cancel()/cancelAll() while the renewal runs is not a renewal
-                    // failure: swallowing it would end the job as completed instead of
-                    // cancelled.
                     throw e
                 } catch (e: Exception) {
                     LogPath.warn(
@@ -99,12 +68,7 @@ class SubscriptionRenewalScheduler(
         )
     }
 
-    /**
-     * Short-circuit query for the per-cycle `ensureSubscription`: returns true
-     * when a renewal job is live AND the persisted subscription still has more
-     * than [renewBeforeExpiry] of life left. Callers who see `true` can skip
-     * their own expiry arithmetic and Graph call entirely for this cycle.
-     */
+    /** True when a renewal job is active and more than [renewBeforeExpiry] remains before expiry. */
     @Synchronized
     fun isScheduledAndValid(profileName: String): Boolean {
         val job = jobs[profileName] ?: return false
@@ -120,13 +84,6 @@ class SubscriptionRenewalScheduler(
         jobs.remove(profileName)?.cancel()
     }
 
-    /**
-     * Remove the current entry for [profileName] from the jobs map without
-     * cancelling the coroutine — used by the scheduled job itself after its
-     * delay expires to clear the "scheduled" flag before invoking [renew].
-     * The slot only goes when it is still [job]'s: a newer job for the same
-     * profile stays mapped.
-     */
     @Synchronized
     private fun removeSelf(
         profileName: String,

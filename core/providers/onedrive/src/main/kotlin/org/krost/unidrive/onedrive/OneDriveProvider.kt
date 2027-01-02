@@ -17,24 +17,21 @@ import org.krost.unidrive.io.LogPath
 import org.krost.unidrive.io.withLocalIoRetry
 import org.krost.unidrive.io.withLocalIoRetryBlocking
 
-// A file above this size is uploaded through a session in chunks; at or below it, in one request.
 private const val CHUNKED_UPLOAD_THRESHOLD = 4L * 1024 * 1024
 private const val MAX_FOLDER_CHAIN = 256
 
-// The folders [OneDriveProvider] keeps between delta pages: a bound on memory, not on the walk (a dropped folder is asked for again).
+// Memory bound for folders kept between delta pages; evicted entries are re-fetched.
 private const val MAX_KNOWN_FOLDERS = 100_000
 
 @Suppress("TooManyFunctions")
 class OneDriveProvider(
     internal val config: OneDriveConfig = OneDriveConfig(),
-    // Tests can inject a transport for both services or a Graph client with a fixed token.
     engine: io.ktor.client.engine.HttpClientEngine? = null,
     graphApi: GraphApiService? = null,
 ) : CloudProvider, org.krost.unidrive.EntrySkipReporting, org.krost.unidrive.RequestStatusReporting {
     override val id = "onedrive"
     override val displayName = "Microsoft OneDrive"
 
-    // `a.txt` and `A.txt` are one item (OneDriveServerNames.sameName).
     override val caseSensitivity: CaseSensitivity get() = CaseSensitivity.INSENSITIVE_PRESERVING
 
     override val allowsDuplicateNames: Boolean get() = false
@@ -46,10 +43,10 @@ class OneDriveProvider(
     private val listing = OneDriveListing(log)
     override fun skippedEntries(): SkippedEntries = listing.skippedEntries()
 
-    // Folders seen on delta pages and id lookups, by id, across pages and walks: a drive that sends no parentReference.path
-    // (Business, SharePoint) would otherwise cost one GET per parent folder on every page. Kept as items (name and parent id),
-    // never as paths, so a rename or move carries the descendants' paths with it; a kept parent wins over a parentReference.path.
+    // Stored as items (never paths) so moves carry descendants; avoids per-page GETs when parentReference.path is omitted.
     private val knownFolders = java.util.concurrent.ConcurrentHashMap<String, DriveItem>()
+
+    private val folderIds = KnownFolderIds()
 
     private val graphApi =
         graphApi ?: GraphApiService(config, engine = engine) { forceRefresh, rejectedToken ->
@@ -76,7 +73,6 @@ class OneDriveProvider(
             Capability.RemoteVersions,
         )
 
-    // The stored token only; the browser sign-in is signIn's.
     override suspend fun authenticate() {
         tokenManager.initialize()
         if (!tokenManager.isAuthenticated) throw NotSignedInException("no OneDrive token is stored for this profile")
@@ -96,7 +92,6 @@ class OneDriveProvider(
         }
     }
 
-    // One GET of the drive with the stored token; never a browser sign-in.
     override suspend fun checkCredentials(): CredentialProof {
         if (!tokenManager.isAuthenticated) tokenManager.reload()
         if (!tokenManager.isAuthenticated) throw NotSignedInException("no OneDrive token is stored for this profile")
@@ -105,13 +100,11 @@ class OneDriveProvider(
         return CredentialProof(account)
     }
 
-    // Re-reads the token file a daemon sign-in wrote. A change channel that a sign-out stopped opens again.
     override suspend fun reloadCredentials() {
         tokenManager.reload()
         if (hintCallback != null) openChangeChannel()
     }
 
-    // After a sign-out; the token file is already gone.
     override suspend fun forgetCredentials() {
         stopChangeChannel()
         tokenManager.forget()
@@ -143,11 +136,10 @@ class OneDriveProvider(
     private var changeChannel: OneDriveChangeChannel? = null
     private var closed = false
 
-    // Tests replace it with a channel over a fake socket and clock.
     internal var changeChannelFactory: (fetch: suspend () -> SocketIoEndpoint, onHint: () -> Unit, counters: ChangeChannelCounters) -> OneDriveChangeChannel =
         { fetch, onHint, counters -> OneDriveChangeChannel(fetch, onHint, counters) }
 
-    /** Opens the change channel unless the profile set `remote_notifications = false`. A second call only replaces the callback. */
+    /** Opens the change channel unless `remote_notifications = false`. A second call replaces the callback. */
     override suspend fun onRemoteChangeHint(callback: () -> Unit) {
         hintCallback = callback
         openChangeChannel()
@@ -162,7 +154,6 @@ class OneDriveProvider(
                 rotations = channelCounters.rotations.get(),
             )
 
-    // The socket.io channel is the notification the daemon stretches its poll on.
     override fun remoteChangeChannelReplacesPoll(): Boolean = true
 
     private fun openChangeChannel() {
@@ -184,7 +175,7 @@ class OneDriveProvider(
 
     override suspend fun listChildren(path: String): List<CloudItem> =
         try {
-            graphApi.listChildren(path)
+            graphApi.listKnownChildren(path, folderIds)
         } catch (e: GraphApiException) {
             throw e.asNotAFolder(path) ?: e
         }.mapNotNull(listing::visibleItem).map { it.toCloudItem() }
@@ -222,8 +213,7 @@ class OneDriveProvider(
         remotePath: String,
         destination: Path,
     ): GraphApiService.DownloadedFile =
-        // A 404 `itemNotFound` that survives the by-path re-resolve is permanent: the engine quarantines the row instead of
-        // retrying on every poll. Other 404s, 5xx and 429 stay retryable.
+        // 404 itemNotFound surviving re-resolve is permanent; other 404/5xx/429 stay retryable.
         permanentIfGone(remotePath) { downloadResolved(remotePath, destination) }
 
     private suspend fun <T> permanentIfGone(
@@ -319,18 +309,27 @@ class OneDriveProvider(
     private fun GraphApiException.isItemGone(): Boolean =
         statusCode == 404 && message?.contains("resolved to a different name") != true
 
-    // The drive resolves a path with its sibling name comparison, so a lookup can answer a similar sibling and a delete or move
-    // would hit the wrong file: a resolution to another name is a missing item.
+    // A sibling-name match can resolve to the wrong file; treat any name/parent mismatch as 404.
     private suspend fun itemAt(path: String): DriveItem {
-        val item = graphApi.getItemByPath(path)
         val clean = "/" + path.trim('/')
+        val parent = clean.substringBeforeLast('/', "").ifEmpty { "/" }
         val wanted = clean.substringAfterLast('/')
+        val parentId = if (wanted.isNotEmpty()) folderIds[parent] else null
+        val item =
+            if (parentId != null) {
+                graphApi.getItemByParentAndName(parentId, wanted)
+            } else {
+                graphApi.getItemByPath(path)
+            }
         val got = item.name
         if (wanted.isEmpty() || got == null) return item
         // The reported parent, when there is one, must match too.
         val actualParent = item.parentReference?.decodedPath?.removePrefix("/drive/root:")?.trimEnd('/')
         val parentMatches = actualParent == null || OneDriveServerNames.sameName(actualParent, clean.substringBeforeLast('/'))
-        if (OneDriveServerNames.sameName(got, wanted) && parentMatches) return item
+        if (OneDriveServerNames.sameName(got, wanted) && parentMatches) {
+            folderIds.remember(clean, item)
+            return item
+        }
         throw GraphApiException(
             "API error: 404 Not Found - {\"error\":{\"code\":\"itemNotFound\",\"message\":\"'$path' resolved to a different name\"}}",
             404,
@@ -369,18 +368,18 @@ class OneDriveProvider(
                 lastModifiedDateTime = java.time.Instant.ofEpochMilli(source.modifiedMillis).toString(),
             )
 
-        // "replace" is only for an update of a file we own (existingRemoteId != null); a create uses "fail", so an unknown
-        // remote is never overwritten.
-        suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath) =
+        // "replace" only updates a file we own; a create uses "fail", so an unknown remote is never overwritten.
+        val parentPath = remotePath.substringBeforeLast('/', "").ifEmpty { "/" }
+        val knownParent = folderIds[parentPath]
+        suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath, parentId: String? = knownParent) =
             if (fileSize <= CHUNKED_UPLOAD_THRESHOLD) {
                 // The body opens the file when the engine writes it, so the open itself retries a short lock.
-                graphApi.uploadSimpleFrom(target, source, fsInfo, conflictBehavior, etag, open = { withLocalIoRetryBlocking { source.open(0) } })
+                graphApi.uploadSimpleFrom(target, source, fsInfo, conflictBehavior, etag, parentId = parentId, open = { withLocalIoRetryBlocking { source.open(0) } })
             } else {
-                graphApi.uploadLargeFileFrom(source, target, onProgress, fsInfo, conflictBehavior, etag)
+                graphApi.uploadLargeFileFrom(source, target, onProgress, fsInfo, conflictBehavior, etag, parentId = parentId)
             }
 
-        // The drive refused the name as equal to a sibling's. A keep-both `rename` is refused too, so the file lands under a
-        // server name with a discriminator, created with `fail`; refused again, the entry is blocked by name and not retried.
+        // Similar-name conflicts also refuse "rename", so retry under a disambiguated server name with "fail".
         suspend fun landUnderServerName(refused: GraphApiException): CloudItem {
             val serverPath = serverPathFor(remotePath)
             val landingMessage = "OneDrive refuses the name of '{}' as a similar name of an existing sibling; landing the local copy as '{}' instead (the local name is kept, the mapping is recorded by the engine)."
@@ -410,17 +409,14 @@ class OneDriveProvider(
         }
 
         if (existingRemoteId != null) {
-            // Without the engine's plan-time eTag the one fetched now only closes the fetch→PUT window, not the engine's stale view.
             val guardETag = fetchGuardETag(ifMatchETag, remotePath)
             return try {
                 put("replace", guardETag).toCloudItem()
             } catch (e: GraphApiException) {
                 if (e.statusCode == 412) {
-                    // The remote already holds these bytes (this upload's own write after a lost final answer, or an equal edit).
                     return identicalRemoteAt(remotePath, source, fileSize) ?: keepBothBesideConcurrentEdit()
                 }
                 if (e.isSimilarName()) {
-                    // Moving to a server name would break the item's identity: blocked by name.
                     throw nameRefused(remotePath, e, e)
                 }
                 if (e.isNameAlreadyExists()) {
@@ -433,21 +429,22 @@ class OneDriveProvider(
             }
         }
 
-        // NEW file: never blind-overwrite an unknown remote.
         return try {
             put("fail").toCloudItem()
         } catch (e: GraphApiException) {
             e.throwIfPermanentNameRefusal(remotePath)
-            if (e.isSimilarName()) {
-                landUnderServerName(e)
-            } else if (e.isNameAlreadyExists()) {
-                graphApi.refuseFoldedName(remotePath, e) ?: identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
+            if (e.isSimilarName() || e.isNameAlreadyExists()) {
+                identicalRemoteAt(remotePath, source, fileSize)?.let { return it }
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) }?.let { return it }
+                graphApi.unmodelledFold(remotePath, e) { graphApi.listKnownChildren(parentPath, folderIds) }?.let { fold ->
+                    fold.logUnexplained(remotePath, "landing the local copy under a server name")
+                    return landUnderServerName(e)
+                }
                 val collisionMessage = "UD-366: create-collision on '{}' — a different remote already exists at this path; preserving it untouched and landing the local copy as a keep-both copy (conflictBehavior=rename) rather than overwriting it."
                 log.warn(collisionMessage, LogPath.of(remotePath))
                 log.debug(collisionMessage, remotePath)
                 keepBoth()
-            } else if (e.statusCode == 412) { // the empty item of this upload changed before its session: ours still, or someone's now
+            } else if (e.statusCode == 412) {
                 completeIntoEmptyItem(remotePath, fileSize) { behavior, etag -> put(behavior, etag) } ?: keepBothBesideConcurrentEdit()
             } else if (e.isInvalidRequest()) {
                 throw PermanentUploadFailureException(
@@ -544,11 +541,14 @@ class OneDriveProvider(
             try {
                 itemAt(remotePath)
             } catch (e: GraphApiException) {
-                if (e.statusCode == 404) return // Already deleted
+                if (e.statusCode == 404) return
                 throw e
             }
-        // Without [ifMatchETag] the delete is unconditional.
         graphApi.deleteItem(item.id, guard)
+        if (item.isFolder) {
+            folderIds.forgetId(item.id)
+            folderIds.forgetPath(remotePath)
+        }
     }
 
     // The id decides: since the gather the item can have been renamed away and another created at [remotePath], so nothing is
@@ -558,26 +558,36 @@ class OneDriveProvider(
         remotePath: String,
     ) {
         graphApi.deleteItem(remoteId)
+        folderIds.forgetId(remoteId)
     }
 
-    // Resolved by path, as delete() does; permanentDelete bypasses the recycle bin.
+    // Resolved by path; permanentDelete bypasses the recycle bin.
     override suspend fun deletePermanently(remotePath: String): CapabilityResult<Unit> {
         rejectUnsupportedName(remotePath)
         val item =
             try {
                 itemAt(remotePath)
             } catch (e: GraphApiException) {
-                if (e.statusCode == 404) return CapabilityResult.Success(Unit) // Already deleted
+                if (e.statusCode == 404) return CapabilityResult.Success(Unit)
                 throw e
             }
-        return CapabilityResult.Success(graphApi.permanentDeleteItem(item.id))
+        graphApi.permanentDeleteItem(item.id)
+        if (item.isFolder) {
+            folderIds.forgetId(item.id)
+            folderIds.forgetPath(remotePath)
+        }
+        return CapabilityResult.Success(Unit)
     }
 
     // The id decides (see deleteById): a delete for good must not reach the item that took the path.
     override suspend fun deletePermanentlyById(
         remoteId: String,
         remotePath: String,
-    ): CapabilityResult<Unit> = CapabilityResult.Success(graphApi.permanentDeleteItem(remoteId))
+    ): CapabilityResult<Unit> {
+        graphApi.permanentDeleteItem(remoteId)
+        folderIds.forgetId(remoteId)
+        return CapabilityResult.Success(Unit)
+    }
 
     override suspend fun restoreTrash(item: TrashItem): TrashRestoreOutcome = restoreOneDriveTrashItem(graphApi, item.id)
 
@@ -611,7 +621,9 @@ class OneDriveProvider(
                 if (it.isEmpty()) "/" else "/$it"
             }
         return try {
-            graphApi.createFolder(name, parent).toCloudItem()
+            val created = graphApi.createFolder(name, parent, parentId = folderIds[parent])
+            folderIds.remember(path, created)
+            created.toCloudItem()
         } catch (e: GraphApiException) {
             e.throwIfPermanentNameRefusal(path)
             if (!e.isNameAlreadyExists()) throw e
@@ -633,7 +645,9 @@ class OneDriveProvider(
         val message = "OneDrive refuses the folder name '{}/{}' as a similar name of an existing sibling; creating '{}' instead (the local name is kept, the mapping is recorded by the engine)."
         LogPath.warn(log, message, LogPath.hashed(parent), LogPath.hashed(name), LogPath.hashed(serverName))
         return try {
-            graphApi.createFolder(serverName, parent).toCloudItem().asLanded(serverPath)
+            val created = graphApi.createFolder(serverName, parent, parentId = folderIds[parent])
+            folderIds.remember(serverPath, created)
+            created.toCloudItem().asLanded(serverPath)
         } catch (e: GraphApiException) {
             serverFolderOrNull(e, parent, serverName, serverPath)
                 ?: throw nameRefused((if (parent == "/") "" else parent) + "/" + name, e, refused, siblings)
@@ -655,7 +669,7 @@ class OneDriveProvider(
     // The children of [parent], or null when they cannot be listed: a classification that needs them then stays as it was.
     private suspend fun listSiblings(parent: String): List<DriveItem>? =
         try {
-            graphApi.listChildren(parent)
+            graphApi.listKnownChildren(parent, folderIds)
         } catch (_: GraphApiException) {
             null
         } catch (_: java.io.IOException) {
@@ -703,7 +717,17 @@ class OneDriveProvider(
     ): CloudItem {
         rejectUnsupportedName(toPath)
         val item = itemAt(fromPath)
-        return graphApi.refusingNames(toPath) { graphApi.moveItem(item.id, toPath, fromPath, ifMatchETag = item.eTag).toCloudItem() }
+        val newParent = toPath.removePrefix("/").substringBeforeLast("/", "").let { if (it.isEmpty()) "/" else "/$it" }
+        val moved =
+            graphApi.refusingNames(toPath) {
+                graphApi.moveItem(item.id, toPath, fromPath, ifMatchETag = item.eTag, newParentId = folderIds[newParent])
+            }
+        if (item.isFolder) {
+            folderIds.forgetId(item.id)
+            folderIds.forgetPath(fromPath)
+            folderIds.remember(toPath, moved)
+        }
+        return moved.toCloudItem()
     }
 
     override suspend fun moveById(
@@ -716,12 +740,22 @@ class OneDriveProvider(
         // The item is read once for its eTag and current place: if it moved since the gather, [fromPath] no longer says
         // whether this write changes its folder.
         val current = graphApi.getItemById(remoteId)
+        val newParent = toPath.removePrefix("/").substringBeforeLast("/", "").let { if (it.isEmpty()) "/" else "/$it" }
         if (SharedItemId.isShared(remoteId)) {
             return graphApi.refusingNames(toPath, SharedItemId.parse(remoteId), current.parentReference?.id) {
-                graphApi.moveItem(remoteId, toPath, fromPath, ifMatchETag = current.eTag).toCloudItem().copy(id = remoteId, path = toPath)
+                graphApi.moveItem(remoteId, toPath, fromPath, ifMatchETag = current.eTag, newParentId = folderIds[newParent]).toCloudItem().copy(id = remoteId, path = toPath)
             }
         }
-        return graphApi.refusingNames(toPath) { graphApi.moveItem(remoteId, toPath, current.pathInDrive() ?: fromPath, ifMatchETag = current.eTag).toCloudItem() }
+        val moved =
+            graphApi.refusingNames(toPath) {
+                graphApi.moveItem(remoteId, toPath, current.pathInDrive() ?: fromPath, ifMatchETag = current.eTag, newParentId = folderIds[newParent])
+            }
+        if (current.isFolder) {
+            folderIds.forgetId(remoteId)
+            current.pathInDrive()?.let(folderIds::forgetPath) ?: folderIds.forgetPath(fromPath)
+            folderIds.remember(toPath, moved)
+        }
+        return moved.toCloudItem()
     }
 
     private fun rejectUnsupportedName(path: String) {
@@ -751,7 +785,10 @@ class OneDriveProvider(
     ): DeltaPage {
         // nextLink tokens already encode a resumable cursor, so of [scanContext] only readOnly counts (a preview must not stamp
         // delta_last_seen). A walk from the start sends every folder again, so kept ones are dropped.
-        if (cursor == null) knownFolders.clear()
+        if (cursor == null) {
+            knownFolders.clear()
+            folderIds.clear()
+        }
         val result = getDeltaConverting410(cursor, readOnly = scanContext?.readOnly == true)
         val visibleItems = visibleDeltaItems(result.items)
         logDeletionStateSummary(visibleItems)
@@ -802,6 +839,7 @@ class OneDriveProvider(
     override suspend fun deltaFromLatest(scanContext: org.krost.unidrive.ScanContext?): CapabilityResult<DeltaPage> {
         // A preview must not stamp delta_last_seen. Changes before the latest token are never seen, so kept folders are dropped.
         knownFolders.clear()
+        folderIds.clear()
         val result = graphApi.getDelta(fromLatest = true, readOnly = scanContext?.readOnly == true)
         val items = placed(visibleDeltaItems(result.items))
         return CapabilityResult.Success(
@@ -832,8 +870,7 @@ class OneDriveProvider(
             }
         }
 
-    // A move keeps the id, so a 200 says the item is live, wherever it is now. A 404 cannot tell the recycle bin from a delete
-    // for good, so it answers NotFound ("not listed"), not "in the trash".
+    // A move keeps the id: 200 means live, 404 cannot distinguish trash from permanent deletion.
     override suspend fun itemStateById(remoteId: String): ItemRemoteState =
         try {
             ItemRemoteState.Live(graphApi.getItemById(remoteId).isFolder)
@@ -864,13 +901,14 @@ class OneDriveProvider(
         items.mapNotNull { if (it.isRootItem()) it else listing.visibleItem(it) }
 
     private suspend fun placed(items: List<DriveItem>): List<CloudItem> {
-        // Business and SharePoint drives leave parentReference.path off every delta item. A live item is placed below its parent
-        // folder (from the page or by id), left out when that folder is gone; a tombstone gets "/" and is resolved by id, never
-        // `/<name>`, which would name a file at the root. A failing lookup fails the page: a guess could delete the wrong item.
+        // Business/SharePoint omit parentReference.path; resolve live items via knownFolders/ID and map tombstones to "/".
         if (knownFolders.size > MAX_KNOWN_FOLDERS) knownFolders.clear()
         for (item in items) {
             when {
-                item.isTombstone() -> knownFolders.remove(item.id)
+                item.isTombstone() -> {
+                    knownFolders.remove(item.id)
+                    folderIds.forgetId(item.id)
+                }
                 item.isFolder || item.root != null -> knownFolders[item.id] = item
             }
         }
@@ -881,7 +919,9 @@ class OneDriveProvider(
             if (item.isRootItem()) continue
             val parentId = item.parentReference?.id
             if (item.parentReference?.decodedPath != null || item.isTombstone() || parentId == null) {
-                placedItems += item.toCloudItem()
+                val cloud = item.toCloudItem()
+                if (!item.isTombstone() && item.isFolder) folderIds.remember(cloud.path, item)
+                placedItems += cloud
                 continue
             }
             val parentPath = folderPath(parentId, folders, resolved, 0)
@@ -890,7 +930,9 @@ class OneDriveProvider(
                 log.debug("Delta item '{}' ({}) is below a folder that is gone; it is left out", item.name ?: "(unnamed)", item.id)
                 continue
             }
-            placedItems += item.toCloudItem(parentPath)
+            val cloud = item.toCloudItem(parentPath)
+            if (item.isFolder) folderIds.remember(cloud.path, item)
+            placedItems += cloud
         }
         return placedItems
     }
@@ -961,8 +1003,7 @@ class OneDriveProvider(
                 else -> "$parentPath/${name ?: ""}"
             }
 
-        // Top-level lastModifiedDateTime/createdDateTime are server-stamped; fileSystemInfo carries the client's times, so a
-        // download gets the uploaded mtime. A missing, unparsable or epoch value there falls back to the server's.
+        // fileSystemInfo holds client times; top-level timestamps are server-stamped.
         val modified = usableTime(fileSystemInfo?.lastModifiedDateTime, lastModifiedDateTime)
         val created = usableTime(fileSystemInfo?.createdDateTime, createdDateTime)
 
@@ -974,22 +1015,17 @@ class OneDriveProvider(
             isFolder = folder != null,
             modified = modified,
             created = created,
-            // The quickXorHash only, matching hashAlgorithm(): a SHA-256 here would read every download as corrupt. Without one
-            // (folders, drafts, some business tenants) there is no hash; a SHA-256 is still named in contentId.
+            // quickXorHash only, matching hashAlgorithm().
             hash = file?.hashes?.quickXorHash,
-            // Unlike the eTag and the modified time, unchanged by a rename.
             contentId = oneDriveContentId(file?.hashes, size),
             mimeType = file?.mimeType,
             deleted = isHardDeleted(),
-            // Access lost (share revoked, moved out of scope): the engine retires the row without touching the local file.
             accessRevoked = removed?.state == "removed",
-            // The only token Graph's If-Match accepts.
             version = guardETag,
         )
     }
 
-    // `removed.state == "removed"` means access was lost and the item still exists: reaping the local copy would destroy valid
-    // data. `"deleted"`, a `deleted` facet, or a `removed` facet without a state is a hard delete.
+    // state == "removed" means access lost while the item still exists elsewhere.
     private fun DriveItem.isHardDeleted(): Boolean {
         val removedFacet = removed
         if (removedFacet != null) {
@@ -1040,16 +1076,12 @@ class OneDriveProvider(
 
     override fun hashAlgorithm(): HashAlgorithm = HashAlgorithm.QuickXor
 
-    // If-Match takes only the eTag (CloudItem.version), never the quickXorHash.
     override val reportsItemVersions: Boolean get() = true
 
-    // Graph checks If-Match as part of the content PUT, the upload session and the DELETE.
     override val conditionalWrite: ConditionalWrite get() = ConditionalWrite(upload = WriteGuard.ATOMIC, delete = WriteGuard.ATOMIC)
 
-    // A broken download keeps its bytes and the retry sends a Range (OneDriveResume).
     override val resumesDownloads: Boolean get() = true
 
-    // Every listed file names its bytes, so the once-per-profile backfill fills older rows.
     override val reportsContentIds: Boolean get() = true
 }
 

@@ -12,14 +12,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLException
 
-/**
- * How one HTTP request attempt ended: a status class when the response body was read to the end, else a
- * transport class (a reset or timeout after the headers counts as transport). [wire] is the text stored in
- * `history.db` and returned by `metrics.query`.
- */
+/** Outcome class of one HTTP attempt; [wire] is stored in `history.db` and returned by `metrics.query`. */
 enum class AttemptOutcome(
     val wire: String,
-    /** A caller may repeat the attempt: throttled, server failure, did not get through, or lost credentials. */
     val retryable: Boolean,
 ) {
     OK("2xx", false),
@@ -52,11 +47,7 @@ enum class AttemptOutcome(
                 else -> OTHER_STATUS
             }
 
-        /**
-         * The transport class of a failure, read from the exception and its causes (Ktor wraps the JDK's).
-         * Order matters: a TLS failure is also an I/O failure, a timeout can arrive as a cancellation, and a cancel a
-         * failing sibling caused carries that sibling's failure (a timeout, a reset) as its cause (#1387).
-         */
+        // Precedence matters: sibling cancels carry the sibling's cause, TLS extends IOException, timeouts can wrap cancel.
         fun ofFailure(failure: Throwable): AttemptOutcome {
             val chain = generateSequence(failure) { it.cause?.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH).toList()
             return when {
@@ -90,19 +81,7 @@ enum class AttemptOutcome(
     }
 }
 
-/**
- * One finished HTTP request attempt, as handed to a [RequestMetricsSink]. Nothing in it can identify content: the
- * endpoint is a class (see [EndpointClassifier]), never a URL.
- *
- * - [headersMs]: until the response headers arrived; null when no response did.
- * - [totalMs]: until the body was consumed, or the call failed or was cancelled; includes [headersMs].
- * - [bytesUp]: the request body's declared length, or — for a body without one — the bytes that actually left
- *   (counted at the send); null when no response arrived and the body was declared.
- * - [bytesDown]: the response's Content-Length; null when streamed without one or not delivered whole. Ktor has
- *   no public byte counter and teeing the body to count it would cost a copy.
- * - [retryNo]: failed attempts of the same method and URL shortly before; 0 for a first attempt.
- * - [throttled]: the answer was a 429 or carried a Retry-After header.
- */
+/** One completed HTTP attempt. Uses [EndpointClassifier] classes, never raw URLs. */
 data class RequestAttempt(
     val startedAtMs: Long,
     val provider: String,
@@ -197,13 +176,7 @@ internal class RetryTracker(
     }
 }
 
-/**
- * True for the cancel a failing sibling caused (#1387): when a child's failure brings a scope down, coroutines cancel
- * the other children with a `JobCancellationException` ("Parent job is Cancelling") whose cause is that failure. A
- * cancel someone asked for is not one: `Job.cancel()` and a shutdown carry no failure, and a cancel with a verdict of
- * its own (the upload watchdog's cut, Ktor's request timeout) is a plain `CancellationException`, which coroutines hand
- * to the children unchanged. The class is internal to kotlinx.coroutines, so it is matched by name.
- */
+// Matches internal kotlinx.coroutines.JobCancellationException by name to detect sibling-caused cancellation.
 internal fun Throwable.isCancelledBySiblingFailure(): Boolean {
     if (javaClass.name != JOB_CANCELLATION_EXCEPTION) return false
     val chain = generateSequence(this) { it.cause?.takeIf { cause -> cause !== it } }.take(SIBLING_CAUSE_DEPTH)

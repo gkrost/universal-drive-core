@@ -12,10 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import org.krost.unidrive.FrozenNames
 
-/**
- * A random 256-bit secret kept in the vault, and whether sealing is on; the AES-256 key is HKDF-SHA256 over it. With
- * [enabled] false the key stays, so earlier sealed files can be read and rewritten platform-only.
- */
+/** Random 256-bit vault secret; derives AES-256 key via HKDF-SHA256. With [enabled] false, old sealed files remain readable. */
 public class CredentialSealKey(secret: ByteArray, public val enabled: Boolean) {
     init {
         require(secret.size == SECRET_BYTES) { "a credential seal secret is $SECRET_BYTES bytes" }
@@ -95,19 +92,11 @@ public object CredentialSeal {
 }
 
 /**
- * AES-256-GCM with the vault-held key INSIDE the platform protector ([inner]), so neither a platform lookup nor the
- * vault alone yields the secret. On disk: `unidrive-keyed-v1:` + the platform's reference, payload
- * base64(iv ‖ ciphertext ‖ tag). The marker lets a locked process see a sealed file without asking the platform store;
- * the GCM associated data is marker and credential id, so a value does not open under another file's name.
- * - Without a key, a sealed value is a [CredentialProtectionException] naming the file, never "signed out", and a write
- *   over a sealed file is refused, so a locked process never downgrades it.
- * - Migration rides [CredentialStore]'s rewrite of a value with [CredentialData.protected] false: sealing on re-seals a
- *   platform-only or plaintext value; sealing off with a known key rewrites a sealed one platform-only. The store then
- *   discards the prior platform item, so no unsealed copy stays.
+ * AES-256-GCM wrapped inside [inner] with AAD = `prefix + id`. Missing key fails closed with [CredentialLockedException]
+ * instead of downgrading or treating the profile as signed out.
  */
 public class KeyedCredentialProtector(
     private val inner: CredentialProtector,
-    // One read per decision: key and policy come from the same snapshot.
     private val sealState: () -> CredentialSeal.Snapshot = CredentialSeal::snapshot,
 ) : CredentialProtector {
     override fun protect(id: String, plaintext: String): String {
@@ -122,11 +111,7 @@ public class KeyedCredentialProtector(
         return PREFIX + inner.protect(id, seal(key, id, plaintext))
     }
 
-    /**
-     * [protect] for a sign-in: fresh credentials may replace a sealed file that cannot be opened. The locked policy still
-     * applies: a daemon's sign-in handlers stay registered after `vault.lock`, and writing there would land the
-     * credentials platform-only while sealing is on.
-     */
+    // Allows sign-in to replace an unreadable sealed file, while still enforcing keyRequired.
     internal fun protectReplacingSealed(
         id: String,
         plaintext: String,

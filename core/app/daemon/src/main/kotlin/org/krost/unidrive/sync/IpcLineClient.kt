@@ -29,19 +29,8 @@ class IpcLineTooLongException(
 ) : IOException("the IPC line is longer than $limit bytes")
 
 /**
- * The line protocol of the daemon's IPC socket for its clients: one request line out, reply lines back, each
- * terminated by a newline (docs/dev/specs/ipc-authentication.md). One instance per connection, used by one thread.
- *
- * The bytes of a line are collected as they arrive and decoded as UTF-8 only once the line is whole: a read can end
- * inside one of the sequences of a multi-byte character, and decoding each chunk on its own turns that character
- * into U+FFFD. The buffer grows with the line (up to [maxLineBytes]), so a long reply is never cut short. What a read
- * brought past the first newline stays in the client for the next [readLine]; a caller that reads one reply per
- * request never loses the event that follows it.
- *
- * Works on a blocking or a non-blocking channel. On a non-blocking channel a wait for readability or writability
- * goes through a [Selector] (`select(remaining)`), not through a sleep-poll (gkrost/unidrive-cli#456: up to one
- * wake per 5 ms per round trip before), and a deadline is a `System.nanoTime()` instant, so a wall-clock step
- * cannot cut or stretch a request. A blocking channel's own reads and writes block as they always did.
+ * Single-threaded newline-delimited UTF-8 IPC client for blocking or non-blocking channels.
+ * Buffers raw bytes until `\n` so split multi-byte characters decode intact; non-blocking waits use a [Selector].
  */
 class IpcLineClient(
     private val channel: ByteChannel,
@@ -50,17 +39,13 @@ class IpcLineClient(
     private var buffer = ByteArray(INITIAL_BUFFER_BYTES)
     private var length = 0
 
-    // Bytes before this offset hold no newline: a line that arrives in pieces is scanned once, not once per piece.
+    // Offset up to which no newline exists, avoiding re-scanning partial reads.
     private var scanned = 0
 
-    /** Bytes received past the end of the last line [readLine] returned. */
+    /** Bytes received past the end of the last returned line. */
     fun pendingBytes(): Int = length
 
-    /**
-     * Writes [line] and its newline. False when the peer did not take all of it by [deadlineNanos] (a line that is
-     * not written in full has no newline, so the daemon never dispatches it). A [line] that holds a line break would be
-     * two requests: it is refused, so a caller that forgot to escape a value fails loudly instead of splitting.
-     */
+    /** Writes [line] with a trailing `\n`; rejects embedded line breaks. Returns false on deadline. */
     fun writeLine(
         line: String,
         deadlineNanos: Long = NO_DEADLINE,
@@ -76,11 +61,7 @@ class IpcLineClient(
         return true
     }
 
-    /**
-     * The next whole line, [IpcLineRead.Closed] or [IpcLineRead.TimedOut]; throws [IpcLineTooLongException]. A line
-     * that is already buffered is returned whatever the deadline; one that is still arriving in pieces is given up at
-     * the deadline even when every piece comes in time (the deadline is checked between reads, after the first one).
-     */
+    /** Returns the next line, [IpcLineRead.Closed], or [IpcLineRead.TimedOut]; throws [IpcLineTooLongException]. */
     fun readLine(deadlineNanos: Long = NO_DEADLINE): IpcLineRead {
         var read = false
         while (true) {
@@ -99,12 +80,7 @@ class IpcLineClient(
         }
     }
 
-    /**
-     * Waits until the channel is ready for the asked operation, or the deadline passes. One selector per wait,
-     * closed with its key when the wait ends: a registration that outlived the wait would refuse the caller's
-     * next `configureBlocking` (the auth client flips to blocking after the handshake). The selector is
-     * level-triggered, so bytes that arrived between the empty read and the registration are not lost.
-     */
+    // One selector per wait, closed before return so a later configureBlocking() succeeds.
     private fun awaitReady(
         interestOps: Int,
         deadlineNanos: Long,

@@ -7,7 +7,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** What an unauthenticated connection reads from `daemon.status`: the version pair and that a handshake is required. */
+/** Unauthenticated `daemon.status` reply. */
 @Serializable
 data class MinimalStatusReply(
     @EncodeDefault val ok: Boolean = true,
@@ -18,7 +18,6 @@ data class MinimalStatusReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** The server's answer to `hello`: step 1 of the handshake, carrying the server nonce. */
 @Serializable
 data class HelloStepReply(
     @EncodeDefault val ok: Boolean = true,
@@ -28,7 +27,6 @@ data class HelloStepReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** The server's answer to `hello.proof`: the granted scope and the server's own proof. */
 @Serializable
 data class HelloProofReply(
     @EncodeDefault val ok: Boolean = true,
@@ -39,7 +37,6 @@ data class HelloProofReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `forbidden`: the connection's [scope] does not reach the verb. */
 @Serializable
 data class ForbiddenReply(
     @EncodeDefault val ok: Boolean = false,
@@ -49,11 +46,7 @@ data class ForbiddenReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * `rate_limited`: a read-scope connection past its provider budget (gkrost/unidrive-cli#1119, ipc-authentication.md
- * sections 1a and 6). [retryAfterMs] is how long until the budget takes the verb again; it rides in its own member,
- * never after `": "`, so [IpcErrorTokens.RateLimited] stays bare.
- */
+/** `rate_limited` reply; [retryAfterMs] rides in its own field so [IpcErrorTokens.RateLimited] stays bare. */
 @Serializable
 data class RateLimitedReply(
     @EncodeDefault val ok: Boolean = false,
@@ -63,10 +56,7 @@ data class RateLimitedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * A refusal of the presence gate or of `presence.enroll` that names the [verb] it stopped. [enrolled] is written only
- * on a `presence_required` refusal, where it tells whether an anchor exists; absent otherwise.
- */
+/** Presence refusal naming [verb]; [enrolled] is set only on `presence_required`. */
 @Serializable
 data class PresenceRefusalReply(
     @EncodeDefault val ok: Boolean = false,
@@ -77,7 +67,6 @@ data class PresenceRefusalReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `presence.challenge`'s success: a single-use [nonce] and how long it lives. */
 @Serializable
 data class PresenceChallengeReply(
     @EncodeDefault val ok: Boolean = true,
@@ -87,7 +76,6 @@ data class PresenceChallengeReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `presence.enroll`'s success: whether an earlier anchor was [rotated] and the new anchor's fingerprint. */
 @Serializable
 data class PresenceEnrolledReply(
     @EncodeDefault val ok: Boolean = true,
@@ -97,7 +85,7 @@ data class PresenceEnrolledReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `handler_threw`: a handler raised while serving [verb]. [message] is the redacted text, written only to a full-scope connection. */
+/** `handler_threw` reply; [message] is redacted and sent only to full-scope connections. */
 @Serializable
 data class HandlerThrewReply(
     @EncodeDefault val ok: Boolean = false,

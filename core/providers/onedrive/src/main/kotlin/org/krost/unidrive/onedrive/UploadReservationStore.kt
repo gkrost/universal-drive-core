@@ -9,13 +9,8 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * The empty items this profile's own uploads made, by remote path and item id.
- *
- * A chunked create makes an empty file ([createUploadItem], or its `fail` session) that the final chunk fills; cut short, the
- * next create meets that item. Only an empty item this store knows may be completed into: by its id, or, when the answer of
- * its create never arrived, by an [Announcement]. Any other empty file is someone's, and is kept.
- *
- * An entry outlives its session, as the item can: it goes when an upload to the path completes, or after [MAX_AGE].
+ * Empty placeholder items reserved by this profile's chunked creates, keyed by remote path.
+ * Only recorded ids (or matching [Announcement]s from unanswered creates) may be overwritten or deleted as placeholders.
  */
 internal class UploadReservationStore(
     storeDir: Path,
@@ -24,15 +19,12 @@ internal class UploadReservationStore(
     @Serializable
     data class Reservation(
         val itemId: String,
-        val recordedAt: String, // ISO-8601 Instant
-        // The server's clock (`Date` of the session create's answer, whole seconds): an item created before it may predate
-        // the session and is never deleted as its placeholder. Null in older entries.
+        val recordedAt: String,
+        // Server `Date` header (whole seconds) at session create; null in older entries.
         val sessionServerTime: String? = null,
-        // From the answer of [createUploadItem]: no clock is needed to tell it from someone's.
         val createdByEngine: Boolean = false,
     )
 
-    // A create of an empty item that was sent: when, by the server's clock, and the file times it asked for.
     @Serializable
     data class Announcement(
         val recordedAt: String,
@@ -44,7 +36,7 @@ internal class UploadReservationStore(
     private val store = ResumeSessionStore(storeDir, Reservation.serializer(), fileName = FILE_NAME)
     private val announcements = ResumeSessionStore(storeDir, Announcement.serializer(), fileName = ANNOUNCEMENTS_FILE_NAME)
 
-    // Called before the request. An open note stays: its answer never came, so the item at the name may be its. True when written.
+    // Existing open announcements stay intact because their response may never have arrived.
     @Synchronized
     fun announce(
         remotePath: String,
@@ -66,8 +58,7 @@ internal class UploadReservationStore(
         if (remotePath in map) announcements.replace(map - remotePath)
     }
 
-    // [item] is what an unanswered create made: not older, by its whole-second stamp, and with the file times asked for. The clock
-    // alone is no proof: the request may never have arrived, and someone else made the item since.
+    // Require both serverTime and matching fileSystemInfo timestamps; clock alone cannot prove ownership.
     @Synchronized
     fun announced(
         remotePath: String,
@@ -84,7 +75,6 @@ internal class UploadReservationStore(
 
     private fun fresh(recordedAt: String): Boolean = Instant.parse(recordedAt).isAfter(now().minus(MAX_AGE))
 
-    /** Records that this profile reserved the empty item [itemId] at [remotePath], [sessionServerTime] by the server's clock. */
     @Synchronized
     fun record(
         remotePath: String,
@@ -111,7 +101,6 @@ internal class UploadReservationStore(
     fun reserved(remotePath: String): Reservation? =
         store.load()[remotePath]?.takeIf { fresh(it.recordedAt) }
 
-    /** Drops the reservation of [remotePath]: an upload to it completed, or its item was removed. */
     @Synchronized
     fun release(remotePath: String) {
         val map = store.load().toMutableMap()
@@ -128,8 +117,7 @@ internal class UploadReservationStore(
 
 private val reservationLog = org.slf4j.LoggerFactory.getLogger(UploadReservationStore::class.java)
 
-// A `fail` session was just created for a new name, so the item at the path is the empty one it reserved (no other upload
-// can create that name while the session holds it). Best effort.
+// Best-effort lookup of the empty item reserved by a newly created `fail` upload session.
 internal suspend fun GraphApiService.recordReservedItem(
     remotePath: String,
     sessionServerTime: java.time.Instant?,

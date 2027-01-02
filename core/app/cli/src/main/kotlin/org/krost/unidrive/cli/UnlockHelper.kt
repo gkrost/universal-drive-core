@@ -8,38 +8,20 @@ import java.nio.file.Path
 import java.util.Base64
 
 /**
- * The client side of the unlock helper protocol (docs/dev/specs/unlock-helper-protocol.md): one JSON
- * object each way over the helper's stdin/stdout, one request per run. The engine knows only this
- * wire — never the platform behind it (Windows Hello keyring, macOS Keychain presence, a Linux
- * TPM-backed credential).
- *
- * The helper is started through [childProcessBuilder], so neither passphrase environment variable
- * reaches it (#785). Its path comes from the config as a fixed absolute install path; it is never
- * looked up on PATH.
+ * Client for the unlock helper protocol (docs/dev/specs/unlock-helper-protocol.md): one JSON object
+ * per run over stdin/stdout. Started via [childProcessBuilder] so passphrase env vars never leak.
  */
 internal object UnlockHelper {
-    /** How long the helper may take (a Windows Hello prompt can sit unanswered for a while). */
     const val TIMEOUT_MS: Long = 60_000L
 
-    /**
-     * The `origin` token of a daemon that resolves the vault passphrase at its start (#1544): several
-     * daemons starting together each raise their own platform prompt, and the token lets the helper's
-     * prompt say which kind of ask it is. The only origin value today.
-     */
+    /** Origin token for a daemon resolving the vault passphrase at startup. */
     const val ORIGIN_DAEMON_START = "daemon_start"
 
-    /** The origin tokens the request may carry (#1544); a value outside the set is dropped, never sent as free text. */
     internal val ORIGINS = setOf(ORIGIN_DAEMON_START)
 
-    /** The soft error codes a helper may answer with: the passphrase chain falls through to the next step. */
+    /** Soft helper error codes that let the passphrase chain continue to the next source. */
     internal val SOFT_CODES = setOf("declined", "unavailable", "locked_out")
 
-    /**
-     * What the helper run came back with.
-     * [Secret] is the unlocked secret. [Soft] is a helper `declined`/`unavailable`/`locked_out`:
-     * the chain falls through to the next step. [Hard] is everything else (a witness mismatch, a
-     * broken helper, a timeout, a malformed reply): the chain stops and the refusal names [code].
-     */
     internal sealed class Result {
         data class Secret(val chars: CharArray) : Result()
 
@@ -48,24 +30,12 @@ internal object UnlockHelper {
         data class Hard(val code: String) : Result()
     }
 
-    /**
-     * The unlock request's optional context members (#1544): [profile] names the profile that is asking,
-     * [origin] is a fixed token ([ORIGIN_DAEMON_START]). A request from a command without a profile is
-     * null, and keeps the three members.
-     */
     internal data class RequestContext(
         val profile: String? = null,
         val origin: String? = null,
     )
 
-    /**
-     * The request line for [secretKind] (`"vault"` or `"xtra"`) and the helper's keyring file. The context
-     * members (#1544) are optional and the caller's to give: [RequestContext.profile] goes on the wire only
-     * when it is a valid profile name, [RequestContext.origin] is a fixed token ([ORIGINS]; a value outside
-     * the set is dropped); a request from a command
-     * without a profile keeps the three members. A helper ignores members it does not know
-     * (docs/dev/specs/unlock-helper-protocol.md).
-     */
+    /** Builds the unlock request JSON line; omits invalid profile names and unknown origins. */
     internal fun requestLine(
         secretKind: String,
         keyring: Path,
@@ -142,12 +112,7 @@ internal object UnlockHelper {
         return SignResult.Refused(if (ERROR_CODE.matches(error)) error else "invalid_error_code")
     }
 
-    /**
-     * Runs [helperPath] for [secretKind] and parses its reply. The caller has validated the path
-     * (absolute, regular file); a failure to start, a timeout, a malformed reply or a hard error
-     * code is [Result.Hard] with the code the refusal names. [context] is the request's optional
-     * context members (#1544), passed through to [requestLine].
-     */
+    /** Runs [helperPath] for [secretKind] and parses its reply. */
     fun run(
         helperPath: Path,
         secretKind: String,
@@ -189,10 +154,7 @@ internal object UnlockHelper {
 
     private const val MAX_REPLY_BYTES = 64 * 1024
 
-    // One daemon reader thread with bounded, preallocated reads (no available(): unreliable on Windows pipes), joined with
-    // the timeout. The caller wipes the buffer once the thread is done. On a timeout the thread may still sit in a read
-    // (a child of the helper holds stdout); it then wipes the buffer itself when that read returns. [timeoutMs] and
-    // [buffer] are parameters for the tests only.
+    // Bounded daemon reader thread avoids blocking indefinitely on Windows pipes or child-held stdout.
     internal fun readReply(
         process: Process,
         timeoutMs: Long = TIMEOUT_MS,

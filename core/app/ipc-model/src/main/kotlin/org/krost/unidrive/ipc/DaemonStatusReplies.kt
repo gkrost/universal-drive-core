@@ -9,17 +9,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 /**
- * daemon.status's success, the largest reply of the wire (gkrost/unidrive-cli#266). The members in the order the
- * corpus pins them; every health object after `enumeration` rides as its pre-built [JsonElement] (the daemon's
- * builders write them member by member), the scalars are typed. A member without a default is always written —
- * `engine_build_time_ms`, `refresh_job_id`, `upload_concurrency` and the `*_limit_kib` members as an explicit `null`
- * where the daemon has no value. A member with a default is written only when set: the optional objects (`quota`,
- * `requests`, `state_recovery`, `trash`, `backups`, `views`, `remote_incomplete`, `delete_sweep`, `paused`,
- * `state_rows`) are absent where the daemon has nothing to report, and `locked` is absent while the vault data is
- * available — the additive omission of the contract, so a reply that does not use a newer member is the line an
- * older client always read.
+ * `daemon.status` reply; field order is pinned by the corpus. Required members write explicit `null` when unset;
+ * defaulted members omit themselves (additive omission).
  */
-@Suppress("LongParameterList") // one member per wire field, in the wire's order
+@Suppress("LongParameterList")
 @Serializable
 data class DaemonStatusReply(
     @EncodeDefault val ok: Boolean = true,
@@ -72,20 +65,13 @@ data class DaemonStatusReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * The `presence` member of daemon.status (gkrost/unidrive-cli#798): the policy of the run and whether an anchor is
- * enrolled. Both members are always written.
- */
 @Serializable
 data class PresenceStatus(
     val policy: String,
     val enrolled: Boolean,
 )
 
-/**
- * The `state_rows` member of daemon.status (gkrost/unidrive-cli#607): the live rows and the tombstones of
- * state.db. Present only where a database is open; the read behind it never fails the reply.
- */
+/** Present only when a database is open; reading it never fails the reply. */
 @Serializable
 data class StateRows(
     val live: Long,
