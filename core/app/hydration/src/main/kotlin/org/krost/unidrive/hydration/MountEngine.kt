@@ -45,8 +45,11 @@ import org.krost.unidrive.sync.PathNormalizer
 import org.krost.unidrive.sync.PendingUploads
 import org.krost.unidrive.sync.RowHashProof
 import org.krost.unidrive.sync.StateDatabase
+import org.krost.unidrive.sync.createRefused
+import org.krost.unidrive.sync.markCreateRefused
 import org.krost.unidrive.sync.model.EntryStatus
 import org.krost.unidrive.sync.model.SyncEntry
+import org.krost.unidrive.sync.pendingRowId
 import org.krost.unidrive.telemetry.TransferHandle
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
@@ -1266,6 +1269,7 @@ class MountEngine private constructor(
         if (unchanged == null) FileEvents.event(FileEvents.Phase.UPLOAD_START, path, bytes = sizeForLog,
             retries = uploadEventRetries.attemptsFailed(path), tally = tally)
         endNeverSubmittedRecord(path, existingRemoteId, willSend = unchanged == null)
+        val pendingRow = if (existingRemoteId == null) db.pendingRowId(path) else null
         // False for a skipped transfer.
         var wasSent = unchanged == null
         val result =
@@ -1279,7 +1283,7 @@ class MountEngine private constructor(
                 } catch (e: RemoteConflictException) {
                     // A create refused as name-taken by an item with these bytes is the row's own earlier upload.
                     wasSent = false
-                    adoptedOrFailed(e, create = existingRemoteId == null && ifMatchETag == null, path, cachePath, sizeForLog, uploadStarted, prevHash, tally)
+                    adoptedOrFailed(e, create = existingRemoteId == null && ifMatchETag == null, pendingRow, path, cachePath, sizeForLog, uploadStarted, prevHash, tally)
                 } catch (e: Exception) {
                     failUpload(e, path, sizeForLog, uploadStarted, prevHash, tally)
                 }
@@ -1397,13 +1401,11 @@ class MountEngine private constructor(
         throw e
     }
 
-    /**
-     * The item a refused create ran into when it holds these bytes, else [e] stands. A replace is never settled here.
-     */
     @Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list
     private suspend fun adoptedOrFailed(
         e: RemoteConflictException,
         create: Boolean,
+        pendingRow: String?,
         path: String,
         cachePath: Path,
         size: Long,
@@ -1412,7 +1414,11 @@ class MountEngine private constructor(
         tally: FileEventTally,
     ): CloudItem {
         val landed = if (create) identicalItemAtOrNull(path, cachePath) else null
-        if (landed == null) failUpload(e, path, size, startedNanos, prevHash, tally)
+        if (landed == null) {
+            // By the row's id: a rename may have moved the row since the upload began.
+            pendingRow?.let(db::markCreateRefused)
+            failUpload(e, path, size, startedNanos, prevHash, tally)
+        }
         LogPath.info(log, "uploadFromCache: {} was refused as taken, by an item that holds these bytes ({} bytes); adopted, nothing sent", LogPath.hashed(path), size)
         FileEvents.event(FileEvents.Phase.UPLOAD_SKIPPED, path, bytes = size, tally = tally)
         return landed
@@ -1988,13 +1994,13 @@ class MountEngine private constructor(
 
     /**
      * The item at the never-uploaded row's path when it is that row's own upload (a "ghost"), else null: it must hold
-     * the cache copy's bytes ([GhostMatch]). Any other item is another device's file and stays. A folder is returned as
-     * found. Throws what [remoteItemOrNull] and the read of the copy throw.
+     * the cache copy's bytes ([GhostMatch]), by proof once the row's create was refused. Any other item is another
+     * device's file and stays. A folder is returned as found. Throws what [remoteItemOrNull] and the read of the copy throw.
      */
     suspend fun ghostItemOrNull(path: String): CloudItem? {
         val item = remoteItemOrNull(path) ?: return null
-        if (item.isFolder || GhostMatch.holdsCacheBytes(provider, item, resolveCachePath(path), remotePathOf(path), log)) return item
-        LogPath.info(log, "an item at {} is not the upload of its never-uploaded row (other size or content): kept as another file", LogPath.hashed(path))
+        if (item.isFolder || GhostMatch.holdsCacheBytes(provider, item, resolveCachePath(path), remotePathOf(path), log, strict = db.createRefused(path))) return item
+        LogPath.info(log, "an item at {} is not the upload of its never-uploaded row (other size or content, or no proof after a refused create): kept as another file", LogPath.hashed(path))
         return null
     }
 
