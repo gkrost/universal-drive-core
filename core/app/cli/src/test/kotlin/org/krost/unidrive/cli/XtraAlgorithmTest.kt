@@ -20,6 +20,7 @@ class XtraAlgorithmTest {
         assertEquals(dir.resolve("xtra-sym.key"), ProfileSettings.xtraKeyFile(dir, "aes-gcm-sym"))
         assertEquals(dir.resolve("xtra-age.key"), ProfileSettings.xtraKeyFile(dir, "age-v1"))
         assertEquals(dir.resolve("xtra-tink.key"), ProfileSettings.xtraKeyFile(dir, "tink-aes-gcm"))
+        assertEquals(dir.resolve("xtra-pq.key"), ProfileSettings.xtraKeyFile(dir, "aes-gcm-pq"))
     }
 
     // One shared passphrase: a change on one key file must name every other key file still under the old one.
@@ -43,16 +44,23 @@ class XtraAlgorithmTest {
         val afterRsa = XtraAlgorithm.sharedPassphraseReminders(dir, XtraAlgorithm.AES_GCM)
         assertTrue(afterRsa.any { it.contains("xtra-sym.key") && it.contains("unidrive xtra change-passphrase --algorithm aes-gcm-sym") }, "$afterRsa")
         assertEquals(2, XtraAlgorithm.sharedPassphraseReminders(dir, XtraAlgorithm.AES_GCM_SYM).size)
+
+        Files.writeString(dir.resolve("xtra-pq.key"), "k")
+        val afterPq = XtraAlgorithm.sharedPassphraseReminders(dir, XtraAlgorithm.AES_GCM_PQ)
+        assertEquals(3, afterPq.size)
+        val afterRsaWithPq = XtraAlgorithm.sharedPassphraseReminders(dir, XtraAlgorithm.AES_GCM)
+        assertTrue(afterRsaWithPq.any { it.contains("xtra-pq.key") && it.contains("unidrive xtra change-passphrase-pq") }, "$afterRsaWithPq")
     }
 
-    // Only the symmetric algorithms say they hold against a quantum attacker; the README and config.example.toml say the same.
+    // Symmetric and post-quantum hybrid algorithms hold against a quantum attacker; RSA and X25519 do not.
     @Test
-    fun `only the symmetric algorithms are quantum-resistant`() {
+    fun `only the symmetric and post-quantum hybrid algorithms are quantum-resistant`() {
         assertEquals(
-            setOf(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.TINK_AES_GCM),
+            setOf(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.TINK_AES_GCM, XtraAlgorithm.AES_GCM_PQ),
             XtraAlgorithm.entries.filter { it.quantumResistant }.toSet(),
         )
         assertEquals(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.NEW_KEY_DEFAULT)
+        assertEquals(XtraAlgorithm.AES_GCM, XtraAlgorithm.UNSET_DEFAULT)
     }
 
     // The vault's `.xtra` entry is not a key file: its update (or reminder) belongs to the passphrase-change command.
@@ -61,5 +69,20 @@ class XtraAlgorithmTest {
         val dir = TestScratch.directory("xtra-algorithm-vault-reminder")
         Files.writeString(dir.resolve("vault.enc"), "v")
         assertEquals(emptyList(), XtraAlgorithm.sharedPassphraseReminders(dir, XtraAlgorithm.AES_GCM))
+    }
+
+    @Test
+    fun `keyVerbDefault picks xtra-pq_key when it is the only key present`() {
+        val dir = TestScratch.directory("xtra-algorithm-key-verb-default")
+        assertEquals(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.keyVerbDefault(dir))
+
+        Files.writeString(dir.resolve("xtra-pq.key"), "pq")
+        assertEquals(XtraAlgorithm.AES_GCM_PQ, XtraAlgorithm.keyVerbDefault(dir))
+
+        Files.writeString(dir.resolve("xtra-sym.key"), "sym")
+        assertEquals(XtraAlgorithm.AES_GCM_SYM, XtraAlgorithm.keyVerbDefault(dir))
+
+        Files.writeString(dir.resolve("xtra.key"), "rsa")
+        assertEquals(XtraAlgorithm.AES_GCM, XtraAlgorithm.keyVerbDefault(dir))
     }
 }

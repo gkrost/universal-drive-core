@@ -160,6 +160,8 @@ class AesGcmStrategy private constructor(
 
         const val ALGORITHM_SYMMETRIC: Byte = 4
 
+        const val ALGORITHM_HYBRID_PQ: Byte = 5
+
         private const val RSA_WRAPPED_KEY_LENGTH = 256
 
         private const val FILE_KEY_BYTES = 32
@@ -168,6 +170,14 @@ class AesGcmStrategy private constructor(
             AesGcmStrategy(
                 ALGORITHM_SYMMETRIC,
                 XtraSymmetricKeyStore.WRAPPED_KEY_LENGTH,
+                { keys.value.wrapKey(it) },
+                { keys.value.let { store -> store::unwrapKey } },
+            )
+
+        fun hybridPq(keys: Lazy<XtraHybridKeyStore>): AesGcmStrategy =
+            AesGcmStrategy(
+                ALGORITHM_HYBRID_PQ,
+                XtraHybridKeyStore.WRAPPED_KEY_LENGTH,
                 { keys.value.wrapKey(it) },
                 { keys.value.let { store -> store::unwrapKey } },
             )

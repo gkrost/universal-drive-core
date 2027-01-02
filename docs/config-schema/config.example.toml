@@ -130,7 +130,7 @@ sync_root = "~/Internxt"
 
 # Client-side encryption of this profile's file content (the X-tra layer): files are encrypted before they
 # reach the provider and decrypted on the way back; names, sizes and the tree stay as they are. One key per
-# installation and algorithm, beside config.toml (`unidrive xtra init`, `xtra init-age` or `xtra init-tink`).
+# installation and algorithm, beside config.toml (`unidrive xtra init`, `xtra init-age`, `xtra init-tink` or `xtra init-pq`).
 # Absent = off.
 # xtra_encryption = false
 
@@ -147,10 +147,13 @@ sync_root = "~/Internxt"
 # age-v1 wraps its file keys with X25519, so it is NOT quantum-resistant either.
 # tink-aes-gcm seals with Tink's AES-GCM-HKDF streaming (`unidrive xtra init-tink` writes the keyset), symmetric and
 # QUANTUM-RESISTANT, with no external recovery tool: only this engine's keyset decrypts the stored files.
+# aes-gcm-pq uses the same 64 KiB AES-256-GCM segment format with each file key wrapped using hybrid post-quantum
+# X-Wing (ML-KEM-768 + X25519; xtra-pq.key, `unidrive xtra init --algorithm aes-gcm-pq` or `xtra init-pq`):
+# QUANTUM-RESISTANT, with no external recovery tool.
 # Switching the key does not re-encrypt what already exists: every stored file's header names the algorithm
 # that must decrypt it, and a file written under another one is refused until the key names it again.
-# `aes-gcm` and `age-v1` do not authenticate the writer: anyone holding the public key or age recipient can write
-# files this client accepts, so keep that value secret. `aes-gcm-sym` and `tink-aes-gcm` are not affected.
+# `aes-gcm`, `age-v1` and `aes-gcm-pq` do not authenticate the writer: anyone holding the public key or age recipient
+# can write files this client accepts, so keep that value secret. `aes-gcm-sym` and `tink-aes-gcm` are not affected.
 # xtra_algorithm = "aes-gcm-sym"
 
 # Encryption of file and folder names and of the folder tree on top of xtra_encryption (opt-in, absent = off).

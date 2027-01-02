@@ -5,6 +5,7 @@ import org.krost.unidrive.sync.SyncConfig
 import org.krost.unidrive.sync.Vault
 import org.krost.unidrive.sync.escapeTomlValue
 import org.krost.unidrive.xtra.XtraAgeKeyStore
+import org.krost.unidrive.xtra.XtraHybridKeyStore
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
 import org.krost.unidrive.xtra.XtraTinkKeyStore
@@ -781,6 +782,7 @@ internal fun xtraKeyFileOpens(
         XtraAlgorithm.AES_GCM -> runCatching { XtraKeyManager(keyPath).load(passphrase) }.isSuccess
         XtraAlgorithm.AGE_V1 -> XtraAgeKeyStore(keyPath).opens(passphrase)
         XtraAlgorithm.TINK_AES_GCM -> XtraTinkKeyStore(keyPath).opens(passphrase)
+        XtraAlgorithm.AES_GCM_PQ -> XtraHybridKeyStore(keyPath).opens(passphrase)
     }
 }
 

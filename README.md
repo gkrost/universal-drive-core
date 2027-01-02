@@ -246,8 +246,9 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
 
 ### Client-side encryption (X-tra)
 - `xtra` — the key of profiles with `xtra_encryption = true`: `init`, `export-key`, `import-key`, `change-passphrase`
-  (each with `--algorithm aes-gcm-sym|aes-gcm`), and the same for the other content algorithms (`init-age`,
-  `export-age`, `import-age`, `change-passphrase-age`, `init-tink`, `change-passphrase-tink`). File content is
+  (each with `--algorithm aes-gcm-sym|aes-gcm|aes-gcm-pq`), and the same for the other content algorithms (`init-age`,
+  `export-age`, `import-age`, `change-passphrase-age`, `init-tink`, `change-passphrase-tink`, `init-pq`,
+  `change-passphrase-pq`). File content is
   encrypted before it reaches the provider; names, sizes and the folder tree are not. `xtra name-disclaimer` shows what
   name encryption (`xtra_name_encryption`) would do; this build does not implement it, and turning it on is refused
   (`feature_unavailable`). `xtra_algorithm` picks:
@@ -256,14 +257,16 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   |---|---|---|
   | `aes-gcm-sym` (default for new keys; `xtra init`) | AES-256-GCM under a random master key the passphrase protects | yes (symmetric only) |
   | `tink-aes-gcm` (`xtra init-tink`) | Tink keyset (AES-GCM-HKDF streaming) | yes (symmetric only) |
+  | `aes-gcm-pq` (`xtra init --algorithm aes-gcm-pq` or `xtra init-pq`) | Hybrid X-Wing (`ML-KEM-768` + `X25519`) | yes (hybrid post-quantum) |
   | `aes-gcm` (`xtra init --algorithm aes-gcm`) | RSA-2048-OAEP | no (Shor recovers the RSA key) |
   | `age-v1` (`xtra init-age`; an offline `age` tool decrypts the age file that follows the 266-byte X-tra header of a stored object) | X25519 | no (Shor recovers the X25519 key) |
 
-  **`aes-gcm` and `age-v1` do not authenticate the writer.** A file is encrypted to the public key (the RSA public
-  key, the age recipient) alone, so anyone holding that value can write a file of their own that decrypts cleanly and
-  syncs down as authentic. Treat the public key and the age recipient as a secret, not as something to share. No verb
-  shows the recipient. `aes-gcm-sym` and `tink-aes-gcm` are not affected: writing needs the symmetric key.
-  `aes-gcm` also refuses an unwrapped file key that is not 32 bytes.
+  **`aes-gcm`, `age-v1` and `aes-gcm-pq` do not authenticate the writer.** A file is encrypted to the public key (the
+  RSA public key, the age recipient, or the X-Wing public keys) alone, so anyone holding that value can write a file of
+  their own that decrypts cleanly and syncs down as authentic. Treat the public key and the age recipient as a secret,
+  not as something to share. No verb shows the recipient or public key. `aes-gcm-sym` and `tink-aes-gcm` are not
+  affected: writing needs the symmetric key. `aes-gcm` and `aes-gcm-pq` also refuse an unwrapped file key that is not
+  32 bytes.
 
   **`age-v1` does not authenticate its X-tra header** (accepted, #1046 item 9). The stored body is a standard age file,
   and age has no associated data, so the header in front of it cannot be bound to the seal without breaking `age -d`.
@@ -295,7 +298,7 @@ profile for the other mode; a profile without a mode is refused, `migrate` conve
   `{"ok":true,"key_file":"xtra-sym.key","algorithm":"aes-gcm-sym","profile":"<name or null>"}` (plus a `note` where
   `init` leaves the profile's algorithm alone), and for the export `{"ok":true,"exported":"<path>","key_file":...,"algorithm":...}`.
   A refusal is `{"ok":false,"error":<token>,"message":...}` with exit 1: `invalid_request` (`--passphrase-stdin`
-  missing, or an `--algorithm` other than `aes-gcm-sym`/`aes-gcm`), `key_exists` (nothing is overwritten),
+  missing, or an `--algorithm` other than `aes-gcm-sym`/`aes-gcm`/`aes-gcm-pq`), `key_exists` (nothing is overwritten),
   `profile_unknown` (`-p` names no profile), `empty_passphrase` (empty standard input, exit 78), `weak_passphrase`
   (shorter than `min_length`), and for the export `key_missing`, `exists_at_destination`, `inside_sync_root` and
   `presence_refused` (`reason` names the `presence_*` token). The passphrase never appears in the output; `export-key`

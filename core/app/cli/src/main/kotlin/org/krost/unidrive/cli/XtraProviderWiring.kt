@@ -9,6 +9,7 @@ import org.krost.unidrive.xtra.AesGcmStrategy
 import org.krost.unidrive.xtra.TinkStreamingStrategy
 import org.krost.unidrive.xtra.XtraAgeKeyStore
 import org.krost.unidrive.xtra.XtraEncryptedProvider
+import org.krost.unidrive.xtra.XtraHybridKeyStore
 import org.krost.unidrive.xtra.XtraPlaintextListings
 import org.krost.unidrive.xtra.XtraKeyManager
 import org.krost.unidrive.xtra.XtraSymmetricKeyStore
@@ -56,6 +57,7 @@ internal fun Main.wrapWithXtra(
             XtraAlgorithm.AES_GCM -> AesGcmStrategy(lazy { XtraKeyManager(keyPath).also { keys -> withXtraPassphrase(use = keys::load) } })
             XtraAlgorithm.AGE_V1 -> AgeV1Strategy(lazy { XtraAgeKeyStore(keyPath) }, this::xtraPassphrase)
             XtraAlgorithm.TINK_AES_GCM -> TinkStreamingStrategy(lazy { XtraTinkKeyStore(keyPath) }, this::xtraPassphrase)
+            XtraAlgorithm.AES_GCM_PQ -> AesGcmStrategy.hybridPq(lazy { XtraHybridKeyStore(keyPath).also { store -> withXtraPassphrase(use = store::load) } })
         }
     return XtraEncryptedProvider(XtraPlaintextListings(provider, strategy), strategy)
 }
@@ -69,6 +71,7 @@ internal const val XTRA_PASSPHRASE_EXPORT_AGE_REASON =
 internal const val XTRA_PASSPHRASE_IMPORT_AGE_REASON =
     "importing an age identity needs the installation's passphrase to seal it"
 internal const val XTRA_PASSPHRASE_INIT_TINK_REASON = "generating a tink keyset needs a passphrase to seal it"
+internal const val XTRA_PASSPHRASE_INIT_PQ_REASON = "generating an X-tra hybrid PQ key pair needs a passphrase to seal it"
 
 internal fun Main.xtraPassphrase(reason: String = XTRA_PASSPHRASE_PROFILE_REASON): CharArray =
     xtraPassphrase(effectivePassphraseSources(), reason)

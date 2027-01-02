@@ -48,7 +48,13 @@ class FrozenNamesKeepTheirBytesTest {
     fun `XTRA_SYM_WRAP_LABEL keeps its bytes`() = pinned("unidrive-xtra aes-gcm-sym file key v1", "756e6964726976652d78747261206165732d67636d2d73796d2066696c65206b6579207631", FrozenNames.XTRA_SYM_WRAP_LABEL)
 
     @Test
+    fun `XTRA_PQ_WRAP_LABEL keeps its bytes`() = pinned("XTRA-PQ-WRAP-V1", "585452412d50512d575241502d5631", FrozenNames.XTRA_PQ_WRAP_LABEL)
+
+    @Test
     fun `XTRA_HEADER_MAGIC keeps its bytes`() = pinned("XTRA", "58545241", FrozenNames.XTRA_HEADER_MAGIC)
+
+    @Test
+    fun `XTRA_PQ_KEY_MAGIC keeps its bytes`() = pinned("XTRQ", "58545251", FrozenNames.XTRA_PQ_KEY_MAGIC)
 
     @Test
     fun `XTRA_TINK_KEY_ID_MAGIC keeps its bytes`() = pinned("TKID", "544b4944", FrozenNames.XTRA_TINK_KEY_ID_MAGIC)

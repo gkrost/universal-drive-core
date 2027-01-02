@@ -90,9 +90,12 @@ What the code on the default branch does, so that a report can say what it chang
   A person can also unlock a started daemon later (`vault.unlock` over IPC) or type the passphrase at a console; neither is unattended.
 - **Local data.** Every store the engine writes, with what it holds and how it is protected on Linux and Windows, is in [`docs/user/local-data.md`](docs/user/local-data.md).
 - **Client-side encryption (X-tra).** A profile with `xtra_encryption = true` encrypts file content before upload
-  (`aes-gcm-sym`, the default for new keys, `aes-gcm`, `age-v1` or `tink-aes-gcm`); names, sizes and the folder tree
-  stay visible to the provider. Only the symmetric algorithms (`aes-gcm-sym`, `tink-aes-gcm`) are quantum-resistant:
-  `aes-gcm` wraps each file key with RSA-2048 and `age-v1` with X25519, which a large quantum computer can break. A file of
+  (`aes-gcm-sym`, the default for new keys, `aes-gcm`, `age-v1`, `tink-aes-gcm` or `aes-gcm-pq`); names, sizes and the folder tree
+  stay visible to the provider. The symmetric algorithms (`aes-gcm-sym`, `tink-aes-gcm`) and the hybrid post-quantum
+  algorithm (`aes-gcm-pq`, X-Wing `ML-KEM-768` + `X25519`) are quantum-resistant: `aes-gcm` wraps each file key with
+  RSA-2048 and `age-v1` with X25519, which a large quantum computer can break. Because `aes-gcm-pq` wraps file keys to a
+  public key, it does not authenticate the writer (like `aes-gcm` and `age-v1`): anyone holding the public keys can write a
+  file that decrypts cleanly. A file of
   another algorithm is refused before any key is asked for, and a decrypt is staged, so a corrupt or truncated download
   does not replace the previous file. A profile that ran encrypted refuses to start when config.toml no longer turns
   encryption on (a hand edit, a restored older config); only `profile set <p> xtra_encryption false` turns it off.

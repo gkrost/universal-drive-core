@@ -123,7 +123,7 @@ data class RawProvider(
     val webhook_url: String? = null,
     // Client-side content encryption (X-tra); absent = off.
     val xtra_encryption: Boolean? = null,
-    // "aes-gcm-sym" | "aes-gcm" (absent default) | "age-v1" | "tink-aes-gcm".
+    // "aes-gcm-sym" | "aes-gcm" (absent default) | "age-v1" | "tink-aes-gcm" | "aes-gcm-pq".
     val xtra_algorithm: String? = null,
     // Opt-in name/tree encryption; requires current xtra_name_encryption_acknowledged or start is refused.
     val xtra_name_encryption: Boolean? = null,
