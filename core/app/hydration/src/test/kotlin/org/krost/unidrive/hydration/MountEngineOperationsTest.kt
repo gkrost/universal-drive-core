@@ -21,6 +21,7 @@ import org.krost.unidrive.testing.TestScratch
  * The mount operations (`ensureHydrated`, `uploadFromCache`, `deleteRemote`) on the mount front-end
  * of the mount's host, the production wiring (`MountEngine.over`).
  */
+@Suppress("LargeClass")
 class MountEngineOperationsTest {
     private lateinit var syncRoot: Path
     private lateinit var db: StateDatabase

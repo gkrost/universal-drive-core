@@ -1262,9 +1262,7 @@ class RemoteGather(
             val isAliased = realLocalPath != remoteOf
             val (existing, renamedFrom) = rowToMerge(path, item, realLocalPath, twinKey, displacement, replaced, changed)
             if (leavesRow(path, keepPendingUploads, existing, renamedFrom)) {
-                if (keepPendingUploads && renamedFrom == null && existing != null && existing.isPendingUpload) {
-                    deferredPending += path
-                }
+                deferredPending.addIfPendingKept(path, keepPendingUploads, existing, renamedFrom)
                 continue
             }
             val merged =
@@ -1340,6 +1338,15 @@ class RemoteGather(
         return RemoteMerge(changedPaths = changed, moved = moved, replaced = replaced, deferredPendingPaths = deferredPending)
     }
 
+    private fun MutableSet<String>.addIfPendingKept(
+        path: String,
+        keepPendingUploads: Boolean,
+        existing: SyncEntry?,
+        renamedFrom: String?,
+    ) {
+        if (keepPendingUploads && renamedFrom == null && existing?.isPendingUpload == true) add(path)
+    }
+
     internal fun savedDeferredPendingPaths(): Set<String> =
         db.getSyncState(DEFERRED_PENDING_KEY)
             ?.split('\n')
@@ -1351,6 +1358,7 @@ class RemoteGather(
         db.setSyncStateIfChanged(DEFERRED_PENDING_KEY, paths.joinToString("\n") { java.net.URLEncoder.encode(it, Charsets.UTF_8) })
     }
 
+    @Suppress("TooGenericExceptionCaught")
     internal suspend fun rereadDeferredPending(changes: SpilledChanges): Set<String> {
         val saved = savedDeferredPendingPaths()
         if (saved.isEmpty()) return emptySet()
