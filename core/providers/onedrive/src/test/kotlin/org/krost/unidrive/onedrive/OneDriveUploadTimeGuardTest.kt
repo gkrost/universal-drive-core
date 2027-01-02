@@ -18,8 +18,10 @@ import java.nio.file.attribute.FileTime
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 
 /**
  * gkrost/universal-drive-core#1849: a small upload sends the content and then the file's time. Another device's write between
@@ -29,14 +31,18 @@ class OneDriveUploadTimeGuardTest {
     /** One item. Every change moves its eTag. */
     private class Drive(
         private val namesHash: Boolean = true,
+        private val blankHash: Boolean = false,
+        private val omitETag: Boolean = false,
     ) {
         var content = "old"
         var time = "2026-01-01T00:00:00Z"
         private var eTag = 1
         val requests = mutableListOf<String>()
+        val patchIfMatches = mutableListOf<String?>()
         var afterPut: Drive.() -> Unit = {}
         var beforePatch: Drive.() -> Unit = {}
         var failReads = false
+        var patchErrorStatus: HttpStatusCode? = null
 
         fun token() = "\"{A},$eTag\""
 
@@ -54,8 +60,14 @@ class OneDriveUploadTimeGuardTest {
         }
 
         private fun json(): String {
-            val hashes = if (namesHash) """"hashes":{"quickXorHash":"hash-of-$content"}""" else ""
-            return """{"id":"item-1","name":"doc.txt","size":${content.length},"eTag":"\"{A},$eTag\"","lastModifiedDateTime":"$time",""" +
+            val hashes =
+                when {
+                    blankHash -> """"hashes":{"quickXorHash":""}"""
+                    namesHash -> """"hashes":{"quickXorHash":"hash-of-$content"}"""
+                    else -> ""
+                }
+            val eTagField = if (omitETag) "" else """"eTag":"\"{A},$eTag\"","""
+            return """{"id":"item-1","name":"doc.txt","size":${content.length},$eTagField"lastModifiedDateTime":"$time",""" +
                 """"file":{$hashes},"parentReference":{"path":"/drive/root:"}}"""
         }
 
@@ -65,7 +77,13 @@ class OneDriveUploadTimeGuardTest {
         ): HttpResponseData {
             val ifMatch = request.headers[HttpHeaders.IfMatch]
             requests += request.method.value
-            if (request.method == HttpMethod.Patch) beforePatch()
+            if (request.method == HttpMethod.Patch) {
+                patchIfMatches += ifMatch
+                beforePatch()
+                patchErrorStatus?.let { status ->
+                    return scope.respond("""{"error":{"code":"serverError"}}""", status, JSON)
+                }
+            }
             val stale = ifMatch != null && ifMatch != token()
             return when {
                 stale -> scope.respond("""{"error":{"code":"resourceModified"}}""", HttpStatusCode.PreconditionFailed, JSON)
@@ -107,10 +125,12 @@ class OneDriveUploadTimeGuardTest {
     fun `the time is set on the version the upload created`() =
         runTest {
             val drive = Drive()
+            val putToken = "\"{A},2\""
 
             val landed = upload(drive)
 
             assertEquals(listOf("PUT", "PATCH"), drive.requests)
+            assertEquals(listOf<String?>(putToken), drive.patchIfMatches)
             assertEquals(MY_TIME, drive.time)
             assertEquals(drive.token(), landed.version)
         }
@@ -181,6 +201,48 @@ class OneDriveUploadTimeGuardTest {
 
             assertEquals(mine, landed.version)
             assertEquals(1, drive.requests.count { it == "PUT" })
+        }
+
+    @Test
+    fun `a missing eTag leaves the time unset without retrying or reading again`() =
+        runTest {
+            val drive = Drive(omitETag = true)
+
+            val landed = upload(drive, replace = false)
+
+            assertEquals(listOf("PUT"), drive.requests)
+            assertNull(landed.version)
+            assertNotEquals(MY_TIME, drive.time)
+        }
+
+    @Test
+    fun `a non-412 PATCH failure propagates without retrying`() =
+        runTest {
+            val drive = Drive()
+            drive.patchErrorStatus = HttpStatusCode.InternalServerError
+
+            val error = assertFailsWith<GraphApiException> { upload(drive) }
+
+            assertEquals(500, error.statusCode)
+            assertEquals(listOf("PUT", "PATCH"), drive.requests)
+        }
+
+    @Test
+    fun `a blank quickXorHash does not count as matching content`() =
+        runTest {
+            val drive = Drive(blankHash = true)
+            var mine = ""
+            drive.afterPut = {
+                mine = token()
+                write("them", THEIR_TIME)
+            }
+
+            val landed = upload(drive)
+
+            assertEquals("them", drive.content)
+            assertEquals(THEIR_TIME, drive.time)
+            assertEquals(mine, landed.version)
+            assertEquals(listOf("PUT", "PATCH", "GET"), drive.requests)
         }
 
     private companion object {

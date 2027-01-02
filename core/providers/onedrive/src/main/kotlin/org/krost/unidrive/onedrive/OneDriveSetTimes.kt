@@ -41,7 +41,9 @@ internal suspend fun GraphApiService.setTimesOfUpload(
                 setTimesLog.info("itemId={} no longer holds the uploaded content, or could not be read: its time is left as it is", itemId)
             }
         }
-        val eTag = current.guardETag ?: return@repeat
+        val eTag = current.guardETag ?: return current.also {
+            setTimesLog.info("itemId={} has no eTag: its time is left as it is", itemId)
+        }
         try {
             return patchFileSystemInfo(itemId, times, eTag)
         } catch (e: GraphApiException) {
@@ -64,8 +66,8 @@ private suspend fun GraphApiService.itemOrNull(itemId: String): DriveItem? =
     }
 
 private fun DriveItem.hasContentOf(other: DriveItem): Boolean {
-    val hash = file?.hashes?.quickXorHash
-    return hash != null && hash == other.file?.hashes?.quickXorHash && size == other.size
+    val hash = file?.hashes?.quickXorHash?.takeIf { it.isNotBlank() }
+    return hash != null && hash == other.file?.hashes?.quickXorHash?.takeIf { it.isNotBlank() } && size == other.size
 }
 
 private const val PRECONDITION_FAILED = 412
