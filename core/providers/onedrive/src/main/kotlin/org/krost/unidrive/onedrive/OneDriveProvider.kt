@@ -368,8 +368,7 @@ class OneDriveProvider(
                 lastModifiedDateTime = java.time.Instant.ofEpochMilli(source.modifiedMillis).toString(),
             )
 
-        // "replace" is only for an update of a file we own (existingRemoteId != null); a create uses "fail", so an unknown
-        // remote is never overwritten.
+        // "replace" only updates a file we own; a create uses "fail", so an unknown remote is never overwritten.
         val parentPath = remotePath.substringBeforeLast('/', "").ifEmpty { "/" }
         val knownParent = folderIds[parentPath]
         suspend fun put(conflictBehavior: String, etag: String? = null, target: String = remotePath, parentId: String? = knownParent) =

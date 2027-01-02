@@ -78,13 +78,7 @@ internal fun NameFold.refusal(
         requestId = refused.requestId,
     )
 
-/**
- * The drive answered a create or a rename 409. The folder's listing ([list], by default the path's parent in the caller's
- * own drive) tells which: an exact-name sibling, a twin the fold key matches, or a fold the key does not know.
- *
- * A listing that fails or is EMPTY (the conflicting sibling is gone, or the listing lags) decides nothing: a retryable
- * [ProviderException], so a later attempt decides.
- */
+/** Which sibling a 409 means, from [list] (default: the parent listing); a failed or empty listing throws a retryable [ProviderException]. */
 internal suspend fun GraphApiService.foldVerdict(
     path: String,
     refused: GraphApiException,
