@@ -11,13 +11,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 /**
- * Whether a name is there, asked with one `GetFileAttributesW` and its last error (gkrost/universal-drive-core#1172).
- *
- * The JDK has no cheap question for this on Windows: `File.exists` folds "not there" and "may not be read" into one
- * false, a `java.nio.file.Files` read of a missing name constructs two exceptions, and `Files.isExecutable` on the
- * folder reads its ACL (`GetFileSecurity` twice, a token copy and an `AccessCheck`). The error code tells the cases
- * apart: Windows answers a name that does not exist with "file not found" or "path not found" even in a folder whose
- * listing is denied, and an existing name it may not read with "access denied".
+ * Checks Windows path existence via a single `GetFileAttributesW` call and its last error, distinguishing absent
+ * from access-denied without allocating exceptions or reading folder ACLs.
  */
 object WindowsPathPresence {
     enum class Answer {

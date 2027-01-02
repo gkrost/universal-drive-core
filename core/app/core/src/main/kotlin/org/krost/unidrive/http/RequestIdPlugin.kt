@@ -26,41 +26,26 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
-/**
- * Correlation id, sent as `X-Unidrive-Request-Id` and logged as `req=<id>`. Not in the MDC: Ktor's pipelines do not
- * carry it across dispatcher suspensions.
- */
+/** Correlation id sent as `X-Unidrive-Request-Id`. Kept in attributes because Ktor drops MDC across suspensions. */
 val RequestIdKey: AttributeKey<String> = AttributeKey("unidrive.requestId")
 
-// The request's creation time (its `→` line), the start of [QueuedMsKey].
 private val CreatedNanosKey: AttributeKey<Long> = AttributeKey("unidrive.requestCreatedNanos")
-
-// Local wait from creation to send; `queued=<ms>` on the `←` line.
 private val QueuedMsKey: AttributeKey<Long> = AttributeKey("unidrive.requestQueuedMs")
-
 private val EndpointClassKey: AttributeKey<String> = AttributeKey("unidrive.requestEndpointClass")
-
-// The reply whose size was unknown on arrival; its `←` line waits for the final count or the attempt's end.
 private val CountedKey: AttributeKey<CountedReply> = AttributeKey("unidrive.countedReply")
-
-// The counted body of a request without a declared length.
 private val CountedUpKey: AttributeKey<CountedUp> = AttributeKey("unidrive.countedUp")
 
 fun HttpRequestBuilder.requestId(): String? = attributes.getOrNull(RequestIdKey)
 
-// Last on the line, so parsers that read up to `dn=..` still match.
+// Kept last so parsers reading up to `dn=..` still match.
 private fun endpointSegment(endpointClass: String?): String = endpointClass?.let { " endpoint=$it" } ?: ""
 
-// Random start, so a recreated client does not reuse ids and two processes writing one log do not overlap.
+// Random start avoids id collisions across recreated clients and processes sharing a log.
 private val requestIdSequence = AtomicLong(UUID.randomUUID().mostSignificantBits and 0xFFFFFFFFL)
 
-/**
- * `install(RequestId)`, optionally with `metrics`, `provider` and `endpoints` to report each attempt as a
- * [RequestAttempt]. Without a sink nothing is recorded, but attempts are still classified for the abandonment WARN and
- * the in-flight registry.
- */
-@Suppress("TooGenericExceptionCaught") // the failure is classified, recorded and rethrown unchanged
-@OptIn(io.ktor.utils.io.InternalAPI::class) // the counted reply replaces the response body (see CountedReply)
+/** Logs request correlation ids and optionally reports [RequestAttempt] metrics. */
+@Suppress("TooGenericExceptionCaught")
+@OptIn(io.ktor.utils.io.InternalAPI::class)
 val RequestId =
     createClientPlugin("UnidriveRequestId", ::RequestIdConfig) {
         val log = LoggerFactory.getLogger("org.krost.unidrive.http.RequestId")
@@ -299,25 +284,16 @@ val RequestId =
     }
 
 class RequestIdConfig {
-    /** Null for a client that reports nothing. */
     var metrics: RequestMetricsTap? = null
-
-    /** Counts open attempts; read while requests run, so not a late-bound tap. */
+    /** Read live while requests run, so not a late-bound tap. */
     var inFlight: RequestInFlight? = null
-
     var provider: String = "unknown"
-
-    /** The default hides every path. */
     var endpoints: EndpointClassifier = EndpointClassifier.OPAQUE
-
-    /** Printed as `[profile]`; null omits it. */
     var profile: String? = null
-
-    /** Response headers that may carry the server's own request id; the first present one prints as `srv=<id>`. */
+    /** First matching header is logged as `srv=<id>`. */
     var serverRequestIdHeaders: List<String> = emptyList()
 }
 
-/** Empty when both counts are zero or both unknown; `?` for a single unknown one. */
 internal fun formatSizeSegment(
     up: Long?,
     dn: Long?,
@@ -335,16 +311,12 @@ internal fun redact(url: String): String {
     return if (q < 0) url else url.substring(0, q) + "?<redacted>"
 }
 
-// Never drops the segment: a transfer that died early shows `dn=?`.
 internal fun formatCountedSizeSegment(
     up: Long?,
     dn: Long?,
 ): String = if (dn == null) " up=${up ?: "?"} dn=?" else formatSizeSegment(up, dn)
 
-/**
- * [channel] counts the bytes read; [onDone] fires once: the final count, the count so far if the attempt ends first,
- * or null if the transfer died.
- */
+/** Counts response body bytes; invokes [onDone] once with the count or null on failure. */
 internal class CountedReply(
     private val delegate: ByteReadChannel,
     private val onDone: (Long?) -> Unit,

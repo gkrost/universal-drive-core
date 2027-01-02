@@ -2,15 +2,7 @@ package org.krost.unidrive.http
 
 import java.io.IOException
 
-/**
- * A download stream far below this profile's usual rate is closed and asked again from the bytes on disk
- * (`Range: bytes=N-`): a stream's rate is steady but differs widely between streams, and the stall watchdog acts only
- * when no byte arrives.
- * The floor is [floorPercent] % of the median line rate of recent completed streams ([DownloadRates], [SlowStreams]).
- * A stream under it over the last [windowMs] is re-dialled, at most [maxRedials] times per download, so a slow line
- * finishes. No floor below [minHistory] streams of [minSampleBytes], for an object smaller than [minObjectBytes], or
- * when the rest would arrive within one window. Off unless the profile sets [KEY].
- */
+/** Re-dials a download stream whose rate falls below [floorPercent]% of recent median line rate. Disabled unless configured. */
 data class SlowStreamPolicy(
     val enabled: Boolean = false,
     val floorPercent: Int = DEFAULT_FLOOR_PERCENT,
@@ -85,31 +77,23 @@ class DownloadRates(
     }
 }
 
-/**
- * One profile's re-dial state. Streams running together share the line, so a rate is recorded and compared per line: a
- * stream's rate times the time-averaged number of download streams open beside it (itself included). Four streams at a
- * quarter of the solo rate each are healthy; one of four far below its share is not.
- */
+/** Per-profile re-dial state, normalizing stream rates by time-averaged concurrent stream count. */
 class SlowStreams(
     val policy: SlowStreamPolicy,
     val rates: DownloadRates = DownloadRates(),
     private val clock: () -> Long = System::nanoTime,
 ) {
     private var open = 0
-    private var openNanos = 0.0 // the integral of [open] over time, in stream-nanoseconds, up to [changedAt]
+    private var openNanos = 0.0 // integral of [open] over time up to [changedAt]
     private var changedAt = clock()
 
     val openStreams: Int
         @Synchronized get() = open
 
-    /**
-     * Integral of the open-stream count up to [now]; two readings over their span give the average. A [now] read before the
-     * last open or close counts no span after it, never a negative one.
-     */
     @Synchronized
     internal fun streamTime(now: Long): Double = openNanos + open.toDouble() * maxOf(0L, now - changedAt)
 
-    /** Time is read under the lock, so opens and closes stay in clock order. */
+    // Clock is read under the lock to keep opens and closes ordered.
     @Synchronized
     internal fun opened(): Pair<Long, Double> {
         val now = clock()
@@ -127,11 +111,7 @@ class SlowStreams(
         open = maxOf(0, open - 1)
     }
 
-    /**
-     * Gauge of one connection with [remaining] of [objectSize] bytes left after [redials] re-dials; it counts as open until
-     * closed. Armed (may throw [SlowStreamException]) only when the policy is on, a re-dial is left, the object is large
-     * enough, the history suffices and the caller can [resume]; otherwise it only measures.
-     */
+    /** Creates a gauge for one stream; armed only when policy, quota, size, history, and [resume] allow. */
     fun gauge(
         objectSize: Long,
         remaining: Long,
