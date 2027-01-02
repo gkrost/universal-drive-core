@@ -2,6 +2,7 @@ package org.krost.unidrive.sync
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.time.Instant
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -132,7 +133,12 @@ internal class XdgWorld(
 
     /** Puts the world where [state] left it: the files here, the cloud's items, the rows, and a cursor that has seen all of it. */
     fun restore(state: XdgStateOfMain) {
-        for ((path, content) in state.here) here(path, content)
+        // The cloud's items are the newer ones. Windows gives a file a finer time than Instant.now() gives a node, so a file
+        // written first could look like the later one, and last_writer_wins would take it.
+        for ((path, content) in state.here) {
+            here(path, content)
+            Files.setLastModifiedTime(root.resolve(path), FileTime.from(Instant.now().minusSeconds(1)))
+        }
         for ((path, content) in state.cloud) cloud.put(path, content).also { content?.let(written::add) }
         for (row in state.rows) {
             val (path, remote, id) = row
