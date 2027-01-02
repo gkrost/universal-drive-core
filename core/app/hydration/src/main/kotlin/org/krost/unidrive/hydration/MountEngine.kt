@@ -1266,10 +1266,16 @@ class MountEngine private constructor(
         }
         val uploadStarted = System.nanoTime()
         val traceProgress = FileEvents.progress(FileEvents.Phase.UPLOAD_PROGRESS, path, sizeForLog)
-        if (unchanged == null) FileEvents.event(FileEvents.Phase.UPLOAD_START, path, bytes = sizeForLog,
-            retries = uploadEventRetries.attemptsFailed(path), tally = tally)
+        val isCreate = existingRemoteId == null && ifMatchETag == null
+        val pendingRow =
+            if (unchanged == null) {
+                FileEvents.event(FileEvents.Phase.UPLOAD_START, path, bytes = sizeForLog,
+                    retries = uploadEventRetries.attemptsFailed(path), tally = tally)
+                if (existingRemoteId == null) db.pendingRowId(path) else null
+            } else {
+                null
+            }
         endNeverSubmittedRecord(path, existingRemoteId, willSend = unchanged == null)
-        val pendingRow = if (existingRemoteId == null) db.pendingRowId(path) else null
         // False for a skipped transfer.
         var wasSent = unchanged == null
         val result =
@@ -1283,7 +1289,7 @@ class MountEngine private constructor(
                 } catch (e: RemoteConflictException) {
                     // A create refused as name-taken by an item with these bytes is the row's own earlier upload.
                     wasSent = false
-                    adoptedOrFailed(e, create = existingRemoteId == null && ifMatchETag == null, pendingRow, sent, path, cachePath, sizeForLog, uploadStarted, prevHash, tally)
+                    adoptedOrFailed(e, create = isCreate, pendingRow, sent, path, cachePath, sizeForLog, uploadStarted, prevHash, tally)
                 } catch (e: Exception) {
                     failUpload(e, path, sizeForLog, uploadStarted, prevHash, tally)
                 }

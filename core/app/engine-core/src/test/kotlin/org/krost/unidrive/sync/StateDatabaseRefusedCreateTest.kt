@@ -95,4 +95,26 @@ class StateDatabaseRefusedCreateTest {
 
         assertEquals(1, records())
     }
+
+    @Test
+    fun `the records of uploaded or trashed rows are dropped and a trashed row is not marked`() {
+        refused("/uploaded.txt")
+        db.upsertEntry(entry("/uploaded.txt", remoteId = "id-uploaded"))
+        db.markCreateRefused("id-uploaded", "/uploaded.txt", null)
+        assertEquals(0, records())
+
+        db.upsertEntry(entry("/trashed.txt"))
+        val trashedId = assertNotNull(db.pendingRowId("/trashed.txt"))
+        db.withWriter("test-trash") { c ->
+            c.prepareStatement("UPDATE sync_entries SET status='TRASHED' WHERE remote_id=?").use {
+                it.setString(1, trashedId)
+                assertEquals(1, it.executeUpdate())
+            }
+        }
+        db.markCreateRefused(trashedId, "/trashed.txt", null)
+        assertEquals(0, records())
+
+        refused("/live.txt")
+        assertEquals(1, records())
+    }
 }

@@ -23,8 +23,16 @@ fun StateDatabase.markCreateRefused(
     stamp: String?,
 ): Unit =
     withWriter("markCreateRefused") { c ->
-        c.createStatement().use { it.executeUpdate("DELETE FROM refused_creates WHERE row_id NOT IN (SELECT remote_id FROM sync_entries)") }
-        c.prepareStatement("INSERT OR REPLACE INTO refused_creates (row_id, path, stamp) SELECT remote_id, ?, ? FROM sync_entries WHERE remote_id=? AND pending_upload=1").use {
+        c.createStatement().use {
+            it.executeUpdate(
+                "DELETE FROM refused_creates WHERE NOT EXISTS " +
+                    "(SELECT 1 FROM sync_entries e WHERE e.remote_id = refused_creates.row_id AND e.status='EXISTS' AND e.pending_upload=1)",
+            )
+        }
+        c.prepareStatement(
+            "INSERT OR REPLACE INTO refused_creates (row_id, path, stamp) " +
+                "SELECT remote_id, ?, ? FROM sync_entries WHERE remote_id=? AND status='EXISTS' AND pending_upload=1",
+        ).use {
             it.setString(1, PathNormalizer.nfc(path))
             it.setString(2, stamp)
             it.setString(3, rowId)

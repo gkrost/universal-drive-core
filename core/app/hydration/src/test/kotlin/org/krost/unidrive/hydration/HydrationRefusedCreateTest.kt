@@ -80,10 +80,11 @@ class HydrationRefusedCreateTest {
             path: String,
             mine: String = "mine",
             theirs: String = "them",
+            baseEtag: String? = null,
         ) {
             write(path, mine)
             provider.seed(path, theirs.toByteArray())
-            assertFailsWith<RemoteConflictException> { engine.mount.uploadFromCache(path, cache(path)) }
+            assertFailsWith<RemoteConflictException> { engine.mount.uploadFromCache(path, cache(path), baseEtag) }
         }
 
         fun assertTheirsIsAt(
@@ -108,6 +109,17 @@ class HydrationRefusedCreateTest {
             d.assertTheirsIsAt("/new.txt")
             assertNull(d.db.getEntry("/new.txt"), "the local file is gone")
             assertTrue(Files.notExists(d.cache("/new.txt")))
+        }
+
+    @Test
+    fun `a refused write of a never-uploaded file with a base etag counts as a refused create`() =
+        runTest {
+            val d = daemon("base-etag")
+            d.refusedCreate("/new.txt", baseEtag = "of-a-file-that-is-gone")
+
+            assertEquals(UnlinkResult.Ok, d.hydration.unlink("/new.txt"))
+
+            d.assertTheirsIsAt("/new.txt")
         }
 
     @Test
@@ -187,8 +199,8 @@ class HydrationRefusedCreateTest {
             val upload = async { runCatching { d.engine.mount.uploadFromCache("/old/new.txt", d.cache("/old/new.txt")) } }
             runCurrent()
             assertEquals(RenameResult.Ok, d.hydration.rename("/old", "/moved"))
-            gate.complete(Unit)
             d.provider.seed("/old/new.txt", "them".toByteArray())
+            gate.complete(Unit)
             assertIs<RemoteConflictException>(upload.await().exceptionOrNull())
 
             assertEquals(UnlinkResult.Ok, d.hydration.unlink("/moved/new.txt"))
