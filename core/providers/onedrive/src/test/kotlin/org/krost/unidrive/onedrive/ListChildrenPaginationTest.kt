@@ -152,7 +152,7 @@ class ListChildrenPaginationTest {
     @Test
     fun `uploadSimple follows up with PATCH fileSystemInfo when supplied`() =
         runTest {
-            val driveItemBody = """{"id":"item-1","name":"hello.txt","size":5}"""
+            val driveItemBody = """{"id":"item-1","name":"hello.txt","size":5,"eTag":"\"{A},1\""}"""
             val patchedBody = """{"id":"item-1","name":"hello.txt","size":5,"fileSystemInfo":{"createdDateTime":"2026-05-19T10:00:00Z","lastModifiedDateTime":"2026-05-19T10:05:00Z"}}"""
             val seenMethods = mutableListOf<HttpMethod>()
             val seenUrls = mutableListOf<String>()

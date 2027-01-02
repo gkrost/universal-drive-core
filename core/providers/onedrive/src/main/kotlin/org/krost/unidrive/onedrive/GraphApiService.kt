@@ -747,7 +747,7 @@ class GraphApiService(
         // Any held download URL for this id serves the old bytes from now on.
         downloadUrls.invalidate(itemId ?: item.id)
         // A content PUT cannot carry fileSystemInfo: the times take a follow-up PATCH.
-        return if (fileSystemInfo != null) patchFileSystemInfo(itemId ?: item.id, fileSystemInfo) else item
+        return if (fileSystemInfo != null) setTimesOfUpload(item, itemId ?: item.id, fileSystemInfo) else item
     }
 
     internal suspend fun patchFileSystemInfo(
