@@ -25,7 +25,7 @@ Several agent sessions may work here at once, all under the same GitHub user, so
    gh pr create --draft --title "<title>" --body "Part of #<number>"
    ```
 4. Only the session that created the branch writes to it.
-5. To give an issue up, close the draft and delete the branch. After the pull request is merged, delete the branch too, or the issue cannot be claimed again.
+5. To give an issue up, close the draft and delete the branch. GitHub deletes the branch when the pull request is merged, so a later pull request for the same issue claims it anew.
 
 A branch that belongs to another session is not taken over without the owner's word, however old it looks.
 
