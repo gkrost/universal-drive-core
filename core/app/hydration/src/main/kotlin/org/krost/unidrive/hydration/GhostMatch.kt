@@ -14,11 +14,11 @@ import java.nio.file.Path
  * landed unrecorded (a "ghost"), not another device's file.
  *
  * Size first, then content where both sides have it (the item's hash, or for a hashless provider its stored-object
- * proof). What cannot be compared decides nothing. A row without a cache copy had an empty upload. With `strict` (a
- * create refused as name-taken, which settles only on proof) "cannot compare" means not the same.
+ * proof). What cannot be compared decides nothing. A row without a cache copy had an empty upload. With `strict` (the
+ * create was refused as name-taken, so only proof counts) "cannot compare" and "no copy" mean not the same.
  */
 internal object GhostMatch {
-    @Suppress("TooGenericExceptionCaught") // whatever the provider's proof throws, it proved nothing: the size decides
+    @Suppress("TooGenericExceptionCaught") // whatever the provider's proof throws, it proved nothing: size decides unless strict
     suspend fun holdsCacheBytes(
         provider: CloudProvider,
         item: CloudItem,
@@ -30,7 +30,7 @@ internal object GhostMatch {
         // In line, as rename and unlink move and delete their copies.
         val size = if (Files.isRegularFile(cache)) Files.size(cache) else null
         if (item.size != (size ?: 0L)) return false
-        if (size == null) return true
+        if (size == null) return !strict
         val algorithm = provider.hashAlgorithm()
         if (algorithm != null) {
             val hash = item.hash?.takeIf { it.isNotEmpty() }

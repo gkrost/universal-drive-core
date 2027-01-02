@@ -16,8 +16,7 @@ internal fun createSideTables(stmt: Statement) {
         )
     """,
     )
-    // archive#1040 M4: the mount's renames between their cloud move and their cache copy's move ([recordRenameIntent]). A
-    // table of its own, created where it is missing: no schema_version bump, an older file simply has no record.
+    // archive#1040 M4: the mount's renames between their cloud move and their cache copy's move ([recordRenameIntent]).
     stmt.executeUpdate(
         """
         CREATE TABLE IF NOT EXISTS rename_intents (
@@ -29,8 +28,7 @@ internal fun createSideTables(stmt: Statement) {
     """,
     )
     // gkrost/unidrive-cli#311: the mount's replace-renames between parking the old destination and deleting it
-    // ([recordReplaceIntent]). A table of its own, additive like rename_intents: no schema_version bump, an older file
-    // simply has no record.
+    // ([recordReplaceIntent]).
     stmt.executeUpdate(
         """
         CREATE TABLE IF NOT EXISTS replace_intents (
@@ -43,8 +41,7 @@ internal fun createSideTables(stmt: Statement) {
         """,
     )
     // gkrost/unidrive-cli#24: the spelling a client used first for a name, so the hydration verbs' name_clash
-    // guard survives a daemon restart. A table of its own, additive like rename_intents: no schema_version bump,
-    // an older file simply has no record and the first spelling a client names wins once more.
+    // guard survives a daemon restart. Without a record the first spelling a client names wins once more.
     stmt.executeUpdate(
         """
         CREATE TABLE IF NOT EXISTS name_spellings (
@@ -54,8 +51,7 @@ internal fun createSideTables(stmt: Statement) {
         """,
     )
     // gkrost/unidrive-cli#437: the client's handle id of each upload that has not ended, so the replay at the next start
-    // reports under it ([recordUploadHandle]). A table of its own, additive like rename_intents: no schema_version bump,
-    // an older file simply has no record and its replays report under the engine's own ids, as before.
+    // reports under it ([recordUploadHandle]); without a record it reports under the engine's own id.
     stmt.executeUpdate(
         """
         CREATE TABLE IF NOT EXISTS upload_handles (
@@ -66,8 +62,8 @@ internal fun createSideTables(stmt: Statement) {
     )
     createRuleFileIndex(stmt)
     createWriteAttemptsTable(stmt)
-    // gkrost/unidrive-cli#606: the hydration and access statistics per path (HydrationStatsTable.kt). Additive like
-    // rename_intents: no schema_version bump, an older file simply has no record.
+    createRefusedCreatesTable(stmt)
+    // gkrost/unidrive-cli#606: the hydration and access statistics per path (HydrationStatsTable.kt).
     createHydrationStatsTable(stmt)
 }
 

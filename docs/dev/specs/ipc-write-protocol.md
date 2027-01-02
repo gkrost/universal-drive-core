@@ -316,6 +316,10 @@ staged is refused with `invalid_path` before anything is queued (§7).
   `dehydrated` for the path and a `view.invalidated` that names the path and the copy. The path is then the other
   device's item, or has no row until the next poll when the item could not be read; the sent bytes are the copy's.
   Where the provider refuses the create (S3, Dropbox, a local folder), it ends as `conflict`.
+  The engine remembers the refusal with the row: a later `unlink` or `rename` touches the item at that name in the
+  cloud only when its bytes are proved to be the row's. Otherwise the item stays, and only the local file goes or moves.
+  The engine does not send the refused bytes again by itself, neither at its next start nor when a pause ends. They
+  go out again after a new `open_write`, with other bytes, or under another name.
 
 ### 3.3 Truncate / fresh empty file — staged writes
 

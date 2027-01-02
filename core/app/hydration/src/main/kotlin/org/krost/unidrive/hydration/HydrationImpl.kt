@@ -1724,7 +1724,8 @@ class HydrationImpl(
 
     private fun refusalStamp(cachePath: Path): String? = refusals.stampOf(cachePath)
 
-    internal fun refusedEarlier(path: String, cachePath: Path, userRetry: Boolean = false): String? = refusals.earlier(path, cachePath, userRetry)
+    internal fun refusedEarlier(path: String, cachePath: Path, userRetry: Boolean = false): String? =
+        refusals.earlier(path, cachePath, userRetry) ?: if (userRetry) null else refusals.createRefused(path, cachePath)
 
     override suspend fun cancelUpload(path: String): Boolean {
         val slot = uploadSlots[path] ?: return false
