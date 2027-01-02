@@ -1288,9 +1288,9 @@ class MountEngine private constructor(
                 retries = uploadEventRetries.attemptsFailed(path), tally = tally)
             uploadEventRetries.noteSuccess(path)
         }
-        // The cloud kept its newer version: the bytes are a new item, not this row's.
-        if (wasSent && result.keptBoth && existingRemoteId != null) {
-            return settleKeptBoth(path, cachePath, remotePath, result, sent, prevHash)
+        // The cloud kept its newer version (or another device's item on a create collision): the bytes are a new item, not this row's.
+        if (wasSent && result.keptBoth) {
+            return settleKeptBoth(path, cachePath, remotePath, result, sent, prevHash, create = existingRemoteId == null)
         }
         // A provider that had to use another name says so, and the row remembers it.
         val landedRemote = if (result.nameOverridden) result.path else remotePath
@@ -1522,10 +1522,8 @@ class MountEngine private constructor(
             onProgress = onProgress,
         )
 
-    /**
-     * The provider kept both: the row at [path] stays the cloud item's, at its current version, without a cache copy.
-     * The copy moves to the new item [copy] with a row of its own, unless that path is taken.
-     */
+    // The provider kept both: the row at [path] stays the cloud item's, at its current version, without a cache copy.
+    // The copy moves to the new item [copy] with a row of its own, unless that path is taken.
     @Suppress("LongParameterList") // the facts uploadFromCache already holds; a record for them would only move the list
     private suspend fun settleKeptBoth(
         path: String,
@@ -1534,14 +1532,20 @@ class MountEngine private constructor(
         copy: CloudItem,
         sent: Pair<Long, Long>?,
         prevHash: String?,
+        create: Boolean,
     ): UploadOutcome {
         recordProviderContact()
         markRecentlyUploaded(copy.path)
+        if (create && db.getEntry(path)?.isPendingUpload != true) {
+            // A rename moved the new file's row on: the copy goes there, as any item that landed meanwhile.
+            return landedWithoutRow(path, sent?.second ?: copy.size, prevHash, copy, "success", sent = true, LandedWithoutRow(copy, copy.path, sent))
+        }
         val copyPath = path.substringBeforeLast('/') + "/" + copy.name
         log.warn("uploadFromCache: {} changed in the cloud after the edit began; the cloud version is kept and the edit landed as '{}'", LogPath.of(path), LogPath.of(copyPath))
         log.debug("uploadFromCache: {} changed in the cloud after the edit began; the cloud version is kept and the edit landed as '{}'", path, copyPath)
         val size = sent?.second ?: Files.size(cachePath)
-        val adopted = copyPath != path && db.getEntry(copyPath) == null && adoptKeptBothCopy(copyPath, cachePath, copy, sent)
+        val savedAgain = create && statBeforeUpload(cachePath) != sent
+        val adopted = !savedAgain && copyPath != path && db.getEntry(copyPath) == null && adoptKeptBothCopy(copyPath, cachePath, copy, sent)
         // A write that landed mid-upload exists only here: the copy is kept and the row keeps it as an edit based on the
         // winner's version.
         val changedMidUpload = !adopted && sent != null && statBeforeUpload(cachePath)?.let { it != sent } == true
@@ -1572,9 +1576,15 @@ class MountEngine private constructor(
         beforeWrite: () -> Unit = {},
     ) {
         db.getEntry(path)?.let { row ->
-            val current = currentCloudItemOrNull(remotePath)?.takeIf { !it.isFolder && it.id == row.remoteId }.also { beforeWrite() }
+            val current = currentCloudItemOrNull(remotePath)?.takeIf { !it.isFolder && (row.remoteId == null || it.id == row.remoteId) }.also { beforeWrite() }
+            if (row.remoteId == null) {
+                // Later bytes stay a new file, and an item renamed onto the name keeps its row until a poll moves it.
+                if (keepEdit) return
+                if (current == null || db.getEntryByRemoteId(current.id) != null) return db.deleteEntry(path)
+            }
             db.upsertEntry(
                 row.copy(
+                    remoteId = current?.id ?: row.remoteId,
                     remoteHash = current?.hash ?: row.remoteHash,
                     // A version known to be stale is no base for a write.
                     remoteVersion = current?.version,

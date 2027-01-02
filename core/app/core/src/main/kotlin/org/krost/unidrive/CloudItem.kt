@@ -34,9 +34,9 @@ data class CloudItem(
     // hands back as `ifMatchETag` (OneDrive: the Graph eTag, which changes with any content or metadata change).
     // Null where [hash] is the token already (Internxt) or the answer carried none. See [CloudProvider.reportsItemVersions].
     val version: String? = null,
-    // The provider refused to replace the item because its write token no longer matched (a newer version is in
-    // the cloud) and stored the bytes as a NEW item beside it, under a server-chosen name: [id], [path] and [name]
-    // are the copy's. The item to be replaced is untouched.
+    // The name holds something else than the write was for (a newer version of the item to be replaced, or an item
+    // another device made first), and the provider stored the bytes as a NEW item beside it, under a server-chosen
+    // name: [id], [path] and [name] are the copy's. The item at the name is untouched.
     val keptBoth: Boolean = false,
     // The provider's name for the item's bytes: it changes with the bytes and nothing else, where a token also
     // moves with a rename or move. Internxt: the stored object (`fileId`, replaced by a new upload) and the size.

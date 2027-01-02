@@ -286,6 +286,7 @@ class RemoteEnumeration(
                 tracker.failed(e.message ?: e.javaClass.simpleName, authRejected = isCredentialRejection(e), code = errorCodeOf(e))
                 return EnumerateResult(ok = false, error = e.message)
             }
+        val stillDeferredPending = gather.rereadDeferredPending(spill)
         val listingMs = tracker.saving(remoteChanges.count { !it.value.deleted })
         db.setSyncStateIfChanged(FAILURE_STREAK_KEY, "0")
         val complete = gather.cursorState.pendingComplete.ignoringCase ?: true
@@ -307,6 +308,14 @@ class RemoteEnumeration(
             spill.sortedChunks(mergeChunkRows).map { chunkMap ->
                 db.batch { gather.updateRemoteEntries(chunkMap, canonicalToLocalTop, remoteChanges, keepPendingUploads = true, cacheIsPlainCopy = reapGuards::cacheIsPlainCopy) }
             }.toList()
+        val newlyDeferredPending = merges.flatMapTo(java.util.LinkedHashSet()) { it.deferredPendingPaths }
+        gather.saveDeferredPendingPaths(
+            if (complete && gather.cursorState.lastGatherFull.strict == true) {
+                newlyDeferredPending
+            } else {
+                stillDeferredPending + newlyDeferredPending
+            },
+        )
         upsertedViewPaths =
             buildSet {
                 folderMoves.forEach { add(it.from); add(it.to) }

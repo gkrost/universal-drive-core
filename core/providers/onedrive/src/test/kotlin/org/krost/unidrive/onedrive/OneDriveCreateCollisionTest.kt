@@ -142,6 +142,7 @@ class OneDriveCreateCollisionTest {
                 "create must try fail first, then keep-both via rename on 409",
             )
             assertEquals("AGENTS 1.md", result.name, "result reflects the kept-both copy, not an overwrite")
+            assertTrue(result.keptBoth, "#1870: a create collision that keeps both must set keptBoth = true")
             provider.close()
             Files.deleteIfExists(local)
         }

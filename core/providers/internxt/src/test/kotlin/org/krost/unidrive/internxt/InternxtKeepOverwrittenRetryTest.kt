@@ -43,4 +43,31 @@ class InternxtKeepOverwrittenRetryTest {
                 tmp.toFile().deleteRecursively()
             }
         }
+
+    @Test
+    fun `a create after the archive rename that meets another file is not marked as kept beside the item it replaced`() =
+        runTest {
+            val tmp = TestScratch.directory("ud-keep-collide-")
+            try {
+                val local = TestScratch.file(tmp, "src-", ".bin").also { Files.write(it, ByteArray(16) { b -> b.toByte() }) }
+                val drive = UploadDrive(bucketEntryId = "bucket-entry-new")
+                drive.files += UploadDriveFile("old-1", "doc", "txt", 5, "bucket-entry-old", "root-folder-uuid")
+                drive.createFault = { call, _ ->
+                    if (call == 1) drive.files += UploadDriveFile("theirs", "doc", "txt", 7, "bucket-entry-theirs", "root-folder-uuid")
+                    null
+                }
+                val provider = rootedInternxtProvider(tmp, drive.engine, keepOverwritten = true)
+                try {
+                    val item = provider.upload(local, "/doc.txt", existingRemoteId = "old-1", onProgress = null)
+                    assertEquals(3, drive.files.size, "the archive, the other device's file and the copy: ${drive.files}")
+                    assertEquals(false, item.name == "doc.txt", "a copy beside it: ${item.name}")
+                    // The mark says that the replaced item is untouched at its path. Here it is the archive, under another name.
+                    assertEquals(false, item.keptBoth)
+                } finally {
+                    provider.close()
+                }
+            } finally {
+                tmp.toFile().deleteRecursively()
+            }
+        }
 }

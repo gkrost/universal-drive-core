@@ -221,7 +221,8 @@ class InternxtCreateCollisionTest {
 
                 val provider = newProviderRooted(tmp, engine)
                 try {
-                    provider.upload(local, "/AGENTS.md", existingRemoteId = null, onProgress = null)
+                    val result = provider.upload(local, "/AGENTS.md", existingRemoteId = null, onProgress = null)
+                    assertTrue(result.keptBoth, "#1870: a create collision that lands a conflict copy must set keptBoth = true")
 
                     // THE non-negotiable assertion: the 31 KB remote MUST NOT be overwritten.
                     assertEquals(

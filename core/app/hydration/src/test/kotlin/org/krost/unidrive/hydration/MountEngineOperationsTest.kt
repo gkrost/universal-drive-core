@@ -21,6 +21,7 @@ import org.krost.unidrive.testing.TestScratch
  * The mount operations (`ensureHydrated`, `uploadFromCache`, `deleteRemote`) on the mount front-end
  * of the mount's host, the production wiring (`MountEngine.over`).
  */
+@Suppress("LargeClass")
 class MountEngineOperationsTest {
     private lateinit var syncRoot: Path
     private lateinit var db: StateDatabase
@@ -1361,5 +1362,128 @@ class MountEngineOperationsTest {
             assertEquals("\"{A},2\"", original.editBase, "the kept bytes are an edit based on the version the row now records")
             assertFalse(original.isHydrated, "the row's cloud version still downloads beside the kept copy")
             assertTrue(mount.servesFromLocalCopy(original), "a read of the original serves the kept bytes, not a download")
+        }
+
+    @Test
+    fun `#1870 a kept-both create collision leaves the cloud item at the path and adopts the copy`() =
+        runTest {
+            val (versioned, mount) = versionedMount()
+            val pending =
+                SyncEntry(
+                    path = "/new.txt",
+                    remoteId = null,
+                    remoteHash = null,
+                    remoteSize = 0L,
+                    remoteModified = null,
+                    localMtime = 1000L,
+                    localSize = 4L,
+                    isFolder = false,
+                    isPinned = false,
+                    isHydrated = true,
+                    lastSynced = Instant.now(),
+                    cacheBacked = true,
+                )
+            db.upsertEntry(pending)
+            val cache = mount.resolveCachePath("/new.txt").also { Files.createDirectories(it.parent) }
+            Files.writeString(cache, "mine")
+            versioned.conflictOnNextUpload = true
+
+            val outcome = mount.uploadFromCache("/new.txt", cache)
+
+            assertEquals("/new 1.txt", outcome.keptBothAs)
+            assertTrue(outcome.copyAdopted)
+            val original = assertNotNull(db.getEntry("/new.txt"))
+            assertEquals("id-/new.txt", original.remoteId, "the path takes the other device's item, not the copy's")
+            assertEquals("\"{A},2\"", original.remoteVersion)
+            assertEquals("web-hash", original.remoteHash)
+            assertFalse(original.isHydrated, "the other device's item downloads on the next read")
+            assertFalse(Files.exists(cache), "the cache copy moved to the conflict copy")
+            val copy = assertNotNull(db.getEntry("/new 1.txt"), "the conflict copy gets its own row")
+            assertEquals("copy-id", copy.remoteId)
+            assertTrue(copy.isHydrated)
+            assertEquals("mine", Files.readString(mount.resolveCachePath("/new 1.txt")))
+        }
+
+    @Test
+    fun `#1870 a kept-both create collision whose cloud lookup fails drops the pending row`() =
+        runTest {
+            val versioned = VersionedProvider(FakeCloudProvider())
+            val failing =
+                object : CloudProvider by versioned {
+                    override suspend fun getMetadata(path: String): CloudItem = throw java.io.IOException("transient lookup failure")
+                }
+            val host =
+                testHost(
+                    provider = failing,
+                    db = db,
+                    syncRoot = syncRoot,
+                    cacheRoot = TestScratch.directory("unidrive-cache-1870"),
+                )
+            val mount = host.mount
+            db.upsertEntry(
+                SyncEntry(
+                    path = "/new.txt",
+                    remoteId = null,
+                    remoteHash = null,
+                    remoteSize = 0L,
+                    remoteModified = null,
+                    localMtime = 1000L,
+                    localSize = 4L,
+                    isFolder = false,
+                    isPinned = false,
+                    isHydrated = true,
+                    lastSynced = Instant.now(),
+                    cacheBacked = true,
+                ),
+            )
+            val cache = mount.resolveCachePath("/new.txt").also { Files.createDirectories(it.parent) }
+            Files.writeString(cache, "mine")
+            versioned.conflictOnNextUpload = true
+
+            val outcome = mount.uploadFromCache("/new.txt", cache)
+
+            assertEquals("/new 1.txt", outcome.keptBothAs)
+            assertTrue(outcome.copyAdopted)
+            assertNull(db.getEntry("/new.txt"), "no stale pending row blocks the path for the next re-read")
+            assertEquals("copy-id", assertNotNull(db.getEntry("/new 1.txt")).remoteId)
+        }
+
+    private fun neverUploadedRow(path: String) =
+        trackedRow(path, isFolder = false).copy(remoteId = null, remoteHash = null, remoteSize = 0, remoteModified = null, localSize = 4, cacheBacked = true)
+
+    @Test
+    fun `#1870 a create that met an item renamed onto its name in the cloud leaves the renamed item's row alone`() =
+        runTest {
+            val (versioned, mount) = versionedMount()
+            val renamed = trackedRow("/old.txt", isFolder = false).copy(remoteId = "id-/new.txt", isPinned = true, cacheBacked = true)
+            db.upsertEntry(renamed)
+            db.upsertEntry(neverUploadedRow("/new.txt"))
+            val cache = mount.resolveCachePath("/new.txt").also { Files.createDirectories(it.parent) }
+            Files.writeString(cache, "mine")
+            versioned.conflictOnNextUpload = true
+
+            mount.uploadFromCache("/new.txt", cache)
+
+            assertEquals(renamed, db.getEntry("/old.txt"), "the next poll moves this row; its cache copy is found by its path")
+            assertNull(db.getEntry("/new.txt"))
+            assertEquals("copy-id", assertNotNull(db.getEntry("/new 1.txt")).remoteId)
+        }
+
+    @Test
+    fun `#1870 bytes written while a create collided stay a new file and never an edit of the other device's item`() =
+        runTest {
+            val (versioned, mount) = versionedMount()
+            db.upsertEntry(trackedRow("/new 1.txt", isFolder = false))
+            db.upsertEntry(neverUploadedRow("/new.txt"))
+            val cache = mount.resolveCachePath("/new.txt").also { Files.createDirectories(it.parent) }
+            Files.writeString(cache, "mine")
+            versioned.conflictOnNextUpload = true
+            versioned.writeDuringUpload = true
+
+            assertFalse(mount.uploadFromCache("/new.txt", cache).copyAdopted)
+
+            val row = assertNotNull(db.getEntry("/new.txt"))
+            assertTrue(row.isPendingUpload, "still owed: $row")
+            assertEquals("written while uploading", Files.readString(cache))
         }
 }
