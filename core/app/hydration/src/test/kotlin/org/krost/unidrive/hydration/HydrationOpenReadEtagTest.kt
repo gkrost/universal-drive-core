@@ -156,7 +156,7 @@ class HydrationOpenReadEtagTest {
             drive.uploadGate = gate
             val staged = Path.of(call("""{"verb":"hydration.open_write_begin","path":"/a.txt","handle_id":"w-1"}""").getValue("cache_path").jsonPrimitive.content)
             Files.write(staged, "hello, edited".toByteArray())
-            assertOk(call("""{"verb":"hydration.open_write","handle_id":"w-1","path":"/a.txt","cache_path":"$staged"}"""))
+            assertOk(call("""{"verb":"hydration.open_write","handle_id":"w-1","path":"/a.txt","cache_path":${JsonPrimitive(staged.toString())}}"""))
 
             val served = openRead("/a.txt")
 

@@ -72,9 +72,8 @@ class GraphWriteThrottleTest {
             Write("createFolder", "POST", "Create folder failed") { createFolder("sub", "/") },
             // Same parent folder: no parent lookup (a GET) is needed, so the PATCH is the only request.
             Write("moveItem", "PATCH", "Move failed") { moveItem("item-1", "/b.txt", oldPath = "/a.txt") },
-            // The content PUT succeeds, the follow-up fileSystemInfo PATCH is the one that fails.
             Write("patchFileSystemInfo", "PATCH", "fileSystemInfo PATCH failed") {
-                uploadSimple("/a.txt", "x".toByteArray(), fileSystemInfo = FileSystemInfo(lastModifiedDateTime = "2026-03-28T12:00:00Z"))
+                patchFileSystemInfo("item-1", FileSystemInfo(lastModifiedDateTime = "2026-03-28T12:00:00Z"))
             },
             Write("createUploadSession", "POST", "Create upload session failed") { local -> uploadLargeFile(local, "/big.bin") },
         )

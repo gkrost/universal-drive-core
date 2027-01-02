@@ -7,7 +7,7 @@ app/cli-spi 15
 app/core 1815
 app/daemon 321
 app/engine-core 4616
-app/hydration 2812
+app/hydration 2810
 app/ipc-model 68
 app/sync 1732
 app/sync-tracking 302
@@ -15,6 +15,5 @@ app/xtra 461
 providers/dropbox 170
 providers/internxt 1978
 providers/localfs 119
-providers/onedrive 874
 providers/onedrive 381
 providers/s3 272

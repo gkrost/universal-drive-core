@@ -1,6 +1,6 @@
 # Nightly provider live tests (#189)
 
-**State (2026-12-28).** Wired: `nightly.yml` has the jobs `live-nightly`, `live-onedrive`, `live-internxt` and, from #596, `check-windows` (the Windows `check`). The Internxt secret is set; the OneDrive one is not, so `live-onedrive` skips its tests with a notice. #189 stays open for that secret and the re-seed routine below.
+**State (2026-12-28).** Wired: `nightly.yml` has the jobs `live-nightly`, `live-onedrive`, `live-internxt` and, from #596, `check-windows` (the Windows `check`; its `app/sync` tests run in three parts as `check-windows-sync`, #1820). The Internxt secret is set; the OneDrive one is not, so `live-onedrive` skips its tests with a notice. #189 stays open for that secret and the re-seed routine below.
 
 `nightly.yml` runs the OneDrive and Internxt live tests once a day (03:17 UTC) and on manual dispatch, never on
 `pull_request`. The jobs are advisory: nothing requires them, and a red run is the notification. Dropbox is not wired
