@@ -59,20 +59,21 @@ internal class UnappliedRemoteChanges(
             }
             when {
                 PendingLocal.placeOf(mark) == null && PendingLocal.isDelete(mark) -> replanDelete(actions, aliveById, occupied, entry, remoteTargetOf)
-                PendingLocal.base(mark) == PendingLocal.MKDIR -> {
-                    val live = aliveById[entry.remoteId]
-                    val atPath = aliveByLocalPath[entry.path]
-                    val shouldCreate =
-                        when {
-                            live != null -> live.isFolder
-                            atPath != null -> atPath.isFolder
-                            else -> entry.remoteId == null || entry.remoteId !in deletedIds
-                        }
-                    if (shouldCreate) replanFolder(actions, entry)
-                }
+                PendingLocal.base(mark) == PendingLocal.MKDIR -> owedFolder(entry, aliveById, aliveByLocalPath, deletedIds)?.let { replanFolder(actions, entry, it) }
                 else -> PendingLocal.moveFrom(mark)?.let { replanMove(actions, aliveById, entry, it, remoteToLocal, contentChanged) }
             }
         }
+    }
+
+    private fun owedFolder(
+        entry: SyncEntry,
+        aliveById: Map<String, CloudItem>,
+        aliveByLocalPath: Map<String, CloudItem>,
+        deletedIds: Set<String>,
+    ): CloudItem? {
+        val item = aliveByLocalPath[entry.path] ?: aliveById[entry.remoteId] ?: return rowItem(entry).takeUnless { it.id in deletedIds }
+        val here = aliveByLocalPath[entry.path] != null || item.path == entry.remotePath
+        return item.takeIf { here && it.isFolder }
     }
 
     private fun recoverExhausted(
@@ -180,11 +181,12 @@ internal class UnappliedRemoteChanges(
     private fun replanFolder(
         actions: MutableList<SyncAction>,
         entry: SyncEntry,
+        item: CloudItem,
     ) {
         if (!entry.isFolder) return
         if (folderRetryPlanned(actions, entry.path)) return
         actions.removeAll { it is SyncAction.DeleteRemote && it.path == entry.path }
-        actions.add(SyncAction.CreatePlaceholder(entry.path, rowItem(entry), shouldHydrate = false))
+        actions.add(SyncAction.CreatePlaceholder(entry.path, item, shouldHydrate = false))
         log.debug("Retrying an unapplied remote folder create of {}", entry.path)
     }
 

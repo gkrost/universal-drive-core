@@ -142,6 +142,46 @@ class KilledMergeResurrectFolderTest {
             }
         }
 
+    @Test
+    fun `folder created then killed after merge then renamed or replaced is here once, as the cloud has it`() =
+        runTest {
+            val a = cloudFolder("/a", "A")
+            val renamed = listOf(cloudFolder("/z", "A"), cloudFile("/z/b", "b", "AB"))
+            for (now in listOf(renamed, renamed + cloudFolder("/a", "A2"), renamed + cloudFile("/a", "file now", "F"), listOf(cloudFolder("/a", "A2")))) {
+                withBothGathers {
+                    forceDelete = true
+                    sync(stays)
+                    hold(stays + a)
+                    passKilledAfterTheMerge(listOf(a))
+                    hold(stays + now)
+                    pass(if (now.any { it.id == a.id }) now else gone(a) + now)
+                    quietPasses(3)
+                    assertSettled(stays + now)
+                }
+            }
+        }
+
+    @Test
+    fun `folder that moves out of a new folder while that one is deleted arrives at its new place`() =
+        runTest {
+            val a = cloudFolder("/a", "A")
+            for (whole in listOf(true, false)) {
+                withBothGathers {
+                    listsWhole = whole
+                    forceDelete = true
+                    val both = listOf(a, cloudFolder("/a/c", "AC"))
+                    val now = cloudFolder("/c", "AC")
+                    sync(stays)
+                    hold(stays + both)
+                    passKilledAfterTheMerge(if (whole) stays + both else both)
+                    hold(stays + now)
+                    pass(if (whole) stays + now else gone(a) + now)
+                    quietPasses(3)
+                    assertSettled(stays + now)
+                }
+            }
+        }
+
     private fun randomTree(
         random: Random,
         version: Long,
