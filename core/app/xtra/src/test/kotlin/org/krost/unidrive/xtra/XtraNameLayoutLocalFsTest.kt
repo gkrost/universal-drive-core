@@ -1,6 +1,9 @@
 package org.krost.unidrive.xtra
 
 import kotlinx.coroutines.runBlocking
+import org.krost.unidrive.CloudItem
+import org.krost.unidrive.CloudProvider
+import org.krost.unidrive.ProviderException
 import org.krost.unidrive.localfs.LocalFsProvider
 import org.krost.unidrive.testing.TestScratch
 import java.nio.file.Files
@@ -16,7 +19,22 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class XtraNameLayoutLocalFsTest {
-    private fun harness(threshold: Int = XtraNameCodec.DEFAULT_SHORTEN_THRESHOLD): Triple<Path, XtraNameLayout, InMemoryXtraDirIdCache> {
+    /** A provider whose lookups fail like a 503 for the paths a test names. */
+    private class FlakyProvider(
+        private val inner: CloudProvider,
+    ) : CloudProvider by inner {
+        var failMetadata: (String) -> Boolean = { false }
+        var failListing: (String) -> Boolean = { false }
+
+        override suspend fun getMetadata(path: String): CloudItem = if (failMetadata(path)) throw ProviderException("503") else inner.getMetadata(path)
+
+        override suspend fun listChildren(path: String): List<CloudItem> = if (failListing(path)) throw ProviderException("503") else inner.listChildren(path)
+    }
+
+    private fun harness(
+        threshold: Int = XtraNameCodec.DEFAULT_SHORTEN_THRESHOLD,
+        wrap: (CloudProvider) -> CloudProvider = { it },
+    ): Triple<Path, XtraNameLayout, InMemoryXtraDirIdCache> {
         val dir = TestScratch.directory("xtra-name-localfs")
         val cloud = dir.resolve("cloud")
         Files.createDirectories(cloud)
@@ -25,12 +43,27 @@ class XtraNameLayoutLocalFsTest {
         ks.generate("testpassphrase123".toCharArray())
         val codec = XtraNameCodec(XtraNameKeys.deriveFrom(ks), shortenThreshold = threshold)
         val cache = InMemoryXtraDirIdCache()
-        return Triple(cloud, XtraNameLayout(provider, codec, cache), cache)
+        return Triple(cloud, XtraNameLayout(wrap(provider), codec, cache), cache)
     }
+
+    private fun flakyHarness(threshold: Int = XtraNameCodec.DEFAULT_SHORTEN_THRESHOLD): Triple<Path, XtraNameLayout, FlakyProvider> {
+        lateinit var flaky: FlakyProvider
+        val (cloud, layout, _) = harness(threshold) { FlakyProvider(it).also { wrapped -> flaky = wrapped } }
+        return Triple(cloud, layout, flaky)
+    }
+
+    private fun rootNode(
+        cloud: Path,
+        layout: XtraNameLayout,
+        name: String,
+    ): Path = cloud.resolve(layout.codec.bucketPath(XtraNameCodec.ROOT_DIR_ID)).resolve(layout.codec.encryptName(name, XtraNameCodec.ROOT_DIR_ID))
+
+    private suspend fun lostAndFoundFiles(layout: XtraNameLayout): List<String> =
+        layout.listChildren("/lost+found").flatMap { folder -> layout.listChildren(folder.cleartextPath).map { it.name } }
 
     @Test
     fun `no cleartext names or folder depth appear on localfs`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (cloud, layout, _) = harness()
             layout.createFolder("/taxes")
             layout.createFolder("/taxes/2026")
@@ -52,7 +85,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `identical filenames in different folders produce distinct ciphertext nodes`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (_, layout, _) = harness()
             layout.createFolder("/folderA")
             layout.createFolder("/folderB")
@@ -63,7 +96,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `folder move rewrites one node only and leaves child buckets untouched`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (cloud, layout, _) = harness()
             layout.createFolder("/projects")
             layout.createFolder("/projects/alpha")
@@ -84,7 +117,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `long name round trips cleanly across create list read and delete`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (cloud, layout, _) = harness(threshold = 60)
             val longName = "very-long-document-name-" + "x".repeat(90) + ".txt"
             val remotePath = layout.putFile("/$longName", "long-content".toByteArray())
@@ -98,33 +131,174 @@ class XtraNameLayoutLocalFsTest {
         }
 
     @Test
-    fun `dirid backup recovers a missing dir node`() =
-        runBlocking {
+    fun `a folder whose dir node is lost comes back under lost and found`() =
+        runBlocking<Unit> {
             val (cloud, layout, cache) = harness()
             layout.createFolder("/docs")
             val docsDirId = layout.resolveDirId("/docs")
             layout.putFile("/docs/hello.txt", "world".toByteArray())
-
-            val rootBucket = cloud.resolve(layout.codec.bucketPath(XtraNameCodec.ROOT_DIR_ID))
-            val docsNode = rootBucket.resolve(layout.codec.encryptName("docs", XtraNameCodec.ROOT_DIR_ID))
-            Files.delete(docsNode.resolve(XtraNameCodec.DIR_FILE))
+            Files.delete(rootNode(cloud, layout, "docs").resolve(XtraNameCodec.DIR_FILE))
             cache.invalidateSubtree("/docs")
 
             val before = layout.scanAndRepair(repairFromBackup = false)
-            assertFalse(before.isHealthy)
             assertTrue(before.issues.any { it.kind == XtraNameIssueKind.MISSING_DIR_NODE })
             assertTrue(before.issues.any { it.kind == XtraNameIssueKind.ORPHAN_BUCKET })
 
             val repaired = layout.scanAndRepair(repairFromBackup = true)
             assertEquals(1, repaired.repairedCount)
-            assertTrue(repaired.isHealthy)
-            assertEquals(docsDirId, layout.resolveDirId("/docs"))
-            assertContentEquals("world".toByteArray(), layout.getFile("/docs/hello.txt"))
+            val adopted = layout.listChildren("/lost+found").single()
+            assertEquals(docsDirId, layout.resolveDirId(adopted.cleartextPath))
+            assertContentEquals("world".toByteArray(), layout.getFile("${adopted.cleartextPath}/hello.txt"))
+            assertEquals(0, layout.scanAndRepair(repairFromBackup = true).repairedCount)
+        }
+
+    @Test
+    fun `repair never puts a deleted folder's files into another folder`() =
+        runBlocking<Unit> {
+            val (cloud, layout, _) = harness()
+            layout.createFolder("/deleted")
+            layout.putFile("/deleted/old-secret.txt", "old".toByteArray())
+            layout.deleteFolder("/deleted")
+            // A move to /pictures that stopped before it wrote dir.c9r: one such node, and one orphan bucket that is not its own.
+            Files.createDirectory(rootNode(cloud, layout, "pictures"))
+            val picturesNode = rootNode(cloud, layout, "pictures").resolve(XtraNameCodec.DIR_FILE)
+
+            val report = layout.scanAndRepair(repairFromBackup = true)
+
+            assertFalse(Files.exists(picturesNode), "repair must not guess which bucket a node belongs to")
+            assertTrue(report.issues.any { it.kind == XtraNameIssueKind.MISSING_DIR_NODE })
+            assertTrue("old-secret.txt" in lostAndFoundFiles(layout))
+        }
+
+    @Test
+    fun `a bucket listing that fails aborts the repair`() =
+        runBlocking<Unit> {
+            val (cloud, layout, flaky) = flakyHarness()
+            layout.createFolder("/live")
+            layout.createFolder("/live/inner")
+            layout.putFile("/live/inner/keep.txt", "keep".toByteArray())
+            val liveBucket = "/" + layout.codec.bucketPath(layout.resolveDirId("/live"))
+            flaky.failListing = { it == liveBucket }
+            val before = cloud.walk().map { cloud.relativize(it).toString() }.sorted().toList()
+
+            assertFailsWith<ProviderException> { layout.scanAndRepair(repairFromBackup = true) }
+
+            assertEquals(before, cloud.walk().map { cloud.relativize(it).toString() }.sorted().toList())
+        }
+
+    @Test
+    fun `repair leaves an empty orphan bucket alone`() =
+        runBlocking<Unit> {
+            val (_, layout, _) = harness()
+            layout.createFolder("/empty")
+            layout.deleteFolder("/empty")
+
+            assertEquals(0, layout.scanAndRepair(repairFromBackup = true).repairedCount)
+            assertTrue(layout.listChildren("/").isEmpty())
+        }
+
+    @Test
+    fun `a folder with an unreadable long name is not adopted a second time`() =
+        runBlocking<Unit> {
+            val (cloud, layout, _) = harness(threshold = 60)
+            val longName = "folder-" + "y".repeat(80)
+            layout.createFolder("/$longName")
+            layout.putFile("/$longName/a.txt", "a".toByteArray())
+            val root = cloud.resolve(layout.codec.bucketPath(XtraNameCodec.ROOT_DIR_ID))
+            val shortDir = Files.list(root).use { entries -> entries.filter { it.toString().endsWith(XtraNameCodec.SHORT_SUFFIX) }.findFirst().get() }
+            Files.writeString(shortDir.resolve(XtraNameCodec.NAME_FILE), "tampered-name.c9r")
+
+            val report = layout.scanAndRepair(repairFromBackup = true)
+
+            assertEquals(0, report.repairedCount)
+            assertTrue(report.issues.any { it.kind == XtraNameIssueKind.INVALID_NAME_FILE })
+        }
+
+    @Test
+    fun `a transient error never lets deleteFile remove a folder`() =
+        runBlocking<Unit> {
+            val (_, layout, flaky) = flakyHarness()
+            layout.createFolder("/d")
+            layout.putFile("/d/keep.txt", "keep".toByteArray())
+            flaky.failMetadata = { it.endsWith("/" + XtraNameCodec.DIR_FILE) }
+
+            assertFailsWith<ProviderException> { layout.deleteFile("/d") }
+
+            flaky.failMetadata = { false }
+            assertContentEquals("keep".toByteArray(), layout.getFile("/d/keep.txt"))
+        }
+
+    @Test
+    fun `a transient error never shows a folder as a file`() =
+        runBlocking<Unit> {
+            val (_, layout, flaky) = flakyHarness()
+            layout.createFolder("/d")
+            flaky.failMetadata = { it.endsWith("/" + XtraNameCodec.DIR_FILE) }
+
+            assertFailsWith<ProviderException> { layout.listChildren("/") }
+        }
+
+    @Test
+    fun `a transient error never makes the scan report a healthy drive`() =
+        runBlocking<Unit> {
+            val (_, layout, flaky) = flakyHarness()
+            layout.createFolder("/d")
+            flaky.failMetadata = { it == "/" + XtraNameCodec.DATA_DIR }
+
+            assertFailsWith<ProviderException> { layout.scanAndRepair() }
+        }
+
+    @Test
+    fun `a transient error never reports a long file as empty`() =
+        runBlocking<Unit> {
+            val (_, layout, flaky) = flakyHarness(threshold = 60)
+            layout.putFile("/" + "z".repeat(80), "data".toByteArray())
+            flaky.failMetadata = { it.endsWith("/" + XtraNameCodec.CONTENTS_FILE) }
+
+            assertFailsWith<ProviderException> { layout.listChildren("/") }
+        }
+
+    @Test
+    fun `a trailing space names a different file`() =
+        runBlocking<Unit> {
+            val (_, layout, _) = harness()
+            layout.putFile("/report", "plain".toByteArray())
+            layout.putFile("/report ", "spaced".toByteArray())
+
+            layout.deleteFile("/report ")
+
+            assertEquals(listOf("report"), layout.listChildren("/").map { it.name })
+            assertContentEquals("plain".toByteArray(), layout.getFile("/report"))
+        }
+
+    @Test
+    fun `the in-memory cache keeps a trailing space apart`() {
+        val cache = InMemoryXtraDirIdCache()
+        cache.put("/docs ", "spaced")
+
+        assertNull(cache.get("/docs"))
+        assertEquals("spaced", cache.get("/docs "))
+    }
+
+    @Test
+    fun `moving a folder into its own subtree is refused and loses nothing`() =
+        runBlocking<Unit> {
+            val (_, layout, _) = harness()
+            layout.createFolder("/a")
+            layout.createFolder("/a/sub")
+            layout.putFile("/a/keep.txt", "keep".toByteArray())
+
+            for (target in listOf("/a/b", "/a/sub/b", "//a/b")) {
+                assertFailsWith<IllegalArgumentException>(target) { layout.moveFolder("/a", target) }
+            }
+
+            assertEquals(listOf("a"), layout.listChildren("/").map { it.name })
+            assertContentEquals("keep".toByteArray(), layout.getFile("/a/keep.txt"))
         }
 
     @Test
     fun `conflict copy surfaces safely in directory listing`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (cloud, layout, _) = harness()
             layout.putFile("/note.txt", "orig".toByteArray())
             val rootBucket = cloud.resolve(layout.codec.bucketPath(XtraNameCodec.ROOT_DIR_ID))
@@ -139,7 +313,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `corrupted dir node fails safely and is reported by scan`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (cloud, layout, cache) = harness()
             layout.createFolder("/bad")
             val rootBucket = cloud.resolve(layout.codec.bucketPath(XtraNameCodec.ROOT_DIR_ID))
@@ -154,7 +328,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `invalid name c9s fails safely and is reported by scan`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (cloud, layout, _) = harness(threshold = 60)
             val longName = "z".repeat(80) + ".txt"
             val remotePath = layout.putFile("/$longName", "data".toByteArray())
@@ -168,7 +342,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `collision refuses to overwrite existing entry`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (_, layout, _) = harness()
             layout.createFolder("/dup")
             layout.putFile("/dup/keep.txt", "safe".toByteArray())
@@ -180,7 +354,7 @@ class XtraNameLayoutLocalFsTest {
 
     @Test
     fun `stale cached dir id fails safely and invalidates cache entry`() =
-        runBlocking {
+        runBlocking<Unit> {
             val (_, layout, cache) = harness()
             layout.ensureRoot()
             cache.put("/ghost", "00000000-0000-0000-0000-000000000000")

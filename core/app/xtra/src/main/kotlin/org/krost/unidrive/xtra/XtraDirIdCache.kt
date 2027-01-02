@@ -58,7 +58,7 @@ class InMemoryXtraDirIdCache : XtraDirIdCache {
 
     internal companion object {
         fun normalizeDirPath(path: String): String {
-            val trimmed = path.trim().trimEnd('/')
+            val trimmed = path.trimEnd('/')
             return if (trimmed.isEmpty()) "/" else if (trimmed.startsWith('/')) trimmed else "/$trimmed"
         }
     }

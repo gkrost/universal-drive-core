@@ -79,6 +79,14 @@ class XtraDirIdCacheStateDbTest {
     }
 
     @Test
+    fun `a trailing space names a different folder`() {
+        XtraDirIdCacheStore.put(db.conn, "/docs ", "spaced")
+
+        assertNull(XtraDirIdCacheStore.get(db.conn, "/docs"))
+        assertEquals("spaced", XtraDirIdCacheStore.get(db.conn, "/docs "))
+    }
+
+    @Test
     fun `empty table returns null and invalidating unknown path is a no op`() {
         assertNull(XtraDirIdCacheStore.get(db.conn, "/missing"))
         assertTrue(XtraDirIdCacheStore.loadAll(db.conn).isEmpty())

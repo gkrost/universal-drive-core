@@ -104,7 +104,7 @@ object XtraDirIdCacheStore {
     }
 
     private fun normalizePath(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
+        val trimmed = raw.trimEnd('/')
         return if (trimmed.isEmpty()) "/" else if (trimmed.startsWith('/')) trimmed else "/$trimmed"
     }
 }

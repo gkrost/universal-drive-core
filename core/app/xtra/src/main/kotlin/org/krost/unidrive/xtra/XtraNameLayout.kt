@@ -2,10 +2,11 @@ package org.krost.unidrive.xtra
 
 import org.krost.unidrive.CloudItem
 import org.krost.unidrive.CloudProvider
-import org.krost.unidrive.ProviderException
+import org.krost.unidrive.RemoteItemNotFoundException
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.text.Normalizer
 import java.util.UUID
@@ -178,6 +179,9 @@ class XtraNameLayout(
         val src = normalizePath(fromPath)
         val dst = normalizePath(toPath)
         require(src != "/" && dst != "/") { "Cannot move root folder" }
+        val above = splitSegments(src)
+        val below = splitSegments(dst)
+        require(below.size <= above.size || below.subList(0, above.size) != above) { "Cannot move a folder into itself: $src -> $dst" }
         val (srcParent, srcName) = splitParentAndName(src)
         val (dstParent, dstName) = splitParentAndName(dst)
         val srcParentId = resolveDirId(srcParent)
@@ -247,6 +251,7 @@ class XtraNameLayout(
         val buckets = listAllBuckets(provider)
         val scan = ScanState(mutableSetOf(XtraNameCodec.ROOT_DIR_ID), mutableListOf(), issues)
         val backupDirIds = mutableMapOf<String, String>()
+        val bucketsWithEntries = mutableSetOf<String>()
 
         for (bucket in buckets) {
             val backupPath = "$bucket/${XtraNameCodec.DIR_ID_BACKUP_FILE}"
@@ -256,7 +261,9 @@ class XtraNameLayout(
             } else if (bucket != "/${codec.bucketPath(XtraNameCodec.ROOT_DIR_ID)}") {
                 issues += XtraNameIssue(XtraNameIssueKind.MISSING_DIR_BACKUP, bucket, "Missing ${XtraNameCodec.DIR_ID_BACKUP_FILE}")
             }
-            val items = runCatching { provider.listChildren(bucket) }.getOrDefault(emptyList())
+            // A listing that fails ends the scan: read as empty, it would make every folder below look orphaned.
+            val items = provider.listChildren(bucket)
+            if (items.any { it.name != XtraNameCodec.DIR_ID_BACKUP_FILE }) bucketsWithEntries += bucket
             val seenNames = mutableSetOf<String>()
             for (item in items) {
                 if (item.name == XtraNameCodec.DIR_ID_BACKUP_FILE) continue
@@ -264,25 +271,36 @@ class XtraNameLayout(
             }
         }
 
-        val orphanIds = backupDirIds.keys - scan.referencedDirIds
-        if (repairFromBackup && orphanIds.size == 1 && scan.missingDirNodes.size == 1) {
-            val onlyDirId = orphanIds.single()
-            val targetNode = scan.missingDirNodes.single()
-            writeBytes(provider, "$targetNode/${XtraNameCodec.DIR_FILE}", codec.encryptDirIdNode(onlyDirId))
-            scan.referencedDirIds += onlyDirId
-            repaired++
-        } else {
-            for (node in scan.missingDirNodes) {
-                issues += XtraNameIssue(XtraNameIssueKind.MISSING_DIR_NODE, node, "Missing ${XtraNameCodec.DIR_FILE}")
-            }
+        for (node in scan.missingDirNodes) {
+            issues += XtraNameIssue(XtraNameIssueKind.MISSING_DIR_NODE, node, "Missing ${XtraNameCodec.DIR_FILE}")
         }
+        // Nothing says which node an orphan bucket belonged to, so it is never written into one: it goes to lost+found.
         for (orphanId in backupDirIds.keys - scan.referencedDirIds) {
             val bucket = backupDirIds.getValue(orphanId)
-            issues += XtraNameIssue(XtraNameIssueKind.ORPHAN_BUCKET, bucket, "Bucket not referenced by any ${XtraNameCodec.DIR_FILE}")
+            if (repairFromBackup && bucket in bucketsWithEntries) {
+                adopt(orphanId, bucket)
+                repaired++
+            } else {
+                issues += XtraNameIssue(XtraNameIssueKind.ORPHAN_BUCKET, bucket, "Bucket not referenced by any ${XtraNameCodec.DIR_FILE}")
+            }
         }
         return XtraNameScanReport(issues = issues, repairedCount = repaired)
     }
+
+    private suspend fun adopt(
+        dirId: String,
+        bucket: String,
+    ) {
+        val lostAndFound = encodeEntryPath(codec, XtraNameCodec.ROOT_DIR_ID, LOST_AND_FOUND).entryPath
+        if (!exists(provider, "$lostAndFound/${XtraNameCodec.DIR_FILE}")) createFolder("/$LOST_AND_FOUND")
+        val short = dirId.take(ADOPTED_NAME_LENGTH)
+        val taken = exists(provider, encodeEntryPath(codec, resolveDirId("/$LOST_AND_FOUND"), short).entryPath)
+        recoverMissingDirNode("/$LOST_AND_FOUND", if (taken) dirId else short, bucket)
+    }
 }
+
+private const val LOST_AND_FOUND = "lost+found"
+private const val ADOPTED_NAME_LENGTH = 8
 
 private class ScanState(
     val referencedDirIds: MutableSet<String>,
@@ -320,13 +338,14 @@ private suspend fun scanBucketItem(
 ) {
     val nodePath = "$bucket/${item.name}"
     if (item.name.endsWith(XtraNameCodec.SHORT_SUFFIX)) {
-        val fullEnc = readValidShortName(provider, codec, nodePath, item.name, scan.issues) ?: return
-        if (parentDirId != null) checkCollision(codec, fullEnc, parentDirId, nodePath, seenNames, scan.issues)
+        val fullEnc = readValidShortName(provider, codec, nodePath, item.name, scan.issues)
+        if (fullEnc != null && parentDirId != null) checkCollision(codec, fullEnc, parentDirId, nodePath, seenNames, scan.issues)
         val dirPath = "$nodePath/${XtraNameCodec.DIR_FILE}"
         val contentsPath = "$nodePath/${XtraNameCodec.CONTENTS_FILE}"
         when {
+            // Read even when the name is broken: the folder it points at is still referenced.
             exists(provider, dirPath) -> readDirNode(provider, codec, dirPath, scan.referencedDirIds, scan.issues)
-            !exists(provider, contentsPath) -> scan.missingDirNodes += nodePath
+            fullEnc != null && !exists(provider, contentsPath) -> scan.missingDirNodes += nodePath
         }
         return
     }
@@ -403,10 +422,13 @@ private suspend fun readValidShortName(
     } catch (e: XtraNameFormatException) {
         issues += XtraNameIssue(XtraNameIssueKind.INVALID_NAME_FILE, nameFile, e.message ?: "Invalid name.c9s")
         null
-    } catch (e: ProviderException) {
+    } catch (e: FileNotFoundException) {
         issues += XtraNameIssue(XtraNameIssueKind.INVALID_NAME_FILE, nameFile, e.message ?: "Missing name.c9s")
         null
-    } catch (e: FileNotFoundException) {
+    } catch (e: NoSuchFileException) {
+        issues += XtraNameIssue(XtraNameIssueKind.INVALID_NAME_FILE, nameFile, e.message ?: "Missing name.c9s")
+        null
+    } catch (e: RemoteItemNotFoundException) {
         issues += XtraNameIssue(XtraNameIssueKind.INVALID_NAME_FILE, nameFile, e.message ?: "Missing name.c9s")
         null
     }
@@ -441,7 +463,7 @@ private suspend fun decodeBucketItem(
     val size =
         when {
             isFolder -> 0L
-            isShort -> runCatching { provider.getMetadata("${item.path}/${XtraNameCodec.CONTENTS_FILE}").size }.getOrDefault(0L)
+            isShort -> metadataOrNull(provider, "${item.path}/${XtraNameCodec.CONTENTS_FILE}")?.size ?: 0L
             else -> item.size
         }
     val childPath = if (parentCleartextPath == "/") "/$displayName" else "$parentCleartextPath/$displayName"
@@ -483,14 +505,21 @@ private suspend fun listAllBuckets(provider: CloudProvider): List<String> {
 private suspend fun exists(
     provider: CloudProvider,
     remotePath: String,
-): Boolean =
+): Boolean = metadataOrNull(provider, remotePath) != null
+
+private suspend fun metadataOrNull(
+    provider: CloudProvider,
+    remotePath: String,
+): CloudItem? =
+    // Null only for an item the provider says is not there. Any other failure propagates: "unknown" is not "absent".
     try {
         provider.getMetadata(remotePath)
-        true
-    } catch (_: ProviderException) {
-        false
+    } catch (_: RemoteItemNotFoundException) {
+        null
     } catch (_: FileNotFoundException) {
-        false
+        null
+    } catch (_: NoSuchFileException) {
+        null
     }
 
 private suspend fun ensureFolderChain(
@@ -548,7 +577,8 @@ private suspend fun readBytes(
 }
 
 private fun normalizePath(raw: String): String {
-    val nfc = Normalizer.normalize(raw.trim(), Normalizer.Form.NFC).trimEnd('/')
+    // Spaces are part of a name: "report" and "report " are two files.
+    val nfc = Normalizer.normalize(raw, Normalizer.Form.NFC).trimEnd('/')
     return if (nfc.isEmpty()) "/" else if (nfc.startsWith('/')) nfc else "/$nfc"
 }
 
