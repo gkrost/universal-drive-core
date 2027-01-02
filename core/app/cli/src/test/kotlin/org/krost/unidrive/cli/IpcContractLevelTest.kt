@@ -307,6 +307,9 @@ class IpcContractLevelTest {
                 setOf("verb:uploads.attempts", "verb:uploads.attempts.drop", "capability:uploads.attempts"),
                 // 44 (gkrost/universal-drive-core#1853): a `not_empty` refusal names the fields that differ in `changed_fields`.
                 setOf("capability:hydration.rmdir_changed_fields"),
+                // 45 (#1849): a landed or skipped upload's `completed` event names `landed_etag` (and `content_id` where provided)
+                // from the upload response itself, never from a post-read of the row.
+                setOf("capability:hydration.completed_landed_etag"),
             )
     }
 }

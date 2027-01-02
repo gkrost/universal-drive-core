@@ -75,10 +75,11 @@ private fun HydrationEvent.Completed.completedLine(seq: Long?): CompletedEvent {
         skipped = skipped,
         cachePath = served?.cachePath?.toString(),
         excluded = served?.excluded ?: false,
-        contentId = served?.contentId,
+        contentId = served?.contentId ?: landedContentId,
         etag = served?.etag,
         size = served?.size,
         entry = entry?.toWire(),
+        landedEtag = landedEtag,
     )
 }
 

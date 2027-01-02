@@ -801,7 +801,7 @@ class DaemonRuntime(
         // Wire-protocol version; bump only on a breaking change (pinned by src/test/resources/ipc-contract/).
         const val IPC_PROTOCOL_VERSION: Int = IpcAuth.PROTOCOL_VERSION
         // Raised by one on every additive IPC change; pinned by IpcContractLevelTest.
-        const val IPC_CONTRACT_LEVEL: Int = 44
+        const val IPC_CONTRACT_LEVEL: Int = 45
 
         internal fun subscribeEnumerates(
             authEnabled: Boolean,

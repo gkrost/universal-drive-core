@@ -63,6 +63,8 @@ sealed class HydrationEvent {
         val served: OpenResult.Ok? = null,
         /** In-process only: identifies the async read coroutine that sent this, vs a sync read sharing the handle id. */
         val readTag: Any? = null,
+        val landedEtag: String? = null,
+        val landedContentId: String? = null,
     ) : HydrationEvent() {
         enum class Direction { DOWNLOAD, UPLOAD }
     }

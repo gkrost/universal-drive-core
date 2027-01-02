@@ -126,6 +126,7 @@ data class CompletedEvent(
     val etag: String? = null,
     val size: Long? = null,
     val entry: ListEntry? = null,
+    @SerialName("landed_etag") val landedEtag: String? = null,
     val error: String? = null,
 ) : HydrationEventLine {
     override fun encode(): String = IpcWire.encodeWithFreeTextError(serializer(), this)

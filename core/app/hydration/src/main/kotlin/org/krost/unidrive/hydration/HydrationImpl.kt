@@ -1100,14 +1100,7 @@ class HydrationImpl(
                 )
                 stampingEvents.emit(HydrationEvent.Hydrated(path, bytes, fetched = true))
                 settleStaleSpelling(path, outcome.landedWithoutRow?.item?.id)
-                return HydrationEvent.Completed(
-                    path = path,
-                    handleId = handleId,
-                    direction = HydrationEvent.Completed.Direction.UPLOAD,
-                    ok = true,
-                    skipped = !outcome.sent,
-                    wantsEntry = true,
-                )
+                return uploadCompleted(path, handleId, outcome)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: org.krost.unidrive.RemoteConflictException) {
@@ -3753,3 +3746,15 @@ class HydrationImpl(
         }
     }
 }
+
+private fun uploadCompleted(path: String, handleId: String, outcome: UploadOutcome) =
+    HydrationEvent.Completed(
+        path = path,
+        handleId = handleId,
+        direction = HydrationEvent.Completed.Direction.UPLOAD,
+        ok = true,
+        skipped = !outcome.sent,
+        wantsEntry = true,
+        landedEtag = outcome.landedEtag,
+        landedContentId = outcome.landedContentId,
+    )

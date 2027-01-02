@@ -1357,7 +1357,14 @@ class MountEngine private constructor(
             newHash = result.hash,
             result = auditResult,
         )
-        return UploadOutcome(sent = wasSent, size = size, oldHash = prevHash, newHash = result.hash)
+        return UploadOutcome(
+            sent = wasSent,
+            size = size,
+            oldHash = prevHash,
+            newHash = result.hash,
+            landedEtag = result.versionToken(),
+            landedContentId = result.namedContentId(),
+        )
     }
 
     // The audit line of an upload that finished: a transfer, or a skipped one (the row's own version, or an item at the name that held the bytes).
@@ -2098,6 +2105,8 @@ data class UploadOutcome(
     val copyAdopted: Boolean = false,
     // The row vanished in flight; only the caller knows whether a rename moved it ([MountEngine.adoptLandedAfterRename]).
     val landedWithoutRow: LandedWithoutRow? = null,
+    val landedEtag: String? = null,
+    val landedContentId: String? = null,
 )
 
 /**
@@ -2109,3 +2118,7 @@ class BlockedByParentException(
 
 /** Reason of an entry waiting for a blocked folder above; the folder's own is [NameRefusedException.SIMILAR_NAME]. */
 const val BLOCKED_BY_PARENT = "blocked_by_parent"
+
+private fun org.krost.unidrive.CloudItem.versionToken(): String? = version?.ifEmpty { null } ?: hash?.ifEmpty { null }
+
+private fun org.krost.unidrive.CloudItem.namedContentId(): String? = contentId?.ifEmpty { null }
