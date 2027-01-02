@@ -17,13 +17,8 @@ import java.nio.file.Paths
 import java.util.concurrent.TimeUnit
 
 /**
- * `unidrive mount`: mounts a profile as a FUSE filesystem through the co-daemon and stays in the foreground until the
- * mount is unmounted or stopped. Exit codes: 0 when the co-daemon ended cleanly; 143 on a stop; 64 ([EX_USAGE]) for a
- * co-daemon too old for its arguments; 78 ([EX_CONFIG]) for a refusal that restarting cannot fix — a wrong-mode or
- * modeless profile, a missing co-daemon binary, or a daemon that refused its start with 78 (credentials it cannot
- * sign in with, an IPC setup that could not be made owner-only, a vault that refuses to run locked). In the last case
- * the co-daemon is not started, and the output ends with the daemon's own sign-in hint when it printed one, else
- * with the front-end's advice. The shipped mount unit counts 78 and 143 as a clean stop.
+ * Mounts a profile as a FUSE filesystem via the co-daemon.
+ * Exit codes: 0 clean, 143 stopped, 64 ([EX_USAGE]) bad args, 78 ([EX_CONFIG]) non-retryable config/auth failure.
  */
 @Command(
     name = "mount",
@@ -52,20 +47,11 @@ class MountCommand : Runnable {
             parent.invalidateProfileCaches()
         }
         val profile = parent.resolveCurrentProfile()
-        // archive#603 (U4): the hosting contract, before anything mutates — `mount` is the mount-mode command.
         parent.requireProfileMode(profile, ProfileMode.MOUNT, "mount")
-        parent.refuseIfXtraEncryptionDropped(profile) // #1041
+        parent.refuseIfXtraEncryptionDropped(profile)
 
-        // Per spec unidrive-daemon-design.md §3.3: mount no longer acquires
-        // the profile lock. The daemon (which holds Mode.DAEMON) is the
-        // authoritative IPC server for the profile. If the daemon is not
-        // running, the co-daemon connection refusal below produces a clear
-        // operator-facing error pointing at `unidrive daemon run`.
         val socketPath = IpcServer.defaultSocketPath(profile.name)
-        // Cache namespace MUST match the daemon's SyncEngine cacheKey
-        // (profile.name) so the co-daemon's eviction + crash-recovery scanner
-        // walk the same subtree the JVM hydrates into, and so two accounts of
-        // the same provider type don't collide on identical remote paths.
+        // Must match the daemon's SyncEngine cacheKey (profile.name).
         val cacheRoot = SyncEngine.hydrationCacheRoot(
             SyncEngine.defaultHydrationCacheRoot(),
             profile.name,
@@ -84,11 +70,6 @@ class MountCommand : Runnable {
             return
         }
 
-        // archive#142: the first client connection starts the profile's daemon — a fresh machine's
-        // `unidrive mount /path` works without the operator having seen the word "daemon". When the
-        // spawn is not possible the co-daemon's own error below still speaks, unchanged.
-        // gkrost/unidrive-cli#1449: a daemon start that says it waits for the user keyring is waited for as long as it
-        // may wait, not cut off at the usual 60 s.
         val daemonExit =
             daemonStepExit(
                 DaemonAutospawn.ensureDaemonRunning(
@@ -98,28 +79,22 @@ class MountCommand : Runnable {
                 ),
             )
         if (daemonExit != null) {
-            // The spawner's message ends the output: the daemon's own remedy, or the advice where it names none.
             System.exit(daemonExit)
             return
         }
 
         Files.createDirectories(cacheRoot)
-        // IPC protocol 2 (archive#632): the co-daemon authenticates every connection with the profile's
-        // full-scope token, which the daemon rewrites at each start; the co-daemon re-reads it on
-        // every connect. Without these two arguments it cannot connect to a protocol-2 daemon.
         val tokenFile = IpcAuth.tokenFile(parent.providerConfigDir(), IpcAuth.Scope.FULL)
         val argv = buildArgv(binary, mountPath, socketPath, cacheRoot, tokenFile, profile.name)
         val exit = superviseProcess(argv)
         if (exit == EX_USAGE) {
-            // A co-daemon older than IPC protocol 2 rejects --ipc-token-file as an unknown argument.
             System.err.println(
                 "unidrive mount: co-daemon at $binary rejected its arguments (exit $EX_USAGE). " +
                     "It is likely older than IPC protocol 2: rebuild unidrive-mount-linux and " +
                     "reinstall it (`unidrive-mount --version` must report ipc-protocol 2).",
             )
         } else if (exit != 0) {
-            // The co-daemon's inherited stderr already says why it stopped. Ask the daemon before
-            // blaming it: only a failed status check may claim it is not running (archive#202).
+            // Only claim the daemon is not running when the status check says so.
             val daemonStatus =
                 resolveDaemonStatus(
                     answers = DaemonAutospawn.daemonAnswers(profile.name, socketPath, parent.providerConfigDir()),
@@ -195,12 +170,7 @@ class MountCommand : Runnable {
                 profileName,
             )
 
-        /**
-         * The co-daemon's log filter when the operator set none or a blank one (archive#150). Its start and
-         * teardown breadcrumbs ("co-daemon starting", "co-daemon shutting down (signal|session ended)")
-         * are info-level, so a `warn` default would drop exactly the lines a teardown needs; `info` is
-         * also the co-daemon's own default when RUST_LOG is unset.
-         */
+        /** Default co-daemon `RUST_LOG` filter when unset or blank. */
         const val DEFAULT_RUST_LOG: String = "info"
 
         fun applyDefaultCoDaemonLogLevel(env: MutableMap<String, String>) {
