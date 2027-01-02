@@ -41,7 +41,7 @@ The board shows the state; the branch holds the claim. When the two disagree, th
 | Todo | chosen and free to claim | it joins a milestone and nothing blocks it |
 | In progress | claimed, draft pull request open | right after the claim |
 | In review | pull request ready for review | the draft is marked ready |
-| Done | closed or merged | set by hand until the board's workflows are on |
+| Done | closed or merged | the board's workflows set it |
 
 An issue that waits for the owner, for example for a measurement or an account step, stays in Backlog.
 
