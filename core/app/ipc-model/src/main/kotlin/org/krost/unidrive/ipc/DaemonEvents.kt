@@ -8,7 +8,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/** Written ahead of the next line of a subscriber whose queue overflowed: [sinceLast] lines were dropped (`hydration.subscribe`, `sync.subscribe`). */
+/** Sent when a subscriber's queue overflows (`hydration.subscribe`, `sync.subscribe`). */
 @Serializable
 data class LostEvent(
     @EncodeDefault val event: String = "lost",
@@ -17,7 +17,6 @@ data class LostEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** The same sentinel on the history stream. */
 @Serializable
 data class HistoryLostEvent(
     @EncodeDefault val event: String = "history.lost",
@@ -26,7 +25,6 @@ data class HistoryLostEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** One row of the history stream; [row] holds the members of a `history.list` row. */
 @Serializable
 data class HistoryRowEvent(
     @EncodeDefault val event: String = "history.row",
@@ -36,10 +34,7 @@ data class HistoryRowEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * The end of a `refresh.run` job: [error] is absent on success, else `busy`, `provider_error`, `engine_guard` or `shutdown`
- * (no [message] for `shutdown`). [forceDeleteIgnored] is set where a mount's refresh had no deletion to force.
- */
+/** [error] is `busy`, `provider_error`, `engine_guard`, or `shutdown` (no [message]); [forceDeleteIgnored] marks a no-op force delete. */
 @Serializable
 data class RefreshDoneEvent(
     @EncodeDefault val event: String = "refresh.done",
@@ -52,10 +47,7 @@ data class RefreshDoneEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * The end of a `sync.enumerate` job: on success [upserted], [reaped] and [complete] and no [error]; else [error] is `busy`,
- * `provider_error` or `shutdown` (no [message] for `shutdown`) and the counts are absent.
- */
+/** Counts are present on success; on failure [error] is `busy`, `provider_error`, or `shutdown` (no [message]). */
 @Serializable
 data class EnumerateDoneEvent(
     @EncodeDefault val event: String = "enumerate.done",
@@ -70,7 +62,7 @@ data class EnumerateDoneEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** What a new `sync.subscribe` subscriber is told of a sync that is already running: one line per fact the server holds. */
+/** Snapshot lines sent to a new `sync.subscribe` client when a sync is already running. */
 sealed interface SyncStateEvent : IpcLine
 
 @Serializable
