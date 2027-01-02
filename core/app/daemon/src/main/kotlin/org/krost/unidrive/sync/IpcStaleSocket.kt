@@ -16,34 +16,23 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
 
 /**
- * gkrost/unidrive-cli#926 S5: the probe of a socket file a dead daemon may have left behind, and its removal; shared by
- * [IpcServer]'s start and `daemon stop` ([IpcSocketFiles.removeStaleSocketFiles]). The file is removed only when the connect
- * was refused (`ECONNREFUSED`; Windows answers "Invalid argument") and it is still the file that was probed (same
- * `unix:dev`/`unix:ino`, where the file system has them, and nobody listens on it once it is renamed aside): a socket a new
- * daemon bound in between is left alone.
+ * Probes and removes stale socket files without touching a socket bound by a live successor
+ * (verifies file identity and re-probes after atomic rename on POSIX).
  */
 internal object IpcStaleSocket {
     enum class Outcome {
-        /** Nothing was there. */
         ABSENT,
 
-        /** Somebody listens on it: not ours to delete. */
         LIVE,
 
-        /** Nobody listened, and the file was removed. */
         REMOVED,
 
-        /** Nobody listened, but the file was replaced or removed after the probe: left alone. */
         CHANGED,
 
-        /** The socket could not be classified safely. */
         UNKNOWN,
     }
 
-    /**
-     * Connects to [path]; when nobody listens and the file is still the probed one, removes it. Any other connect error is
-     * thrown, never taken as "stale". [afterProbe] runs between the failed connect and the removal (a test seam).
-     */
+    /** Connects to [path] and removes it only if connection is refused and identity is unchanged; other errors throw. */
     fun removeIfStale(
         path: Path,
         windows: Boolean = Os.isWindows(),

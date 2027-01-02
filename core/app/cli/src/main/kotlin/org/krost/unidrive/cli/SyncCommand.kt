@@ -64,8 +64,7 @@ internal fun restrictProfileForSync(
 
 @Command(name = "sync", description = ["Sync files with cloud provider"], mixinStandardHelpOptions = true)
 open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
-    // Exit code of a run that ends without a throw. Non-zero when `--watch` stopped on an authentication error
-    // (a supervisor must see that), or a `--reset` was refused, declined or could not copy state.db aside.
+    // Non-zero when --watch stops on auth error or --reset is refused, declined, or backup fails.
     private var runExitCode: Int = 0
 
     override fun getExitCode(): Int = runExitCode
@@ -149,9 +148,10 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     @Option(
         names = ["--ignore-top-level-guard"],
         description = [
-            "UD-264: bypass the top-level-never-hydrated del-remote guard. DANGER: this re-enables",
-            "the 2026-05-16 incident pattern — only use when you've audited skipped-ops.jsonl and",
-            "consciously want to purge a cloud subtree that has never been hydrated locally.",
+            "Bypass the guard that skips remote deletes inside a top-level cloud folder with no",
+            "recorded local copy. The guard is off by default. This flag only affects profiles with",
+            "top_level_guard = true. Check skipped-ops.jsonl for deletes the guard skipped or",
+            "allowed. An entry does not confirm deletion.",
         ],
     )
     var ignoreTopLevelGuard: Boolean = false
@@ -230,46 +230,35 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
     }
 
     private fun runSync() {
-        // Before any resolveCurrentProfile() call, so `-p X sync` and `sync X` resolve the same profile.
         applyPositionalProfile(parent, profilePositional)
-        // The pairs the @ArgGroup cannot express (they share --dry-run).
         if (dryRun && forceDelete) {
             throw CommandLine.ParameterException(
                 spec.commandLine(),
                 "--dry-run and --force-delete are mutually exclusive: --force-delete is a no-op when no writes happen.",
             )
         }
-        // The watch loop calls syncOnce without the dry-run flag: `--watch --dry-run` would run real downloads, uploads
-        // and deletes.
+        // Watch loop invokes syncOnce without dryRun, so allowing both would perform real writes.
         if (dryRun && watch) {
             throw CommandLine.ParameterException(
                 spec.commandLine(),
                 "--dry-run and --watch are mutually exclusive: a dry-run previews one pass, --watch loops and would run real syncs.",
             )
         }
-        // `--reset --dry-run` is a virtual reset on a shadow DB (below).
-
-        // --upload-only is push-additive by default; --propagate-deletes adds the remote deletes.
         if (propagateDeletes && !uploadOnly) {
             throw CommandLine.ParameterException(
                 spec.commandLine(),
                 "--propagate-deletes is only valid together with --upload-only.",
             )
         }
-        // Widening and scoping contradict each other.
         if (fullTree && syncPaths.isNotEmpty()) {
             throw CommandLine.ParameterException(
                 spec.commandLine(),
                 "--full-tree and --sync-path are mutually exclusive: --full-tree clears the persisted scope and reconciles the whole cloud; --sync-path constrains the run to the given subtrees.",
             )
         }
-        // Before anything is touched: --reset clears the state, and a mistyped value must not cost a full rescan.
         parseStreamingOverride()
-        // Backslash paths from PowerShell completion would otherwise match nothing in the engine's forward-slash filter.
         syncPaths = SyncScope.normalize(syncPaths).toMutableList()
-        // Before the lock or anything else mutates: `sync` is the mirror-mode command.
         parent.requireProfileMode(parent.resolveCurrentProfile(), ProfileMode.MIRROR, "sync")
-        // Asked before the lock, so an open question does not hold the profile. A dry run asks nothing.
         if (reset && !dryRun) {
             StateReset.refusal("sync", parent.resolveCurrentProfile().name, yes)?.let {
                 System.err.println(it)
@@ -295,32 +284,24 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
             staleMounts.forEach { System.err.println("  fusermount3 -u $it") }
         }
 
-        val profile = parent.resolveCurrentProfile().also { if (watch) LogOwnership.claim(it.name) } // #897: a watch owns its log
-        // Skipped by a dry run (see restrictProfileForSync).
+        val profile = parent.resolveCurrentProfile().also { if (watch) LogOwnership.claim(it.name) }
         restrictProfileForSync(dryRun, parent.providerConfigDir())
-        // The config folder and config.toml owner-only too, and the first-start migration of plaintext secrets; a dry
-        // run skips both.
         if (!dryRun) {
             StoragePermissions.restrictConfig(parent.configBaseDir())
             ConfigSecretMigration.migrateAtStart(parent.configBaseDir().resolve("config.toml"))
         }
         val rawProvider = parent.createProvider()
         shutdown.closing(SyncShutdown.Step.PROVIDER) { rawProvider.close() }
-        // The opt-in per-run request summary; the sink is read per request.
         val requestTrace = if (traceRequests) RequestTraceSummary() else null
         requestTrace?.let { rawProvider.attachRequestMetrics(it) }
         if (watch && requestTrace != null) System.err.println("--trace-requests prints its summary after a one-shot sync; --watch prints none.")
         val config = parent.loadSyncConfig()
-        // After provider and config, whose errors exit the JVM: an earlier hook would wait out its deadline.
         Runtime.getRuntime().addShutdownHook(Thread({ shutdown.shutdownAndWait() }, "unidrive-sync-shutdown"))
-        // config sync_path is the standing scope; --sync-path replaces it. --full-tree against a configured scope is
-        // refused: an operator refusal, one line and exit 1, not a usage error.
         if (fullTree && config.syncPaths.isNotEmpty()) {
             System.err.println(
                 "Sync error: --full-tree conflicts with sync_path in config.toml for profile '${profile.name}' " +
                     "(${config.syncPaths.joinToString(", ")}). Remove sync_path from the profile to reconcile the whole drive.",
             )
-            // Released before the exit, so the hook finds nothing to stop.
             shutdown.release()
             System.exit(1)
             return
@@ -346,8 +327,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
 
         val dbPath = parent.providerConfigDir().resolve("state.db")
 
-        // A dry run never touches the real state.db: it works on a throwaway snapshot. With --reset the snapshot is
-        // wiped, keeping the stored sync_root so the drift detector still has a baseline.
+        // Dry runs use a shadow snapshot; --reset keeps sync_root so drift detection retains a baseline.
         val db: StateDatabase
         if (dryRun) {
             db = StateDatabase.snapshotOf(dbPath)
@@ -363,7 +343,6 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                 println("Dry-run: working on a throwaway copy of state.db; the real state is not touched.")
             }
         } else {
-            // Copied before the file is opened, under the profile lock.
             val resetBackup =
                 if (reset) {
                     try {
@@ -526,23 +505,15 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
 
         // run()'s release closes what was opened, in the order of SyncShutdown.
         try {
-            // No MDCContext() here: it cloned the MDC map on every dispatch (most of all allocation in a JFR profile).
-            // Worker log lines therefore lack the scan tag.
             runBlocking(org.krost.unidrive.http.Priority.Foreground) {
-                // What the shutdown hook cancels and waits for; the IPC accept loop is a child too.
                 shutdown.attach(coroutineContext.job)
                 try {
-                    // A mirror profile runs no hydration runtime and serves no hydration verbs.
-
-                    // Every verb is registered before the socket binds, and nothing binds until authentication succeeded.
-                    // Progress reported meanwhile reaches no subscriber.
+                    // Register verbs before binding, and bind only after authentication succeeds.
                     ipcServer.registerSyncSubscribeVerb()
 
                     provider.authenticateOrSignIn()
                     ipcServer.start(this)
 
-                    // Records a missing account_id once per run, bounded; a failure never stops the run, and a dry run leaves the
-                    // folder alone. The job is kept for the exit's bounded drain.
                     val identityJob = if (!dryRun) AccountOwner.recordInBackground(this, parent.providerConfigDir(), rawProvider) else null
 
                     val rpConfig = profile.rawProvider
@@ -679,8 +650,7 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                             watcher.drainChanges()
                         }
                     } else {
-                        // Catch everything so cleanup and System.exit are always reached: a throw unwinding runBlocking would park in
-                        // joinBlocking forever on the AF_UNIX accept loop (Windows cannot cancel it), with no error line.
+                        // Catch everything so cleanup and System.exit run; unwinding would block on AF_UNIX accept.
                         var failure: Throwable? = null
                         try {
                             engine.syncOnce(
@@ -693,35 +663,27 @@ open class SyncCommand : Runnable, CommandLine.IExitCodeGenerator {
                         } catch (e: Throwable) {
                             failure = e
                         }
-                        // A pass cancelled by Ctrl-C did not fail; the exit code is the signal's.
                         if (failure != null && !(failure is CancellationException && shutdown.stopRequested)) {
                             System.err.println(renderSyncFailure(failure))
-                            // Stack trace only for unexpected failures under -v: an operator-facing message is complete.
                             if (parent.verbose && !isOperatorFacing(failure)) {
                                 failure.printStackTrace(System.err)
                             }
                         }
-                        // Before the exit.
                         requestTrace?.let { println(it.render()) }
                         System.out.flush()
                         System.err.flush()
                         drainIdentityJob(identityJob, shutdown.stopRequested)
-                        // Closes IPC, provider, subscription store and state.db, then releases the profile lock.
                         shutdown.release()
-                        // System.exit rather than unwinding runBlocking, which would park on the accept loop.
                         System.exit(exitCodeFor(failure, reporter.lastFailedCount))
                     }
                 } finally {
-                    // Any other way out of the body would leave runBlocking waiting for the accept loop, parked in a native accept
-                    // that cancellation cannot interrupt: closing the server channel ends it, for a throw and a plain return.
+                    // Closing the server channel interrupts native accept so runBlocking can exit.
                     runCatching { ipcServer.close() }
                 }
             }
         } catch (e: AuthenticationException) {
-            // Exits the JVM; the hook closes and releases.
             parent.handleAuthError(e, rawProvider)
         } catch (e: CancellationException) {
-            // Cancelled by the shutdown hook: no error line.
             if (!shutdown.stopRequested) throw e
         }
     }

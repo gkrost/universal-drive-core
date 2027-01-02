@@ -20,10 +20,7 @@ import java.nio.file.Path
 
 private val log = LoggerFactory.getLogger("org.krost.unidrive.onedrive.OneDriveResume")
 
-/**
- * What a kept partial of [item] belongs to: the item, its version (etag and quickXorHash, whichever Graph sent) and size.
- * Null without a version or a size: such a download is not resumed.
- */
+/** Resume identity from item id, version (etag/quickXorHash), and size; null if unresumable. */
 internal fun oneDriveResumeIdentity(
     item: DriveItem,
     itemId: String,
@@ -33,7 +30,6 @@ internal fun oneDriveResumeIdentity(
     return ResumeIdentity(itemId, "etag=${item.eTag}|quickXor=$quickXor", item.size)
 }
 
-/** The offset a Range request for [item] asks for: the length of the prefix a kept partial holds for this version, or 0. */
 internal fun oneDriveResumeOffset(
     item: DriveItem,
     itemId: String,
@@ -41,22 +37,11 @@ internal fun oneDriveResumeOffset(
 ): Long = oneDriveResumeIdentity(item, itemId)?.let { ResumableStaging.keptOffset(destination, it) } ?: 0L
 
 /**
- * Writes the body of a successful download [response] to [destination]. [requestedFrom] is the offset of the request's
- * `Range: bytes=N-` (0: none was sent).
- *
- * The bytes go to a partial that is kept when the transfer breaks, so the next attempt asks for the rest. A resumed result is
- * checked whole against the item's quickXorHash before it is published; a mismatch drops the prefix and fails as a transport
- * error, so the retry starts from zero. Without a usable partial (held by another download, a name with no room, no version
- * known) it is a plain staged download.
- *
- * Null: the answer to the Range request cannot be used (a 206 for another range); the prefix is dropped and the caller asks
- * again without Range.
- *
- * [slowRedial] measures the body. Only a body that continues a kept partial can be re-dialled without starting over, and only
- * when [redialAllowed] (after a refused Range every request asks from zero); such a body may end with
- * [org.krost.unidrive.http.SlowStreamException] after the bytes so far are in the file and recorded.
+ * Writes a download [response] to [destination] using a resumable partial when possible.
+ * Resumed transfers are verified whole against quickXorHash before commit.
+ * Returns null if a Range answer cannot be used (caller should refetch from zero).
  */
-@Suppress("ThrowsCount") // each refusal is its own typed failure
+@Suppress("ThrowsCount")
 internal suspend fun writeOneDriveBody(
     response: HttpResponse,
     destination: Path,
@@ -82,8 +67,7 @@ internal suspend fun writeOneDriveBody(
         val resumedFrom = partial.offset
         val declared = response.contentLength()?.let { it + resumedFrom }
         val expected = item.file?.hashes?.quickXorHash
-        // Only a resumed body is checked whole. The kept prefix is replayed before the append (while offset is still the
-        // prefix) and the rest is hashed as it streams, so the check reads the prefix once, not the whole file again.
+        // Replay the kept prefix before append so the file is hashed once.
         val hash = if (resumedFrom > 0L && expected != null) withContext(Dispatchers.IO) { prefixHash(partial) } else null
         val gauge = slowRedial?.gauge(item, item.size - resumedFrom, resumable = redialAllowed).also { pace = it }
         val onChunk: ((ByteArray, Int) -> Unit)? =
@@ -92,7 +76,7 @@ internal suspend fun writeOneDriveBody(
             } else {
                 { buffer, length ->
                     hash?.update(buffer, 0, length)
-                    gauge?.onBytes(length) // a slow stream ends here; append's checkpoint records what the file holds
+                    gauge?.onBytes(length)
                 }
             }
         partial.append(response.bodyAsChannel(), onChunk)
@@ -109,12 +93,11 @@ internal suspend fun writeOneDriveBody(
         withContext(Dispatchers.IO) { partial.commit(destination) }
         return written
     } finally {
-        pace?.close() // a body that ended any other way no longer counts as an open stream
+        pace?.close()
         partial.release()
     }
 }
 
-// A body with no partial to keep: never re-dialled (that would start over), only measured for the history.
 private suspend fun writePlain(
     response: HttpResponse,
     destination: Path,
@@ -127,20 +110,13 @@ private suspend fun writePlain(
         gauge?.close()
     }
 
-/**
- * A quickXorHash fed with the kept prefix through the staging's own channel: on Windows the staging's lock is mandatory, so a
- * second handle cannot read the partial. Call before the append, while the offset is still the prefix.
- */
+// Must read through staging's own channel because Windows staging locks are mandatory.
 private fun prefixHash(partial: ResumableStaging): QuickXorHash {
     val hash = QuickXorHash()
     partial.replayPrefix { buffer, length -> hash.update(buffer, 0, length) }
     return hash
 }
 
-/**
- * [GraphApiService.downloadFileReading] with its retries: a partial a failure leaves behind is deleted when retrying cannot
- * use it (a permanent failure, or a staging name no later call asks for), else kept.
- */
 internal suspend fun GraphApiService.downloadFileResumable(
     itemId: String,
     destPath: Path,

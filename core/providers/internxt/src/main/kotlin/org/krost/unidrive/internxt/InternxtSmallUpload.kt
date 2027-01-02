@@ -21,37 +21,12 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 
 /*
- * The small-file upload path. The staged path encrypts to `<tombstoneDir>/<hash>.enc`, PUTs from there and rewrites the
- * resume sidecar five times (each an owner-only temp file, a DACL round trip on Windows, `force(true)`, a rename). For a
- * small file that costs more than re-reading and re-sending it, so a cold upload up to [SMALL_UPLOAD_MAX_BYTES] reads
- * its source once and streams it, encrypted, into the presigned PUT:
- *
- * - One pass gives the plaintext SHA-256 (`sentSha256` and the record's fingerprint), the AES-256-CTR ciphertext and its
- *   SHA-256 (the finish's shard hash) ([EncryptPassStream]). CTR keeps the length, so Content-Length is known.
- * - No `.enc`, no staging-space check, no fingerprint pass before the upload.
- *
- * The sidecars of the staged path:
- *
- * 1. ENCRYPTING and 2. PUT_PENDING after the encrypt: dropped, there is no `.enc`; a retry draws fresh index bytes.
- * 3. PUT_PENDING with the shard session: dropped. Every PUT attempt starts its own session, as it sends new ciphertext:
- *    reusing the earlier URL could let a first PUT that landed late leave the shard holding ciphertext the finished
- *    index does not decrypt. An abandoned start without a finish is never made a file and no Drive row names it.
- * 4. PUT_DONE: kept in memory only, so a failed finish is retried without a second PUT. A crash between PUT and finish
- *    sends the file again under new index bytes.
- * 5. FINISH_DONE with the bucket entry id: KEPT, written once, durably. It makes the Drive create idempotent: a create
- *    whose answer was lost is retried with the same entry, so its 409 is resolved by fileId equality, never by a
- *    download or a conflict copy. A power loss between finish and create must not lose it (a failed write is still
- *    tolerated). Its resume needs no ciphertext ([finishedWithoutCiphertext]); only that record shape skips the `.enc`
- *    check.
- * 6. The keep_overwritten archive marker is recorded as before, on top of record 5.
- *
- * Key and IV: CTR must never encrypt two different plaintexts under one key and IV. The staged path guarantees it by
- * re-sending the pinned `.enc`. This path never pins: every PUT draws its own index bytes (so its own key and IV), and
- * the body refuses to be written twice ([EncryptPassStream] is read once; Ktor's OkHttp body is one-shot and the client
- * does not re-send bodies, see UnidriveHttpClient). The index finished is that of the PUT that landed.
- *
- * A source that changes size during the pass fails before the last ciphertext block is handed out, so the server never
- * holds a complete object of it, and no finish follows.
+ * Small-file upload path (up to [SMALL_UPLOAD_MAX_BYTES]): streams encrypted bytes straight into the presigned PUT with
+ * no `.enc` staging file, computing plaintext and ciphertext SHA-256 in one pass ([EncryptPassStream]).
+ * Only `FINISH_DONE` (with the bridge entry id) is persisted durably so Drive create stays idempotent across crashes;
+ * `PUT_DONE` stays in memory and earlier sidecars are skipped.
+ * Each PUT draws fresh index bytes (unique AES-256-CTR key/IV) and uses a one-shot body; a size change during the pass
+ * fails before the last ciphertext block so no complete object is committed.
  */
 
 /**

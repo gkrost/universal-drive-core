@@ -4,19 +4,9 @@ import org.krost.unidrive.NameRefusedException
 import org.krost.unidrive.io.WindowsDeviceNames
 
 /**
- * The names the official Internxt clients accept, for the profile key `internxt_strict_names`: a name is compatible when it
- * passes every one of the rules below, so that what unidrive creates is also usable in the official apps. Behaviour as
- * read in Internxt's public sources (not run), written here from that description:
- *
- * - The drive server (`internxt/drive-server-wip`, master at 21826eb): a folder name with a slash or a backslash, or one
- *   that is empty or whitespace only, is refused on create, rename and move (`folder.usecase.ts`); a file is refused only
- *   when its plain name and its type are both empty or whitespace only (`file.domain.ts`). No length or reserved-name check.
- * - The desktop client (`internxt/drive-desktop`, `src/context/virtual-drive/items/validate-windows-name.ts`): it skips an
- *   item, with the sync issue `INVALID_WINDOWS_NAME`, whose name holds one of `< > : " / \ | ? *`. Release 2.7.0
- *   (`feat/2-7-0-release` at d7512c4) also skips a name that starts or ends with whitespace (any Unicode space); main at
- *   ee8c7b3 instead skips control characters and a trailing space or dot, and lets a leading space pass. Both are applied.
- * - Windows, where the desktop client writes: the device names (`CON`, `NUL.txt`, ..., [WindowsDeviceNames]) and more
- *   than 255 UTF-16 units in one component. Linux: more than 255 UTF-8 bytes in one component.
+ * Name compatibility rules for `internxt_strict_names`, matching Internxt's public server (`drive-server-wip`) and
+ * desktop (`drive-desktop`, both 2.7.0 and main `validate-windows-name.ts`) checks plus Windows device names and
+ * 255 UTF-16 / UTF-8 component limits.
  */
 internal object InternxtNameRules {
     /** The rule a name breaks; [token] follows `name_incompatible: ` in the refusal's reason. */

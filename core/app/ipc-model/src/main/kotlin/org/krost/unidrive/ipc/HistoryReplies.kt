@@ -8,11 +8,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/**
- * One transfer row of `history.list` (and of the `history.row` event). An unmeasured value is `null` and written, never 0;
- * the members a host report brings ([source] to [firstPaths]) are omitted on an engine row.
- */
-@Suppress("LongParameterList") // one member per wire field, in the wire's order
+/** Unmeasured values are written as `null`, never 0; host-report fields (`source`..`firstPaths`) are omitted on engine rows. */
+@Suppress("LongParameterList")
 @Serializable
 data class HistoryRowWire(
     @SerialName("operation_id") val operationId: String,
@@ -38,21 +35,16 @@ data class HistoryRowWire(
     @SerialName("first_paths") val firstPaths: List<String>? = null,
 )
 
-/** The row as the JSON object a `history.row` event carries. */
 fun HistoryRowWire.toJsonObject(): JsonObject = IpcWire.json.encodeToJsonElement(HistoryRowWire.serializer(), this) as JsonObject
 
-/** The order `history.list` applied, echoed when the request named one. */
 @Serializable
 data class HistoryOrderWire(
     val field: String,
     val direction: String,
 )
 
-/**
- * `history.list`'s success. [order] and [liveKeyset] are present only where the request named an order; [nextCursor] is
- * `null` (written) on the last page.
- */
-@Suppress("LongParameterList") // one member per wire field, in the wire's order
+/** [order] and [liveKeyset] appear only when the request named an order; [nextCursor] is `null` on the last page. */
+@Suppress("LongParameterList")
 @Serializable
 data class HistoryListReply(
     @EncodeDefault val ok: Boolean = true,
@@ -66,7 +58,6 @@ data class HistoryListReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `history.subscribe`'s success: the sequence number the stream continues after. */
 @Serializable
 data class HistorySubscribedReply(
     @EncodeDefault val ok: Boolean = true,
@@ -75,7 +66,6 @@ data class HistorySubscribedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `history.retry`'s success (a fresh admission or the replay of a stored one). */
 @Serializable
 data class HistoryRetryAcceptedReply(
     @EncodeDefault val ok: Boolean = true,
@@ -86,7 +76,6 @@ data class HistoryRetryAcceptedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `history.report`'s success. */
 @Serializable
 data class HistoryRecordedReply(
     @EncodeDefault val ok: Boolean = true,
@@ -97,7 +86,6 @@ data class HistoryRecordedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** A refusal of `history.retry` or `history.report` that names the request it answers (omitted where there was none to name). */
 @Serializable
 data class RequestRefusalReply(
     @EncodeDefault val ok: Boolean = false,
@@ -107,7 +95,6 @@ data class RequestRefusalReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** The history verbs' refusal where there is no history (a mirror, a file that would not open, a failed read). */
 @Serializable
 data class HistoryUnavailableReply(
     @EncodeDefault val ok: Boolean = false,

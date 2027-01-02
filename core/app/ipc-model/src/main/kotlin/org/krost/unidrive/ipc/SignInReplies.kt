@@ -8,13 +8,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 
-/** The line as a JSON object, for a caller (the CLI's `--json` output) that holds its reply as one. Same members, same order. */
+/** Same members and order as [encode]. */
 fun IpcLine.toJsonObject(): JsonObject = IpcWire.json.parseToJsonElement(encode()) as JsonObject
 
-/**
- * The success of `auth.login`, `auth.check` and a finished `auth.complete` (and the CLI's `--json` of the same steps).
- * [account] is absent, not null, where the provider does not say it.
- */
+/** [account] is omitted when the provider does not report one. */
 @Serializable
 data class SignedInReply(
     @EncodeDefault val ok: Boolean = true,
@@ -25,7 +22,6 @@ data class SignedInReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `auth.complete`'s success while the user has not finished the flow: poll again after [retryAfterSeconds]. */
 @Serializable
 data class SignInPendingReply(
     @EncodeDefault val ok: Boolean = true,
@@ -36,7 +32,6 @@ data class SignInPendingReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `share.create`'s success: the link. */
 @Serializable
 data class ShareCreatedReply(
     @EncodeDefault val ok: Boolean = true,
@@ -45,7 +40,6 @@ data class ShareCreatedReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `trash.restore`'s success; [path] is `null` (written) where the provider cannot name the restored path. */
 @Serializable
 data class TrashRestoredReply(
     @EncodeDefault val ok: Boolean = true,
@@ -55,7 +49,6 @@ data class TrashRestoredReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** One item of `trash.list`; a member the provider does not report is `null` (written). */
 @Serializable
 data class TrashListItem(
     val id: String,
@@ -67,10 +60,7 @@ data class TrashListItem(
     @SerialName("parent_live") val parentLive: Boolean?,
 )
 
-/**
- * `trash.list`'s success: a page of items, [total] (every item under the prefix at this listing, not only the page's; contract
- * level 34) and the cursor of the next page (`null`, written, on the last).
- */
+/** [total] counts all items under the prefix, not just this page. */
 @Serializable
 data class TrashListReply(
     @EncodeDefault val ok: Boolean = true,

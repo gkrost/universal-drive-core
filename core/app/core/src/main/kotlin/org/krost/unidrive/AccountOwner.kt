@@ -14,40 +14,23 @@ import java.security.MessageDigest
 import java.util.HexFormat
 
 /**
- * The stable id of the user whose drive a profile's sync state describes, kept in the profile folder as [FILE_NAME]
- * (docs/dev/specs/cli-account-name.md, "Account owner").
- * A sign-in compares its user with it BEFORE storing credentials and refuses another one ([AccountChangedException],
- * `account_changed`), so state.db never describes one user's drive while the credentials reach another's. The id
- * belongs to the state: a sign-out keeps it, only deleting the state (`logout --delete-state`, `profile remove`)
- * removes it.
- * Source: the drive owner id (`GET /me/drive` `owner.user.id`) for OneDrive, the user uuid of the login answer for
- * Internxt, the token answer's `account_id` for Dropbox. Providers without a user (S3, local folders) are never
- * checked. Personal data: never logged.
+ * Stable user id persisted in [FILE_NAME] so sign-in refuses a different account before storing credentials.
+ * Kept across sign-out; removed only with sync state. Personal data: never logged (see docs/dev/specs/cli-account-name.md).
  */
 object AccountOwner {
     private val log = org.slf4j.LoggerFactory.getLogger(AccountOwner::class.java)
 
     const val FILE_NAME = "account_id"
 
-    /**
-     * Written when the provider ANSWERED the identity call without an id: it is then repeated only once per
-     * [NO_ID_RETRY_MS]. A timeout or failed call never writes it. It takes no part in [verdict]; recording an id removes
-     * it.
-     */
+    /** Marker written when the provider answered with no id; suppresses retries for [NO_ID_RETRY_MS]. */
     const val NO_ID_FILE_NAME = "account_id_none"
 
     const val NO_ID_RETRY_MS = 7L * 24 * 60 * 60 * 1000
 
-    /** What a sign-in may do with the user it signed in, decided before anything is stored. */
     enum class Verdict {
         SAME,
-
-        /** No id is stored (a new profile, or one signed in before ids were kept): store, then [record] the user. */
         ADOPT,
-
-        /** An id is stored and none could be compared: none given or readable, or the stored file is unreadable. */
         UNVERIFIED,
-
         CHANGED,
     }
 
@@ -96,10 +79,7 @@ object AccountOwner {
         }
     }
 
-    /**
-     * Keeps [signedIn] when none is stored; never replaces one. A blank value or failed write leaves no id, so the next
-     * sign-in adopts. Never fails the sign-in.
-     */
+    /** Records [signedIn] only if no id is stored; never fails sign-in. */
     fun record(
         profileDir: Path,
         signedIn: String?,
@@ -123,7 +103,6 @@ object AccountOwner {
         }
     }
 
-    /** [recordIfMissing] asking [CloudProvider.currentAccountId]; a provider that is not signed in is not asked. */
     suspend fun recordIfMissing(
         profileDir: Path,
         provider: CloudProvider,
@@ -135,18 +114,13 @@ object AccountOwner {
 
     const val RECORD_TIMEOUT_MS = 10_000L
 
-    /** [recordIfMissing] in [scope]: a start never waits for the identity call. */
     fun recordInBackground(
         scope: CoroutineScope,
         profileDir: Path,
         provider: CloudProvider,
     ): Job = scope.launch { recordIfMissing(profileDir, provider) }
 
-    /**
-     * Asks [fetch] once for the id of the CURRENT credentials' user when none is stored, and records it. A failed or slow
-     * (over [timeoutMs]) call records nothing and the next start retries. True when recorded. Logs a short hash, never
-     * the id.
-     */
+    /** Fetches and stores the account id if none is recorded. Logs only a short hash, never the id. */
     @Suppress("TooGenericExceptionCaught")
     suspend fun recordIfMissing(
         profileDir: Path,

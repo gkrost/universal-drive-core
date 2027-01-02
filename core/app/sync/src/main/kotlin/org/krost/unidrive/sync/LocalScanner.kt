@@ -23,22 +23,15 @@ class LocalScanner(
     private val syncRoot: Path,
     private val db: StateDatabase,
     private val excludePatterns: List<String> = emptyList(),
-    // archive#112: algorithm used to compute remoteHash strings for this provider.
-    // Null means "no verifiable hash" — fall back to mtime+size only.
+    // Null means no verifiable hash; fall back to mtime+size only.
     private val hashAlgorithm: HashAlgorithm? = null,
-    // Remote-style scope roots; empty = walk everything. Only in-scope subtrees and
-    // the folders leading to them are walked, so local content outside the scope is
-    // neither scanned nor given a pending-upload row.
+    // Remote-style scope roots; empty = walk everything.
     private val scope: List<String> = emptyList(),
-    // archive#660: the ignore rules (null = none), asked beside the exclude patterns: an ignored path is not reported, an
-    // ignored folder is not walked.
     private val ignored: ((path: String, isDir: Boolean) -> Boolean)? = null,
-    // #1835: whether an item without a synced row lies in a folder that waits, and is left as it is.
+    // Returns true if an untracked item lies in a waiting folder and must be left untouched.
     private val waits: (path: String, row: SyncEntry?, isDir: Boolean) -> Boolean = { _, _, _ -> false },
-    // Test seam: the walk. A test makes a folder fail to open, which a temp folder on Windows cannot be made to do;
-    // production never sets it.
+    // Test seams.
     private val walkFileTree: (Path, FileVisitor<Path>) -> Unit = { start, visitor -> Files.walkFileTree(start, visitor) },
-    // Test seam (gkrost/unidrive-cli#744): how the scan's writes are grouped into transactions.
     private val newWriteBatch: (StateDatabase) -> ScanWriteBatch = { ScanWriteBatch(it) },
 ) {
     private val log = LoggerFactory.getLogger(LocalScanner::class.java)
@@ -50,15 +43,11 @@ class LocalScanner(
 
     private fun onScopePath(relativePath: String): Boolean = inScope(relativePath) || relativePath in scopeAncestors
 
-    // UD-736: count of files where visitFileFailed swallowed an IOException so
-    // the walk could continue. Reset at the start of each scan(). Caller can
-    // read this after scan() returns to surface a "skipped N entries" notice.
+    // Files where visitFileFailed swallowed an IOException; reset on each scan().
     var lastScanSkipped: Int = 0
         private set
 
-    // gkrost/unidrive-cli#1030: top-level local entries a scoped walk left out: each out-of-scope file met in a folder
-    // on the way to the scope, and each out-of-scope folder as ONE entry (its subtree is never walked, so never counted).
-    // Excluded paths are not counted. Reset by every scan().
+    // Out-of-scope entries left unscanned (folders count as one); excludes excluded paths. Reset on each scan().
     var lastScopeSkipped: Int = 0
         private set
 
@@ -67,40 +56,26 @@ class LocalScanner(
         return result
     }
 
-    // archive#503/#491: local siblings whose names are equal after NFC but differ in code points
-    // cannot both live under one cloud name. Both are refused (owner decision, archive#491). Rebuilt
-    // by every scan(): the clash exists for as long as the twins do.
-    //  - blockedPaths: absolute on-disk paths of the refused members (files skipped,
-    //    folders pruned with their whole subtree).
-    //  - blockedKeys: their shared NFC remote-style paths. Never reported as changes and
-    //    never DELETED: a state row for the key is left exactly as it is (nothing is deleted
-    //    remotely or locally; a previously synced member just stops being uploaded).
+    // Siblings equal after NFC cannot coexist in the cloud; both are refused and never deleted. Rebuilt on each scan().
     private val blockedPaths = mutableSetOf<Path>()
     private val blockedKeys = mutableSetOf<String>()
 
     private fun underBlockedKey(path: String): Boolean = blockedKeys.any { path == it || path.startsWith("$it/") }
 
-    // gkrost/unidrive-cli#582/#583: local entries the walk met and refused, so that they are "not seen" without being
-    // "gone": a name the file system cannot carry (a lone UTF-16 surrogate has no UTF-8 form, a trailing dot on Windows)
-    // and a symbolic link to a folder. Owner decision: skipped with one warning, never uploaded or mirrored, left as
-    // they are, and nothing is planned for them in either direction, a delete least of all. Rebuilt by every scan().
+    // Unrepresentable names and folder symlinks refused during walk; skipped without planning deletes. Rebuilt on each scan().
     private val skippedKeys = mutableSetOf<String>()
 
     private fun underSkippedKey(path: String): Boolean = skippedKeys.any { path == it || path.startsWith("$it/") }
 
-    /** True when [path] is, or lies below, a local entry the last [scan] met and refused (a bad name, a linked folder). */
     fun isUnderSkippedEntry(path: String): Boolean = underSkippedKey(path)
 
-    /** The paths the last [scan] met and refused for their name or for being a link to a folder. */
     val skippedEntryKeys: Set<String> get() = skippedKeys.toSet()
 
-    /** True when nothing may be planned for [path]: an NFC clash member (archive#503) or a skipped entry (#582, #583). */
+    /** True when nothing may be planned for [path] (NFC clash or skipped entry). */
     fun isUnderRefusedLocalEntry(path: String): Boolean = underBlockedKey(path) || underSkippedKey(path)
 
-    /** archive#503: whether [path] (an NFC path) is, or lies below, a name the last [scan] refused as an NFC clash. */
     fun isUnderNfcCollision(path: String): Boolean = underBlockedKey(path)
 
-    /** archive#503: the NFC paths the last [scan] refused (empty when there is no clash). */
     val nfcCollisionKeys: Set<String> get() = blockedKeys.toSet()
 
     private fun refuseNfcTwins(dir: Path) {
@@ -186,13 +161,8 @@ class LocalScanner(
     )
 
     /**
-     * Walks the sync root and reports what differs from state.db.
-     *
-     * With [detectDeletions] (a full sync) every alive row the walk did not see is also checked against
-     * the file system and reported as DELETED, which loads all rows once and costs one exclude-pattern
-     * run and a file-system call per row. The daemon's rescan (archive#504, archive#552) only uploads and never acts on
-     * a deletion, so it passes `false`: rows are then looked up by path for the files the walk visits,
-     * and the cost follows the files on disk instead of the rows in state.db.
+     * Walks the sync root and reports differences from state.db.
+     * Pass [detectDeletions] = false for upload-only rescans so rows are looked up per visited file instead of loading all rows.
      */
     fun scan(
         detectDeletions: Boolean = true,
@@ -204,29 +174,18 @@ class LocalScanner(
         skippedKeys.clear().also { lastScopeSkipped = 0; parkedEntries.clear(); owedFolders = db.owedFolders() }
         val seenPaths = mutableSetOf<String>()
         var skipped = 0
-        // What the walk could not read, and so did not see; the root itself is "".
+        // Paths the walk could not read; the root itself is "".
         val unreadable = mutableSetOf<String>()
 
         fun underUnreadable(path: String): Boolean = unreadable.any { path == it || path.startsWith("$it/") }
 
-        // Load all DB entries once — avoids N+1 queries during file tree walk. Without deletion detection the
-        // walk asks for the few rows it needs instead (archive#552).
         val dbEntries = if (detectDeletions) db.rowsForScan() else null
 
         fun knownEntry(path: String): SyncEntry? = if (dbEntries != null) dbEntries[path] else db.getEntry(path)
 
-        // UD-742 / UD-352: heartbeat — fire onProgress every 5000 items OR
-        // every 10s wall-clock since the last fire, whichever comes first.
-        // Math lives in the shared ScanHeartbeat helper so the local + remote
-        // scan paths stay in lockstep.
         var visited = 0
         val heartbeat = onProgress?.let { cb -> ScanHeartbeat(cb) }
 
-        // UD-240h / gkrost/unidrive-cli#744: the walk's writes (a UD-901 pending-upload row per NEW file) share short
-        // transactions, not one commit each (67k single-row INSERTs on a first sync) and not one for the whole walk (which
-        // kept the write lock from other processes for minutes). See ScanWriteBatch. A walk that throws rolls back only the
-        // open transaction; rows of earlier commits stay, and the recovery loops (Reconciler UD-901, the daemon's replay of
-        // pendingUploadPaths) upload a pending row whose file the next scan finds unchanged.
         val writes = newWriteBatch(db)
         var batchCommitted = false
         try {
@@ -241,22 +200,17 @@ class LocalScanner(
                 ): FileVisitResult {
                     writes.releaseIfExpired()
                     if (file in blockedPaths) return FileVisitResult.CONTINUE
-                    // archive#171: canonicalize to NFC so an NFD on-disk name matches the
-                    // NFC remote/state.db key in the reconciler.
+                    // Canonicalize to NFC to match remote/state.db keys.
                     val relativePath = PathNormalizer.nfc(engineKey(syncRoot.relativize(file)))
                     if (isExcluded(relativePath)) return FileVisitResult.CONTINUE
                     if (!inScope(relativePath)) return outOfScope(FileVisitResult.CONTINUE)
-                    // A tree can arrive via WSL or an extended Win32 path. Do not
-                    // persist a pending upload Windows cannot resolve later (archive#526).
                     localNameIssue(relativePath)?.let { reason ->
                         skipped++
                         skippedKeys.add(relativePath)
                         LogPath.warn(log, "Skipping local file {}: {}", LogPath.hashed(relativePath), LogPath.atDebug(reason))
                         return FileVisitResult.CONTINUE
                     }
-                    // gkrost/unidrive-cli#583: the walk does not follow links, so a symbolic link to a folder reaches
-                    // visitFile as a "file". It is no file: uploaded as one it fails on every sync, mirrored as a folder
-                    // it would be followed. Skipped like a junction. (A link to a file is still uploaded as a file.)
+                    // Skip symlinks to folders; file symlinks are still uploaded as files.
                     if (attrs.isSymbolicLink && Files.isDirectory(file)) {
                         skipped++
                         skippedKeys.add(relativePath)
@@ -264,8 +218,7 @@ class LocalScanner(
                         LogPath.warn(log, "Skipping linked folder {}: it is a symbolic link to a folder", LogPath.hashed(relativePath))
                         return FileVisitResult.CONTINUE
                     }
-                    // The walk supplies the link's own attributes, while upload opens its target. Compare and record
-                    // the same file revision upload sees; a broken or retargeted link must not become a deletion.
+                    // Read link target attrs so we match what upload sees; broken/retargeted links must not become deletes.
                     val fileAttrs =
                         if (attrs.isSymbolicLink) {
                             try {
@@ -291,29 +244,11 @@ class LocalScanner(
                     val entry = knownEntry(relativePath)
                     if (waits(relativePath, entry, false) || isOwedOtherKind(entry, isDirectoryOnDisk = false, owedFolders)) return FileVisitResult.CONTINUE
                     if (entry != null && entry.isFolder) {
-                        // gkrost/unidrive-cli#723: a file where the tracked row is a folder. The row is left as it is: the plan deletes
-                        // the folder through its remote id and then uploads this file, which a pending-upload row would prevent.
+                        // Leave the folder row intact so the plan deletes it by remote id before uploading this file.
                         changes[relativePath] = ChangeState.NEW
                     } else if (entry == null) {
                         changes[relativePath] = ChangeState.NEW
-                        // UD-901: write a pending-upload row immediately so the file's
-                        // localSize is visible to `status` before the upload completes.
-                        // remoteId=null marks "not yet uploaded"; applyUpload() later
-                        // upserts the same path, promoting the row to a fully-synced
-                        // state once the byte transfer succeeds.
-                        //
-                        // archive#739: the row is hydrated whatever the bytes are. A path with no
-                        // row cannot be an engine placeholder: the engine's placeholders
-                        // are 0-byte files (UD-222), and a freed or interrupted one keeps
-                        // its row. The UD-209b sparse probe used to run here and recorded a
-                        // real all-zero file (a preallocated database, a disk image) as not
-                        // hydrated, so it was not a pending upload and a failed first upload
-                        // was never retried. Stubs with a row are still probed where the row
-                        // is acted on (looksLikePlaceholder, PlaceholderManager.isSparse),
-                        // and a same-size remote file is still compared by applyCreatePlaceholder.
-                        // The row was read before the walk (or before a hash): another process may have written the path
-                        // since. The write is decided on the row as it is inside the chunk (ScanWriteBatch.upsertIfCurrent);
-                        // when it changed, the path is left to the next scan rather than reported against a stale view.
+                        // Pending-upload row (remoteId=null, always hydrated) so status shows localSize and failed first uploads retry.
                         if (!writes.upsertIfCurrent(relativePath, null) { pendingUploadRow(relativePath, fileAttrs) }) {
                             changes.remove(relativePath)
                         }
@@ -321,27 +256,20 @@ class LocalScanner(
                         val currentMtime = fileAttrs.lastModifiedTime().toMillis()
                         val currentSize = fileAttrs.size()
                         if (currentMtime != entry.localMtime || currentSize != entry.localSize) {
-                            // archive#112: mtime changed but size is the same — potential touch-only.
-                            // Hash-compare to avoid a needless re-upload when content is identical.
-                            // Only gate on size-unchanged to skip large-file hashing on real edits.
+                            // Hash-compare only when size is unchanged to skip re-upload on touch-only changes.
                             val isTouchOnly =
                                 currentMtime != entry.localMtime &&
                                     currentSize == entry.localSize &&
                                     hashAlgorithm != null &&
                                     !entry.remoteHash.isNullOrEmpty()
-                            // archive#396: no comparable remote hash (Internxt: hashAlgorithm() is null) —
-                            // fall back to the SHA-256 the engine recorded when it wrote or sent
-                            // these bytes. Rows without one behave exactly as before.
+                            // Fall back to recorded local SHA-256 when provider exposes no comparable remote hash.
                             val isLocalHashTouchOnly =
                                 !isTouchOnly &&
                                     currentMtime != entry.localMtime &&
                                     currentSize == entry.localSize &&
                                     entry.localHash != null
                             if (isTouchOnly) {
-                                // archive#1056: a file held open by another process (a sharing violation on Windows)
-                                // can't be hashed: treat it as changed, as the archive#396 branch below does, rather
-                                // than abort the walk and, with it, every scan that meets the file.
-                                writes.release() // hashing is slow: not with the write lock held
+                                writes.release() // Don't hold DB write lock while hashing.
                                 val localHash =
                                     try {
                                         HashVerifier.computeHash(file, hashAlgorithm)
@@ -350,15 +278,11 @@ class LocalScanner(
                                         null
                                     }
                                 if (localHash == entry.remoteHash) {
-                                    // Content unchanged — refresh tracked mtime so this file
-                                    // isn't re-hashed on every subsequent scan.
                                     writes.upsertIfCurrent(relativePath, entry) { it!!.copy(localMtime = currentMtime) }
                                 } else {
                                     changes[relativePath] = ChangeState.MODIFIED
                                 }
                             } else if (isLocalHashTouchOnly) {
-                                // An unreadable file (locked by another process) can't be verified:
-                                // treat it as changed, as before, rather than abort the walk.
                                 writes.release()
                                 val unchanged =
                                     try {
@@ -386,9 +310,7 @@ class LocalScanner(
                         !writes.isRecordedOrStub(file, fileAttrs, entry) &&
                         holdsUserBytes(file, fileAttrs, entry)
                     ) {
-                        // Not hydrated, yet the file holds real bytes: the user saved into the placeholder stub. Report the
-                        // edit so the recovery download cannot replace it. A stub is skipped: its mtime is synthetic and the
-                        // recovery download is what fills it.
+                        // User wrote into a placeholder stub; report edit so recovery download does not overwrite it.
                         changes[relativePath] = ChangeState.MODIFIED
                     }
 
@@ -402,12 +324,10 @@ class LocalScanner(
                 ): FileVisitResult {
                     if (dir == syncRoot) return FileVisitResult.CONTINUE
                     if (dir in blockedPaths) return FileVisitResult.SKIP_SUBTREE
-                    // archive#171: canonicalize to NFC (see visitFile).
                     val relativePath = PathNormalizer.nfc(engineKey(syncRoot.relativize(dir)))
                     if (isExcluded(relativePath, isDir = true)) return FileVisitResult.SKIP_SUBTREE
                     if (!onScopePath(relativePath)) return outOfScope(FileVisitResult.SKIP_SUBTREE)
-                    // A junction or a mounted volume leads out of the sync root: its content is not walked and not
-                    // uploaded. Like an unreadable folder, nothing at or under it counts as deleted.
+                    // Junctions/mounted volumes lead outside sync root; mark unreadable so nothing under them counts as deleted.
                     if (LinkedEntries.leadsElsewhere(dir, attrs)) {
                         skipped++
                         skippedKeys.add(relativePath.removeSuffix("/"))
@@ -419,21 +339,13 @@ class LocalScanner(
                     refuseNfcTwins(dir)
                     seenPaths.add(relativePath)
 
-                    // gkrost/unidrive-cli#723: a folder where the tracked row is a file is new too; the row stays for the plan's delete.
                     if (knownEntry(relativePath).let { it?.isFolder != true && !waits(relativePath, it, true) }) {
                         changes[relativePath] = ChangeState.NEW
                     }
                     return FileVisitResult.CONTINUE
                 }
 
-                // UD-736: SimpleFileVisitor's default re-throws and aborts the
-                // entire walk. That's catastrophic when one Cloud-Files-API
-                // placeholder fails to recall (foreign client offline — UD-900),
-                // a permission-denied entry shows up, or an in-flight rename
-                // races us. Log and continue so the rest of the tree is still
-                // visited. The entry is not seen, and neither is anything in a
-                // folder that could not be opened: rows at or under it are not
-                // reported as deleted.
+                // Log and continue rather than aborting the walk; mark unreadable so rows under it are not deleted.
                 override fun visitFileFailed(
                     file: Path,
                     exc: IOException,
@@ -461,9 +373,6 @@ class LocalScanner(
                     if (!onScopePath(entry.path)) continue
                     if (underBlockedKey(entry.path)) continue
                     if (underUnreadable(entry.path)) continue
-                    // archive#526: a name the filesystem cannot resolve (a trailing space, creatable through
-                    // an extended-length path or a Linux tool) threw here and aborted the whole scan.
-                    // Skip it with the walk's own warning shape and leave the row exactly as it is.
                     if (localNameIssue(entry.path) != null) {
                         LogPath.warn(log, "Skipping local file {}: the name cannot be represented on this filesystem", LogPath.hashed(entry.path))
                         continue
@@ -480,8 +389,7 @@ class LocalScanner(
         batchCommitted = true
         return changes
         } finally {
-            // UD-240h: roll back the open transaction if the walk threw past the last release. Without this,
-            // autoCommit stays false and the engine's later beginBatch silently piggybacks on our open tx.
+            // Roll back any open transaction so autoCommit does not stay false for later beginBatch calls.
             if (!batchCommitted) {
                 try {
                     writes.rollback()

@@ -6,15 +6,8 @@ import java.nio.file.Path
 import java.util.Base64
 
 /**
- * Microsoft's QuickXorHash (the "QuickXorHash algorithm" document of the OneDrive developer docs).
- *
- * A circular 160-bit register: byte k of the input is XORed in at bit offset `(11 * k) mod 160`, bits that
- * pass bit 159 wrap to bit 0. At the end the 64-bit little-endian input length is XORed into bytes 12..19.
- * Its little-endian bit order is the byte layout OneDrive reports. The offsets repeat every 160 bytes, so [update] only
- * XORs the input into a block of that size, which the JIT vectorises, and [digest] shifts that block in once (#1718).
- *
- * Lives here rather than in the engine so the OneDrive provider can compare a local file with the
- * `quickXorHash` of a remote item without depending on the engine.
+ * Microsoft's QuickXorHash (160-bit circular register, 11-bit shift per byte, length XORed into bytes 12..19).
+ * Offsets repeat every 160 bytes, so [update] folds into a 160-byte block for JIT vectorization and [digest] shifts once.
  */
 class QuickXorHash {
     private val block = ByteArray(BLOCK_BYTES)

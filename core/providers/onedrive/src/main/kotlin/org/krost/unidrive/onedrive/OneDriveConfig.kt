@@ -16,37 +16,27 @@ data class OneDriveConfig(
     val authEndpoint: String = DEFAULT_AUTH_ENDPOINT,
     val webhookEnabled: Boolean = false,
     val webhookPort: Int = 8081,
-    // Open the socket.io change channel when the engine asks for remote-change hints (profile key remote_notifications).
     val remoteNotifications: Boolean = true,
-    // Protects token.json at rest. Null keeps the owner-only plaintext file.
+    // Null keeps the owner-only plaintext token.json.
     val credentialProtector: CredentialProtector? = null,
-    // The drive every request addresses, relative to the Graph base.
     val drivePath: String = DRIVE_PATH,
-    // Size of one upload-session fragment, in MiB (profile key upload_fragment_mb); see [resolveUploadFragmentMib].
     val uploadFragmentMib: Int = DEFAULT_UPLOAD_FRAGMENT_MIB,
-    // Re-dial a download stream that stays far below the profile's usual rate (profile key download_slow_redial; off by default).
     val slowStreamRedial: SlowStreamPolicy = SlowStreamPolicy(),
 ) {
     init {
-        requireUploadFragmentMib(uploadFragmentMib) // a direct construction or copy is held to what the profile key is
+        requireUploadFragmentMib(uploadFragmentMib)
     }
 
     companion object {
-        /** The fragment size of an upload session when the profile does not name one. */
         const val DEFAULT_UPLOAD_FRAGMENT_MIB = 10
 
-        /** Profile key that sets [uploadFragmentMib]. */
         const val UPLOAD_FRAGMENT_KEY = "upload_fragment_mb"
 
-        // Graph takes every fragment but the last as a multiple of 320 KiB; whole MiB values that are one are the multiples of 5 MiB
-        // (5 MiB = 16 x 320 KiB). The documented ceiling of one request is 60 MiB; 50 keeps clear of it.
+        // Graph requires non-final fragments to be multiples of 320 KiB (5 MiB = 16 x 320 KiB); documented cap is 60 MiB.
         private const val FRAGMENT_STEP_MIB = 5
         private const val FRAGMENT_MAX_MIB = 50
 
-        /**
-         * The fragment size of the profile key [UPLOAD_FRAGMENT_KEY] in MiB: absent or blank is [DEFAULT_UPLOAD_FRAGMENT_MIB]; a value
-         * that is not a whole multiple of 5 MiB between 5 and 50 is refused (a misaligned fragment would be refused by Graph).
-         */
+        /** Parses [UPLOAD_FRAGMENT_KEY] in MiB; blank uses the default, non-multiples of 5 MiB in 5..50 throw. */
         fun resolveUploadFragmentMib(raw: String?): Int {
             val text = raw?.trim().orEmpty()
             if (text.isEmpty()) return DEFAULT_UPLOAD_FRAGMENT_MIB
@@ -71,36 +61,26 @@ data class OneDriveConfig(
             get() = "ISV|Universal-Drive|universal-drive-core/${ClientVersion.current() ?: DEFAULT_CLIENT_VERSION}"
         const val DEFAULT_OAUTH_CALLBACK_PORT = 8080
 
-        /** Profile key that picks the host of the redirect URI: `127.0.0.1` (default, RFC 8252 section 7.3) or `localhost`. */
+        /** `127.0.0.1` (default, RFC 8252 §7.3) or `localhost`. */
         const val REDIRECT_HOST_KEY = "oauth_redirect_host"
         const val DEFAULT_REDIRECT_HOST = "127.0.0.1"
         const val FALLBACK_REDIRECT_HOST = "localhost"
 
-        /**
-         * The host of the redirect URI from the profile key [REDIRECT_HOST_KEY]. Only `localhost` (the fallback for an app
-         * registered before the move to the loopback IP) changes the default; anything else keeps `127.0.0.1`.
-         */
         fun resolveRedirectHost(raw: String?): String =
             if (raw?.trim()?.lowercase() == FALLBACK_REDIRECT_HOST) FALLBACK_REDIRECT_HOST else DEFAULT_REDIRECT_HOST
         const val DEFAULT_REDIRECT_URI = "http://$DEFAULT_REDIRECT_HOST:$DEFAULT_OAUTH_CALLBACK_PORT/callback"
-        /** The drive the provider addresses, relative to the Graph base: the personal drive of the signed-in account. */
         const val DRIVE_PATH = "/me/drive"
         const val DEFAULT_AUTH_ENDPOINT = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
 
-        /**
-         * The default Graph scope: the signed-in user's own files. It covers every operation of the default profile and the
-         * socket.io change channel on both account types (its endpoint lists Files.ReadWrite as a higher-privileged
-         * alternative to Files.Read). On personal accounts it also covers files shared with the user (Graph permissions reference).
-         */
+        /** Default Graph scope; covers own files, socket.io notifications, and personal shared items. */
         const val GRAPH_FILES_SCOPE = "https://graph.microsoft.com/Files.ReadWrite"
 
-        /** The read-all form: what a webhook subscription on OneDrive for Business names for a delegated token. */
+        /** Required for delegated webhook subscriptions on OneDrive for Business. */
         const val GRAPH_FILES_READ_ALL_SCOPE = "https://graph.microsoft.com/Files.Read.All"
 
-        /** Tenant segments of an authority that have no tenant admin to ask: personal accounts, and the one Microsoft says not to use for admin consent. */
+        // Personal accounts and `common` have no tenant admin for admin consent.
         private val TENANTS_WITHOUT_ADMIN = setOf("consumers", "common")
 
-        /** Environment variable that moves the browser sign-in callback off the default port. */
         const val OAUTH_PORT_ENV = "UNIDRIVE_ONEDRIVE_OAUTH_PORT"
 
         const val GRAPH_BASE_URL = "https://graph.microsoft.com"
@@ -108,7 +88,6 @@ data class OneDriveConfig(
 
         private val log = org.slf4j.LoggerFactory.getLogger(OneDriveConfig::class.java)
 
-        /** A port in 1..65535 from [OAUTH_PORT_ENV]; an unusable value is warned about, so a typo cannot silently pick a port. */
         fun resolveOAuthCallbackPort(raw: String?): Int {
             if (raw == null) return DEFAULT_OAUTH_CALLBACK_PORT
             val port = raw.trim().toIntOrNull()
@@ -120,23 +99,14 @@ data class OneDriveConfig(
         }
     }
 
-    /**
-     * The Graph scopes this profile's sign-in and its admin-consent URL ask for. The default is the own-drive read/write
-     * scope alone. A webhook subscription on OneDrive for Business needs the read-all form, asked at sign-in on every
-     * authority a personal account cannot be signed in at. [OAuthService] adds the OIDC scopes.
-     */
+    /** Graph scopes requested at sign-in; adds [GRAPH_FILES_READ_ALL_SCOPE] for work/school webhooks. */
     fun requestedGraphScopes(): List<String> =
         buildList {
             add(GRAPH_FILES_SCOPE)
             if (webhookEnabled && isWorkOrSchoolAuthority()) add(GRAPH_FILES_READ_ALL_SCOPE)
         }
 
-    /**
-     * The tenant-wide admin-consent URL (`https://login.microsoftonline.com/{tenant}/v2.0/adminconsent`), or null when there is
-     * no tenant admin to ask (personal authority, `common`, which Microsoft says not to use) or [authEndpoint] is not a
-     * `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority. After approval the browser lands on the loopback
-     * redirect, which answers nothing: the consent is already granted.
-     */
+    /** Tenant-wide admin-consent URL, or null when no tenant admin applies (`consumers`, `common`, or non-Entra authority). */
 
     fun adminConsentUrl(): String? {
         val tenant = consentTenant() ?: return null
@@ -153,11 +123,8 @@ data class OneDriveConfig(
 
     private fun consentTenant(): String? = authorityTenant()?.takeUnless { it.lowercase() in TENANTS_WITHOUT_ADMIN }
 
-    /** True on every authority a personal account cannot be signed in at, where a webhook subscription names Files.Read.All. */
     internal fun isWorkOrSchoolAuthority(): Boolean = authorityTenant()?.lowercase() != "consumers"
 
-    // The tenant segment of a `https://login.microsoftonline.com/{tenant}/oauth2/v2.0` authority, as typed; null for
-    // anything else, which then reads as neither personal nor consentable.
     private fun authorityTenant(): String? {
         val uri =
             try {
