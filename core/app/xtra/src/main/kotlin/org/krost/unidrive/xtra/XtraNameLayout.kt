@@ -525,7 +525,7 @@ private suspend fun writeBytes(
     remotePath: String,
     bytes: ByteArray,
 ) {
-    val tmp: Path = Files.createTempFile("unidrive-xtra-name-", ".tmp")
+    val tmp: Path = Files.createTempFile("xtra-name-", ".tmp")
     try {
         Files.write(tmp, bytes)
         provider.upload(tmp, remotePath)
@@ -538,7 +538,7 @@ private suspend fun readBytes(
     provider: CloudProvider,
     remotePath: String,
 ): ByteArray {
-    val tmp: Path = Files.createTempFile("unidrive-xtra-name-", ".tmp")
+    val tmp: Path = Files.createTempFile("xtra-name-", ".tmp")
     try {
         provider.download(remotePath, tmp)
         return Files.readAllBytes(tmp)

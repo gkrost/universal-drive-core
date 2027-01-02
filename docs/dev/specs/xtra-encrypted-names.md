@@ -57,7 +57,7 @@ Fields (canonical JSON, UTF-8, written atomically with create-new semantics):
 }
 ```
 
-- `markerKey`: HKDF-SHA256 subkey derived from the `aes-gcm-sym` master key with label `"unidrive-xtra-names marker v1"`.
+- `markerKey`: HKDF-SHA256 subkey derived from the `aes-gcm-sym` master key with label `"xtra-names marker v1"`.
 - `canonicalPayload`: `formatId + "\n" + version + "\n" + shortenThreshold + "\n" + (wrappedNamesKey ?: "")`.
 - `wrappedNamesKey` (optional, reserved for key rotation and #1005): when present, the AES-SIV name keys derive from the unwrapped names key instead of directly from the master key. Rotating the master key then only re-wraps `wrappedNamesKey` without renaming the tree.
 
@@ -156,9 +156,9 @@ Every method declared in `core/app/core/src/main/kotlin/org/krost/unidrive/Cloud
 Key derivation (from the `aes-gcm-sym` master key, or unwrapped `wrappedNamesKey` when present; no new user passphrase):
 
 - HKDF-SHA256 with distinct domain-separation labels:
-  - `encKey`: 32-byte AES-SIV CTR encryption key (`"unidrive-xtra-names aes-siv enc v1"`)
-  - `macKey`: 32-byte AES-SIV MAC/S2V key (`"unidrive-xtra-names aes-siv mac v1"`)
-  - `markerKey`: 32-byte root-marker HMAC-SHA256 key (`"unidrive-xtra-names marker v1"`)
+  - `encKey`: 32-byte AES-SIV CTR encryption key (`"xtra-names aes-siv enc v1"`)
+  - `macKey`: 32-byte AES-SIV MAC/S2V key (`"xtra-names aes-siv mac v1"`)
+  - `markerKey`: 32-byte root-marker HMAC-SHA256 key (`"xtra-names marker v1"`)
 - Unused `dirIdKey` is dropped.
 
 **RFC 5297 key order:** the 64-byte AES-SIV key is **`macKey || encKey`** (MAC/S2V half first, CTR half second). Tink's `com.google.crypto.tink.subtle.AesSiv` follows RFC 5297 directly (`XtraNameKeys.sivKeyBytes()`).
@@ -189,8 +189,8 @@ dirPath    = d/<bucketHash[0..1]>/<bucketHash[2..31]>/
 - **AD component note:** in RFC 5297 S2V, one empty associated-data component (`S2V(K, "", P)`) produces a different tag than zero AD components (`S2V(K, P)`). Tink's `AesSiv.encryptDeterministically(dirId, ByteArray(0))` always passes **one empty AD component** (`xtra-names-v1`). Cryptomator's `hashDirectoryId` passes **zero** AD components. This is an intentional format boundary between `xtra-names-v1` and Cryptomator v8.
 - Inside a parent bucket:
   - Regular file: `<encName>.c9r` (encrypted content using `aes-gcm-sym`).
-  - Subdirectory node: `<encName>.c9r/dir.c9r` (contains `AES-SIV(dirId, AD = "unidrive-xtra-names dir-node v1")`).
-  - Backup inside each child bucket: `dirid.c9r` (contains `AES-SIV(dirId, AD = "unidrive-xtra-names dir-backup v1")`).
+  - Subdirectory node: `<encName>.c9r/dir.c9r` (contains `AES-SIV(dirId, AD = "xtra-names dir-node v1")`).
+  - Backup inside each child bucket: `dirid.c9r` (contains `AES-SIV(dirId, AD = "xtra-names dir-backup v1")`).
 - **Long names:** when `<encName>.c9r` exceeds `shortenThreshold` (default 220 characters):
   - Store under `<base64url_nopad(SHA1(encName))>.c9s/` containing `name.c9s` (full `<encName>.c9r`) and either `contents.c9r` (file) or `dir.c9r` (directory).
   - Path length note: in the flat layout, the ciphertext path is bounded at roughly 256 characters (`d/XX/<30>/<220>`), so OneDrive's 400-character total path limit is **not** the binding constraint. Names over roughly 146 UTF-8 bytes exceed the 220-character shortening threshold and cost an extra `name.c9s` read on listing unless cached.

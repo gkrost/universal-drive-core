@@ -25,8 +25,8 @@ class XtraNameKeys private constructor(
 
     companion object {
         const val SUBKEY_LENGTH = 32
-        const val ENC_KEY_LABEL = "unidrive-xtra-names aes-siv enc v1"
-        const val MAC_KEY_LABEL = "unidrive-xtra-names aes-siv mac v1"
+        const val ENC_KEY_LABEL = "xtra-names aes-siv enc v1"
+        const val MAC_KEY_LABEL = "xtra-names aes-siv mac v1"
 
         fun deriveFrom(keyStore: XtraSymmetricKeyStore): XtraNameKeys =
             XtraNameKeys(
@@ -193,8 +193,8 @@ class XtraNameCodec(
         const val DEFAULT_SHORTEN_THRESHOLD = 220
         private const val MIN_SHORTEN_THRESHOLD = 32
         private val EMPTY_AD = ByteArray(0)
-        private val DIR_NODE_AD = "unidrive-xtra-names dir-node v1".toByteArray(Charsets.US_ASCII)
-        private val DIR_BACKUP_AD = "unidrive-xtra-names dir-backup v1".toByteArray(Charsets.US_ASCII)
+        private val DIR_NODE_AD = "xtra-names dir-node v1".toByteArray(Charsets.US_ASCII)
+        private val DIR_BACKUP_AD = "xtra-names dir-backup v1".toByteArray(Charsets.US_ASCII)
         private val BASE64_URL = Base64.getUrlEncoder().withoutPadding()
         private val CONFLICT_COPY_REGEX = Regex("""^(.+)( \(\d+\))(\.c9[rs])$""")
         private const val BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
