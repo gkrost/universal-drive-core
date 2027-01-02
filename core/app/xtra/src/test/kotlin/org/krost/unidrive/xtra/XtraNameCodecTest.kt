@@ -42,10 +42,7 @@ class XtraNameCodecTest {
         val keys = XtraNameKeys.deriveFrom(ks)
         assertEquals(32, keys.encKey.size)
         assertEquals(32, keys.macKey.size)
-        assertEquals(32, keys.dirIdKey.size)
         assertFalse(keys.encKey.contentEquals(keys.macKey))
-        assertFalse(keys.encKey.contentEquals(keys.dirIdKey))
-        assertFalse(keys.macKey.contentEquals(keys.dirIdKey))
     }
 
     @Test

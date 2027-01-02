@@ -1,116 +1,370 @@
 # X-tra Encrypted Names and Hidden Folder Tree — Design Spec
 
-Status: draft design (2027-01-02). Issue: #1007 (parent: #1018, step 7). Waits on #1008 (Cryptomator vault format 8 spike) before freezing the final wire/on-disk format.
+Status: revised draft design (2027-01-02). Issue: #1007 (parent: #1018, step 7). Informed by #1008 / #1888 (`docs/dev/findings/cryptomator-v8-spike.md`) and PR #1887 design review 6590950530.
 
-## Goal and non-goals
+## Goal, format choice, and non-goals
 
 Hide file names, folder names, and folder tree shape from the storage provider. Today X-tra encrypts file content only; the provider still sees cleartext names, folder depth, and sizes.
 
+### Format split and decision
+
+Two distinct formats exist and must not be conflated:
+
+1. **Native X-tra format (`xtra-names-v1`) — chosen for #1007:**
+   - Format id: `xtra-names-v1` (recorded in the root vault marker).
+   - Content encryption: existing X-tra `aes-gcm-sym` (retains final-chunk truncation authentication, unlike Cryptomator v8).
+   - Name keys: HKDF-SHA256 subkeys derived from the `aes-gcm-sym` master key (or from an optional wrapped names key stored in the root marker for future rotation).
+   - Name encoding: **unpadded** `base64url_nopad` + `.c9r` (shortened `.c9s`).
+   - Root marker: `xtra-vault.marker` (own format; see below).
+   - Bucket hash AD: one empty AD component (`ByteArray(0)` via Tink `AesSiv`).
+   - Native directory-type shortcut: a `.c9r/` provider folder is a directory (no listing probe required; `dir.c9r` is read only on descent). A `.c9s/` provider folder containing `contents.c9r` is a file; one containing `dir.c9r` is a directory.
+2. **Cryptomator v8 format (deferred optional interoperability mode, separate algorithm id):**
+   - Separate algorithm/format id and vault files (`masterkey.cryptomator` with scrypt `N = 2^15, r = 8, p = 1` + RFC 3394 wrap + `versionMac`; `vault.cryptomator` HS256 JWT).
+   - Encoding: **padded** `base64url` (Guava `base64Url()` / `cryptofs` `CryptoPathMapper`).
+   - Bucket hash AD: **zero** AD components (`S2V(K, dirId)`).
+   - Content format: 32 KiB AES-GCM chunks (accepts chunk-boundary truncation because no final-chunk flag exists in GCM AAD).
+   - Special entries: `.c9u` in-use markers and `symlink.c9r`.
+   - #1888 library evaluation: `org.cryptomator:cryptolib` `2.4.0` is **AGPL-3.0** (incompatible with Apache-2.0) and adds ~7.73 MiB net runtime jar delta (with `siv-mode` `1.6.1` MIT and `guava` `33.7.2-jre` Apache-2.0) plus two extra shaded BouncyCastle copies — **no-go**. A pure-JVM + `bcprov 1.87` Cryptomator v8 mode is a conditional go only if chunk-boundary truncation is accepted and bidirectional Cryptomator 1.19+ interop is verified.
+
 Decisions already recorded:
 
-- **Names plus hidden tree**, Cryptomator style (owner decision 2026-11-27): deterministic **AES-SIV** (RFC 5297) bound to the parent directory ID as associated data, not a global tweak (rclone crypt style).
-- **Opt-in switch and disclaimer already exist** (PR #1442): `xtra_name_encryption` (default `false`) and `xtra_name_encryption_acknowledged` in `core/app/sync/src/main/kotlin/org/krost/unidrive/sync/SyncConfigRaw.kt` and `core/app/cli/src/main/kotlin/org/krost/unidrive/cli/XtraNameEncryption.kt`. It requires `aes-gcm-sym` and currently fails closed at start (`xtra_name_encryption_refused`, exit 78) and refuses `profile set` (`feature_unavailable`).
-- **Format waits on #1008** (owner decision 2026-12-11): if #1008 picks Cryptomator format 8 (`SIV_GCM`), this spec adopts Cryptomator's exact `.c9r`/`.c9s` layout rather than inventing a second format.
+- **Names plus hidden tree** (owner decision 2026-11-27): deterministic **AES-SIV** (RFC 5297) bound to the parent directory ID as associated data, not a global tweak (rclone crypt style).
+- **Opt-in switch and disclaimer exist** (PR #1442): `xtra_name_encryption` (default `false`) and `xtra_name_encryption_acknowledged` in `SyncConfigRaw.kt` and `XtraNameEncryption.kt`. Requires `aes-gcm-sym`; currently fails closed at start (`xtra_name_encryption_refused`, exit 78) and refuses `profile set` (`feature_unavailable`).
+- **Joint design with #1005 and metadata manifest:** the root marker format and key-wrapping slot are shared with #1005 (`docs/dev/specs/xtra-hybrid-kem.md`) and #1018's metadata manifest so PQ key wrapping and future key rotation do not require a second tree format.
+- **External design review gate:** an independent design review must pass before removing the `feature_unavailable` guard for users.
 
 Non-goals for this slice:
 
 - File size padding (separate future design).
 - Changing `xtra_name_encryption` to default on.
 - Post-quantum key wrapping (covered by #1005 / `docs/dev/specs/xtra-hybrid-kem.md`).
+- In-place migration of existing content-only accounts (existing cleartext files are never converted; see Migration and foreign entries).
+- Symlinks and `.c9u` lock markers (Cryptomator v8 mode only).
 
-## Architecture boundary
+## Root vault marker and gate changes
+
+File at the remote root: `xtra-vault.marker`.
+
+Fields (canonical JSON, UTF-8, written atomically with create-new semantics):
+
+```json
+{
+  "formatId": "xtra-names-v1",
+  "version": 1,
+  "shortenThreshold": 220,
+  "keyCheckMac": "<base64url_nopad(HMAC-SHA256(markerKey, canonicalPayload))>",
+  "wrappedNamesKey": null
+}
+```
+
+- `markerKey`: HKDF-SHA256 subkey derived from the `aes-gcm-sym` master key with label `"unidrive-xtra-names marker v1"`.
+- `canonicalPayload`: `formatId + "\n" + version + "\n" + shortenThreshold + "\n" + (wrappedNamesKey ?: "")`.
+- `wrappedNamesKey` (optional, reserved for key rotation and #1005): when present, the AES-SIV name keys derive from the unwrapped names key instead of directly from the master key. Rotating the master key then only re-wraps `wrappedNamesKey` without renaming the tree.
+
+Rules for opening and initializing a remote:
+
+- **Empty remote** (no entries at root): enabling creates `xtra-vault.marker` using create-new semantics. If a concurrent device creates it first, the loser re-reads and verifies the existing marker.
+- **Non-empty remote with valid marker:** allowed iff `formatId == "xtra-names-v1"`, `version == 1`, `shortenThreshold in 32..220`, and `keyCheckMac` verifies in constant time against the loaded key. This enables **second-device join**.
+- **Non-empty remote with missing or invalid marker:** **hard stop** (`marker_missing` or `marker_mismatch`). Never treat a failed lookup or missing bucket as an empty listing, and never build a second root tree.
+- **Content-only X-tra device against encrypted-names root:** if a device with `xtra_name_encryption = false` sees `xtra-vault.marker` at root, it refuses to list or write cleartext entries beside `d/`.
+
+How the PR #1442 gate (`XtraNameEncryption.kt`) changes:
+
+- Today `probeOnTurnOn` refuses any non-empty remote (`remote_not_empty`, no `--force`).
+- With `xtra-vault.marker`:
+  - Empty remote -> proceed and write `xtra-vault.marker`.
+  - Non-empty remote whose `xtra-vault.marker` verifies with the local key -> allow `profile set xtra_name_encryption true --acknowledge-disclaimer <v>` (second-device join).
+  - Non-empty remote with no marker, wrong `formatId`/`version`, or failing `keyCheckMac` -> refuse (`remote_not_empty` or `marker_mismatch`, exit 78 on start).
+- Start-time guard continues to enforce `available`, matching `xtra_name_encryption_acknowledged`, `xtra_encryption = true`, `aes-gcm-sym`, and local marker consistency, and additionally verifies the remote `xtra-vault.marker` before any sync, list, or write.
+
+## Architecture boundary and `CloudProvider` contract
 
 Keep the local engine completely on cleartext paths:
 
 - `state.db`, the mount root, CfAPI placeholders, CLI output, and logs operate on **cleartext logical paths** only.
 - Placeholders never display ciphertext names.
-- A provider-side decorator (beside `XtraEncryptedProvider`) translates between cleartext paths and opaque provider bucket paths (`d/<2>/<30>/...`).
+
+### Wrapper order
+
+```text
+Sync Engine -> XtraNameEncryptedProvider -> [content blobs only: XtraEncryptedProvider] -> InnerProvider
+```
+
+- Metadata objects (`xtra-vault.marker`, `dir.c9r`, `dirid.c9r`, `name.c9s`) carry their own AES-SIV or HMAC authentication and **must not** pass through `XtraEncryptedProvider`.
+- File content objects (`<encName>.c9r` and `<short>.c9s/contents.c9r`) pass through `XtraEncryptedProvider` for `aes-gcm-sym` content encryption.
+- `XtraNameEncryptedProvider` **must not** use blind Kotlin delegation (`CloudProvider by inner`). Every method is explicitly implemented or refused. A conformance test enumerates all `CloudProvider` methods via reflection, fails if any method is unclassified, and records every path passed to `inner` asserting zero cleartext paths leak.
+
+### Capability allowlist and properties
+
+| Property / Capability | Behavior in `XtraNameEncryptedProvider` |
+|---|---|
+| `capabilities()` | Intersection of `inner.capabilities()` minus `Capability.ImplicitFolders` and `Capability.FastBootstrap`. |
+| `caseSensitivity` | Always `CaseSensitivity.SENSITIVE` (AES-SIV turns `Report.txt` and `report.txt` into distinct ciphertexts even on `INSENSITIVE_PRESERVING` providers). |
+| `allowsDuplicateNames` | Inherited from `inner`. |
+| `deltaIsFullListing` | Inherited from `inner`. |
+| `strictNameMode` | `null` (provider rules apply to ciphertext, not cleartext). |
+| `listsSettableTime` | Inherited from `inner`. |
+| `reportsItemVersions` | Inherited from `inner`. |
+| `reportsContentIds` | Inherited from `inner`. |
+| `conditionalWrite` | Inherited from `inner`. |
+| `resumesDownloads` | Inherited from `inner`. |
+| `hashAlgorithm()` | `null` (content is encrypted; plaintext hash comes from content wrapper/manifest). |
+
+### Full `CloudProvider` method classification
+
+Every method declared in `core/app/core/src/main/kotlin/org/krost/unidrive/CloudProvider.kt`:
+
+| Method(s) | Class | Behavior |
+|---|---|---|
+| `id`, `displayName`, `attachRequestMetrics`, `isAuthenticated`, `canAuthenticate`, `authenticate`, `signIn`, `currentAccountId`, `checkCredentials`, `reloadCredentials`, `forgetCredentials`, `logout`, `revokeToken`, `close`, `quota`, `maxFileSizeBytes`, `statusFields`, `multipartUploadConcurrency`, `overrideUploadConcurrency`, `transportWarning`, `onRemoteChangeHint`, `onRemoteChangePaused`, `remoteChangeChannelStatus`, `remoteChangeChannelReplacesPoll`, `verifyItemExists`, `folderStateById`, `itemStateById`, `seedStoredObject` | `pass` | No cleartext paths or names cross the boundary. |
+| `listChildren(path)` | `translate` | Resolve `path` to `dirId` -> bucket; list bucket; hide internal files; resolve `.c9s/name.c9s`; decrypt names; return cleartext `CloudItem`s. |
+| `getMetadata(path)` | `translate` | Resolve parent `dirId` and encoded node (handling `.c9s/contents.c9r` vs `dir.c9r`); return cleartext `CloudItem`. |
+| `download`, `downloadWithHash`, `downloadById`, `downloadByIdWithHash` | `translate` | Resolve encrypted content path (incl. `.c9s/contents.c9r`); delegate content download/decryption to `XtraEncryptedProvider`. |
+| `upload(Path, ...)`, `upload(UploadSource, ...)` | `translate` | Resolve/validate parent `dirId`; encrypt entry name; create `.c9s/` + `name.c9s` if shortened; upload content via `XtraEncryptedProvider`; translate returned `keptBoth` / `nameOverridden` back to cleartext. |
+| `discardStagedUpload(localPath)` | `translate` | Map local path key for staged upload cleanup. |
+| `abandonNewUpload(remotePath)` | `translate` | Translate target encrypted path (and `.c9s/` directory if shortened) before cleanup. |
+| `delete`, `deleteById`, `deleteMany`, `deletePermanently`, `deletePermanentlyById` | `translate` | For files: translate path/id (delete enclosing `.c9s/` folder for shortened files). For directories: execute recursive bucket-first deletion protocol (see Operations). |
+| `createFolder(path)`, `createFolders(paths)` | `translate` | Run `mkdir` multi-object protocol (bucket + `dirid.c9r` + node + `dir.c9r` + optional `name.c9s`); return cleartext `CloudItem`. |
+| `move`, `moveById` | `translate` | Re-encrypt destination name under destination `parentDirId`; handle short<->long transitions; move `<enc>.c9r` node (content of `dir.c9r` unchanged); update reverse index. |
+| `delta(cursor, onPageProgress, scanContext)` | `translate` | Translate `ScanContext` (never pass cleartext `scopeRoots`, `creatableRoots`, or `trackedRow` to `inner`); apply Delta mapping, tombstone translation, and cross-page buffering; set `complete = false` on transient metadata failure. |
+| `setModifiedTime(remoteId, remotePath, modified, ifMatch)` | `translate` | Translate `remotePath` to content object path (`.c9r` or `.c9s/contents.c9r`). |
+| `listTrash`, `resolveTrashPaths` | `translate` | Decrypt trashed entries using persisted reverse index; hide internal bucket/marker entries and unreadable ciphertext (never emit raw ciphertext names). |
+| `restoreTrash`, `purgeTrash`, `emptyTrash` | `translate` | Supported only for files tracked in the reverse index; refuse folder trash restore when child buckets were already deleted (return `TrashRestoreOutcome.Unsupported` / typed error). |
+| `listVersions`, `restoreVersion`, `pruneVersions` | `translate` | Translate `remotePath` to content object path (`.c9r` or `.c9s/contents.c9r`). |
+| `contentMatchesLocal(remoteId, remotePath, local)` | `translate` | Translate `remotePath` and delegate to `XtraEncryptedProvider`. |
+| `newNameIssue(path)` | `translate` | Do **not** forward cleartext to `inner`. Check engine invariants (non-empty, no `/`, valid UTF-8/NFC) and check **encoded** path length against provider limits. |
+| `existingNameIssue(path)` | `translate` | Check encoded name validity and provider limits without leaking cleartext to `inner`. |
+| `implicitFolder(path)` | `refuse` | Returns `CapabilityResult.Unsupported(Capability.ImplicitFolders, ...)`. |
+| `deltaFromLatest(scanContext)` | `refuse` | Returns `CapabilityResult.Unsupported(Capability.FastBootstrap, ...)`. |
+| `share`, `listShares`, `listAllShares`, `revokeShare` | `refuse` | Returns `CapabilityResult.Unsupported(...)` (shared links expose opaque ciphertext). |
+| `listView(kind, limit)` | `refuse` | Returns `CapabilityResult.Unsupported(Capability.View(kind), ...)`. |
+| `remoteObjectAuditor` | `refuse` | Returns `null` unless a name-aware auditor wraps it (prevents cleartext/ciphertext confusion). |
+
+### `ScanContext` handling
+
+`ScanContext` carries cleartext `scopeRoots`, `creatableRoots`, and `trackedRow` (used by Internxt). The decorator **must never** pass cleartext roots or rows to `inner`. For scoped scans, either translate each known root to its bucket and walk downward, or scan from root (`d/`) and filter to the requested cleartext scope after decryption.
 
 ## Cryptographic scheme
 
-Key derivation (from the `aes-gcm-sym` master key, no new user passphrase):
+Key derivation (from the `aes-gcm-sym` master key, or unwrapped `wrappedNamesKey` when present; no new user passphrase):
 
-- Derive separate 256-bit subkeys via HKDF-SHA256 with distinct domain-separation labels:
-  - `encKey`: AES-SIV encryption key
-  - `macKey`: AES-SIV MAC/S2V key
-  - `dirIdKey` (optional if reusing AES-SIV): directory-ID hashing key
+- HKDF-SHA256 with distinct domain-separation labels:
+  - `encKey`: 32-byte AES-SIV CTR encryption key (`"unidrive-xtra-names aes-siv enc v1"`)
+  - `macKey`: 32-byte AES-SIV MAC/S2V key (`"unidrive-xtra-names aes-siv mac v1"`)
+  - `markerKey`: 32-byte root-marker HMAC-SHA256 key (`"unidrive-xtra-names marker v1"`)
+- Unused `dirIdKey` is dropped.
+
+**RFC 5297 key order:** the 64-byte AES-SIV key is **`macKey || encKey`** (MAC/S2V half first, CTR half second). Tink's `com.google.crypto.tink.subtle.AesSiv` follows RFC 5297 directly (`XtraNameKeys.sivKeyBytes()`).
 
 Per-entry name encryption:
 
 ```text
-encName = base64url_nopad(AES-SIV(encKey || macKey, plaintext = utf8_nfc(name), AD = parentDirId))
+encName = base64url_nopad(AES-SIV(macKey || encKey, plaintext = utf8_nfc(name), AD = parentDirId)) + ".c9r"
 ```
 
 - Equal names in different folders produce different ciphertexts because `parentDirId` is authenticated as associated data.
 - Lookup by cleartext name inside a known `parentDirId` is deterministic and needs no full listing.
-- Normalize names to NFC before encrypting so Unicode twins do not diverge across platforms.
+- Normalize names to NFC before encrypting.
 
-Note on crypto stack: `core/app/xtra` already depends on `libs.tink` (prototype) and `bouncycastle.bcprov` (`1.87`), both of which implement AES-SIV (RFC 5297). Pick one after #1008 decides between `cryptolib` and own code.
+Crypto stack note: `bcprov-jdk15to18` `1.87` ships `GCMSIVBlockCipher` (RFC 8452 AES-GCM-SIV) and **does not** ship RFC 5297 AES-SIV (#1888 had to hand-write S2V over `CMac`). Tink provides RFC 5297 AES-SIV via `com.google.crypto.tink.subtle.AesSiv`, which is already on `:app:xtra`'s classpath. Native `xtra-names-v1` uses Tink `subtle.AesSiv`.
 
-## On-provider layout (Cryptomator-compatible baseline)
+## On-provider layout (`xtra-names-v1`)
 
-Subject to finalization after #1008:
-
-- Root directory has a fixed logical `dirId` (`""`, matching Cryptomator).
+- Root directory has a fixed logical `dirId` (`""`).
 - Every other directory gets a random UUID `dirId`.
 - Content of directory `dirId` lives in a flat two-level bucket:
 
 ```text
-bucketHash = base32_nopad(SHA1(AES-SIV(encKey || macKey, utf8(dirId), AD = "")))
+bucketHash = base32_nopad(SHA1(AES-SIV(macKey || encKey, utf8(dirId), AD = ByteArray(0))))
 dirPath    = d/<bucketHash[0..1]>/<bucketHash[2..31]>/
 ```
 
+- **AD component note:** in RFC 5297 S2V, one empty associated-data component (`S2V(K, "", P)`) produces a different tag than zero AD components (`S2V(K, P)`). Tink's `AesSiv.encryptDeterministically(dirId, ByteArray(0))` always passes **one empty AD component** (`xtra-names-v1`). Cryptomator's `hashDirectoryId` passes **zero** AD components. This is an intentional format boundary between `xtra-names-v1` and Cryptomator v8.
 - Inside a parent bucket:
-  - Regular file: `<encName>.c9r` (encrypted content using the selected content algorithm).
-  - Subdirectory node: `<encName>.c9r/dir.c9r` (holds the child's `dirId` UUID).
-  - Backup inside each child bucket: `dirid.c9r` (encrypted copy of the directory's own `dirId` for recovery).
-- **Long names:** when `<encName>.c9r` exceeds the provider-safe limit (default 220 characters; re-check against OneDrive's 400-character total path limit, plus Internxt, Dropbox, and S3):
-  - Store under `<base64url(SHA1(encName))>.c9s/` containing `name.c9s` (full encrypted name) and `contents.c9r` or `dir.c9r`.
+  - Regular file: `<encName>.c9r` (encrypted content using `aes-gcm-sym`).
+  - Subdirectory node: `<encName>.c9r/dir.c9r` (contains `AES-SIV(dirId, AD = "unidrive-xtra-names dir-node v1")`).
+  - Backup inside each child bucket: `dirid.c9r` (contains `AES-SIV(dirId, AD = "unidrive-xtra-names dir-backup v1")`).
+- **Long names:** when `<encName>.c9r` exceeds `shortenThreshold` (default 220 characters):
+  - Store under `<base64url_nopad(SHA1(encName))>.c9s/` containing `name.c9s` (full `<encName>.c9r`) and either `contents.c9r` (file) or `dir.c9r` (directory).
+  - Path length note: in the flat layout, the ciphertext path is bounded at roughly 256 characters (`d/XX/<30>/<220>`), so OneDrive's 400-character total path limit is **not** the binding constraint. Names over roughly 146 UTF-8 bytes exceed the 220-character shortening threshold and cost an extra `name.c9s` read on listing unless cached.
 
-## Local mapping and caching (`state.db`)
+## Delta mapping and reverse index
 
-Resolving a nested cleartext path without caching requires one provider round trip per path segment (`dir.c9r` read). To bound overhead:
+Another device adding, moving, or deleting a file emits a delta item under `d/XX/<30>/<enc>.c9r`. Because the bucket hash is one-way, the parent folder cannot be derived without a persisted reverse index.
 
-- Cache `cleartextDirPath -> dirId` in an additive `state.db` side table (no `schema_version` bump, matching existing side tables).
-- Invalidate cached entries on folder rename/move/delete or when the provider returns `not_found` / mismatch for a `dir.c9r` node.
-- Directory rename or move rewrites **one** node (`<encName>.c9r/dir.c9r`) in the parent bucket; child bucket paths never change.
+### Unified persisted reverse index
 
-## Conflicts and recovery
+One additive `state.db` side table (no `schema_version` bump; note a read-only open of an older `state.db` refuses until one writable open) serves delta mapping, tombstones, long names, and cache validation:
 
-- **Provider-side conflict copies** (e.g., `encName (1).c9r` created by another client): decode through a dedicated resolver (analogous to Cryptomator's `C9rConflictResolver`) so they surface safely as cleartext conflict copies rather than vanishing or failing listing.
-- **Health/repair scan** (new CLI verb, e.g. `unidrive xtra check-names`):
-  - Detect orphan buckets, missing `dir.c9r` nodes, missing `dirid.c9r` backups, and name collisions.
-  - Rebuild a missing `dir.c9r` node from its bucket's `dirid.c9r` backup where unambiguous.
-- **Provider side effects to document for users** (in `unidrive xtra name-disclaimer` and docs): web UI, provider search, link sharing, per-file version history, and native sync clients see only opaque bucket names.
+- Keyed by **`(node_id, version)`** (with secondary indexes on `bucket_hash`, `parent_dir_id`, and `dir_id`):
+  - `node_id`: provider item id (or synthetic path key on providers without ids).
+  - `version`: provider ETag/version/hash for staleness detection.
+  - `parent_dir_id`: parent logical `dirId` (`""` for root).
+  - `bucket_hash`: 32-char Base32 hash of the bucket containing this node.
+  - `enc_name`: full encrypted node name (`<enc>.c9r`).
+  - `short_dir_name`: `<sha1>.c9s` when shortened, else `NULL`.
+  - `cleartext_name`: decrypted NFC name.
+  - `is_folder`: boolean.
+  - `dir_id`: child `dirId` when `is_folder == true`, else `NULL`.
+- **Placement:** define the port interface in `:app:core` (`app/xtra` depends only on `:app:core`, and CLI verbs can construct a provider without opening `state.db`). `:app:engine-core` provides the SQLite implementation; an in-memory implementation serves stateless CLI calls and tests.
+- **Purely derived:** the table is strictly a cache/index derived from remote state and is rebuildable via full enumeration.
+- **Cache safety and invalidation:**
+  - Keyed by `node_id` (not only cleartext path), so a remote move (`A -> Archive/A`) or delete-and-recreate does not silently write into the wrong or orphaned bucket.
+  - Delta updates invalidate and rewrite affected rows immediately.
+  - Before a write into a cached directory whose `node_id` version is unconfirmed, revalidate `dir.c9r`.
+  - **`state reset`:** clear the side table alongside `sync_entries` and `sync_state` (today `state reset` does not touch side tables).
 
-## Measurement plan (before enabling for users)
+### Filtering internal layout
 
-Measure on `localfs` first and then on one cloud test account against plain and content-only X-tra modes:
+The delta/listing translator hides:
 
-- Provider request count and wall time for: directory list (shallow and nested), first pin, repeat pin, file rename, folder move (shallow and deep subtree).
-- Maximum encoded path length per provider (OneDrive 400-char limit; Internxt, Dropbox, S3 limits).
+- `xtra-vault.marker`
+- `d`, `d/XX`, and bucket directories `d/XX/<30>`
+- `dir.c9r`, `dirid.c9r`, and `name.c9s`
+
+A `.c9s/` directory containing `contents.c9r` is surfaced as a cleartext **file** (using the enclosing `.c9s/` node identity where appropriate). A `.c9s/` directory containing `dir.c9r` is surfaced as a cleartext **folder**.
+
+### Tombstone translation per provider
+
+- **ID-bearing tombstones (OneDrive, Internxt):** look up `node_id` in the reverse index to emit a tombstone carrying the last known cleartext path.
+- **Path-only tombstones (Dropbox deleted entries):** parse `(bucketHash, encNodeName)` from the deleted ciphertext path and look up `(bucketHash, encNodeName)` in the reverse index to recover `parentDirId` and `cleartextName`. If absent (never indexed locally), ignore without fabricating a cleartext delete.
+
+### Cross-page buffering with resume
+
+A child under `d/XX/<30>/...` can arrive in an earlier delta page than the directory node that names its bucket:
+
+- Buffer unresolved items in a persisted pending queue keyed by `bucket_hash`.
+- As soon as a directory node declaring that `dirId` (and hence `bucket_hash`) arrives, drain and decrypt its buffered children in order.
+- Persist the pending queue alongside the delta cursor so process restarts resume cleanly without losing buffered items.
+
+### Partial and failed metadata reads
+
+- **Transient failure** (429, 5xx, network timeout) reading `dir.c9r` or `name.c9s`: return `DeltaPage.complete = false` so the absence sweep does **not** run.
+- **Permanent orphan or corrupt node** (unparseable/undecryptable `dir.c9r`, invalid `name.c9s` hash): add its id to `unreachableIds` (or set `DeltaPage.complete = false`) and log a diagnostic.
+- **Invariant:** unreadable directory metadata never deletes a local file.
+
+## Operations, concurrency, and crash recovery
+
+### Multi-object operation table
+
+| Operation | Write order | Create-only / concurrency | Crash state and repair |
+|---|---|---|---|
+| `mkdir` | 1. Generate random UUID `dirId`. 2. Create bucket `d/XX/<30>/`. 3. Write `dirid.c9r` inside bucket. 4. Create node `<enc>.c9r/` (or `<sha1>.c9s/` + `name.c9s`) in parent bucket. 5. Write `dir.c9r` inside node. | Step 4 uses create-new where supported. | Crash after 2/3 -> empty orphan bucket (cleaned or ignored). Crash after 4 -> node without `dir.c9r` (detected by scan; retried/removed). |
+| Two-device concurrent `mkdir` | Both devices run `mkdir` for the same cleartext name with distinct random `dirId`s. | Both race on step 4. On conflict, the loser reads the winner's `dir.c9r`, adopts the winner's `dirId`, and deletes its own empty bucket. On duplicate-allowing providers (Internxt), pick the canonical winner (oldest/smallest `nodeId`) and report/adopt the twin. | Worst case: an empty orphan bucket left behind until `xtra check` garbage-collects it. |
+| File rename (same or cross parent, no threshold crossing) | Single `move` of `<oldEnc>.c9r` -> `<newEnc>.c9r` (or `.c9s/` + rewrite `name.c9s` if staying shortened). | Conditional `ifMatchETag` forwarded. | Before move: old name. After move: new name. If `.c9s/` moved before `name.c9s` rewrite: hash mismatch caught and repaired/retried. |
+| File rename (short <-> long crossing 220 chars) | **Short -> long:** 1. Create `<sha1>.c9s/` with `name.c9s`. 2. Move `<old>.c9r` -> `<sha1>.c9s/contents.c9r`. **Long -> short:** 1. Move `<sha1>.c9s/contents.c9r` -> `<new>.c9r`. 2. Delete `<sha1>.c9s/`. | Create-new on step 1 for short->long. | Crash after step 1 (short->long): empty `.c9s/` ignored/cleaned. Crash after step 1 (long->short): leftover `.c9s/` without `contents.c9r` cleaned by scan. |
+| Folder rename / move | Single `move` of the `<encName>.c9r` (or `<sha1>.c9s/`) folder node to the destination parent bucket under the new encrypted name. **Content of `dir.c9r` does not change.** Child buckets never move. | Conditional `ifMatchETag` forwarded. | Atomic on provider move; only the parent node moves. For short<->long folder rename, write/remove `name.c9s` after moving the node (with `dir.c9r` untouched). |
+| Directory delete (`rmdir`) | 1. Recursively delete children bottom-up. 2. Delete child bucket `d/XX/<30>/`. 3. Delete parent node `<encName>.c9r/`. | Bottom-up prevents leaving unreferenced buckets that consume quota. | Crash after 1/2: node with missing bucket (re-delete cleans node). Crash before 3: retry removes node. |
+
+### Trash and versions semantics
+
+- Deleting only the directory node leaves every child bucket consuming quota. Deleting child buckets too means restoring only the directory node from provider trash restores an empty folder.
+- Policy for `xtra-names-v1`:
+  - `delete` on a directory performs bottom-up cleanup (children -> bucket -> node).
+  - `listTrash` and `resolveTrashPaths` decrypt names via the reverse index and omit internal entries (`d`, `XX`, `dir.c9r`, `dirid.c9r`, `name.c9s`) and unknown ciphertext.
+  - `restoreTrash` works for tracked files whose parent bucket still exists; for deleted folders whose buckets were purged, `restoreTrash` returns `TrashRestoreOutcome.Unsupported`.
+  - `listVersions`, `restoreVersion`, and `pruneVersions` translate the target file path to `<encName>.c9r` or `<sha1>.c9s/contents.c9r`.
+
+### Case sensitivity and Unicode twins
+
+- `XtraNameEncryptedProvider` declares **`CaseSensitivity.SENSITIVE`**.
+- **Case-only rename** (`Report.txt` -> `report.txt`): distinct AES-SIV ciphertexts; executed as a normal rename/move.
+- **NFC/NFD twins:** both normalize to the same NFC bytes and therefore map to one ciphertext name. If two local files differ only in NFC/NFD normalization, refuse the second upload with a typed conflict/name error rather than silently overwriting the first.
+
+## Conflicts, recovery, and migration
+
+### Conflicts
+
+- **File conflict copies:** `encName (1).c9r` (and `.c9s` variants) are parsed outside the suffix and surfaced as cleartext conflict copies rather than failing Base64 decoding.
+- **Directory-node conflict copies:** `dir (1).c9r` is surfaced as a diagnostic/conflict entry without overwriting the canonical `dir.c9r`.
+- **Server-chosen names on write:** when `inner.upload`, `inner.createFolder`, or `inner.move` returns `CloudItem.keptBoth` or `nameOverridden`, translate the provider-chosen name back to a cleartext conflict name in the returned `CloudItem`.
+- **Listing stays read-only:** never rename or mutate provider objects during `listChildren` or `delta`.
+
+### Health scan and lost+found adoption
+
+Fold name-integrity checks into the `unidrive xtra scan` / `check` verbs planned by #1018 (instead of a separate unrelated verb):
+
+- Detect orphan buckets, missing `dir.c9r` nodes, missing `dirid.c9r` backups, invalid `name.c9s` hashes, duplicate nodes, and foreign cleartext entries.
+- **Lost+found adoption (replaces single-`dirid.c9r` rebuild):** `dirid.c9r` stores only the bucket's own `dirId`, not its name or parent `dirId`, so rebuilding the original `dir.c9r` in place is impossible in the general case. Instead, adopt orphan buckets into a recovery folder (`/lost+found/<shortId>`) by creating a new node referencing that `dirId`, and use `dirid.c9r` / child AES-SIV decryption to recover the children's names. (A future format revision may optionally store encrypted parent `dirId` and own name inside `dirid.c9r`.)
+
+### Migration, foreign entries, and key rotation
+
+- **Content-only migration:** not performed in place. Enabling name encryption requires either an empty remote or a verified matching `xtra-vault.marker`.
+- **Foreign cleartext entries:** any non-layout entry appearing in an encrypted root outside `d/` and `xtra-vault.marker` is ignored/flagged by `xtra scan` / `check` and never deleted or silently decrypted.
+- **Key rotation:** when `wrappedNamesKey` is populated in `xtra-vault.marker`, rotating the master key re-wraps `wrappedNamesKey` without changing any ciphertext filename or bucket hash. Direct HKDF derivation (`wrappedNamesKey == null`) requires full re-encryption to rotate the master key.
+
+## Security limits and residual leaks
+
+Documented for users in `unidrive xtra name-disclaimer` and docs:
+
+- Provider web UI, search, previews, link sharing, and native sync clients see only opaque bucket names.
+- **Residual leaks:**
+  - File vs directory distinction per entry.
+  - Entry count per bucket (folder cardinality).
+  - Approximate name length (and exact shortening above `shortenThreshold`).
+  - Same name reappearing in the same folder across time (deterministic AES-SIV).
+  - Activity/timing correlation linking bucket creation to parent node creation.
+  - Malicious provider swapping the encrypted content of two files undetected (unless bound by an authenticated metadata manifest in #1018).
+
+## Measurement plan and pass/fail thresholds
+
+Measure on `localfs`, one incremental-delta cloud provider (e.g., OneDrive or Dropbox), and one full-listing cloud provider (e.g., Internxt), comparing plain, content-only `aes-gcm-sym`, and `xtra-names-v1` (cold vs warm reverse index).
+
+Reference baseline from #1888 (`localfs`, OpenJDK 25.0.5.1, Cryptomator v8 prototype):
+
+- Shallow list (100 files): 2 calls cold / 1 warm vs 1 plain.
+- Nested list (depth 5, 500 files): **17 calls cold / 11 warm vs 6 plain** (the 11-vs-6 warm gap came from per-folder listing probes to distinguish `dir.c9r` vs `symlink.c9r`; native `xtra-names-v1` skips that probe so warm nested listing targets 6 calls).
+- First/repeat pin (1 MB), rename file, move folder (50 files): 1 call warm vs 1 plain.
+
+Pass/fail thresholds before removing `feature_unavailable`:
+
+| Operation | Cold threshold | Warm threshold |
+|---|---|---|
+| Initial full enumeration (depth 5, 500 files) | `<= 2.5x` plain calls | `<= 1.25x` plain calls |
+| Incremental delta (10 changed files in 1000-file tree) | n/a | `<= 1.2x` plain calls (0 extra folder probes for cached buckets) |
+| `mkdir` | `<= 5` provider calls | `<= 5` provider calls |
+| `rmdir` (empty folder) | `<= 3` provider calls | `<= 3` provider calls |
+| Upload (single file, short name) | `<= 1.5x` plain calls | `1.0x` plain calls |
+| Many small files (100 x 1 KiB upload) | `<= 1.5x` plain wall time | `<= 1.5x` plain wall time |
+| Folder move (50-file subtree) | `<= 2` provider calls | `1` provider call |
+| Maximum encoded path length | Fits within OneDrive (400), Dropbox, Internxt, S3 limits (flat layout caps at ~256 chars) | Same |
 
 ## Invariants and test matrix
 
-1. **No cleartext leakage on provider:** listing every path on `localfs` shows only bucket directories and opaque `.c9r`/`.c9s` names; no cleartext filename, folder name, or folder depth appears.
-2. **Per-folder domain separation:** identical filenames in two different folders produce different ciphertext names.
-3. **Directory move touches one node:** renaming/moving a directory containing N files rewrites only its `dir.c9r` node and leaves all child buckets untouched.
-4. **Long-name round-trip:** names exceeding the shortening threshold round-trip cleanly across create, list, read, rename, and delete.
-5. **Recovery:** deleting a directory's `dir.c9r` node is detected and repaired from `dirid.c9r` by the health scan.
-6. **Fail-closed gate preserved:** `xtra_name_encryption = true` without a matching `xtra_name_encryption_acknowledged` or without `aes-gcm-sym` stays refused (`XtraNameEncryption.kt`).
-7. **Failure paths:** corrupted `dir.c9r`, invalid `name.c9s`, duplicate bucket/name collision, and stale cached `dirId` all fail safely without overwriting unrelated files.
+1. **No cleartext leakage on provider:** listing every path on `localfs` shows only `xtra-vault.marker`, `d`, `XX`, bucket directories, `dir.c9r`, `dirid.c9r`, `name.c9s`, `contents.c9r`, and opaque `.c9r`/`.c9s` names; no cleartext filename, folder name, or folder depth appears.
+2. **Per-folder domain separation:** identical filenames in two different folders produce different ciphertext names; decrypting with the wrong `parentDirId` fails.
+3. **Directory move touches one node:** renaming/moving a directory containing N files moves only its `<encName>.c9r` folder node; `dir.c9r` content and all child buckets remain unchanged.
+4. **Long-name round-trip:** names exceeding `shortenThreshold` round-trip across create, list, read, rename (incl. short<->long crossing), and delete.
+5. **Unreadable metadata never deletes local files:** transient `dir.c9r`/`name.c9s` failures return `DeltaPage.complete = false`; corrupt/orphan nodes populate `unreachableIds` (or `complete = false`).
+6. **Fail-closed gate with vault marker:** `xtra_name_encryption = true` without matching `xtra_name_encryption_acknowledged`, without `aes-gcm-sym`, or against a non-empty remote with missing/mismatching `xtra-vault.marker` is refused; a non-empty remote with a valid marker joins cleanly.
+7. **Lost+found recovery:** deleting a directory's `dir.c9r` node is detected by `xtra scan`/`check` and adopted into `/lost+found` using `dirid.c9r` to decrypt children.
+8. **SPI boundary conformance:** reflection test fails on any unclassified `CloudProvider` method and asserts zero cleartext paths reach `inner`.
 
-## Implementation order (after #1008)
+Required test coverage beyond core invariants:
 
-1. Close #1008 spike and lock the format choice (Cryptomator v8 `.c9r`/`.c9s` vs X-tra native).
-2. Implement AES-SIV name codec and bucket mapper in `core/app/xtra` with RFC 5297 test vectors.
-3. Add `dirId` cache side table in `core/app/engine-core`.
-4. Implement the provider decorator and conflict-copy resolver; wire behind `XtraNameEncryption.isOn(rp)`.
-5. Add the health/repair scan verb.
-6. Record `localfs` + cloud-provider overhead numbers before removing the `feature_unavailable` guard.
+- Delta add, delete, and move from a second device (incl. Dropbox path-only tombstones and cross-page child-before-parent buffering with restart resume).
+- Second-device join with valid `xtra-vault.marker` and wrong-key refusal (never empty listing).
+- Directory delete bottom-up cleanup and trash / `listTrash` / `resolveTrashPaths` / `listVersions` behavior.
+- Two-device concurrent `mkdir` (loser adopts winner `dirId`; Internxt duplicate-node tie-break).
+- Crash mid-`mkdir` and mid-rename (incl. short<->long threshold crossing).
+- Case-only rename (`CaseSensitivity.SENSITIVE`) and NFC/NFD twin refusal.
+- Conflict copies (`name (1).c9r`, `dir (1).c9r`, `keptBoth`, `nameOverridden`).
+- Stale cache after remote move / recreate and cache clearing on `state reset`.
+- Mount and CLI paths running without `state.db` (in-memory port fallback).
+- Cryptomator v8 interop vectors (only if/when the optional Cryptomator mode is implemented).
+
+## Implementation order
+
+1. Review and freeze `xtra-names-v1` spec (including external design review and #1005 marker alignment).
+2. Keep AES-SIV name codec (`macKey || encKey`, Tink `subtle.AesSiv`, `AD = ByteArray(0)` for bucket hash, unpadded `base64url_nopad`, no unused `dirIdKey`) and bucket mapper in `core/app/xtra`.
+3. Add `xtra-vault.marker` creation/verification and update `XtraNameEncryption.kt` gate for second-device join and wrong-key refusal.
+4. Move cache/reverse-index port interface to `core/app/core`; upgrade `state.db` side table to `(node_id, version)`-keyed reverse index and clear it on `state reset`.
+5. Implement `XtraNameEncryptedProvider` (no blind `by inner`, full method table, `ScanContext` translation, delta buffering, conflict resolution) + reflection conformance test.
+6. Add name-integrity checks and lost+found adoption to `unidrive xtra scan` / `check`.
+7. Record `localfs` + cloud-provider overhead numbers against the thresholds above before removing `feature_unavailable`.
 
 ## References
 
-- Issue #1007 (parent: #1018), prerequisite spike #1008, symmetric key chain #1006 (PR #1015), opt-in switch PR #1442
+- Issue #1007 (parent: #1018), spike #1008 / PR #1888 (`docs/dev/findings/cryptomator-v8-spike.md`), symmetric key chain #1006 (PR #1015), opt-in switch PR #1442
 - Post-quantum hybrid KEM sibling: #1005 (`docs/dev/specs/xtra-hybrid-kem.md`)
 - RFC 5297 (SIV Authenticated Encryption): https://datatracker.ietf.org/doc/html/rfc5297

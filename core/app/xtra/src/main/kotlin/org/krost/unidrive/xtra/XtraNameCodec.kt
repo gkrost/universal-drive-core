@@ -15,38 +15,33 @@ class XtraNameFormatException(
 class XtraNameKeys private constructor(
     val encKey: ByteArray,
     val macKey: ByteArray,
-    val dirIdKey: ByteArray,
 ) {
     fun sivKeyBytes(): ByteArray = macKey + encKey
 
     fun zero() {
         encKey.fill(0)
         macKey.fill(0)
-        dirIdKey.fill(0)
     }
 
     companion object {
         const val SUBKEY_LENGTH = 32
         const val ENC_KEY_LABEL = "unidrive-xtra-names aes-siv enc v1"
         const val MAC_KEY_LABEL = "unidrive-xtra-names aes-siv mac v1"
-        const val DIR_ID_KEY_LABEL = "unidrive-xtra-names dir-id v1"
 
         fun deriveFrom(keyStore: XtraSymmetricKeyStore): XtraNameKeys =
             XtraNameKeys(
                 encKey = keyStore.deriveSubkey(ENC_KEY_LABEL.toByteArray(Charsets.US_ASCII), SUBKEY_LENGTH),
                 macKey = keyStore.deriveSubkey(MAC_KEY_LABEL.toByteArray(Charsets.US_ASCII), SUBKEY_LENGTH),
-                dirIdKey = keyStore.deriveSubkey(DIR_ID_KEY_LABEL.toByteArray(Charsets.US_ASCII), SUBKEY_LENGTH),
             )
 
         fun fromRaw(
             encKey: ByteArray,
             macKey: ByteArray,
-            dirIdKey: ByteArray = encKey.copyOf(),
         ): XtraNameKeys {
             require(encKey.size == macKey.size && (encKey.size == 16 || encKey.size == SUBKEY_LENGTH)) {
                 "AES-SIV encKey and macKey must both be 16 or 32 bytes"
             }
-            return XtraNameKeys(encKey.copyOf(), macKey.copyOf(), dirIdKey.copyOf())
+            return XtraNameKeys(encKey.copyOf(), macKey.copyOf())
         }
     }
 }
