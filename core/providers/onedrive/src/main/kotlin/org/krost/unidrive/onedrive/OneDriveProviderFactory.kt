@@ -45,7 +45,6 @@ open class OneDriveProviderFactory(
         return try {
             val token = storedToken(profileDir, credentialProtector) ?: return "onedrive (token unreadable)"
             val parts = mutableListOf<String>()
-            // Email or UPN from the access token's JWT payload.
             val email =
                 JwtExtractor.extractClaim(token.accessToken, "preferred_username")
                     ?: JwtExtractor.extractClaim(token.accessToken, "upn")
@@ -95,9 +94,8 @@ open class OneDriveProviderFactory(
         tokenPath: Path,
     ): CloudProvider {
         val authEndpoint = properties["authority_url"] ?: OneDriveConfig.DEFAULT_AUTH_ENDPOINT
-        // The socket.io change channel: absent = on, "false" keeps polling only.
         val remoteNotifications = properties["remote_notifications"]?.toBooleanStrictOrNull() ?: true
-        // include_shared is retired: read only to say so, once.
+        // include_shared is retired; warn once when still set.
         if (properties["include_shared"] != null && retiredKeyWarned.compareAndSet(false, true)) {
             org.slf4j.LoggerFactory.getLogger(OneDriveProviderFactory::class.java).warn(
                 "include_shared is retired and has no effect: add a shortcut to My files in OneDrive to sync a shared item; " +
@@ -132,12 +130,10 @@ open class OneDriveProviderFactory(
             val token = storedToken(profileDir, credentialProtector) ?: return CredentialHealth.Warning("token.json exists but could not be parsed")
             when {
                 token.isExpired && token.refreshToken == null ->
-                    // Nothing can renew it: expired, with zero time left (daemon.status reports `expired`).
                     CredentialHealth.ExpiresIn(0, "Access token expired, no refresh token — re-auth required", remainingMs = 0)
                 token.isExpired ->
-                    CredentialHealth.Ok // expired access token with refresh token is normal; authenticate() will refresh
+                    CredentialHealth.Ok
                 token.refreshToken != null ->
-                    // A refresh token makes the credential fine: the ~1 h life of an access token is routine.
                     CredentialHealth.Ok
                 else -> {
                     val remaining =
@@ -154,10 +150,8 @@ open class OneDriveProviderFactory(
                 }
             }
         } catch (e: CredentialLockedException) {
-            // Locked: neither signed out nor unparseable; the message names the file and vault.unlock.
             CredentialHealth.Warning(e.message ?: "token.json is sealed; unlock the vault")
         } catch (e: org.krost.unidrive.auth.CredentialBackendUnavailableException) {
-            // The Secret Service cannot be asked now (a locked keyring): waited for.
             CredentialHealth.Missing(e.message ?: "the Secret Service is unavailable", retryable = true)
         } catch (_: Exception) {
             CredentialHealth.Warning("token.json exists but could not be parsed")
@@ -166,8 +160,6 @@ open class OneDriveProviderFactory(
 
     override fun supportsInteractiveAuth(): Boolean = true
 
-    // The profile's authority_url decides where the device code is asked for (and the token refreshed): the personal authority
-    // by default. The properties-less overloads keep that default for callers without profile properties.
     override suspend fun beginInteractiveAuth(profileDir: Path): BeginAuthResult = beginInteractiveAuth(profileDir, emptyMap())
 
     override suspend fun beginInteractiveAuth(
@@ -393,19 +385,16 @@ open class OneDriveProviderFactory(
             null
         }
 
-    /** Test seam for the `/me/drive` lookup at sign-in, as [newOAuthServiceForBegin]. */
     internal open fun newGraphApiForIdentity(
         profileDir: Path,
         token: Token,
     ): GraphApiService = GraphApiService(OneDriveConfig(tokenPath = profileDir, credentialProtector = credentialProtector)) { _, _ -> token.accessToken }
 
-    /** Test seam: tests inject a MockEngine-backed HttpClient. */
     internal open fun newOAuthServiceForBegin(
         profileDir: Path,
         config: OneDriveConfig,
     ): OAuthService = OAuthService(config)
 
-    /** The config the sign-in runs with: the profile's authority_url and application_id, else the personal defaults, over this factory's protector. */
     private fun beginConfig(
         profileDir: Path,
         properties: Map<String, String?>,
@@ -416,7 +405,6 @@ open class OneDriveProviderFactory(
             properties,
         )
 
-    // Both sign-in paths build on this, so one profile asks one scope set.
     private fun scopedConfig(
         tokenPath: Path,
         authEndpoint: String,
