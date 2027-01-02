@@ -25,21 +25,14 @@ public open class CredentialProtectionException(message: String, cause: Throwabl
 public open class CredentialBackendUnavailableException(message: String, cause: Throwable? = null) :
     CredentialProtectionException(message, cause)
 
-/**
- * #1412: the Linux at-rest default could not move a credential file that exists and holds no store reference into the
- * store now (a locked keyring). Nothing was written: the file stays as it is. [CredentialStore] still reads it, and
- * keeps a plain token plain; everyone else sees a [CredentialBackendUnavailableException].
- */
+/** Upgrade refused because the keyring is locked; existing file is left untouched and still readable. */
 public class CredentialUpgradeRefusedException(message: String, cause: Throwable? = null) :
     CredentialBackendUnavailableException(message, cause)
 
-/** The credential is sealed under the vault key and this process holds no key: neither missing nor corrupt. */
+/** Sealed under the vault key and this process holds no key; neither missing nor corrupt. */
 public class CredentialLockedException(message: String) : CredentialProtectionException(message)
 
-/**
- * The owner-only file itself as a protector: the value is written as it is. [KeyedCredentialProtector] seals over it
- * where the host has no platform store for a provider (OneDrive and Dropbox on Linux).
- */
+/** Pass-through protector for owner-only files; [KeyedCredentialProtector] seals over it where no platform store exists. */
 public object OwnerOnlyFileProtector : CredentialProtector {
     override fun protect(id: String, plaintext: String): String = plaintext
 

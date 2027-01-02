@@ -10,37 +10,13 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.coroutineContext
 
 /**
- * Throttle coordinator of one provider HTTP client; instances share no state.
- * ## Retry policy the providers follow
- * Each provider's retry loop decides per status; this class coordinates the throttles they report and classifies
- * transient I/O failures ([isRetriableIoException]).
- * | Class                  | Signal         | Retry? | Wait |
- * |------------------------|----------------|--------|------|
- * | Permanent client error | 4xx except 429 | No     | Fail fast |
- * | Throttle               | 429, 503       | Yes    | `Retry-After` ([parseRetryAfterHeader]) or the body hint, else exponential; each provider caps one wait |
- * | Server error           | 5xx            | Per provider: Internxt 500/502/503/504, S3 500/503, Graph and Dropbox 503 only | Exponential |
- * | Network error          | no status      | Per provider: Internxt's read loop retries; the Graph, Dropbox and S3 send loops do not (a write whose answer was lost may have taken effect) | Exponential, see [isRetriableIoException]; token refresh uses [isTransientTransportFailure], which also counts DNS failure |
- * No client retries a 408 as a throttle. A provider that departs from the table says so where it retries.
- * ## Coordination
- * Per-request retry alone does not brake the global rate: coroutines that all hit 429 resume together into the next
- * storm. Hence:
- *  1. **Circuit breaker.** At least [stormThreshold] throttles (never more than [maxConcurrency]) inside
- *     [stormWindowMs] make [awaitSlot] block new starts for `max(retryAfter) x 1.2`, capped at [noThrottleWindowMs].
- *     Requests already past [awaitSlot] run on.
- *  2. **Concurrency halving.** Each storm halves [currentConcurrency] once (floor 1), not again within
- *     [stormWindowMs]. It is the number of permits [withPermit] hands out; [awaitSlot] alone takes none.
- *  3. **Adaptive token bucket.** [awaitSlot] keeps a minimum gap between starts: 0 ms with no throttle in
- *     [noThrottleWindowMs], [minSpacingMs] after a recent one, [stormSpacingMs] while the circuit is open or within
- *     [postStormRecoveryMs] of closing.
- *  4. **Reserved user slots.** Only [Priority.Foreground] can take [reservedForUserSlots] of the bound (default 0).
- * Every [recoveryCleanIntervalMs] without a throttle restores one permit, up to [maxConcurrency].
- * The default clock is monotonic: a wall-clock step (sleep resume, time sync) must not stretch or shrink an open
- * circuit.
+ * Per-client throttle coordinator (circuit breaker, concurrency halving, adaptive token bucket, priority lanes).
+ * Default clock is monotonic so wall-clock steps do not stretch or shrink an open circuit.
  */
-// LongParameterList: every knob is a distinct tuning parameter and every call site passes named arguments.
+// LongParameterList: every knob is a distinct tuning parameter and call sites pass named arguments.
 class HttpRetryBudget @Suppress("LongParameterList") constructor(
     private val maxConcurrency: Int,
-    // Floored at 1 permit for the background lane, so a halved bound still leaves the poll one.
+    // Floored at 1 background permit so halving never starves the poll.
     private val reservedForUserSlots: Int = 0,
     stormThreshold: Int = 4,
     private val stormWindowMs: Long = 20_000L,
@@ -58,59 +34,48 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
 
     private val recentThrottles = ConcurrentLinkedDeque<Long>()
     private val lastRetryAfterInWindowMs = AtomicLong(0)
-    // [NOT_OPENED], not 0: System.nanoTime has no fixed origin, so 0 is a real deadline.
+    // NOT_OPENED instead of 0: System.nanoTime has no fixed origin.
     private val globalResumeAfter = AtomicLong(NOT_OPENED)
     private val concurrency = AtomicInteger(maxConcurrency)
 
     private val ioRetryCount = AtomicInteger(0)
 
-    // Far below any clock reading, so the first awaitSlot waits no minSpacingMs.
     private val nextAllowedStart = AtomicLong(Long.MIN_VALUE / 2)
 
-    // Long.MIN_VALUE for "never": a test clock starting at t=0 must not collide with a real event.
+    // Long.MIN_VALUE avoids colliding with a test clock starting at t=0.
     private val lastThrottleEventMs = AtomicLong(Long.MIN_VALUE)
     private val lastRecoveryAtMs = AtomicLong(Long.MIN_VALUE)
     private val lastHalvingAtMs = AtomicLong(Long.MIN_VALUE)
 
-    // Background callers yield until no foreground slot was claimed within yieldWindowMs: strict priority, a saturated
-    // foreground starves background.
     private val lastForegroundAdmissionMs = AtomicLong(Long.MIN_VALUE)
     private val yieldWindowMs: Long = minSpacingMs
 
-    // Mutated only under [permitLock]; [freeSlots] reads it lock-free.
+    // Mutated under [permitLock]; [freeSlots] reads lock-free.
     private val permitsHeld = AtomicInteger(0)
 
-    // FIFO of [withPermit] waiters per lane. A release or restore admits the head directly, so a later arrival never
-    // overtakes it.
     private val permitLock = Any()
     private val foregroundWaiters = ArrayDeque<PermitWaiter>()
     private val backgroundWaiters = ArrayDeque<PermitWaiter>()
 
-    // [isForeground] is read live, so a waiter promoted mid-wait joins the foreground queue at the next admission pass.
     private class PermitWaiter(val isForeground: () -> Boolean) {
         val granted = CompletableDeferred<Unit>()
 
-        // Set under [permitLock] on admission: tells "granted, then cancelled" from "still queued".
+        // Tells "granted, then cancelled" from "still queued".
         var admitted = false
     }
 
     fun currentConcurrency(): Int = concurrency.get()
 
-    /** Permits [withPermit] could hand out now; 0, never negative, while a shrunk bound is over-held. */
+    /** Free permits; 0 while a shrunk bound is over-held. */
     fun freeSlots(): Int = (concurrency.get() - permitsHeld.get()).coerceAtLeast(0)
 
-    /** The slots of [currentConcurrency] background may not take now; 0 at a storm's floor, where the poll keeps one. */
-    // A property, not a function: the class is at its function limit.
+    /** Slots reserved from background callers; 0 at storm floor. */
     val reservedSlots: Int
         get() = concurrency.get().let { it - maxOf(1, it - reservedForUserSlots) }.coerceAtLeast(0)
 
     /**
-     * Runs [block] holding one of the [currentConcurrency] permits and gives it back however it ends.
-     * With none free the caller parks in a FIFO per lane. No background caller is admitted while a foreground one is
-     * parked, and background fills only the bound minus [reservedForUserSlots]. A parked waiter's lane is re-read at every
-     * admission, so a promoted one may take a reserved slot at once. A lowered bound lets held permits finish. [awaitSlot]
-     * alone takes no permit, so cheap calls stay unbounded. Take the permit first, then [awaitSlot]; never wait for a
-     * second permit of the same budget while holding one.
+     * Runs [block] holding one permit (FIFO per lane, foreground preferred). Take the permit before [awaitSlot];
+     * never acquire a second permit on the same budget while holding one.
      */
     suspend fun <T> withPermit(block: suspend () -> T): T {
         val priority = coroutineContext[Priority] ?: Priority.Background
@@ -119,7 +84,6 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
             if (waiter.isForeground()) foregroundWaiters.addLast(waiter) else backgroundWaiters.addLast(waiter)
             admitLocked()
         }
-        // A promotion may open a free reserved slot: admit at once.
         val promotion = (priority as? Priority.Promotable)?.promoted?.invokeOnCompletion { synchronized(permitLock) { admitLocked() } }
         try {
             waiter.granted.await()
@@ -143,11 +107,9 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
         }
     }
 
-    // Under [permitLock]. A granted waiter is resumed by completing its deferred, never inline on this thread.
     private fun admitLocked() {
         promoteLaneFlipsLocked()
         while (true) {
-            // The bound is re-read each pass so halving or restore applies at once.
             val foreground = foregroundWaiters.isNotEmpty()
             val waiters = if (foreground) foregroundWaiters else backgroundWaiters
             if (waiters.isEmpty()) return
@@ -160,7 +122,6 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
         }
     }
 
-    // Under [permitLock]: moves promoted background waiters to the tail of the foreground queue, keeping their order.
     private fun promoteLaneFlipsLocked() {
         if (backgroundWaiters.isEmpty()) return
         var flipped = false
@@ -316,23 +277,13 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
     companion object {
         private const val NOT_OPENED = Long.MIN_VALUE
 
-        /**
-         * True when a token endpoint's [status] says nothing about the credential (408, 429, any 5xx such as a Cloudflare
-         * 502). 400 (`invalid_grant`), 401 and 403 are rejections.
-         */
+        /** Token-endpoint statuses that say nothing about the credential (408, 429, 5xx). */
         fun isTransientHttpStatus(status: Int): Boolean = status == 408 || status == 429 || status in 500..599
 
-        /**
-         * Whether an [IOException] is worth another attempt. Narrow on purpose: DNS failure and
-         * [javax.net.ssl.SSLPeerUnverifiedException] / [javax.net.ssl.SSLHandshakeException] are misconfiguration.
-         * Retriable: [java.net.SocketTimeoutException]; Apache5's `ConnectionClosedException` (closed mid-response, common on
-         * DSM mod_dav under load and the OneDrive CDN edge); [java.net.SocketException]; and an [javax.net.ssl.SSLException]
-         * saying `aborted` / `reset` / "Verbindung wurde" (German Windows RST). Messages are matched only in the socket and
-         * SSL families: elsewhere the same words are often server text ("Session aborted").
-         */
+        /** Narrowly classifies retriable socket/SSL I/O failures; excludes DNS and TLS verification errors. */
         fun isRetriableIoException(e: java.io.IOException): Boolean {
             if (e is java.net.SocketTimeoutException) return true
-            // Matched by name so :app:core does not depend on httpclient5.
+            // Matched by name so :app:core avoids depending on httpclient5.
             if (e.javaClass.canonicalName == "org.apache.hc.core5.http.ConnectionClosedException") return true
             if (e is java.net.UnknownHostException) return false
             if (e is javax.net.ssl.SSLPeerUnverifiedException) return false
@@ -342,14 +293,7 @@ class HttpRetryBudget @Suppress("LongParameterList") constructor(
             return false
         }
 
-        /**
-         * Whether a failed token refresh says nothing about the credential, so it is retried and the session not declared
-         * expired. Reads the whole cause chain and knows the engine shapes: OkHttp reports an unresolved name as
-         * [java.net.UnknownHostException] (CIO: `UnresolvedAddressException`), a connection closed before the answer as
-         * `IOException("unexpected end of stream")` around [java.io.EOFException], a cut handshake as `SSLHandshakeException`
-         * around one. Unlike [isRetriableIoException], a refresh must survive a DNS failure: a laptop reports it first after
-         * waking. A certificate or protocol failure stays a failure.
-         */
+        /** Like [isRetriableIoException] across the cause chain, also treating DNS and EOF failures as transient for token refresh. */
         fun isTransientTransportFailure(failure: Throwable): Boolean {
             val chain = generateSequence(failure) { it.cause?.takeIf { cause -> cause !== it } }.take(MAX_CAUSE_DEPTH).toList()
             return chain.any { t ->

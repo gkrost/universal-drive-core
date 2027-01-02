@@ -7,10 +7,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/**
- * The lines of the `hydration.subscribe` stream (docs/dev/specs/ipc-write-protocol.md section 4). Every event is `event`, then
- * `seq` where the stream numbers it (the sync.subscribe copy of the same event has none), then its own members.
- */
+/** `hydration.subscribe` events (`docs/dev/specs/ipc-write-protocol.md` section 4); `seq` is omitted on `sync.subscribe`. */
 sealed interface HydrationEventLine : IpcLine {
     val seq: Long?
 }
@@ -74,7 +71,7 @@ data class UploadingEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** [handleId] is absent for a `hydrate`'s progress; [bytesTotal] is 0 where the size is unknown. */
+/** [handleId] is absent for `hydrate`; [bytesTotal] is 0 when unknown. */
 @Serializable
 data class DownloadingEvent(
     @EncodeDefault val event: String = "downloading",
@@ -87,7 +84,7 @@ data class DownloadingEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** #1407: the staging file of a streamed `open_read` can be read up to its length; [size] is the row's (0: unknown). */
+/** Staging file of a streamed `open_read` is readable up to its length; [size] is 0 when unknown. */
 @Serializable
 data class StreamReadyEvent(
     @EncodeDefault val event: String = "stream_ready",
@@ -100,7 +97,7 @@ data class StreamReadyEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** [message] carries the provider's redacted text beside `provider_error`; [retryScheduled] is an upload's. */
+/** [message] holds redacted provider text for `provider_error`; [retryScheduled] is upload-only. */
 @Serializable
 data class FailedEvent(
     @EncodeDefault val event: String = "failed",
@@ -113,10 +110,7 @@ data class FailedEvent(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/**
- * A handle-scoped transfer's end. A success may carry [skipped], an upload's [entry], or what an async `open_read` served
- * ([cachePath] and the members after it, as its synchronous reply writes them); a failure carries [error].
- */
+/** Handle-scoped transfer end; success may include [skipped], [entry], or async `open_read` fields. */
 @Serializable
 data class CompletedEvent(
     @EncodeDefault val event: String = "completed",
@@ -137,7 +131,6 @@ data class CompletedEvent(
     override fun encode(): String = IpcWire.encodeWithFreeTextError(serializer(), this)
 }
 
-/** [untilMs] only for a timed pause. */
 @Serializable
 data class PausedEvent(
     @EncodeDefault val event: String = "paused",
@@ -175,7 +168,7 @@ data class MovedPath(
     val to: String,
 )
 
-/** Either [full] (too many changed paths to list) or [paths], with [moved] where there is a rename and [rows] and [gone] after a small change. */
+/** Either [full] or [paths], with optional [moved], [rows], and [gone]. */
 @Serializable
 data class ViewInvalidatedEvent(
     @EncodeDefault val event: String = "view.invalidated",

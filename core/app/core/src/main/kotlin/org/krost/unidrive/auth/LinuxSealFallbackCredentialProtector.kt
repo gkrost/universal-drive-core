@@ -1,10 +1,8 @@
 package org.krost.unidrive.auth
 
 /**
- * The Linux protector of the Internxt mnemonic. Unsealed it is the strict Secret Service and never falls back to a
- * file. With credential sealing on ([sealOn]) and no Secret Service answering, it stores the value as it is, so the
- * [KeyedCredentialProtector] around it leaves the vault-key seal over the owner-only file, as for the OAuth tokens
- * (#1295). A reference to the store always goes to the store.
+ * Linux protector for the Internxt mnemonic: strict Secret Service when unsealed, or pass-through to the outer
+ * [KeyedCredentialProtector] when sealing is enabled and no Secret Service answers.
  */
 public class LinuxSealFallbackCredentialProtector(
     private val store: CredentialProtector = LinuxSecretServiceCredentialProtector(),
@@ -15,8 +13,7 @@ public class LinuxSealFallbackCredentialProtector(
         (store as? LinuxSecretServiceCredentialProtector)?.probe() ?: SecretServiceState.OK
     },
 ) : CredentialProtector {
-    // The probe writes to the keyring (#1412): OK and LOCKED are kept for the process, no store for [retryNoAfterMs], as
-    // the at-rest default keeps them, not asked again on every read and write.
+    // Cache probe results because probing writes to the keyring: OK/LOCKED for the process, absent for retryNoAfterMs.
     @Volatile private var kept: SecretServiceState? = null
 
     @Volatile private var lastNoAt: Long? = null

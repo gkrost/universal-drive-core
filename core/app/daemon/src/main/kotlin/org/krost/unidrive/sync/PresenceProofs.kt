@@ -34,19 +34,14 @@ import java.security.Signature
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.X509EncodedKeySpec
 
-/**
- * `[general] require_presence` (gkrost/unidrive-cli#798): which IPC verbs need a presence proof before their handler
- * runs. The default is [OFF].
- */
+/** Policy controlling which IPC verbs require a presence proof. Defaults to [OFF]. */
 enum class PresencePolicy(
     val wire: String,
 ) {
     OFF("off"),
 
-    /** The destructive table, [IpcAuth.PRESENCE_DESTRUCTIVE_VERBS]. */
     DESTRUCTIVE("destructive"),
 
-    /** Every ADMIN-class verb of [IpcAuth.VERB_CLASSES] except the presence verbs themselves (and the destructive table). */
     ADMIN("admin"),
     ;
 
@@ -60,7 +55,7 @@ enum class PresencePolicy(
         }
 
     companion object {
-        /** The value of `require_presence` in [section]; unset is [OFF]. A value outside the three is refused, never read as off. */
+        /** Parses `require_presence` in [section]; unset defaults to [OFF], invalid values throw. */
         fun parse(
             value: String?,
             section: String = "[general]",
@@ -72,10 +67,7 @@ enum class PresencePolicy(
                     ?: throw ConfigValueException("$section require_presence must be \"off\", \"destructive\" or \"admin\", got \"$value\"")
             }
 
-        /**
-         * #1553: the policy of [profile]: its own `[providers.<name>] require_presence` ([own]) when set, "off" included,
-         * else `[general]`'s ([general]).
-         */
+        /** Profile override [own] (including "off") takes precedence over [general]. */
         fun effective(
             general: String?,
             own: String?,
@@ -85,45 +77,19 @@ enum class PresencePolicy(
 }
 
 /**
- * Presence proofs for guarded IPC verbs (gkrost/unidrive-cli#798, docs/dev/specs/ipc-authentication.md section 4a). The
- * daemon only verifies: a client (the tray, the unlock helper) signs with its platform credential, and the daemon checks
- * `SHA256withRSA` (PKCS#1 v1.5) against the **anchor**, the RSA public key enrolled for this profile.
- *
- * - `presence.challenge {target, params_hash}` issues a single-use nonce that expires after [NONCE_TTL_MS], bound to the
- *   verb it is for and to the hash of that request's params ([paramsHash]).
- * - A guarded verb ([PresencePolicy.guards]) carries `presence:{nonce, signature}`; [gate] runs before its handler and
- *   refuses it, fail-closed, with `presence_required`, `presence_invalid` or `presence_expired`.
- * - `presence.enroll` stores the anchor ([ANCHOR_FILE], owner-only, beside the IPC tokens). The request proves possession
- *   of the new key; the first enrollment also needs the vault passphrase (a co-factor), and a rotation needs a proof under
- *   the current anchor — the passphrase alone never replaces one.
- * - `user-presence:v1` is advertised ([withCapability]) once an anchor is enrolled, and nothing more: whether a proof is
- *   needed is the `presence` member of `daemon.status` ([statusJson]).
- *
- * Honest limit: this proves that a human approved a prompt, not which program asked; and a same-user process that can
- * write the profile folder can replace the anchor file or the config switch, so it is no sandbox.
- *
- * No attestation (gkrost/unidrive-cli#1046 item 2, accepted by the owner on 2026-12-07): any RSA key of [MIN_RSA_BITS] or
- * more whose possession is proved becomes the anchor, so a software key cannot be told from a Windows Hello or TPM key. A
- * same-user process with the full token and the vault passphrase can enroll its own key before the client does and then
- * sign every proof without a prompt; the client's own enrollment is then refused with `presence_required`
- * (`"enrolled":true`), and only deleting [ANCHOR_FILE] with the daemon stopped undoes it. It cannot replace an anchor
- * already enrolled (a rotation needs the current anchor's signature), enroll without the passphrase, or reuse a proof for
- * another profile, verb or params. Accepted because such a process can rewrite the anchor file anyway (above); the
- * reasoning is in docs/dev/specs/presence-destructive-verbs-design.md, "Recorded limit".
+ * Verifies RSA presence proofs for guarded IPC verbs; see docs/dev/specs/ipc-authentication.md section 4a
+ * and docs/dev/specs/presence-destructive-verbs-design.md ("Recorded limit" covers lack of key attestation).
  */
 class PresenceProofs(
     private val anchorFile: Path,
     private val profileName: String,
     val policy: PresencePolicy,
-    // The first enrollment's co-factor: true when the passphrase opens vault.enc. Null = no vault (it is refused).
+    // True if the passphrase opens vault.enc; null refuses first enrollment.
     private val passphraseMatches: ((CharArray) -> Boolean)?,
     private val nonces: () -> ByteArray = { IpcAuth.randomBytes(NONCE_BYTES) },
-    // A monotonic clock: a step of the wall clock neither extends nor cuts the 60 s of a nonce.
     private val nowNanos: () -> Long = System::nanoTime,
-    // The first wrong-passphrase delay of a first enrollment, as vault.unlock's.
     failureDelayMs: Long = FAILURE_DELAY_MS,
     private val grantProblem: (Path) -> String? = { OwnerOnly.grantProblem(it) },
-    // The daemon's one growing delay for wrong passphrases, shared with vault.unlock (gkrost/unidrive-cli#1046 item 1).
     private val backoff: GuessBackoff = GuessBackoff(failureDelayMs),
 ) {
     private class Issued(
@@ -135,24 +101,22 @@ class PresenceProofs(
 
     private val issued = LinkedHashMap<String, Issued>()
 
-    // One enrollment at a time: the "first or rotation" decision and the anchor write are one step.
+    // Serializes enrollment so the first-vs-rotation check and anchor write are atomic.
     private val enrollment = Mutex()
 
     @Volatile private var anchor: PublicKey? = loadAnchor()
 
     val enrolled: Boolean get() = anchor != null
 
-    /** [capabilitiesJson] (a JSON array of strings) with `user-presence:v1` appended once an anchor exists. */
     fun withCapability(capabilitiesJson: String): String {
         if (!enrolled) return capabilitiesJson
         val open = capabilitiesJson.trimEnd().removeSuffix("]")
         return if (open.trim() == "[") "[\"$CAPABILITY\"]" else "$open,\"$CAPABILITY\"]"
     }
 
-    /** The `presence` member of `daemon.status`: the policy of this run and whether an anchor is enrolled. */
     fun statusJson(): String = IpcWire.encode(PresenceStatus.serializer(), PresenceStatus(policy.wire, enrolled))
 
-    /** `presence.challenge` as the daemon serves it: after what is left of the wrong-passphrase delay ([GuessBackoff.awaitQuiet]). */
+    /** Serves `presence.challenge` after awaiting any active wrong-passphrase backoff. */
     suspend fun challengeVerb(
         jsonRequest: String,
         caller: String,
@@ -161,11 +125,7 @@ class PresenceProofs(
         return challenge(jsonRequest, caller)
     }
 
-    /**
-     * `presence.challenge` for [caller] (the IPC connection). Each caller has its own quota of [MAX_OUTSTANDING] nonces, and a
-     * new one drops only that caller's oldest (gkrost/unidrive-cli#1046 item 3); past [MAX_OUTSTANDING_TOTAL] in all the oldest
-     * of any caller goes, which bounds the table against a caller that opens connection after connection.
-     */
+    /** Issues a single-use nonce bound to target and params hash; caps per-caller and total outstanding nonces. */
     fun challenge(
         jsonRequest: String,
         caller: String = "",
@@ -185,10 +145,7 @@ class PresenceProofs(
         return PresenceChallengeReply(nonce = nonce, expiresInMs = NONCE_TTL_MS).encode()
     }
 
-    /**
-     * The gate of a guarded verb, after the scope check: null lets the request on to its handler, otherwise the refusal to
-     * write instead. [verb] is the one the server dispatches on, [line] the whole request.
-     */
+    /** Returns null if the verb is allowed, or the JSON refusal reply. */
     fun gate(
         verb: String?,
         line: String,
@@ -205,9 +162,7 @@ class PresenceProofs(
         return refusal(token, verb)
     }
 
-    /** `presence.enroll`. */
     suspend fun enroll(jsonRequest: String): String {
-        // Under policy off nothing asks for a proof: the verb answers before any co-factor work.
         if (policy == PresencePolicy.OFF) return PRESENCE_DISABLED
         val body = parseObject(jsonRequest) ?: return INVALID_PUBLIC_KEY
         val encoded = body.string("public_key")?.let { IpcAuth.decode(it) } ?: return INVALID_PUBLIC_KEY

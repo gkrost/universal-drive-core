@@ -9,18 +9,9 @@ import java.time.format.DateTimeFormatter
 private val abandonLog = LoggerFactory.getLogger("org.krost.unidrive.onedrive.OneDriveAbandonedUpload")
 
 /**
- * The upload of the new file at [remotePath] is given up for good. A cancelled upload keeps its session for a resume, and on
- * OneDrive Personal a `fail` session has already created an empty item at the name, which no row would name.
- *
- * The stored session is cancelled on the server, and its record goes only once the server acknowledged that. The cancel also
- * removes the empty item (measured on a test account). An item still there is deleted only when all of this holds:
- * - its id is the one this profile's session reserved ([UploadReservationStore]);
- * - the engine created it itself, or it is no older than the server's clock at the session create: an older one is someone's
- *   (an account that let the `fail` create through over an existing file, or another client first);
- * - it is still an empty file;
- * - and the delete carries the eTag it was seen with, so one changed since the lookup (412) stays.
- * A transient failure is thrown, so the caller keeps its row and asks again. A terminal refusal is logged and the item stays,
- * so it never makes the local file undeletable.
+ * Cancels an abandoned upload's server session and deletes any leftover empty placeholder only when it matches
+ * [UploadReservationStore], is still empty, is not older than the session's server clock (unless engine-created),
+ * and deletes with `If-Match`. Transient errors propagate; terminal refusals leave the item in place.
  */
 internal suspend fun GraphApiService.abandonNewUpload(remotePath: String) {
     discardStoredSession(remotePath)
@@ -59,7 +50,6 @@ internal suspend fun GraphApiService.abandonNewUpload(remotePath: String) {
     abandonLog.info("Removed the empty item the abandoned upload of {} had reserved", LogPath.of(remotePath))
 }
 
-// No clock on record (an older reservation) or no creation time on the item: it may predate the session.
 private fun createdWithSession(
     item: org.krost.unidrive.onedrive.model.DriveItem,
     reservation: UploadReservationStore.Reservation,
@@ -69,9 +59,7 @@ private fun createdWithSession(
     return !created.isBefore(reference)
 }
 
-// From an answer's `Date` header (RFC 1123, whole seconds).
 internal fun serverTimeOf(dateHeader: String?): Instant? =
     dateHeader?.let { runCatching { ZonedDateTime.parse(it, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant() }.getOrNull() }
 
-// A 4xx that asking again cannot change; 408 and 429 can.
 internal fun isTerminalStatus(status: Int): Boolean = status in 400..499 && status != 408 && status != 429

@@ -7,7 +7,6 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** `scope.get`'s success; [excluded] is present only where the request asked to list the excluded folders. */
 @Serializable
 data class ScopeGetReply(
     @EncodeDefault val ok: Boolean = true,
@@ -18,7 +17,6 @@ data class ScopeGetReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `scope.set`'s refusal of a request made against an out-of-date version: the scope as it is now. */
 @Serializable
 data class ScopeVersionConflictReply(
     @EncodeDefault val ok: Boolean = false,
@@ -29,7 +27,6 @@ data class ScopeVersionConflictReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** What a scope change does locally. */
 @Serializable
 data class ScopeRemoveLocally(
     val folders: Int,
@@ -37,14 +34,12 @@ data class ScopeRemoveLocally(
     @SerialName("offline_copies") val offlineCopies: Int,
 )
 
-/** The files only this computer holds that a change would cut off: how many, and the first few paths. */
 @Serializable
 data class ScopeUnsynced(
     val count: Int,
     val paths: List<String>,
 )
 
-/** The effect of a scope change, as `scope.set` reports it (applied or planned). */
 @Serializable
 data class ScopeEffectWire(
     val leaving: List<String>,
@@ -55,7 +50,6 @@ data class ScopeEffectWire(
     @SerialName("re_enumerate") val reEnumerate: Boolean,
 )
 
-/** `scope.set`'s success: [applied] says whether the change was made (false for a dry run). */
 @Serializable
 data class ScopeSetReply(
     @EncodeDefault val ok: Boolean = true,
@@ -68,7 +62,6 @@ data class ScopeSetReply(
     override fun encode(): String = IpcWire.encode(serializer(), this)
 }
 
-/** `scope.set`'s refusal of a change that would leave unsynced files out of the scope. */
 @Serializable
 data class ScopeRefusedReply(
     @EncodeDefault val ok: Boolean = false,

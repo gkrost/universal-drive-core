@@ -668,70 +668,25 @@ class HydrationImpl(
         if (mount.isReadOnlyPath(path)) return OpenResult.Failed(HydrationError.ReadOnly)
         val entry = stateDb.getEntry(path)
             ?: return OpenResult.Failed(HydrationError.UnknownPath)
-        val handover = stagedWrites.handover(path, entry, cachePath, returned)
-        var live = cachePath
-        when (handover) {
-            is StagedWrites.Handover.Refused -> return OpenResult.Failed(handover.error)
-            StagedWrites.Handover.Direct ->
-                // Only a file inside the profile's cache folder is uploaded (compared on real paths, so a link cannot lead out);
-                // anything else is refused before any state is touched.
-                if (!isInsideCacheFolder(mount.hydrationCacheDir(), cachePath)) return refusedOutsideCache(path, cachePath, log)
-            is StagedWrites.Handover.Live ->
-                if (handover.sameBytes || !handover.sameFile) {
-                    handles.register(connectionId, handleId, path)
-                    rememberClientHandle(path, handleId)
-                    return OpenResult.Ok(handover.path, excluded = mount.isExcludedPath(path))
-                } else {
-                    live = handover.path // the client wrote on since its publication: the copy is its edit
-                }
-            else -> Unit
-        }
-        if (handover is StagedWrites.Handover.Staged) {
-            val attempt = if (returned && handover.attempt.remoteId != null) handover.attempt.copy(remoteId = null, base = null) else handover.attempt
-            when (val landing = mount.withCacheSwapLock(path) { stagedWrites.publish(attempt, baseEtag?.takeIf { attempt.remoteId != null } ?: attempt.base, mtimeMillis) }) {
-                is StagedWrites.Landing.Done -> live = landing.path.also { accountCacheFileOnDisk(path) }
-                is StagedWrites.Landing.Refused -> return OpenResult.Failed(landing.error)
-                StagedWrites.Landing.Failed -> return OpenResult.Failed(HydrationError.Generic("the staged write could not be published"))
+        val commit =
+            when (val committed = commitHandover(connectionId, handleId, path, cachePath, stagedWrites.handover(path, entry, cachePath, returned), returned, baseEtag, mtimeMillis)) {
+                is Commit.Answered -> return committed.result
+                is Commit.Live -> committed
             }
-        } else {
-            // The client's set time is stamped on the copy before any upload is queued.
-            mtimeMillis?.let { carryClientSetTime(path, live, it, log) }
-        }
+        val live = commit.path
         touch(path)
         exhaustedRounds.remove(path) // new bytes get the full retry rounds again
         // A rule file takes effect for the next decision, this file's own included.
         mount.ignoreRuleFileWritten(path)
 
-        // Excluded paths are keep-local: the write is accepted (editors create scratch files through the mount) but
-        // nothing is uploaded. Skipped plus a Completed with `excluded` keep the client from marking it in sync.
-        if (mount.isExcludedPath(path)) {
-            // Uploads nothing but advances the row's last_synced; without it the co-daemon's recovery scanner replays
-            // this open_write on every mount.
-            runCatching { mount.uploadFromCache(path, live) }
-                .onFailure { e ->
-                    if (e is CancellationException) throw e
-                    log.warn("keep-local watermark update failed for {}: {}", LogPath.of(path), e.javaClass.simpleName)
-                    log.debug("keep-local watermark update failed for {}: {}", path, e.message)
-                }
-            stampingEvents.emit(HydrationEvent.Skipped(path))
-            stampingEvents.emit(
-                HydrationEvent.Completed(
-                    path = path,
-                    handleId = handleId,
-                    direction = HydrationEvent.Completed.Direction.UPLOAD,
-                    ok = false,
-                    error = HydrationError.Excluded,
-                ),
-            )
-            return OpenResult.Ok(live, excluded = true)
-        }
+        if (mount.isExcludedPath(path)) return excludedWrite(path, live, handleId)
 
         // A direct write whose base etag no longer matches the row's token is refused `conflict` before any upload, so a
         // stale client keeps both copies (isBasedOn accepts an older content hash of the same bytes; a row without a
         // token cannot be guarded). The upload passes the base on as If-Match where the provider takes it. A staged
         // write met the check at its publication, a re-hand-over continues on the version its own upload landed.
-        if (handover !is StagedWrites.Handover.Staged) {
-            val clientBase = baseEtag?.takeIf { handover is StagedWrites.Handover.Direct }
+        if (!commit.staged) {
+            val clientBase = baseEtag?.takeIf { commit.direct }
             if (clientBase != null && entry.writeToken != null && !entry.isBasedOn(clientBase)) {
                 mount.withCacheSwapLock(path) { stagedWrites.detachRefused(path, entry, clientBase) }
                 return OpenResult.Failed(HydrationError.Conflict)
@@ -743,7 +698,7 @@ class HydrationImpl(
         }
         // A never-uploaded file takes its copy's size now, so `status` counts the bytes as pending.
         if (entry.remoteId == null) runCatching { Files.size(live) }.getOrNull()?.let { stateDb.recordPendingWriteSize(path, it) }
-        val precondition = baseEtag?.takeIf { handover is StagedWrites.Handover.Direct } ?: stateDb.getEntry(path)?.editBase?.ifEmpty { null } // never unconditional
+        val precondition = baseEtag?.takeIf { commit.direct } ?: stateDb.getEntry(path)?.editBase?.ifEmpty { null } // never unconditional
 
         // Recovery replay: the co-daemon sends open_write "recovery-<n>" for unsynced cache files BEFORE the mount goes
         // live, so a synchronous upload would keep the mountpoint from appearing. The upload runs in the background;
@@ -761,6 +716,83 @@ class HydrationImpl(
         rememberClientHandle(path, handleId)
         launchSerializedUpload(path, live, handleId, precondition)
         return OpenResult.Ok(live)
+    }
+
+    private sealed class Commit {
+        class Answered(val result: OpenResult) : Commit()
+
+        class Live(
+            val path: Path,
+            val staged: Boolean,
+            val direct: Boolean,
+        ) : Commit()
+    }
+
+    private suspend fun commitHandover(
+        connectionId: String,
+        handleId: String,
+        path: String,
+        cachePath: Path,
+        handover: StagedWrites.Handover,
+        returned: Boolean,
+        baseEtag: String?,
+        mtimeMillis: Long?,
+    ): Commit =
+        when (handover) {
+            is StagedWrites.Handover.Refused -> Commit.Answered(OpenResult.Failed(handover.error))
+            StagedWrites.Handover.Direct -> {
+                // Only a file inside the profile's cache folder is uploaded (compared on real paths, so a link cannot lead out);
+                // anything else is refused before any state is touched.
+                if (!isInsideCacheFolder(mount.hydrationCacheDir(), cachePath)) return Commit.Answered(refusedOutsideCache(path, cachePath, log))
+                // The client's set time is stamped on the copy before any upload is queued.
+                mtimeMillis?.let { carryClientSetTime(path, cachePath, it, log) }
+                Commit.Live(cachePath, staged = false, direct = true)
+            }
+            is StagedWrites.Handover.Live ->
+                if (handover.sameBytes || !handover.sameFile) {
+                    handles.register(connectionId, handleId, path)
+                    rememberClientHandle(path, handleId)
+                    Commit.Answered(OpenResult.Ok(handover.path, excluded = mount.isExcludedPath(path)))
+                } else {
+                    mtimeMillis?.let { carryClientSetTime(path, handover.path, it, log) }
+                    Commit.Live(handover.path, staged = false, direct = false)
+                }
+            is StagedWrites.Handover.Staged -> {
+                val attempt = if (returned && handover.attempt.remoteId != null) handover.attempt.copy(remoteId = null, base = null) else handover.attempt
+                when (val landing = mount.withCacheSwapLock(path) { stagedWrites.publish(attempt, baseEtag?.takeIf { attempt.remoteId != null } ?: attempt.base, mtimeMillis) }) {
+                    is StagedWrites.Landing.Done -> Commit.Live(landing.path.also { accountCacheFileOnDisk(path) }, staged = true, direct = false)
+                    is StagedWrites.Landing.Refused -> Commit.Answered(OpenResult.Failed(landing.error))
+                    StagedWrites.Landing.Failed -> Commit.Answered(OpenResult.Failed(HydrationError.Generic("the staged write could not be published")))
+                }
+            }
+        }
+
+    // Excluded paths are keep-local: the write is accepted (editors create scratch files through the mount) but
+    // nothing is uploaded. Skipped plus a Completed with `excluded` keep the client from marking it in sync.
+    private suspend fun excludedWrite(
+        path: String,
+        live: Path,
+        handleId: String,
+    ): OpenResult {
+        // Uploads nothing but advances the row's last_synced; without it the co-daemon's recovery scanner replays
+        // this open_write on every mount.
+        runCatching { mount.uploadFromCache(path, live) }
+            .onFailure { e ->
+                if (e is CancellationException) throw e
+                log.warn("keep-local watermark update failed for {}: {}", LogPath.of(path), e.javaClass.simpleName)
+                log.debug("keep-local watermark update failed for {}: {}", path, e.message)
+            }
+        stampingEvents.emit(HydrationEvent.Skipped(path))
+        stampingEvents.emit(
+            HydrationEvent.Completed(
+                path = path,
+                handleId = handleId,
+                direction = HydrationEvent.Completed.Direction.UPLOAD,
+                ok = false,
+                error = HydrationError.Excluded,
+            ),
+        )
+        return OpenResult.Ok(live, excluded = true)
     }
 
     // Kept across a daemon stop so the replay reports, and handle_status answers, under the client's handle.
@@ -1929,13 +1961,9 @@ class HydrationImpl(
             graceEndsAt(path) > clock()
 
     /**
-     * Brings the cache under [cacheMaxBytes], least recently used first. A file is evicted only if the engine vouches
-     * for it ([MountEngine.cacheDisposition]: nothing the cloud lacks) and it is not [inUse]. Files without a row,
-     * unfinished creates, failed uploads, modified and pinned copies stay, so the cache can remain over budget. A
-     * disabled cache (below 0) drops every copy the rules let go.
-     *
-     * Always walks (triggers go through [evictCacheIfDue]), classifies in LRU batches of [EVICTION_DISPOSITION_BATCH],
-     * stops once the budget is met and ends by reconciling the accounting.
+     * Brings the cache under [cacheMaxBytes], LRU first (a negative value drops every disposable copy). Evicts only
+     * copies [MountEngine.cacheDisposition] clears and that are not [inUse]; pinned, dirty, failed, and unrowed files
+     * stay, so the cache can remain over budget.
      */
     suspend fun evictCache(): CacheEvictionReport = evictionMutex.withLock { walkAndEvictLocked() }
 
@@ -2018,14 +2046,9 @@ class HydrationImpl(
     // ── health numbers for daemon.status ───────────────────────────────────────────────────
 
     /**
-     * The upload queue as `daemon.status.uploads` reports it.
-     *  - [pending]: paths whose bytes are not in the cloud and that an upload will take: `local:` rows plus paths with
-     *    an upload slot (dirty overwrites), replays included. Keep-local and out-of-scope paths are not.
-     *  - [inFlight]: attempts holding a permit (subset of [pending]).
-     *  - [failed]: pending `local:` rows with a failed attempt on record (subset of [pending]).
-     *  - [oldestPendingAgeMs]: since a `local:` row was written, or a dirty overwrite was submitted; null when nothing.
-     *  - [retrying]: paths in retry backoff (subset of [pending], not of [inFlight]; a `local:` one is also in [failed]).
-     *  - [nextTryAtMs]: earliest retry (epoch ms), null when [retrying] is 0.
+     * Upload queue snapshot for `daemon.status.uploads`. [pending]: `local:` rows plus active dirty-overwrite slots
+     * (excluding keep-local and out-of-scope). [inFlight]: subset holding a permit. [failed]: pending `local:` rows
+     * with a failed attempt. [retrying]: subset in backoff (not [inFlight]); [nextTryAtMs] is null when 0.
      */
     data class UploadHealth(
         val pending: Int,
@@ -2485,10 +2508,7 @@ class HydrationImpl(
         }
     }
 
-    // The wire entry `stat` answers with: the same fields the listing writes, but the blocked reason looked up for
-    // THIS row alone — its own name block, else the nearest blocked ancestor folder for a pending row. Two indexed
-    // point lookups, none of the listing's bulk read of every blocked row in the profile: a post-upload stat costs
-    // the same however many name refusals other folders carry (gkrost/unidrive-cli#415).
+    // Point lookups for this row alone (own name block or nearest blocked ancestor), not the listing's bulk read.
     internal fun statEntryOf(e: org.krost.unidrive.sync.model.SyncEntry): ListResult.Entry =
         entryOf(
             e,

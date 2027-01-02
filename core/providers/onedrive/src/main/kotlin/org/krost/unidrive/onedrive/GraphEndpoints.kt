@@ -14,11 +14,6 @@ import org.krost.unidrive.http.RequestInFlight
 import org.krost.unidrive.http.RequestMetricsTap
 import org.krost.unidrive.http.unidriveHttpClient
 
-/**
- * The words of the Graph API this client calls; any other path segment is an identifier and becomes `{id}` in an endpoint
- * class (see [EndpointClassifier]). Items addressed by name (`root:/Folder/file:/content`) become `{path}`. Pre-signed
- * upload and download URLs are on other hosts and are `external`.
- */
 internal object GraphEndpoints {
     val classifier =
         EndpointClassifier(
@@ -73,8 +68,6 @@ internal fun graphEndpointClass(
     return GraphEndpoints.classifier.classify(method.value, host, path)
 }
 
-// Same origin (scheme, host, port) as [GraphApiService.baseUrl], which is the Graph host over https; a test points it at
-// a loopback server.
 internal fun GraphApiService.isGraphUrl(url: String): Boolean =
     try {
         val target = java.net.URI(url)
@@ -86,10 +79,6 @@ internal fun GraphApiService.isGraphUrl(url: String): Boolean =
         false
     }
 
-/**
- * Graph's server-side request id: the `request-id` response header (quoted by Microsoft support), else `client-request-id`.
- * Null when neither is present (mocks, captive portals, failures before Graph's edge).
- */
 internal fun extractRequestId(response: HttpResponse): String? =
     response.headers["request-id"]
         ?: response.headers["client-request-id"]

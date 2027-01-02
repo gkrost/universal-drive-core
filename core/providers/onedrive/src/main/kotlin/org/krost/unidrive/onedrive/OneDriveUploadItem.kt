@@ -26,10 +26,9 @@ private const val SESSION_TRIES = 3
 private const val SESSION_RETRY_MS = 500L
 
 /**
- * A chunked create makes its empty item itself, to have its id, and opens the session on that. A lost answer leaves an item
- * with the file times asked for here, which [UploadReservationStore.announced] recognises it by: OneDrive Personal keeps them
- * to the second but ignores those of a session (measured 2026-12-28). Null when the drive refuses (a taken name, a missing
- * parent): a `fail` session decides then.
+ * Creates an empty item before opening a chunked upload session; OneDrive Personal keeps `fileSystemInfo` timestamps
+ * from this create (ignoring those on the session), so lost responses can be matched via [UploadReservationStore.announced].
+ * Returns null when refused (taken name or missing parent).
  */
 internal suspend fun GraphApiService.createUploadItem(
     remotePath: String,
@@ -74,8 +73,7 @@ internal suspend fun GraphApiService.createUploadItem(
     return item
 }
 
-// The file times come after the answer to [createUploadItem], under a new eTag: the guard is a read-back's. An item with bytes is a
-// 412, and so is one whose answers never prove it empty or name no eTag: no session is opened on it.
+// Re-read the item because file times land under a fresh eTag after createUploadItem returns.
 internal suspend fun GraphApiService.requestSessionOfOwnItem(
     remotePath: String,
     itemId: String,
@@ -112,7 +110,7 @@ internal suspend fun GraphApiService.requestUploadSession(
         buildJsonObject {
             putJsonObject("item") {
                 put("@microsoft.graph.conflictBehavior", conflictBehavior)
-                // No item.fileSize: OneDrive Personal answers it with 400 (measured 2026-11-22). A full drive is a chunk's 507.
+                // Omit item.fileSize: OneDrive Personal rejects it with 400 (full drive surfaces as 507 on chunk upload).
                 putTimes(fileSystemInfo)
             }
         }
@@ -124,13 +122,11 @@ internal suspend fun GraphApiService.requestUploadSession(
         }
     return sendThrottled("$item/createUploadSession", HttpMethod.Post) {
         contentType(ContentType.Application.Json)
-        // A change of the item since the caller saw it is a 412 here instead of a silent overwrite; null opts out (a new file).
         if (ifMatchETag != null) header(HttpHeaders.IfMatch, ifMatchETag)
         setBody(body.toString())
     }
 }
 
-// For an upload the drive refused for good. Best effort: what stays is completed into by the next create of the file.
 internal suspend fun GraphApiService.dropOwnEmptyItem(remotePath: String) {
     if (uploadReservations.reserved(remotePath)?.createdByEngine != true) return
     try {
