@@ -311,6 +311,11 @@ staged is refused with `invalid_path` before anything is queued (§7).
   deleted-while-open handling: the hand-over brings the edit back under the old name, or as a conflict copy when
   another file took the name, and the staged file is consumed. A conflict the *provider* raises after the
   acceptance keeps the conflict-copy handling (the edit lands as `<stem>.conflict-local-<stamp>.<ext>`), as before.
+- **A new file whose name another device took first** (gkrost/universal-drive-core#1870). Where the provider keeps both
+  (OneDrive, Internxt), the upload ends like a kept-both edit: `completed` with `ok:true` and without `entry`, after
+  `dehydrated` for the path and a `view.invalidated` that names the path and the copy. The path is then the other
+  device's item, or has no row until the next poll when the item could not be read; the sent bytes are the copy's.
+  Where the provider refuses the create (S3, Dropbox, a local folder), it ends as `conflict`.
 
 ### 3.3 Truncate / fresh empty file — staged writes
 

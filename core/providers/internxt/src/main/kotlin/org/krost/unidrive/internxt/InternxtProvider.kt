@@ -2058,7 +2058,7 @@ class InternxtProvider(
                             // KEEP BOTH: the remote stays untouched.
                             log.warn("UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; preserving remote untouched, uploading local as conflict copy", LogPath.of(remotePath), remoteFileId, remoteSize, bucketEntry.id, fileSize)
                             log.debug("UD-366: collision on {} — remote fileId={} size={} differs from local fileId={} size={}; preserving remote untouched, uploading local as conflict copy", remotePath, remoteFileId, remoteSize, bucketEntry.id, fileSize)
-                            keptBoth = true
+                            keptBoth = existingRemoteId == null
                             uploadConflictCopy(
                                 ConflictCopyCreate(
                                     bucket = bucket,

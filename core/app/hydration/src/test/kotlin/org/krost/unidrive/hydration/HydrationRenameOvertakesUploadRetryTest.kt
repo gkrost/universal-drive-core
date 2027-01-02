@@ -68,6 +68,9 @@ class HydrationRenameOvertakesUploadRetryTest {
         // other item at its own path (a folder move moves only the folder item itself).
         var folderMoveCarriesChildren = false
 
+        // The answer of a collided create says so (CloudItem.keptBoth), as OneDrive's and Internxt's do.
+        var marksKeptBoth = false
+
         // gkrost/unidrive-cli#171: a file item names its bytes (CloudItem.contentId), as Internxt's do; off by default.
         var namesContent = false
         private var nextId = 0
@@ -111,7 +114,7 @@ class HydrationRenameOvertakesUploadRetryTest {
                         // A create onto an occupied name: the drive refuses it and the provider keeps both.
                         val copy = remotePath.substringBeforeLast('.') + " (conflict).txt"
                         log += "conflict-copy:$copy"
-                        item(copy, content, "id-${nextId++}")
+                        item(copy, content, "id-${nextId++}").copy(keptBoth = marksKeptBoth)
                     }
                     else -> item(remotePath, content, "id-${nextId++}")
                 }
@@ -119,6 +122,8 @@ class HydrationRenameOvertakesUploadRetryTest {
             if (ghost) throw IOException("the item landed but the answer was lost: $remotePath")
             return landed
         }
+
+        fun fromAnotherDevice(path: String, content: String) { items[path] = item(path, content, "theirs") }
 
         private fun item(path: String, content: String, id: String) =
             CloudItem(
@@ -869,5 +874,45 @@ class HydrationRenameOvertakesUploadRetryTest {
         assertEquals(listOf("/moved/f.txt"), rig.drive.items.keys.filter { it.endsWith("f.txt") }, "one cloud item at the new path: ${rig.drive.log}")
         assertTrue(completed.single { it.handleId == "h0" }.ok, "the child's upload completes at the new path: $completed")
         assertEquals(rig.drive.items["/moved/f.txt"]?.id, rig.db.getEntry("/moved/f.txt")?.remoteId, "the row at the new path is the uploaded item")
+    }
+
+    @Test
+    fun `a file renamed while its create meets another device's item is uploaded once and lands at the new path`() = runTest {
+        val rig = Rig(this)
+        rig.drive.marksKeptBoth = true
+        val completed = renameWhileAttemptsRun(rig, listOf("/move/f1.txt" to "/move/sub/f1.txt")) { rig.drive.fromAnotherDevice("/move/f1.txt", "another device's") }
+
+        assertEquals(setOf("/move/f1.txt", "/move/sub/f1.txt"), rig.drive.items.keys.toSet(), "no copy is left beside it: ${rig.drive.log}")
+        assertEquals("theirs", rig.drive.items["/move/f1.txt"]?.id)
+        val row = assertNotNull(rig.db.getEntry("/move/sub/f1.txt"))
+        assertEquals(rig.drive.items["/move/sub/f1.txt"]?.id, row.remoteId, "uploaded, not left pending: ${rig.drive.log}")
+        assertEquals("content-f1.txt", Files.readString(rig.engine.resolveCachePath("/move/sub/f1.txt")))
+        assertEquals(listOf("/move/sub/f1.txt" to true), completed.map { it.path to it.ok })
+    }
+
+    @Test
+    fun `a second save made while the create meets another device's item is sent as well`() = runTest {
+        val rig = Rig(this)
+        rig.drive.marksKeptBoth = true
+        rig.seedFolder("/move")
+        val completed = mutableListOf<HydrationEvent.Completed>()
+        val collector = launch { rig.impl.events.collect { if (it is HydrationEvent.Completed) completed += it } }
+        runCurrent()
+        val gate = CompletableDeferred<Unit>().also { rig.drive.holdUpload["/move/f1.txt"] = it }
+        val cache = rig.seedWritten("/move/f1.txt", "first save")
+        launch { rig.impl.openForWrite("c", "h1", "/move/f1.txt", cache, null) }
+        runCurrent()
+        Files.writeString(cache, "second save, longer")
+        launch { rig.impl.openForWrite("c", "h2", "/move/f1.txt", cache, null) }
+        runCurrent()
+        rig.drive.fromAnotherDevice("/move/f1.txt", "another device's")
+        gate.complete(Unit)
+        advanceUntilIdle()
+        collector.cancel()
+
+        assertEquals("h-another device's", rig.drive.items["/move/f1.txt"]?.hash)
+        val copy = assertNotNull(rig.drive.items["/move/f1 (conflict).txt"])
+        assertEquals("h-second save, longer", copy.hash, "the second save is sent too: ${rig.drive.log}")
+        assertEquals(listOf("h1" to true, "h2" to true), completed.map { it.handleId to it.ok })
     }
 }

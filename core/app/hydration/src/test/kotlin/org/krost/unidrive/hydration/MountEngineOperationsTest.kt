@@ -1447,4 +1447,43 @@ class MountEngineOperationsTest {
             assertNull(db.getEntry("/new.txt"), "no stale pending row blocks the path for the next re-read")
             assertEquals("copy-id", assertNotNull(db.getEntry("/new 1.txt")).remoteId)
         }
+
+    private fun neverUploadedRow(path: String) =
+        trackedRow(path, isFolder = false).copy(remoteId = null, remoteHash = null, remoteSize = 0, remoteModified = null, localSize = 4, cacheBacked = true)
+
+    @Test
+    fun `#1870 a create that met an item renamed onto its name in the cloud leaves the renamed item's row alone`() =
+        runTest {
+            val (versioned, mount) = versionedMount()
+            val renamed = trackedRow("/old.txt", isFolder = false).copy(remoteId = "id-/new.txt", isPinned = true, cacheBacked = true)
+            db.upsertEntry(renamed)
+            db.upsertEntry(neverUploadedRow("/new.txt"))
+            val cache = mount.resolveCachePath("/new.txt").also { Files.createDirectories(it.parent) }
+            Files.writeString(cache, "mine")
+            versioned.conflictOnNextUpload = true
+
+            mount.uploadFromCache("/new.txt", cache)
+
+            assertEquals(renamed, db.getEntry("/old.txt"), "the next poll moves this row; its cache copy is found by its path")
+            assertNull(db.getEntry("/new.txt"))
+            assertEquals("copy-id", assertNotNull(db.getEntry("/new 1.txt")).remoteId)
+        }
+
+    @Test
+    fun `#1870 bytes written while a create collided stay a new file and never an edit of the other device's item`() =
+        runTest {
+            val (versioned, mount) = versionedMount()
+            db.upsertEntry(trackedRow("/new 1.txt", isFolder = false))
+            db.upsertEntry(neverUploadedRow("/new.txt"))
+            val cache = mount.resolveCachePath("/new.txt").also { Files.createDirectories(it.parent) }
+            Files.writeString(cache, "mine")
+            versioned.conflictOnNextUpload = true
+            versioned.writeDuringUpload = true
+
+            assertFalse(mount.uploadFromCache("/new.txt", cache).copyAdopted)
+
+            val row = assertNotNull(db.getEntry("/new.txt"))
+            assertTrue(row.isPendingUpload, "still owed: $row")
+            assertEquals("written while uploading", Files.readString(cache))
+        }
 }

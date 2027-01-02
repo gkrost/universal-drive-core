@@ -233,6 +233,27 @@ class RemoteEnumerationDeferredPendingTest {
         assertEquals(paths, gather().savedDeferredPendingPaths())
     }
 
+    @Test
+    fun `#1870 a displaced item is reread under the spelling the provider gave it`() =
+        runTest {
+            val enum = enumeration()
+            val nfc = "/caf\u00e9.txt"
+            val nfd = "/cafe\u0301.txt"
+            db.upsertEntry(pendingRow(nfc))
+            val item = remoteItem(id = "remote-nfd", path = nfd)
+            provider.remote[nfd] = item
+            provider.pages += DeltaPage(items = listOf(item), cursor = "c1", hasMore = false)
+            enum.enumerate(reset = false)
+            assertNull(assertNotNull(db.getEntry(nfc)).remoteId)
+
+            db.deleteEntry(nfc)
+            provider.pages += DeltaPage(items = emptyList(), cursor = "c2", hasMore = false)
+            enum.enumerate(reset = false)
+
+            assertEquals(listOf(nfd), provider.metadataCalls)
+            assertEquals("remote-nfd", assertNotNull(db.getEntry(nfc)).remoteId)
+        }
+
     private class CursorProvider(
         base: CloudProvider = FakeViewProvider(),
     ) : CloudProvider by base {

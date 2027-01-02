@@ -1170,7 +1170,7 @@ class RemoteGather(
             val isAliased = realLocalPath != remoteOf
             val (existing, renamedFrom) = rowToMerge(path, item, realLocalPath, twinKey, displacement, replaced, changed)
             if (leavesRow(path, keepPendingUploads, existing, renamedFrom)) {
-                deferredPending.addIfPendingKept(path, keepPendingUploads, existing, renamedFrom)
+                deferredPending.addIfPendingKept(cloudPathOf(item), keepPendingUploads, existing, renamedFrom)
                 continue
             }
             val merged =
@@ -1272,8 +1272,9 @@ class RemoteGather(
         if (saved.isEmpty()) return emptySet()
         val stillDeferred = java.util.LinkedHashSet<String>()
         for (path in saved) {
-            if (changes.containsKey(path) || !isTracked(path)) continue
-            val row = db.getEntry(path) ?: db.getEntryByRemotePath(path)
+            val key = PathNormalizer.nfc(path)
+            if (changes.containsKey(key) || !isTracked(key)) continue
+            val row = db.getEntry(key) ?: db.getEntryByRemotePath(key)
             if (row != null && row.isPendingUpload) {
                 stillDeferred += path
                 continue
@@ -1300,9 +1301,8 @@ class RemoteGather(
                     stillDeferred += path
                     null
                 }
-            if (item != null && !item.deleted && isTracked(item.path)) {
-                changes[path] = item
-            }
+            val found = item?.takeUnless { it.deleted }?.let(::resolveItemPath) ?: continue
+            if (isTracked(found.path)) changes.putIfAbsent(found.path, found)
         }
         return stillDeferred
     }

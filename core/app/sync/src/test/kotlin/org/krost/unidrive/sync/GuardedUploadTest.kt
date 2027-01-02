@@ -308,4 +308,48 @@ class GuardedUploadTest {
             assertEquals("version two from elsewhere", String(provider.files.getValue("/a.txt")))
             assertEquals(emptyList(), copies(), "no second copy of the edit")
         }
+
+    @Test
+    fun `a create the provider kept both of ends as the two files, and nothing is sent again`() =
+        runTest {
+            provider.refuseUpload = null
+            val keepsBoth =
+                object : CloudProvider by provider {
+                    override suspend fun upload(
+                        localPath: Path,
+                        remotePath: String,
+                        existingRemoteId: String?,
+                        ifMatchETag: String?,
+                        onProgress: ((Long, Long) -> Unit)?,
+                    ): CloudItem {
+                        if (existingRemoteId != null || remotePath !in provider.files) return provider.upload(localPath, remotePath, existingRemoteId, ifMatchETag, onProgress)
+                        val copy = remotePath.substringBeforeLast('.') + " 1." + remotePath.substringAfterLast('.')
+                        return provider.upload(localPath, copy, null, null, onProgress).copy(keptBoth = true)
+                    }
+                }
+            provider.deltaItems = emptyList()
+            engine(provider = keepsBoth).syncOnce()
+            val local = syncRoot.resolve("new.txt")
+            Files.writeString(local, "made here")
+            val theirs = cloudFile("/new.txt", "made on another device")
+            provider.metadataOverride["/new.txt"] = theirs
+            provider.deltaCursor = "cursor-2"
+            engine(provider = keepsBoth).syncOnce()
+            assertEquals("made here", provider.files["/new 1.txt"]?.let { String(it) })
+
+            val copy = cloudFile("/new 1.txt", "made here")
+            provider.metadataOverride["/new 1.txt"] = copy
+            provider.deltaItems = listOf(theirs, copy)
+            for (pass in 3..5) {
+                provider.deltaCursor = "cursor-$pass"
+                engine(provider = keepsBoth).syncOnce()
+                provider.deltaItems = emptyList()
+            }
+
+            assertEquals(listOf("/new 1.txt"), provider.uploadedPaths.toList(), "sent once")
+            assertEquals("made on another device", Files.readString(local))
+            assertEquals("made here", Files.readString(syncRoot.resolve("new 1.txt")))
+            assertEquals(emptyList(), copies(), "no second copy")
+            assertEquals(mapOf("/new.txt" to theirs.id, "/new 1.txt" to copy.id), db.getAllEntries().associate { it.path to it.remoteId })
+        }
 }

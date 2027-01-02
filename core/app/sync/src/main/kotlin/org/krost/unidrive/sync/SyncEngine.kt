@@ -2440,7 +2440,7 @@ open class SyncEngine(
         val mtime = sent?.first ?: afterUpload?.first ?: Files.getLastModifiedTime(localPath).toMillis()
         val size = sent?.second ?: afterUpload?.second ?: Files.size(localPath)
         transferRows.upsertEntry(
-            row?.takeIf { result.keptBoth }?.let { keptBesideCopy(action.path, it, result, mtime, size) }
+            row?.takeIf { result.keptBoth && action.remoteId != null }?.let { keptBesideCopy(action.path, it, result, mtime, size) }
                 ?: uploadedEntry(action, result, mtime, size).let { withSentHash(it, localPath, sent, result.sentSha256) },
         ) { db.noteHydrationAccesses(mapOf(action.path to System.currentTimeMillis())).also { db.clearDeleteMark(action.path) } }
         FileEvents.event(
