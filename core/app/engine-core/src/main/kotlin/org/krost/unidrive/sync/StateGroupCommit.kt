@@ -11,31 +11,15 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * The row write of a finished transfer, off the event loop and shared with its neighbours (group commit).
- *
- * A sync pass runs its transfers as coroutines on one thread, and a [StateDatabase.upsertEntry] there is a durable
- * commit (`synchronous=FULL`, an fsync) that would stall every other transfer. [upsertEntry] hands the row to a thread
- * of [dispatcher] and suspends until it is committed. One caller at a time, the leader, takes every row queued by then
- * into one transaction, and the next group forms while this one is on disk.
- *
- * On purpose, [upsertEntry] returns only after the commit: a row that says "uploaded" or "downloaded" is never written
- * before the transfer happened, and the caller never continues before the row is durable. A kill loses at most one row
- * per transfer in flight, which the next run finds through the row it still has (pending-upload, unhydrated or older).
- * A lone row is committed at once.
- *
- * Only the leader holds a thread; every other caller suspends on its own row's signal ([Pending.wake]). The leader
- * drains groups until its own row is answered, then hands the lead to the caller of the oldest queued row ([passOn]),
- * so no caller waits for more than the commits up to its own.
- *
- * Calls are not cancellable once made. A thread that owns an open manual batch ([StateDatabase.ownsOpenBatch]) writes
- * inline, the pair in a savepoint of its transaction, so a failure leaves neither in the batch its caller commits; a
- * disposable database writes inline too.
+ * Offloads [StateDatabase.upsertEntry] writes to [dispatcher] and batches concurrent callers into one transaction
+ * (group commit). Each caller suspends (non-cancellably) until its row commits; callers owning an open manual batch
+ * or using a disposable database write inline.
  */
 class StateGroupCommit(
     private val db: StateDatabase,
     private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val maxGroup: Int = MAX_GROUP,
-    // How one row is written; a test replaces it to make a row fail or stall.
+    // Test seam for simulating row failures or stalls.
     private val write: (SyncEntry, Boolean) -> Unit = { entry, keepMarks -> db.upsertEntry(entry, keepMarks) },
 ) {
     private class Pending(
@@ -43,12 +27,11 @@ class StateGroupCommit(
         val keepMarks: Boolean,
         val alongside: (() -> Unit)?,
     ) {
-        /** Set, before [wake] completes, once the row is answered: committed, or failed with [failure]. */
+        // Set before [wake] completes once committed or failed with [failure].
         @Volatile var done = false
 
         @Volatile var failure: Throwable? = null
 
-        /** Completed when the row is answered, or when the lead is handed to this row's caller; the caller reads [done] then. */
         val wake = CompletableDeferred<Unit>()
     }
 
