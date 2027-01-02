@@ -67,7 +67,7 @@ class GraphWriteErrorShapeTest {
 
     private val htmlPage = "<html><body>" + "gateway error ".repeat(1_000) + "</body></html>"
 
-    private val itemJson = """{"id":"item-1","name":"x","size":5,"file":{"mimeType":"application/octet-stream"}}"""
+    private val itemJson = """{"id":"item-1","name":"x","size":5,"eTag":"\"{A},1\"","file":{"mimeType":"application/octet-stream"}}"""
 
     private fun MockRequestHandleScope.success(request: HttpRequestData): HttpResponseData =
         when {
