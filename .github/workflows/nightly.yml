@@ -153,14 +153,16 @@ jobs:
 
   # #1820: the tests of app/sync run whole passes against a real folder and state.db, which this runner's disk makes slow:
   # together they no longer fit in one job. Each class is in exactly one part (-PunidriveTestShard, core/build.gradle.kts).
+  # Three parts, because the three longest classes (XdgFolderPairTest 46 minutes, XdgFolderWaitsTest 34, LocalMoveRecoveryTest
+  # 21 on 2027-01-02) then are in one part each; with four, two of them share one.
   check-windows-sync:
-    name: check-windows-sync (${{ matrix.part }} of 4)
+    name: check-windows-sync (${{ matrix.part }} of 3)
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -180,7 +182,7 @@ jobs:
         working-directory: core
         shell: bash
         timeout-minutes: 75
-        run: ./gradlew :app:sync:test -PunidriveTestShard=${{ matrix.part }}/4 --no-daemon
+        run: ./gradlew :app:sync:test -PunidriveTestShard=${{ matrix.part }}/3 --no-daemon
 
       # Where the time goes, so that the next slow class is seen before a limit cuts it off (#1820).
       - name: Slowest test classes (advisory)
